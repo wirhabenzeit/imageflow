@@ -264,23 +264,23 @@ private final class CEFHiddenPages: HiddenPageHost {
             }
         }
 
-        func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data {
+        func capture(_ rect: CGRect, scale: Double, jpegQuality: Int, timeout: Duration) async throws -> Data {
             let page = page
             let result: Result<Data, HiddenPageFailure> = await run(timeout) { _ in
                 guard let native = page.native, page.gone == nil else {
                     return .failure(HiddenPageFailure(page.gone ?? .closed))
                 }
                 let (json, error): (Data?, String?) = await withCheckedContinuation { continuation in
-                    native.captureX(rect.minX, y: rect.minY, width: rect.width, height: rect.height, scale: scale) {
+                    native.captureX(rect.minX, y: rect.minY, width: rect.width, height: rect.height, scale: scale, jpegQuality: Int32(jpegQuality)) {
                         continuation.resume(returning: ($0, $1))
                         _ = $2
                     }
                 }
                 // Off the main thread: the image is large.
-                guard let json, let png = await Task.detached(priority: .userInitiated, operation: {
+                guard let json, let image = await Task.detached(priority: .userInitiated, operation: {
                     IFHiddenPageImage(json)
                 }).value else { return .failure(HiddenPageFailure(.failed(error ?? "The page gave no image."))) }
-                return .success(png)
+                return .success(image)
             }
             return try result.get()
         }

@@ -274,8 +274,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
             let rect = part.rect.integral, strip = index == parts.count - 1 ? strip : nil
             for attempt in 0... {
                 try requireOpen()
-                let png = try await finishing { try await view.capture(rect, scale: 1, timeout: .seconds(30)) }
-                if let found = try await Self.tiles(part.tiles, in: png, of: rect, strip, sentinel, pixelWidth: tilePixelWidth) {
+                // Layout tiles are immediately decoded into in-memory CGImages on an opaque white page, never saved as
+                // lossless PNGs; JPEG cuts Chromium capture encoding, IPC Base64 payload and ImageIO decoding sharply.
+                let encoded = try await finishing { try await view.capture(rect, scale: 1, jpegQuality: 92, timeout: .seconds(30)) }
+                if let found = try await Self.tiles(part.tiles, in: encoded, of: rect, strip, sentinel, pixelWidth: tilePixelWidth) {
                     images.merge(found) { $1 }
                     break
                 }
@@ -304,7 +306,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                 let place = pixels(tile.rect)
                 group.addTask {
                     guard let part = image.cropping(to: place) else { throw EditorError("A layout preview is outside its page.") }
-                    return (tile.id, try PreviewImage.resized(part, pixelWidth: pixelWidth))
+                    return (tile.id, try PreviewImage.tile(part, maxEdge: pixelWidth))
                 }
             }
             return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
@@ -375,9 +377,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
         return true
     }
 
-    /// Off the main thread: the image is decoded to be measured.
+    /// Off the main thread when a resize is actually needed; a PNG already at `pixelWidth` returns at once from its 24-byte header.
     private static func resized(_ png: Data, pixelWidth: Int) async throws -> Data {
-        try await Task.detached(priority: .userInitiated) {
+        if let size = PreviewImage.pngDimensions(png), Int(size.width) == pixelWidth { return png }
+        return try await Task.detached(priority: .userInitiated) {
             try PreviewImage.png(png, pixelWidth: pixelWidth)
         }.value
     }

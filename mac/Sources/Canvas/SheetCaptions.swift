@@ -22,8 +22,18 @@ extension SheetDocumentView {
     }
 
     func drawCaptions(_ dirtyRect: NSRect) {
+        let count = min(captions.count, sheetFrames.count)
+        guard count > 0 else { return }
         let size = captionSize
-        for index in 0..<min(captions.count, sheetFrames.count) where sheetFrames[index].width > 0 {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let regularAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: style,
+        ]
+        var selectedAttrs: [NSAttributedString.Key: Any]?
+        for index in 0..<count where sheetFrames[index].width > 0 {
             let box = captionFrame(above: displayFrame(index))
             guard box.intersects(dirtyRect) else { continue }
             let caption = captions[index], selected = index == selection
@@ -41,12 +51,20 @@ extension SheetDocumentView {
                 symbol.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                 area.size.width -= symbol.size.width + size * 0.5
             }
-            let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingTail
-            caption.title.draw(with: area, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: selected ? .medium : .regular),
-                .foregroundColor: selected ? NSColor.labelColor : .secondaryLabelColor, .paragraphStyle: style,
-            ])
+            let attrs: [NSAttributedString.Key: Any]
+            if selected {
+                if selectedAttrs == nil {
+                    selectedAttrs = [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
+                        .foregroundColor: NSColor.labelColor,
+                        .paragraphStyle: style,
+                    ]
+                }
+                attrs = selectedAttrs!
+            } else {
+                attrs = regularAttrs
+            }
+            caption.title.draw(with: area, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
         }
     }
 }

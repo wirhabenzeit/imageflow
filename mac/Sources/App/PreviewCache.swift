@@ -101,6 +101,31 @@ struct PreviewCache {
         }
     }
 
+    /// Hard-links an already-written preview file into the cache (falling back to writing `png` across volumes),
+    /// avoiding a second multi-megabyte atomic disk write and `fsync` per sheet. Safe because future preview writes
+    /// replace `source` atomically with a new inode.
+    @discardableResult
+    func linkOrStore(from source: URL, png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
+        let folder = directory(identity)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = url(index: index, spread: spread, identity: identity)
+            let manager = FileManager.default
+            if manager.fileExists(atPath: file.path) { try? manager.removeItem(at: file) }
+            do {
+                try manager.linkItem(at: source, to: file)
+            } catch {
+                try png.write(to: file, options: .atomic)
+            }
+            places?.keep(with: file)
+            removeOthers(of: [file], in: folder)
+            return true
+        } catch {
+            fputs("Preview cache write failed for sheet \(index + 1): \(error.localizedDescription)\n", stderr)
+            return false
+        }
+    }
+
     /// Removes the previews of the same spreads that show them as they were before.
     private func removeOthers(of files: [URL], in folder: URL) {
         // What a name begins with is as long for every spread.

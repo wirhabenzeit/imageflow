@@ -164,7 +164,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// The sheet's tiles were not drawn because nobody would have seen them.
     private var tilesAreDue = false
     private func tilesMayBeDue() {
-        guard tilesAreDue, needsTiles else { return }
+        if !needsTiles {
+            // Release the hidden layout renderer process while layouts are hidden or collapsed.
+            book.closeLayoutPreviewRenderer()
+            return
+        }
+        guard tilesAreDue else { return }
         tilesAreDue = false
         // Asked again: the address of the batch is of the book as it was then.
         book.refreshLayouts()

@@ -7,28 +7,60 @@ import AppKit
 enum SheetEdge {
     private static let blur: CGFloat = 28, drop: CGFloat = 6
     /// How far the shadow reaches out of the sheet, and how far along a side a corner still changes it.
-    private static let reach: CGFloat = 36
-    /// The four corners and the four sides, by column and row from the top left; nothing in the middle.
-    private static let pieces: [(column: Int, row: Int, image: CGImage)] = {
-        let scale: CGFloat = 2, middle: CGFloat = 4, side = 4 * reach + middle, pixels = Int(side * scale)
+    static let reach: CGFloat = 36
+    private static let middle: CGFloat = 4
+    private static let side: CGFloat = 4 * reach + middle
+    private static let imageScale: CGFloat = 2
+
+    /// Pre-rendered 9-slice shadow image with an empty interior, suitable for GPU `CALayer.contents` + `contentsCenter`.
+    static let shadowImage: CGImage? = {
+        let pixels = Int(side * imageScale)
         guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let sheet = CGRect(x: reach, y: reach, width: side - 2 * reach, height: side - 2 * reach)
-        context.scaleBy(x: scale, y: scale)
+        context.scaleBy(x: imageScale, y: imageScale)
         // A shadow is measured in pixels of the bitmap, whatever its scale.
-        context.setShadow(offset: CGSize(width: 0, height: -drop * scale), blur: blur * scale, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0x44 / 255))
+        context.setShadow(offset: CGSize(width: 0, height: -drop * imageScale), blur: blur * imageScale, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0x44 / 255))
         context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         context.fill(sheet)
         context.setShadow(offset: .zero, blur: 0, color: nil)
         context.clear(sheet)
-        guard let whole = context.makeImage() else { return [] }
+        return context.makeImage()
+    }()
+
+    /// Normalized 9-slice stretch region matching `shadowImage`.
+    static let shadowContentsCenter = CGRect(x: (2 * reach) / side, y: (2 * reach) / side, width: middle / side, height: middle / side)
+
+    /// Frame and `contentsScale` for a GPU shadow layer around `frame` at `magnification`, or nil if the sheet is too small.
+    static func shadowLayout(around frame: NSRect, magnification: CGFloat) -> (frame: CGRect, contentsScale: CGFloat)? {
+        let zoom = max(1, magnification), out = reach / zoom, whole = frame.insetBy(dx: -out, dy: -out), corner = 2 * out
+        guard whole.width > 2 * corner, whole.height > 2 * corner else { return nil }
+        return (whole, imageScale * zoom)
+    }
+
+    /// The four corners and the four sides, by column and row from the top left; nothing in the middle.
+    private static let pieces: [(column: Int, row: Int, image: CGImage)] = {
+        guard let whole = shadowImage else { return [] }
         let starts = [0, 2 * reach, 2 * reach + middle], lengths = [2 * reach, middle, 2 * reach]
         return (0..<9).compactMap { place in
             let (column, row) = (place % 3, place / 3)
-            guard place != 4, let image = whole.cropping(to: CGRect(x: starts[column] * scale, y: starts[row] * scale, width: lengths[column] * scale, height: lengths[row] * scale)) else { return nil }
+            guard place != 4, let image = whole.cropping(to: CGRect(x: starts[column] * imageScale, y: starts[row] * imageScale, width: lengths[column] * imageScale, height: lengths[row] * imageScale)) else { return nil }
             return (column, row, image)
         }
     }()
+
+    /// Draws only the 1-device-pixel hairline around `frame` (used on screen where GPU shadow layers handle the drop shadow).
+    static func drawHairline(around frame: NSRect, magnification: CGFloat, dirty: NSRect, of view: NSView) {
+        let line = 1 / (magnification * (view.window?.backingScaleFactor ?? 2))
+        let around = frame.insetBy(dx: -line, dy: -line)
+        guard around.intersects(dirty) else { return }
+        let isDark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        (isDark ? NSColor(white: 1, alpha: 0.22) : NSColor(white: 0, alpha: 0.22)).setFill()
+        for side in [NSRect(x: around.minX, y: around.minY, width: around.width, height: line), NSRect(x: around.minX, y: frame.maxY, width: around.width, height: line),
+                     NSRect(x: around.minX, y: frame.minY, width: line, height: frame.height), NSRect(x: frame.maxX, y: frame.minY, width: line, height: frame.height)] {
+            side.fill(using: .sourceOver)
+        }
+    }
 
     /// `view` is flipped. Zoomed in the edge keeps its size on the screen; zoomed out it shrinks with the space between the sheets.
     static func draw(around frame: NSRect, magnification: CGFloat, dirty: NSRect, of view: NSView) {
@@ -53,14 +85,6 @@ enum SheetEdge {
                 context.restoreGState()
             }
         }
-        // One pixel of the display, just outside of the sheet.
-        let line = 1 / (magnification * (view.window?.backingScaleFactor ?? 2))
-        let isDark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        (isDark ? NSColor(white: 1, alpha: 0.22) : NSColor(white: 0, alpha: 0.22)).setFill()
-        let around = frame.insetBy(dx: -line, dy: -line)
-        for side in [NSRect(x: around.minX, y: around.minY, width: around.width, height: line), NSRect(x: around.minX, y: frame.maxY, width: around.width, height: line),
-                     NSRect(x: around.minX, y: frame.minY, width: line, height: frame.height), NSRect(x: frame.maxX, y: frame.minY, width: line, height: frame.height)] {
-            side.fill(using: .sourceOver)
-        }
+        drawHairline(around: frame, magnification: magnification, dirty: dirty, of: view)
     }
 }

@@ -12,7 +12,22 @@ final class SheetDocumentView: NSView {
 
     var sheets: [SheetItem] = [] {
         didSet {
+            if oldValue.count == sheets.count, sheetFrames.count == sheets.count {
+                var changed: [Int] = []
+                for i in sheets.indices where sheets[i].id != oldValue[i].id {
+                    changed.append(i)
+                    if changed.count > 4 { break }
+                }
+                if !changed.isEmpty, changed.count <= 4,
+                   changed.allSatisfy({ abs(sheets[$0].aspectRatio - oldValue[$0].aspectRatio) < 0.0001 }) {
+                    syncVisibleTiles()
+                    for i in changed where placeholderIndices.remove(i) != nil { invalidateSheet(at: i) }
+                    return
+                }
+            }
+            placeholderIndices.removeAll()
             hoverView?.hover = nil
+            syncVisibleTiles()
             needsDisplay = true
         }
     }
@@ -37,9 +52,20 @@ final class SheetDocumentView: NSView {
         didSet {
             guard oldValue != selection else { return }
             hoverView?.hover = nil
-            needsDisplay = true
+            invalidateSheet(at: oldValue)
+            invalidateSheet(at: selection)
             showPageOutline()
         }
+    }
+
+    /// Invalidates only the sheet's frame, selection ring, and caption rather than the entire scrollable document.
+    private func invalidateSheet(at index: Int) {
+        guard sheetFrames.indices.contains(index) else { return }
+        let frame = displayFrame(index)
+        guard frame.width > 0 else { return }
+        let ring = frame.insetBy(dx: -(selectionOutset + 4), dy: -(selectionOutset + 4))
+        let caption = captionFrame(above: frame).insetBy(dx: -4, dy: -4)
+        setNeedsDisplay(ring.union(caption))
     }
 
     /// A click on another sheet than the selected one.
@@ -80,12 +106,41 @@ final class SheetDocumentView: NSView {
     private(set) var sheetFrames: [CGRect] = []
     /// Placeholders drawn to the screen so far. Tests check that replacing or moving previews adds none.
     private(set) var placeholderDraws = 0
+    /// Sheets that currently have a placeholder rect painted in our backing store and need clearing once decoded.
+    private var placeholderIndices = Set<Int>()
+    /// GPU-composited sheet preview and shadow layers, sitting below the live editor and overlays so scrolling and
+    /// zooming never rasterize 2400px thumbnails or alpha shadow bitmaps through CPU CoreGraphics (`RGBAf16`).
+    private let shadowsHost = SheetTilesHostView(frame: .zero)
+    private let tilesHost = SheetTilesHostView(frame: .zero)
+    private var shadowLayers: [Int: CALayer] = [:]
+    private var tileLayers: [Int: CALayer] = [:]
+    private static let noLayerActions: [String: CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+        "contents": NSNull(), "contentsScale": NSNull(), "contentsCenter": NSNull(),
+        "hidden": NSNull(), "zPosition": NSNull(),
+        "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
+    ]
 
     private let selectionOutset: CGFloat = 4
 
     override var isFlipped: Bool { true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func ensureTilesHost() {
+        if tilesHost.superview !== self {
+            tilesHost.frame = bounds
+            addSubview(tilesHost, positioned: .below, relativeTo: nil)
+        } else if tilesHost.frame != bounds {
+            tilesHost.frame = bounds
+        }
+        if shadowsHost.superview !== self {
+            shadowsHost.frame = bounds
+            addSubview(shadowsHost, positioned: .below, relativeTo: tilesHost)
+        } else if shadowsHost.frame != bounds {
+            shadowsHost.frame = bounds
+        }
+    }
 
     // MARK: - Scrolling
 
@@ -142,12 +197,12 @@ final class SheetDocumentView: NSView {
     private(set) var isAnimatingScroll = false
 
     deinit {
-        // The pins live in the shared cache and must not outlive this view. The animation's own completion gives
-        // them back when it runs; this covers the view dying before it does.
+        // The pins and retained set live in the shared cache and must not outlive this view.
         let pins = heldScrollPins.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
-        guard !pins.isEmpty else { return }
+        let owner = ObjectIdentifier(self)
         Task { @MainActor in
-            SheetImageCache.shared.removePins(pins)
+            if !pins.isEmpty { SheetImageCache.shared.removePins(pins) }
+            SheetImageCache.shared.evict(itemIDs: [], owner: owner)
         }
     }
 
@@ -298,6 +353,7 @@ final class SheetDocumentView: NSView {
         needsDisplay = true
         guard !reorderOffsets.isEmpty else { return }
         reorderStarted = CACurrentMediaTime()
+        syncVisibleTiles()
         showPageOutline()
         placeGuides()
         let timer = Timer(timeInterval: 1.0 / 120.0, target: self, selector: #selector(reorderTick), userInfo: nil, repeats: true)
@@ -313,6 +369,7 @@ final class SheetDocumentView: NSView {
             showPageOutline()
             placeGuides()
         }
+        syncVisibleTiles()
         needsDisplay = true
     }
 
@@ -337,6 +394,7 @@ final class SheetDocumentView: NSView {
         hoverView?.hover = nil
         showPageOutline()
         if bounds.size != size { setFrameSize(size) }
+        syncVisibleTiles()
         placeGuides()
         needsDisplay = true
         return true
@@ -430,63 +488,189 @@ final class SheetDocumentView: NSView {
         needsDisplay = true
     }
 
+    /// Synchronizes GPU-composited `CALayer`s for every visible or sliding sheet and its shadow, retains visible sheets
+    /// plus two neighbours in `SheetImageCache`, and kicks off background decodes (visible sheets first).
+    func syncVisibleTiles() {
+        ensureTilesHost()
+        guard let hostLayer = tilesHost.layer, let shadowHostLayer = shadowsHost.layer else { return }
+        let visible = visibleRect
+        let count = min(sheets.count, sheetFrames.count)
+        let cache = SheetImageCache.shared
+        guard count > 0, !visible.isEmpty else {
+            if !tileLayers.isEmpty || !shadowLayers.isEmpty {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                for layer in tileLayers.values { layer.removeFromSuperlayer() }
+                tileLayers.removeAll()
+                for layer in shadowLayers.values { layer.removeFromSuperlayer() }
+                shadowLayers.removeAll()
+                CATransaction.commit()
+            }
+            cache.retain(itemIDs: prefetchedItemIDs, owner: ObjectIdentifier(self))
+            return
+        }
+
+        let magnification = enclosingScrollView?.magnification ?? 1
+        let pixelScale = (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2) * magnification
+        let shadowReach = SheetEdge.reach / max(1, magnification)
+        let shadowVisible = visible.insetBy(dx: -shadowReach, dy: -shadowReach)
+        let shown = (0..<count).filter { sheetFrames[$0].width > 0 && sheetFrames[$0].intersects(visible) }
+        var keep = Set<Int>()
+        if let first = shown.first, let last = shown.last {
+            keep.formUnion(max(0, first - 2)...min(count - 1, last + 2))
+        }
+        var active = Set(shown)
+        var shadowActive = Set((0..<count).filter { sheetFrames[$0].width > 0 && sheetFrames[$0].intersects(shadowVisible) })
+        for index in reorderOffsets.keys where index < count && sheetFrames[index].width > 0 {
+            let frame = displayFrame(index)
+            if frame.intersects(visible) {
+                keep.insert(index)
+                active.insert(index)
+            }
+            if frame.intersects(shadowVisible) {
+                shadowActive.insert(index)
+            }
+        }
+        cache.retain(itemIDs: Set(keep.map { sheets[$0].id }).union(prefetchedItemIDs), owner: ObjectIdentifier(self))
+
+        // Request visible sheets first so off-screen lookahead never delays what is on screen.
+        let orderedDecode = shown + keep.subtracting(shown).sorted()
+        for index in orderedDecode where sheetFrames[index].width > 0 {
+            let bucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * pixelScale)
+            let key = SheetImageCache.Key(itemID: sheets[index].id, bucket: bucket)
+            if cache.image(for: key) == nil {
+                requestThumbnail(index: index, bucket: bucket)
+            }
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, layer) in tileLayers where !active.contains(index) {
+            layer.removeFromSuperlayer()
+            tileLayers.removeValue(forKey: index)
+        }
+        for (index, layer) in shadowLayers where !shadowActive.contains(index) {
+            layer.removeFromSuperlayer()
+            shadowLayers.removeValue(forKey: index)
+        }
+        for index in shadowActive {
+            applyShadowLayer(at: index, hostLayer: shadowHostLayer, magnification: magnification)
+        }
+        for index in active {
+            applyTileLayer(at: index, hostLayer: hostLayer, pixelScale: pixelScale, cache: cache)
+        }
+        CATransaction.commit()
+    }
+
+    private func applyShadowLayer(at index: Int, hostLayer: CALayer, magnification: CGFloat) {
+        guard sheetFrames.indices.contains(index), let shadowImage = SheetEdge.shadowImage else { return }
+        let frame = displayFrame(index)
+        guard frame.width > 0, let layout = SheetEdge.shadowLayout(around: frame, magnification: magnification) else {
+            shadowLayers.removeValue(forKey: index)?.removeFromSuperlayer()
+            return
+        }
+        let layer: CALayer
+        if let existing = shadowLayers[index] {
+            layer = existing
+        } else {
+            layer = CALayer()
+            layer.actions = Self.noLayerActions
+            layer.contents = shadowImage
+            layer.contentsCenter = SheetEdge.shadowContentsCenter
+            layer.contentsGravity = .resize
+            layer.isOpaque = false
+            hostLayer.addSublayer(layer)
+            shadowLayers[index] = layer
+        }
+        if layer.contentsScale != layout.contentsScale { layer.contentsScale = layout.contentsScale }
+        if layer.frame != layout.frame { layer.frame = layout.frame }
+    }
+
+    private func applyTileLayer(at index: Int, hostLayer: CALayer, pixelScale: CGFloat, cache: SheetImageCache) {
+        guard sheets.indices.contains(index), sheetFrames.indices.contains(index) else { return }
+        let frame = displayFrame(index)
+        guard frame.width > 0 else {
+            tileLayers.removeValue(forKey: index)?.removeFromSuperlayer()
+            return
+        }
+        let sheet = sheets[index]
+        let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
+        let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
+        let image = cache.image(for: key)
+            ?? cache.nearestImage(for: sheet.id, bucket: bucket)
+            ?? fallbackImage?(sheet.id)
+        guard let image else {
+            if let existing = tileLayers[index] {
+                existing.isHidden = true
+                existing.contents = nil
+            }
+            return
+        }
+        let layer: CALayer
+        if let existing = tileLayers[index] {
+            layer = existing
+        } else {
+            layer = CALayer()
+            layer.actions = Self.noLayerActions
+            layer.contentsGravity = .resize
+            layer.isOpaque = true
+            layer.minificationFilter = .trilinear
+            layer.magnificationFilter = .linear
+            hostLayer.addSublayer(layer)
+            tileLayers[index] = layer
+        }
+        if layer.frame != frame { layer.frame = frame }
+        let z: CGFloat = reorderOffsets[index].map { 1 + hypot($0.x, $0.y) / 1000 } ?? 0
+        if layer.zPosition != z { layer.zPosition = z }
+        if (layer.contents as AnyObject?) !== (image as AnyObject) {
+            layer.contents = image
+        }
+        if layer.isHidden { layer.isHidden = false }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let visible = visibleRect
         let dirty = dirtyRect.intersection(visible)
         guard !dirty.isEmpty else { return }
+        let isScreen = NSGraphicsContext.current?.isDrawingToScreen == true
         let cache = SheetImageCache.shared
         let pixelScale = (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
             * (enclosingScrollView?.magnification ?? 1)
         let count = min(sheets.count, sheetFrames.count)
 
-        // Keep the visible sheets, one neighbour each side and every sheet sliding across the screen; evict the rest.
-        var keep = Set<Int>()
-        let shown = (0..<count).filter { sheetFrames[$0].intersects(visible) }
-        if let first = shown.first, let last = shown.last {
-            keep.formUnion(max(0, first - 1)...min(count - 1, last + 1))
-        }
-        for index in reorderOffsets.keys where index < count && displayFrame(index).intersects(visible) {
-            keep.insert(index)
-        }
-        cache.retain(itemIDs: Set(keep.map { sheets[$0].id }).union(prefetchedItemIDs))
-        // Ask for every missing visible sheet once and remember which keys are now in flight, so the drawing
-        // pass below does not request the same sheet a second time.
-        var requested = Set<SheetImageCache.Key>()
-        for index in keep.sorted() where sheetFrames[index].width > 0 {
-            let bucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * pixelScale)
-            let key = SheetImageCache.Key(itemID: sheets[index].id, bucket: bucket)
-            if cache.image(for: key) == nil {
-                requested.insert(key)
-                requestThumbnail(index: index, bucket: bucket)
-            }
-        }
+        syncVisibleTiles()
 
-        // The edges first, so that no sheet's shadow falls on another sheet. The live sheet lies over its own place, inside its edge.
+        // The edges first, so that no sheet's shadow falls on another sheet. On screen, GPU shadow layers in
+        // `shadowsHost` composite the drop shadow; here we draw only the 1px hairline (or the full edge off screen).
         let magnification = enclosingScrollView?.magnification ?? 1
-        for index in 0..<count where sheetFrames[index].width > 0 { SheetEdge.draw(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
+        if isScreen {
+            for index in 0..<count where sheetFrames[index].width > 0 { SheetEdge.drawHairline(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
+        } else {
+            for index in 0..<count where sheetFrames[index].width > 0 { SheetEdge.draw(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
+        }
 
         drawCaptions(dirtyRect)
 
-        // Sliding sheets draw last, the farthest-travelling on top.
-        let order = (0..<count).sorted { a, b in
-            let da = reorderOffsets[a].map { hypot($0.x, $0.y) } ?? -1
-            let db = reorderOffsets[b].map { hypot($0.x, $0.y) } ?? -1
-            return da == db ? a < b : da < db
-        }
-        for index in order {
+        // Sliding sheets draw last, the farthest-travelling on top. Skip allocating/sorting when idle.
+        func drawSheet(_ index: Int) {
             let sheet = sheets[index]
             let frame = displayFrame(index)
             let highlight = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
-            guard (index == selection ? highlight : frame).intersects(dirty) else { continue }
+            guard (index == selection ? highlight : frame).intersects(dirty) else { return }
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
             if let image = cache.image(for: key)
-                ?? (requested.contains(key) ? nil : requestThumbnail(index: index, bucket: bucket))
                 ?? cache.nearestImage(for: sheet.id, bucket: bucket)
                 ?? fallbackImage?(sheet.id) {
-                drawThumbnail(image, in: frame)
+                placeholderIndices.remove(index)
+                // On-screen thumbnails are composited directly by GPU `CALayer`s in `tilesHost`; off-screen snapshots
+                // (`cacheDisplay(in:to:)`) still draw into the bitmap context.
+                if !isScreen { drawThumbnail(image, in: frame) }
             } else {
-                if NSGraphicsContext.current?.isDrawingToScreen == true { placeholderDraws += 1 }
+                if isScreen {
+                    placeholderDraws += 1
+                    placeholderIndices.insert(index)
+                }
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }
@@ -498,6 +682,16 @@ final class SheetDocumentView: NSView {
                 path.stroke()
             }
         }
+        if reorderOffsets.isEmpty {
+            for index in 0..<count { drawSheet(index) }
+        } else {
+            let order = (0..<count).sorted { a, b in
+                let da = reorderOffsets[a].map { hypot($0.x, $0.y) } ?? -1
+                let db = reorderOffsets[b].map { hypot($0.x, $0.y) } ?? -1
+                return da == db ? a < b : da < db
+            }
+            for index in order { drawSheet(index) }
+        }
     }
 
     @discardableResult
@@ -507,7 +701,20 @@ final class SheetDocumentView: NSView {
         return SheetImageCache.shared.request(item: item, bucket: bucket) { [weak self] in
             guard let self, self.sheets.indices.contains(index), self.sheetFrames.indices.contains(index),
                   self.sheets[index].id == item.id else { return }
-            self.setNeedsDisplay(self.displayFrame(index).insetBy(dx: -self.selectionOutset, dy: -self.selectionOutset))
+            self.ensureTilesHost()
+            if let hostLayer = self.tilesHost.layer,
+               self.displayFrame(index).intersects(self.visibleRect) {
+                let pixelScale = (self.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+                    * (self.enclosingScrollView?.magnification ?? 1)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.applyTileLayer(at: index, hostLayer: hostLayer, pixelScale: pixelScale, cache: SheetImageCache.shared)
+                CATransaction.commit()
+            }
+            // Only repaint the backing store if a placeholder rect was painted for this sheet.
+            if self.placeholderIndices.remove(index) != nil {
+                self.setNeedsDisplay(self.displayFrame(index).insetBy(dx: -self.selectionOutset, dy: -self.selectionOutset))
+            }
         }
     }
 
@@ -520,4 +727,17 @@ final class SheetDocumentView: NSView {
         context.draw(image, in: CGRect(origin: .zero, size: frame.size))
         context.restoreGState()
     }
+}
+
+/// Layer-backed pass-through host for visible sheet `CALayer` thumbnails, kept below the live editor and overlays.
+private final class SheetTilesHostView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        autoresizingMask = [.width, .height]
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

@@ -80,9 +80,15 @@ protocol HiddenView: AnyObject {
     func resize(_ size: CGSize)
     var viewport: CGSize { get }
     func evaluate(_ script: String, timeout: Duration) async -> HiddenPageReply
-    /// A PNG of a rectangle of the page in CSS pixels, at `scale` times the device scale.
-    func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data
+    /// A PNG (or JPEG when `jpegQuality` is in 1…100) of a rectangle of the page in CSS pixels, at `scale` times the device scale.
+    func capture(_ rect: CGRect, scale: Double, jpegQuality: Int, timeout: Duration) async throws -> Data
     func close()
+}
+
+extension HiddenView {
+    func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data {
+        try await capture(rect, scale: scale, jpegQuality: 0, timeout: timeout)
+    }
 }
 
 /// An editor engine that can present a book on the whole screen (BookPresentation.swift).

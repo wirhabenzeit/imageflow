@@ -12,13 +12,27 @@ extension BookWindowController {
     }
 
     /// Decodes a replacement preview for the sidebar and canvas before it is installed, so neither shows a
-    /// placeholder for a frame. Install it right after, with no suspension in between.
+    /// placeholder for a frame. Off-screen sidebar rows skip eager decoding and decode lazily when scrolled into view.
     func prepareReplacement(_ item: SheetItem, at index: Int) async {
-        await SidebarThumbnailStore.shared.prepare(item)
+        if sidebar.list.needsPreparedThumbnail(at: index) {
+            await SidebarThumbnailStore.shared.prepare(item)
+        }
         let document = canvas.document
         guard document.sheetFrames.indices.contains(index), document.sheetFrames[index].intersects(document.visibleRect) else { return }
         let pixels = document.sheetFrames[index].width * window.backingScaleFactor * canvas.magnification
         await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
+    }
+
+    /// Writes a sheet preview PNG and its drop places off the main thread, returning a `SheetItem` without re-opening the file.
+    static func writePreview(_ png: Data, places: SheetPlaces?, to file: URL) async throws -> SheetItem {
+        try await Task.detached(priority: .userInitiated) {
+            try png.write(to: file, options: .atomic)
+            places?.keep(with: file)
+            if let size = PreviewImage.pngDimensions(png) {
+                return SheetItem(url: file, pixelSize: size)
+            }
+            return SheetItem(url: file)
+        }.value
     }
 
     /// Keeps a capture for the next launch, under the new content revision. Fire-and-forget on purpose: the
@@ -97,7 +111,7 @@ extension BookWindowController {
                 beginPreviewPass(previewURLs, first: requested)
                 throw CancellationError()
             }
-            pass.completed = loadCached(urls, first: first, identity: pass.identity)
+            pass.completed = await loadCached(urls, first: first, identity: pass.identity)
         }
         try Task.checkCancellation()
         previewPass = pass
@@ -146,12 +160,11 @@ extension BookWindowController {
         let preview = try await renderer.sheet(url: urls[first], pixelWidth: PreviewCache.width, waitForPictures: false)
         try Task.checkCancellation()
         let file = previewFile(first)
-        try preview.png.write(to: file, options: .atomic)
-        preview.places?.keep(with: file)
-        let item = SheetItem(url: file)
+        let item = try await Self.writePreview(preview.png, places: preview.places, to: file)
+        try Task.checkCancellation()
         guard item.isReadable else { throw EditorError("The first preview is unreadable.") }
         if preview.pictures == .drawing { pass.incomplete.insert(first) }
-        keep(preview, first, pass)
+        keep(preview, from: file, first, pass)
         let changed = changedBeforeShown
         changedBeforeShown = false
         if !changed {
@@ -284,10 +297,10 @@ extension BookWindowController {
     private func show(_ preview: SheetPreview, at index: Int, _ pass: PreviewPass) async throws {
         let document = canvas.document
         let file = previewFile(index)
-        try preview.png.write(to: file, options: .atomic)
-        preview.places?.keep(with: file)
-        keep(preview, index, pass)
-        let item = SheetItem(url: file)
+        let item = try await Self.writePreview(preview.png, places: preview.places, to: file)
+        try Task.checkCancellation()
+        guard isCurrent(index, pass) else { return }
+        keep(preview, from: file, index, pass)
         capturedSheet = nil
         await prepareReplacement(item, at: index)
         try Task.checkCancellation()
@@ -302,10 +315,14 @@ extension BookWindowController {
         if index == active { placeBrowser() }
     }
 
-    /// Only a preview with all its pictures is kept for the next launch.
-    private func keep(_ preview: SheetPreview, _ index: Int, _ pass: PreviewPass) {
+    /// Only a preview with all its pictures is kept for the next launch. Hard-links the already-written file off the
+    /// main thread so background preview passes never stall UI on disk writes or directory cleanup.
+    private func keep(_ preview: SheetPreview, from file: URL, _ index: Int, _ pass: PreviewPass) {
         guard let identity = pass.identity, preview.pictures == .drawn else { return }
-        previewCache.store(preview.png, places: preview.places, index: index, spread: RenderURL.spread(pass.urls[index]), identity: identity)
+        let cache = previewCache, spread = RenderURL.spread(pass.urls[index]), png = preview.png, places = preview.places
+        Task.detached(priority: .utility) {
+            cache.linkOrStore(from: file, png: png, places: places, index: index, spread: spread, identity: identity)
+        }
     }
 
     /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the
@@ -331,22 +348,35 @@ extension BookWindowController {
 
     /// Shows the cached previews of an earlier launch, with placeholders for the rest, and opens the first sheet. One of the book as it was before stands in for
     /// the sheet until the pass has drawn it. Returns the indices of those that are as they should be.
-    private func loadCached(_ urls: [String], first: Int, identity: PreviewCache.Identity?) -> Set<Int> {
+    private func loadCached(_ urls: [String], first: Int, identity: PreviewCache.Identity?) async -> Set<Int> {
         guard let identity else { return [] }
-        let expected = urls.indices.map { previewCache.url(index: $0, spread: RenderURL.spread(urls[$0]), identity: identity) }
-        let valid = Set(urls.indices.filter { previewCache.isValid(expected[$0]) })
-        let older = previewCache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, RenderURL.spread(urls[$0])) }, identity: identity)
-        previewCache.prune(identity, keeping: expected + older.values)
-        var cached: [Int: SheetItem] = [:]
-        for index in urls.indices {
-            guard let file = valid.contains(index) ? expected[index] : older[index] else { continue }
-            let destination = previewFile(index)
-            guard (try? PreviewCache.materialize(file, at: destination)) != nil else { continue }
-            let item = SheetItem(url: destination)
-            // One of another format is no picture of this book.
-            if item.isReadable, valid.contains(index) || hasFormat(item) { cached[index] = item }
+        let cache = previewCache
+        let destinations = urls.indices.map { previewFile($0) }
+        let formatRatio: CGFloat? = shownSheets.flatMap { sheets in
+            guard let width = sheets.info.sheetWidthMM, let height = sheets.info.sheetHeightMM, width > 0 else { return nil }
+            return CGFloat(height / width)
         }
-        let current = valid.intersection(cached.keys), outdated = Set(cached.keys).subtracting(current)
+        let (cached, current, outdated): ([Int: SheetItem], Set<Int>, Set<Int>) = await Task.detached(priority: .userInitiated) {
+            let expected = urls.indices.map { cache.url(index: $0, spread: RenderURL.spread(urls[$0]), identity: identity) }
+            let valid = Set(urls.indices.filter { cache.isValid(expected[$0]) })
+            let older = cache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, RenderURL.spread(urls[$0])) }, identity: identity)
+            cache.prune(identity, keeping: expected + older.values)
+            var found: [Int: SheetItem] = [:]
+            for index in urls.indices {
+                guard let file = valid.contains(index) ? expected[index] : older[index] else { continue }
+                let destination = destinations[index]
+                guard (try? PreviewCache.materialize(file, at: destination)) != nil else { continue }
+                let item = SheetItem(url: destination)
+                let matchesFormat = formatRatio.map { ratio in
+                    item.pixelSize.width > 0 && abs(item.pixelSize.height / item.pixelSize.width - ratio) < 0.01
+                } ?? false
+                // One of another format is no picture of this book.
+                if item.isReadable, valid.contains(index) || matchesFormat { found[index] = item }
+            }
+            let current = valid.intersection(found.keys), outdated = Set(found.keys).subtracting(current)
+            return (found, current, outdated)
+        }.value
+        guard !Task.isCancelled, !coordinator.isClosing else { return [] }
         LaunchClock.note("cached previews")
         fputs("Preview cache: \(current.count) of \(urls.count) sheets cached, \(outdated.count) as they were before\n", stderr)
         guard !cached.isEmpty else { return [] }
@@ -358,10 +388,6 @@ extension BookWindowController {
         if let ids = sidebar.state?.ids { sidebar.markDirty(Set(outdated.filter(ids.indices.contains).map { ids[$0] })) }
         select(first)
         return current
-    }
-    private func hasFormat(_ item: SheetItem) -> Bool {
-        guard let info = shownSheets?.info, let width = info.sheetWidthMM, let height = info.sheetHeightMM, width > 0, item.pixelSize.width > 0 else { return false }
-        return abs(item.pixelSize.height / item.pixelSize.width - height / width) < 0.01
     }
 }
 
