@@ -22,6 +22,18 @@
 	     for read access when Import from Photos… resolves what the picker chose. -->
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ImageFlow links photos you pick from Photos and reads them to show and print your books. It never changes your library.</string>
+	<!-- Sparkle, which installs updates. The app chooses the update and says when to look (mac/Sources/Updates), so all that Sparkle would do by itself is off. An archive
+	     is unpacked only if the key in SUPublicEDKey, which mac/identity.mjs adds, has signed it; without the last of these, a Developer ID would do. -->
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUAllowsKeyRotationBeforeExtraction</key>
+	<false/>
 	<!-- Books are documents of the app. The type is the Electron app's (scripts/package-mac.mjs). A development build only
 	     imports the type and ranks behind its owner: else a build of a checkout could be what a book opens in from the Finder. A release build gets
 	     the types, the ID, the icons and the versions of mac/identity.mjs in place of these. -->

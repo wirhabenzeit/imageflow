@@ -1,4 +1,4 @@
-// What a bundle says of itself in its Info.plist: which app it is, its version, and which documents are its own. For mac/bundle.sh, after which nothing of it is Xcode's.
+// What a bundle says of itself in its Info.plist: which app it is, its version, the key of its updates, and which documents are its own. For mac/bundle.sh, after which nothing of it is Xcode's.
 //   node mac/identity.mjs CONTENTS development|release
 // A development build stays an app of its own (ch.wirhabenzeit.imageflow.native), which imports the document types and ranks behind their owner. A release build is
 // ImageFlow: the ID, types, icons, copyright and category of the Electron app that it replaces (scripts/mac-identity.mjs).
@@ -7,6 +7,7 @@ import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleIcons, bundleId, category, copyright, documentTypes, documentTypeDeclarations, iconFiles } from '../scripts/mac-identity.mjs';
+import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const developmentId = bundleId + '.native';
@@ -48,7 +49,7 @@ export function setKeys(plist, values) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [contents, configuration] = process.argv.slice(2);
   const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')), values = identity(configuration, version);
-  setKeys(join(contents, 'Info.plist'), values);
+  setKeys(join(contents, 'Info.plist'), { ...values, SUPublicEDKey: updatePublicKey(configuration) });
   for (const suffix of helperSuffixes) {
     setKeys(join(contents, 'Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'),
       { CFBundleIdentifier: helperId(values.CFBundleIdentifier, suffix), CFBundleShortVersionString: version, CFBundleVersion: values.CFBundleVersion });
