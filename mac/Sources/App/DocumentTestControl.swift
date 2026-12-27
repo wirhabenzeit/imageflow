@@ -1,3 +1,4 @@
+#if !IMAGEFLOW_RELEASE
 import AppKit
 import ImageFlowBook
 import ImageFlowBookPages
@@ -106,7 +107,7 @@ final class DocumentTestControl {
     }
 
     init?(_ controller: BookDocumentController) {
-        guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
+        guard CheckMode.isOn else { return nil }
         self.controller = controller
         let (lines, source) = AsyncStream<String>.makeStream()
         Thread.detachNewThread {
@@ -516,3 +517,4 @@ final class DocumentTestControl {
 private extension BookDocument {
     var name: String { fileURL?.deletingPathExtension().lastPathComponent ?? "" }
 }
+#endif

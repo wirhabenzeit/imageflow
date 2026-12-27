@@ -1,3 +1,4 @@
+#if !IMAGEFLOW_RELEASE
 import AppKit
 import ImageFlowUI
 
@@ -146,3 +147,4 @@ private final class PretendedDrag: NSObject, @MainActor NSDraggingInfo {
     var springLoadingHighlight: NSSpringLoadingHighlight { .none }
     func resetSpringLoading() {}
 }
+#endif

@@ -3,13 +3,13 @@
 # mac/ImageFlow.xcodeproj, which run it:
 #   bundle.sh sdk                      what the program is compiled with: CEF, downloaded and verified into .build/cef on first use
 #   bundle.sh bundle CONTENTS SCRATCH  everything else, into the Contents folder of an app
+# IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sdk="$PWD/.build/cef"
 version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
 flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
-app_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 
 generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
@@ -115,11 +115,11 @@ agent_helper() {
   # Built into Yams, which does not have its licence.
   cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
 }
-# The app's own is mac/Info.plist, whose variables Xcode fills in by itself.
+# The app's own is mac/Info.plist, whose variables Xcode fills in by itself. Which app it is, and its version, is in `identity`.
 app_plist() {
   # $1 Contents folder
-  sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; s/$(PRODUCT_BUNDLE_IDENTIFIER)/ch.wirhabenzeit.imageflow.native/' \
-    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' -e "s/\$(MARKETING_VERSION)/$app_version/" mac/Info.plist > "$1/Info.plist"
+  sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; ' \
+    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' mac/Info.plist > "$1/Info.plist"
 }
 # Chromium runs its processes in five apps of its own, all with one program.
 helpers() {
@@ -137,19 +137,21 @@ helpers() {
     cat > "$sub/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>ch.wirhabenzeit.imageflow.native.helper$(echo "$suffix" | tr -cd 'a-zA-Z')</string>
 <key>CFBundleExecutable</key><string>$helper</string>
 <key>CFBundleName</key><string>$helper</string>
-<key>CFBundleShortVersionString</key><string>$app_version</string>
-<key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-    codesign -fs - "$sub/MacOS/$helper"
   done
+}
+# Which app this is, in the property lists of the app and its helpers.
+identity() {
+  # $1 Contents folder
+  node mac/identity.mjs "$1" "${IMAGEFLOW_CONFIGURATION:-development}"
+  for helper in "$1/Frameworks/ImageFlow Helper"*.app; do codesign -fs - "$helper/Contents/MacOS/$(basename "$helper" .app)"; done
 }
 # The browser's framework, copied when it is another one than before.
 framework() {
@@ -213,6 +215,7 @@ bundle() {
   agent_helper "$1"
   acknowledgements "$1"
   helpers "$1" "$2"
+  identity "$1"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

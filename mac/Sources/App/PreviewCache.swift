@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageFlowBookCore
 
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content (from its
@@ -19,7 +20,7 @@ struct PreviewCache {
     var root: URL { Self.folder("previews", ofTests: "") }
     /// One of the app's folders in ~/Library/Caches, or where a test wants it.
     static func folder(_ name: String, ofTests testName: String) -> URL {
-        if let override = ProcessInfo.processInfo.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
+        if let override = CheckMode.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent(testName, isDirectory: true)
         }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

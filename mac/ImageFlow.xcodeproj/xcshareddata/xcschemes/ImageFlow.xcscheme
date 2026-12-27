@@ -15,7 +15,7 @@
          <CommandLineArgument argument="--disable-background-networking" isEnabled="YES"/>
       </CommandLineArguments>
    </LaunchAction>
-   <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="NO">
+   <ProfileAction buildConfiguration="Profile" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="NO">
       <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000012" BuildableName="ImageFlow.app" BlueprintName="ImageFlow" ReferencedContainer="container:ImageFlow.xcodeproj"/></BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction buildConfiguration="Debug"/>

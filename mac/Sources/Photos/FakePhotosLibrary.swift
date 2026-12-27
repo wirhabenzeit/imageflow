@@ -1,3 +1,4 @@
+#if !IMAGEFLOW_RELEASE
 import AppKit
 import Foundation
 import ImageIO
@@ -225,3 +226,4 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         }
     }
 }
+#endif

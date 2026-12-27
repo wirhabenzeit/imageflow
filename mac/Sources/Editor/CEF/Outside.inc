@@ -19,6 +19,8 @@ const char *const kIFFeaturesOff[] = {
 const char *const kIFSwitches[] = {
   "disable-component-update",  // else Chromium fetches parts of itself from update.googleapis.com
   "disable-background-networking", "disable-sync", "disable-domain-reliability", "no-pings",
+  // Chromium keeps nothing here that a key would protect: its folder is a temporary one. Else it may ask the user for "Chromium Safe Storage" in the Keychain.
+  "use-mock-keychain",
 };
 
 void IFSwitchOff(cef_command_line_t *line) {

@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowUI
 import SwiftUI
 
@@ -104,9 +105,8 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     }
     /// A check has a folder for it, and never the user's Trash.
     private nonisolated static let trash: @Sendable (URL) throws -> Void = { file in
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
-        guard let bin = environment["IMAGEFLOW_TEST_TRASH"] else { throw CocoaError(.featureUnsupported) }
+        guard CheckMode.isOn else { return try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+        guard let bin = CheckMode.environment["IMAGEFLOW_TEST_TRASH"] else { throw CocoaError(.featureUnsupported) }
         try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: bin).appendingPathComponent(file.lastPathComponent))
     }
     private static func reveal(_ paths: [String], _ book: BookWindowController?) {

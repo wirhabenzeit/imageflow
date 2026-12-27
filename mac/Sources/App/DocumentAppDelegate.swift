@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowPictures
@@ -14,7 +15,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private let options: LaunchOptions
     private let launch: DocumentLaunch
     private var controller: BookDocumentController!
+    #if !IMAGEFLOW_RELEASE
     private var testControl: DocumentTestControl?
+    #endif
     private(set) var pictures: PictureLibraries?
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
@@ -46,9 +49,10 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
             let taken = try settings.takeOverElectronSettings()
             if !taken.isEmpty { Logs.app("Taken over from the settings of the other app: " + taken.joined(separator: ", ")) }
         } catch { Logs.failed("ImageFlow could not take over the settings of the other app", error) }
+        if PanelPreferences.electron?.takeOver(from: launch.settings) == true { Logs.app("Taken over how the windows of the other app were") }
         settings.appearance.apply()
         MainMenu.show(DocumentMenu.withoutBook())
-        do { pictures = try PictureLibraries.ofApp(work: options.work) } catch { _ = controller.presentError(error) }
+        do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }
         if let pictures {
             sentPhotos = pictures.watchSent { [weak self] sent in Task { @MainActor in self?.take(sent) } }
             Task {
@@ -73,7 +77,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
         agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
         agents.start()
+        #if !IMAGEFLOW_RELEASE
         testControl = DocumentTestControl(controller)
+        #endif
     }
 
     /// Photos that the user sent from Lightroom Classic go into the book in front; without one the user chooses it.

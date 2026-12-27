@@ -1,5 +1,6 @@
 import CFNetwork
 import Foundation
+import ImageFlowBookCore
 
 extension CEFEngine: HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }
@@ -68,7 +69,7 @@ private final class CEFHiddenPages: HiddenPageHost {
     /// Pages closed by name. A close can overtake its own open, which then must not make the page.
     private var closed: Set<String> = []
     private var stopped = false
-    private let records = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? HiddenPageRecords() : nil
+    private let records = CheckMode.isOn ? HiddenPageRecords() : nil
 
     func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply {
         let id = request.page

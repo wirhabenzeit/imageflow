@@ -1,12 +1,16 @@
 import CoreGraphics
 import Foundation
+import ImageFlowBookCore
 
 /// The panels' modes and sizes across launches. UI checks (`IMAGEFLOW_TEST_CONTROL=1`) neither read nor write
 /// them, so every check starts from the defaults and never leaves the user's own layout changed.
 @MainActor
 public enum PanelPreferences {
     private static let store: UserDefaults? =
-        ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? nil : .standard
+        CheckMode.isOn ? nil : .standard
+
+    /// What the Electron app had. nil in a check.
+    public static let electron = store.map { ElectronViews($0) }
 
     public static func mode(_ panel: String) -> PanelMode? {
         store?.string(forKey: "panels.\(panel).mode").flatMap(PanelMode.init(rawValue:))
@@ -30,6 +34,8 @@ public enum PanelPreferences {
     nonisolated(unsafe) private static var checked: [String: Bool] = [:]
 
     public static func flag(_ key: String) -> Bool { store?.bool(forKey: key) ?? checked[key] ?? false }
+    /// Whether the user, or this app, ever set it.
+    public static func hasFlag(_ key: String) -> Bool { store.map { $0.object(forKey: key) != nil } ?? (checked[key] != nil) }
     public static func setFlag(_ key: String, _ value: Bool) {
         if let store { store.set(value, forKey: key) } else { checked[key] = value }
     }

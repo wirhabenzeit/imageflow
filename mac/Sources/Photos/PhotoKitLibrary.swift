@@ -1,6 +1,7 @@
 import AppKit
 import CoreLocation
 import Foundation
+import ImageFlowBookCore
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
@@ -121,7 +122,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     /// Asks once (the system prompt) and answers the status after it.
     func requestAccess() async -> String {
         // The system's question is the user's to answer, so a test run never brings it up.
-        guard status == "notDetermined", ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] != "1" else { return status }
+        guard status == "notDetermined", !CheckMode.isOn else { return status }
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { continuation.resume(returning: Self.name($0)) }
         }

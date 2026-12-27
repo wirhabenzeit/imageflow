@@ -39,12 +39,22 @@ A check that fails is run once more by itself. One that then passes is listed as
 - **What does not belong in a check:** each case of a rule (one edit of a kind is enough to see that edits arrive), and limits on how long something takes.
 - **A change of the app's window or its views** is not tested by the Swift tests alone: `npm run test:mac:quick`, before it is merged.
 
+### Release builds
+
+`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`CheckMode.swift`; `#if !IMAGEFLOW_RELEASE` around whole files such as
+`TestControl.swift`). `mac/sign.mjs` signs it and `mac/release.mjs` packages it. `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens
+that app's books and settings. See [Releasing the native Mac app](../docs/development/native-release.md).
+
+**What only checks may do** asks `CheckMode`, not the environment, so that a release build cannot be told to do it.
+
 ### Xcode
 
 `mac/ImageFlow.xcodeproj` builds, runs, debugs and profiles the app from Xcode 27. Run `npm ci` and `npm run build` first, as for `mac/build.sh`. The app's target has
 `Sources/App`, `Protocol`, `Canvas`, `Sidebar`, `Assets`, `Inspector`, `Photos`, `Navigation` and `Editor` as folders, so a new file there needs no change of the
 project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, which `mac/build.sh`
-uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. The unit
+uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. Its **Release** configuration is
+the app as users get it, with the ID of the Electron app: do not build it on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. **Profile**, which Product → Profile
+uses, is an optimized development build. The unit
 tests run with `swift test`, not from the project's scheme.
 
 The app needs no browser outside it: template code runs in its own (see [Template code](#template-code)).
@@ -1259,7 +1269,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
-| the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
+| the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | taken over by the app, not by the store (`ElectronViews`). `formerViewKey` is that hash, for what the native app stored under it |
 | `…/sync/staged/`, `import-*.json`, `save-*/`, `writer-*` | left. A copy that an import was killed over stays in `photos/` |
 
 When several folders had one id in 1.0, the book is the one that syncs, whichever is opened first; then one that synced and was stopped, as by
@@ -2271,6 +2281,8 @@ placeholder.
 
 - **The menus** are `MainMenu.swift`, in AppKit. Those of Book act on the selected spread whatever has the keys; Delete acts on a thumbnail that has them. Pages on the web are opened with `Outside`, which only notes them in a check. A shortcut of the Electron app that
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
+- **What the Electron app kept in its windows' storage** is taken over once, before the first window, where this app has no choice of its own yet: panels (`ElectronViews`), and for each book, when it is opened, the arrangement of the photos and
+  a hidden cover. `ElectronStorage` reads Chromium's files (LevelDB) without opening them as a database, so nothing is written there. It does not check their checksums. The grid of the canvas and folded sections are not taken over.
 - **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
   what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `native-settings.json` is kept beside the new one as `native-settings.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.

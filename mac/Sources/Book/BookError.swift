@@ -108,12 +108,15 @@ extension BookError: LocalizedError {
 }
 
 extension BookError {
+    /// Until the app looks for updates by itself. Then it is a menu item again.
+    static let howToUpdate = "Download the newest ImageFlow from imageflow.uk, and put it in place of this one."
+
     /// What the user can do about it, for the alert. nil where the description says all there is, or the user has done nothing that could be
     /// done otherwise. The buttons are the app's.
     public var recoverySuggestion: String? {
         switch self {
         case .notABook: return "Choose a folder that ImageFlow made. It contains project.json and photos.json."
-        case .newerFormat: return "Choose ImageFlow > Check for Updates."
+        case .newerFormat: return Self.howToUpdate
         case .unreadable: return "Bring the file back from a backup or an older version, or repair it, then try again."
         case .interruptedSave: return "Open the book for editing on the Mac that saved it last. If that does not help, keep the files it names and contact support."
         case .unfinishedSync: return "Open the book for editing on the Mac that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."

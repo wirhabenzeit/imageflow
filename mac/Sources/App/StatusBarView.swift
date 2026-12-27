@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 import ImageFlowSyncSetup
 import ImageFlowUI
 import SwiftUI
@@ -120,7 +121,9 @@ final class StatusBarView: NSView {
         chrome.activeTask = task.map {
             BookChromeState.TaskProgress(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true)
         }
+        #if !IMAGEFLOW_RELEASE
         chrome.editNotice = book.editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
+        #endif
 
         if jobs.report != nil || jobs.checking {
             chrome.checkBadge = BookChromeState.CheckBadge(

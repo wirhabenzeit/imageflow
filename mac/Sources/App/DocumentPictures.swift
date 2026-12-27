@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowEditing
 import ImageFlowPictures
@@ -9,9 +10,9 @@ extension PictureLibraries {
     /// The libraries of the app, for all its books. The previews and the plugin's bridge file are where 1.0 keeps them; checks name another folder for both.
     /// A check that names none gets one of its own, never the user's.
     @MainActor
-    static func ofApp(work: URL, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> PictureLibraries {
-        let isCheck = environment["IMAGEFLOW_TEST_CONTROL"] == "1", other = isCheck ? environment["IMAGEFLOW_USER_DATA"].flatMap { $0.isEmpty ? nil : $0 } : nil
-        let userData = try other.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? (isCheck ? work.appendingPathComponent("user", isDirectory: true) : nil) ?? DocumentLaunch.applicationSupport().appendingPathComponent("ImageFlow", isDirectory: true)
+    static func ofApp(_ launch: DocumentLaunch, work: URL) throws -> PictureLibraries {
+        let isCheck = CheckMode.isOn, other = isCheck ? CheckMode.environment["IMAGEFLOW_USER_DATA"].flatMap { $0.isEmpty ? nil : $0 } : nil
+        let userData = other.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? (isCheck ? work.appendingPathComponent("user", isDirectory: true) : nil) ?? launch.userData
         let staging = work.appendingPathComponent("pictures", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "native"

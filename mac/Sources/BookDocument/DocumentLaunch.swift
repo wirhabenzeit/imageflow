@@ -3,6 +3,7 @@ import ImageFlowBook
 
 /// How the app is launched:
 ///   ImageFlow [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]…
+/// A release build knows only --user-data and --book: the others are for checks and mac/run.mjs.
 /// Each book is opened where it is; whoever wants a copy makes it first (mac/run.mjs).
 public struct DocumentLaunch: Equatable, Sendable {
     /// ImageFlow's folder in Application Support, for the books that are opened in place: their state, and what 1.0 keeps of them, by which a book that is open there
@@ -22,19 +23,30 @@ public struct DocumentLaunch: Equatable, Sendable {
     }
 
     /// `support`: the user's Application Support, where the system says it is.
-    public init(_ arguments: [String], support: () throws -> URL = Self.applicationSupport) throws {
-        func values(_ name: String) throws -> [URL] {
-            try arguments.indices.filter { arguments[$0] == name }.map { index in
+    public init(_ arguments: [String], isRelease: Bool = false, support: () throws -> URL = Self.applicationSupport) throws {
+        func values(_ name: String, onlyForChecks: Bool = false) throws -> [URL] {
+            if isRelease && onlyForChecks { return [] }
+            return try arguments.indices.filter { arguments[$0] == name }.map { index in
                 guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else { throw Problem(errorDescription: "\(name) needs a path.") }
                 return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
             }
         }
         let userData = try values("--user-data").last ?? support().appendingPathComponent("ImageFlow", isDirectory: true)
-        (self.userData, settings, state, copies, books) = (userData, try values("--settings").last ?? userData, try values("--state").last, try values("--copies").last, try values("--book"))
+        (self.userData, settings, state, copies, books) = (userData, try values("--settings", onlyForChecks: true).last ?? userData, try values("--state", onlyForChecks: true).last, try values("--copies", onlyForChecks: true).last, try values("--book"))
     }
 
     public static func applicationSupport() throws -> URL {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    }
+
+    /// Throws if anything would be kept in the folder in which the ImageFlow of this user has its settings, templates and state of books. `home`: from the user database, as a check may
+    /// have a home folder of its own, whose Application Support is nobody's.
+    public func refuseFoldersOfUser(home: String? = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) }) throws {
+        guard let home else { throw Problem(errorDescription: "The home folder of this user is not known.") }
+        let real = BookPlace.canonical(URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Library/Application Support/ImageFlow", isDirectory: true)).path.lowercased()
+        for folder in [userData, settings, state, copies].compactMap({ $0 }).map({ BookPlace.canonical($0).path.lowercased() }) where folder == real || folder.hasPrefix(real + "/") {
+            throw Problem(errorDescription: "ImageFlow was started as a check (IMAGEFLOW_TEST_CONTROL) with the user’s own folder. Give it another one: --user-data DIR.")
+        }
     }
 
     /// `folder` is as `BookPlace.canonical` has it.

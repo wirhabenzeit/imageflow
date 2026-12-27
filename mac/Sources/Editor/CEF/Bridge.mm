@@ -717,7 +717,11 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString, cef_reque
   windowInfo.hidden = 0;
   windowInfo.parent_view = (__bridge void *)container;
   windowInfo.windowless_rendering_enabled = 1;
+#ifdef IMAGEFLOW_RELEASE
+  windowInfo.shared_texture_enabled = 1;
+#else
   windowInfo.shared_texture_enabled = !getenv("IMAGEFLOW_OSR_SOFTWARE");
+#endif
   client->render = IFMakeRenderHandler((IFSurface *)container);
   client->client.get_render_handler = [](cef_client_t *self) {
     auto *render = reinterpret_cast<IFClient *>(self)->render;
@@ -1493,6 +1497,10 @@ NSString *IFStartCEF(void) {
     settings.external_message_pump = 1;
     settings.windowless_rendering_enabled = 1;
     settings.remote_debugging_port = 0;
+#ifdef IMAGEFLOW_RELEASE
+    // Chromium's switches are for checks and development. What the app itself switches off (Outside.inc) holds all the same.
+    settings.command_line_args_disabled = 1;
+#endif
     settings.log_severity = LOGSEVERITY_WARNING;
     settings.background_color = 0xFFFFFFFFu;
 
