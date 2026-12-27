@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
@@ -195,9 +196,10 @@ final class DocumentSync {
     /// Asks what is to be kept. `isNew`: something else than what the user has decided already.
     private func decide(_ divergence: SyncDivergence, isNew: Bool = false) {
         guard conflicts == nil, !isAsking, let window = document?.book?.window, window.attachedSheet == nil else { return }
-        let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew)
+        let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew, names: nil)
         conflicts = sheet
         Task {
+            sheet.state.names = await names(for: divergence)
             // A decision that still waits is made anew. From here on no agent decides.
             guard await resolver.userChooses() else {
                 conflicts = nil
@@ -210,9 +212,22 @@ final class DocumentSync {
             took(await resolver.answer(answer, to: sheet.choices.divergence))
         }
     }
+    /// As the window calls its sheets and assets, and the template its fields. What only the other version has goes by that one.
+    private func names(for divergence: SyncDivergence) async -> ConflictNames? {
+        guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
+        let sheets = window.sidebar.state.map { Dictionary(zip($0.ids, ($0.labels ?? []).map(\.name)), uniquingKeysWith: { first, _ in first }) }
+        let sources = Dictionary((window.assets?.items ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources)
+    }
     private func lookAtConflicts(_ status: BookSyncStatus) {
         switch status.state {
-        case .diverged(let divergence): conflicts?.show(divergence)
+        case .diverged(let divergence):
+            guard let conflicts else { break }
+            Task {
+                let names = await names(for: divergence)
+                // Not over a later one.
+                if case .diverged(let now)? = self.status?.state, now.id == divergence.id { conflicts.show(divergence, names: names) }
+            }
         case .notYetKnown, .failed, .waitingForNetwork, .waitingForUser, .remoteBehind, .signInNeeded, .storageFull: break
         // There is nothing to decide any more.
         default: conflicts?.dismiss()

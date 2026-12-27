@@ -10,6 +10,8 @@ public final class ConflictSheetState {
     public var choices: ConflictChoices
     public var isNew: Bool
     public var selectedVersionID: String?
+    /// How the places of the conflicts are called; nil while that is not known, and they have the names of the merge.
+    public var names: ConflictNames?
 
     @ObservationIgnored public var onFinish: ((ConflictAnswer?) -> Void)?
 
@@ -31,6 +33,9 @@ public final class ConflictSheetState {
         }
     }
 
+    func location(of conflict: MergeConflict) -> String { names?.location(of: conflict) ?? conflict.location }
+    func summary(_ conflict: MergeConflict, _ side: MergeSide) -> String { names?.summary(conflict, side) ?? (side == .local ? conflict.localSummary : conflict.remoteSummary) }
+
     public func choose(_ side: MergeSide, for conflictID: String) {
         choices.choose(side, for: conflictID)
     }
@@ -49,7 +54,7 @@ public final class ConflictSheetState {
         var result = [words.title, words.origin, words.explanation]
         if words.canMerge {
             for conflict in choices.divergence.conflicts {
-                result.append(conflict.location)
+                result.append(location(of: conflict))
                 if let badge = conflict.badge { result.append(badge) }
             }
         }
@@ -62,8 +67,8 @@ public final class ConflictSheetState {
         if words.canMerge {
             titles += ["Keep This Mac Everywhere", "Use Other Mac Everywhere"]
             for conflict in choices.divergence.conflicts {
-                titles.append("This Mac: " + conflict.localSummary)
-                titles.append("Other Mac: " + conflict.remoteSummary)
+                titles.append("This Mac: " + summary(conflict, .local))
+                titles.append("Other Mac: " + summary(conflict, .remote))
             }
             titles.append("Also save a backup copy of this Mac’s version")
             titles += ["Keep Both", "Cancel", "Merge & Sync"]
@@ -79,8 +84,8 @@ public final class ConflictSheetState {
             if choices.everywhere == .local { titles.append("Keep This Mac Everywhere") }
             if choices.everywhere == .remote { titles.append("Use Other Mac Everywhere") }
             for conflict in choices.divergence.conflicts {
-                if choices.sides[conflict.id] == .local { titles.append("This Mac: " + conflict.localSummary) }
-                if choices.sides[conflict.id] == .remote { titles.append("Other Mac: " + conflict.remoteSummary) }
+                if choices.sides[conflict.id] == .local { titles.append("This Mac: " + summary(conflict, .local)) }
+                if choices.sides[conflict.id] == .remote { titles.append("Other Mac: " + summary(conflict, .remote)) }
             }
             if choices.keepsCopy { titles.append("Also save a backup copy of this Mac’s version") }
         }
@@ -98,8 +103,8 @@ public final class ConflictSheetState {
         case "Cancel": cancel(); return true
         default:
             for conflict in choices.divergence.conflicts {
-                if title == "This Mac: " + conflict.localSummary { choose(.local, for: conflict.id); return true }
-                if title == "Other Mac: " + conflict.remoteSummary { choose(.remote, for: conflict.id); return true }
+                if title == "This Mac: " + summary(conflict, .local) { choose(.local, for: conflict.id); return true }
+                if title == "Other Mac: " + summary(conflict, .remote) { choose(.remote, for: conflict.id); return true }
             }
             return false
         }
@@ -211,11 +216,11 @@ public struct ConflictSheetContentView: View {
     private func conflictRow(_ conflict: MergeConflict) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(conflict.location)
+                Text(state.location(of: conflict))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(conflict.location)
+                    .help(state.location(of: conflict))
                 Spacer(minLength: 0)
                 if let badge = conflict.badge {
                     Text(badge)
@@ -227,10 +232,10 @@ public struct ConflictSheetContentView: View {
                 }
             }
             HStack(spacing: 6) {
-                sideCard(whose: "This Mac", value: conflict.localSummary, isSelected: state.choices.sides[conflict.id] == .local) {
+                sideCard(whose: "This Mac", value: state.summary(conflict, .local), isSelected: state.choices.sides[conflict.id] == .local) {
                     state.choose(.local, for: conflict.id)
                 }
-                sideCard(whose: "Other Mac", value: conflict.remoteSummary, isSelected: state.choices.sides[conflict.id] == .remote) {
+                sideCard(whose: "Other Mac", value: state.summary(conflict, .remote), isSelected: state.choices.sides[conflict.id] == .remote) {
                     state.choose(.remote, for: conflict.id)
                 }
             }

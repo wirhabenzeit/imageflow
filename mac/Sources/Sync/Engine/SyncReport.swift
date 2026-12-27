@@ -62,6 +62,8 @@ public struct SyncDivergence: Sendable, Identifiable {
         public let title: String, savedAt: Date?
         /// The Mac that sent it, if that can be told. A commit does not say: it is known only when the version has originals that are new.
         public let mac: String?
+        /// Its portable project.json and photos.json, for what only this version has a name for; empty where they are not known.
+        public internal(set) var project = Data(), photos = Data()
     }
     /// Names what was compared: with it `resolve` and `keepBoth` act on nothing else.
     public let id: String

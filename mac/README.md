@@ -2000,6 +2000,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
 | `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |
+| `ConflictNames` (`BookCore/Merge`) | Where a conflict is, as the sheet says it: page numbers and the sidebar's name of a sheet, the template's label of a field or box, an asset's name. A sheet or asset that only another version has is named by that version, and one that none has by its ID. The agents' tool and the merge keep the names of the files (`MergeConflict.location`), as Electron shows them. |
 | `ConflictResolver` | Carries out a decision about a divergence, and keeps it while it cannot be. No AppKit: the sheet and the agents' `resolve_sync_conflicts` both decide through it, never at the same time. |
 | `SyncQuestion` | What is asked before a book is stopped, deleted from the storage or started anew, and when it does not open. |
 | `BookList`, `StorageWords` | The rows of Synced Books; sizes and the clean-up plan in words. |

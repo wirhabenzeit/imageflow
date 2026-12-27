@@ -370,6 +370,8 @@ try {
   await check('a conflict is decided one by one', async () => {
     const { texts, buttons } = await laptop.conflict(2, ['coast', 'One of the laptop'], ['title', 'Two of the laptop']);
     assert.ok(texts.some(text => text.includes('Non-conflicting edits from both Macs merge automatically.')), texts.join('|'));
+    // The sheets are named as the sidebar does, not by their ids.
+    assert.ok(texts.filter(text => /^Pages? \d.* → ./.test(text)).length === 2 && !texts.some(text => /“(coast|title)”|→ heading/.test(text)), texts.join('|'));
     if (pictures) await laptop.sheet(join(pictures, 'conflicts.png'));
     const side = (whose, value) => buttons.find(title => title.startsWith(whose + ': ') && title.includes(value));
     await laptop.request({ cmd: 'press', title: side('This Mac', 'One of the laptop') });

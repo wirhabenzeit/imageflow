@@ -268,7 +268,8 @@ extension SyncEngine {
         let versions = all.map { tip, blob in
             // Of the originals that are new, those that were named last.
             let latest = (blob.named?.entries ?? []).map(\.value).filter { !known.contains($0.digest) && $0.by != nil }.max { $0.at < $1.at }
-            return SyncDivergence.Version(id: tip.commitID, title: tip.title.text, savedAt: SyncTime.date(tip.createdAt), mac: latest?.by?.text)
+            return SyncDivergence.Version(id: tip.commitID, title: tip.title.text, savedAt: SyncTime.date(tip.createdAt), mac: latest?.by?.text,
+                                          project: Data(JSONText.file(blob.project)), photos: Data(JSONText.file(blob.photos)))
         }
         var divergence = SyncDivergence(id: id, title: local.title, reason: reason, versions: versions, mac: options.mac, savedAt: local.savedAt,
                                         commonVersionAt: common.flatMap { SyncTime.date($0.createdAt) }, suggestsCopy: true)

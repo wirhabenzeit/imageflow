@@ -19,8 +19,9 @@ final class ConflictSheet: NSObject {
     private weak var parent: NSWindow?
     private var answer: CheckedContinuation<ConflictAnswer?, Never>?
 
-    init(_ choices: ConflictChoices, isNew: Bool) {
+    init(_ choices: ConflictChoices, isNew: Bool, names: ConflictNames?) {
         state = ConflictSheetState(choices, isNew: isNew)
+        state.names = names
         host = NSHostingView(rootView: ConflictSheetContentView(state: state))
         super.init()
         state.onFinish = { [weak self] given in self?.end(given) }
@@ -50,7 +51,8 @@ final class ConflictSheet: NSObject {
     }
 
     /// The book or the remote has changed: what is chosen for a conflict that is still the same stays.
-    func show(_ divergence: SyncDivergence) {
+    func show(_ divergence: SyncDivergence, names: ConflictNames?) {
+        state.names = names
         state.show(divergence)
         resizeSheet()
     }
