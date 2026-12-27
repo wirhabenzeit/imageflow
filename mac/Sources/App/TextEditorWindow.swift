@@ -115,6 +115,8 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     private weak var book: BookWindowController?
     /// Watches the parent folder of an external linked file so outside edits show without polling.
     private var fileWatch: LinkedFileWatcher?
+    /// Looks every few seconds where the file is on a volume of another computer: FSEvents tells nothing of what is changed there.
+    private var slowLook: Timer?
     private var isAsking = false, isDone = false
 
     init(_ model: MarkdownEditorModel, _ text: BookText, of book: BookWindowController?) {
@@ -140,8 +142,27 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     private func updateFileWatch() {
         let folder = model.linkedPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
         guard folder != fileWatch?.folder else { return }
+        stopWatching()
+        guard let folder else { return }
+        fileWatch = LinkedFileWatcher(folder: folder) { [weak self] in Task { @MainActor in self?.look() } }
+        Task { [weak self] in
+            // Not on the main thread, which would wait for a server that does not answer. A folder that cannot be asked may be on a volume that is away.
+            let isLocal = await Task.detached { (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? false }.value
+            guard let self, !isLocal, !isDone, fileWatch?.folder == folder, slowLook == nil else { return }
+            slowLook = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        }
+    }
+    private func stopWatching() {
         fileWatch?.stop()
-        fileWatch = folder.map { LinkedFileWatcher(folder: $0) { [weak self] in Task { @MainActor in self?.look() } } }
+        fileWatch = nil
+        slowLook?.invalidate()
+        slowLook = nil
+    }
+
+    /// The menus act on the book of the text as they do in the book's own window: export, assets, panels, zoom, and what the document itself does.
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        for one in [book, book?.document as? NSDocument] as [NSObject?] { if let one, one.responds(to: action) { return one } }
+        return super.supplementalTarget(forAction: action, sender: sender)
     }
 
     override func showWindow(_ sender: Any?) {
@@ -157,23 +178,28 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     }
     /// Whether the text is another one outside, or has another name.
     func look() {
-        guard !isLooking, !isDone else { return }
+        guard !isDone else { return }
+        // What changes during a look may be too late for it, and nothing tells of it again.
+        guard !isLooking else { return looksAgain = true }
         isLooking = true
         Task {
             defer { isLooking = false }
-            if let place = try? await text.place(), !isDone {
-                if model.name != place.name { model.name = place.name }
-                if model.linkedPath != place.linkedPath {
-                    model.linkedPath = place.linkedPath
-                    updateFileWatch()
+            repeat {
+                looksAgain = false
+                if let place = try? await text.place(), !isDone {
+                    if model.name != place.name { model.name = place.name }
+                    if model.linkedPath != place.linkedPath {
+                        model.linkedPath = place.linkedPath
+                        updateFileWatch()
+                    }
+                    if model.dialect != place.dialect { model.dialect = place.dialect }
                 }
-                if model.dialect != place.dialect { model.dialect = place.dialect }
-            }
-            // It may be closed by now, and its book too.
-            if !isDone { await model.refresh() }
+                // It may be closed by now, and its book too.
+                if !isDone { await model.refresh() }
+            } while looksAgain && !isDone
         }
     }
-    private var isLooking = false
+    private var isLooking = false, looksAgain = false
 
     /// ⌘S.
     @objc func saveDocument(_ sender: Any?) { Task { await model.save() } }
@@ -205,8 +231,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     func endAndClose() {
         guard !isDone else { return }
         isDone = true
-        fileWatch?.stop()
-        fileWatch = nil
+        stopWatching()
         model.end()
         if let window { for sheet in window.sheets { window.endSheet(sheet) } }
         close()

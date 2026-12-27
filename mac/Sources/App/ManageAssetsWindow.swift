@@ -43,9 +43,18 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func showWindow(_ sender: Any?) {
+        if let window, !window.isVisible { stepAside(window) }
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(sender)
         refresh()
+    }
+    /// That of another book opens beside it, not exactly on it: all of them have one saved frame.
+    private func stepAside(_ window: NSWindow) {
+        let others = NSApp.windows.filter { $0 !== window && $0 is ListWindow && $0.isVisible }
+        for _ in others {
+            guard let other = others.first(where: { abs($0.frame.minX - window.frame.minX) < 8 && abs($0.frame.maxY - window.frame.maxY) < 8 }) else { return }
+            window.cascadeTopLeft(from: other.cascadeTopLeft(from: .zero))
+        }
     }
     /// The commands of the menu bar are those of its book.
     func windowDidBecomeKey(_ notification: Notification) {

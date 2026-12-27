@@ -220,6 +220,49 @@ export async function checkPanels({ app, launch, copyOf, check, until }) {
     assert.ok(state.allowedChoices.includes('__blank__') && state.allowedChoices.length < state.choiceCount + 1);
   });
 
+  await check('panels: the side panes are dragged, keep their widths through the rail, and let the window get narrow', async () => {
+    const panels = more => window.tell({ cmd: 'panels', ...more }), size = (width, height) => window.tell({ cmd: 'surface', window: [width, height] });
+    const near = (state, panel, width, what) => {
+      for (const key of ['width', 'savedWidth']) assert.ok(Math.abs(state[panel][key] - width) <= 1, `${what}: ${panel} ${key} ${state[panel][key]}, not ${width}`);
+    };
+    await size(1300, 800);
+    for (const [panel, extent] of [['sidebar', 260], ['inspector', 300]]) {
+      const dragged = await panels({ op: 'drag', panel, extent });
+      near(dragged, panel, extent, 'dragged');
+      const { width } = dragged[panel];
+      // More than once: a point too many each time adds up.
+      for (let time = 0; time < 4; time += 1) {
+        assert.equal((await panels({ op: 'mode', panel, mode: 'compact' }))[panel].width, 88);
+        near(await panels({ op: 'mode', panel, mode: 'expanded' }), panel, extent, 'expanded again');
+      }
+      await panels({ op: 'mode', panel, mode: 'hidden' });
+      const { width: last } = (await panels({ op: 'mode', panel, mode: 'expanded' }))[panel];
+      assert.ok(Math.abs(last - width) < 0.6, `${panel} was ${width} and is ${last}`);
+    }
+    for (const mode of ['compact', 'hidden', 'expanded']) {
+      await panels({ op: 'mode', panel: 'sidebar', mode });
+      // The toolbar lays itself out a moment later.
+      const items = await until('the button of a sidebar that is ' + mode, async () => { const { items } = await window.tell({ cmd: 'chrome' }); return items.find(one => one.id === 'sidebar').visible && items; }, 5);
+      assert.deepEqual(items.find(one => one.id === 'zoom').overflow, ['Zoom Out', 'Zoom to Fit', 'Zoom In']);
+    }
+    await size(300, 300);
+    const narrow = await panels();
+    const taken = narrow.sidebar.width + narrow.canvasWidth + narrow.inspector.width;
+    assert.ok(taken <= 824 && narrow.sidebar.width >= 180 && narrow.canvasWidth >= 400 && narrow.inspector.width >= 240, JSON.stringify([narrow.sidebar.width, narrow.canvasWidth, narrow.inspector.width]));
+    near(await size(1300, 800).then(() => panels({ op: 'mode', panel: 'inspector', mode: 'expanded' })), 'inspector', 300, 'in a wide window again');
+  });
+
+  await check('panels: Manage Assets of a second book opens beside that of the first', async () => {
+    const manage = (book, more) => app.request({ cmd: 'manage', book, ...more });
+    await app.open(await copyOf('Beside'));
+    await app.page('Beside');
+    const [first, second] = [await manage('Panels', { open: true }), await manage('Beside', { open: true })];
+    assert.ok(first.open && second.open && Math.abs(first.place[0] - second.place[0]) >= 8 && Math.abs(first.place[1] - second.place[1]) >= 8, JSON.stringify([first.place, second.place]));
+    for (const book of ['Panels', 'Beside']) await manage(book, { close: true });
+    await app.close('Beside');
+    await app.gone('Beside');
+  });
+
   await check('panels: a change of the template shows without a change of the book', async () => {
     await window.select(sheets.indexOf('coast'));
     await writeFile(index, changed.replace("label: 'Steps', default: 2", "label: 'Strides', default: 2"));

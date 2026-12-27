@@ -199,6 +199,8 @@ final class SheetDocumentView: NSView {
     deinit {
         scrollLink?.invalidate()
         reorderLink?.invalidate()
+        scrollDeadline?.invalidate()
+        reorderDeadline?.invalidate()
         // The pins and retained set live in the shared cache and must not outlive this view.
         let pins = heldScrollPins.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
         let owner = ObjectIdentifier(self)
@@ -232,6 +234,10 @@ final class SheetDocumentView: NSView {
         }
     }
     private var scrollLink: CADisplayLink?
+    /// Ends a scroll whose display link stands still, as it does once the window is hidden or minimised, or the Mac locked.
+    private var scrollDeadline: Timer?
+    /// Whether anybody can see what moves. Tests replace it.
+    var isSeen: (NSWindow?) -> Bool = { $0?.isVisible == true && $0?.occlusionState.contains(.visible) == true }
     private var stoppedAt: TimeInterval = -1
     private var afterScroll: [() -> Void] = []
 
@@ -251,6 +257,8 @@ final class SheetDocumentView: NSView {
     private func endScroll() {
         scrollLink?.invalidate()
         scrollLink = nil
+        scrollDeadline?.invalidate()
+        scrollDeadline = nil
         prefetchedItemIDs = []
         for pins in heldScrollPins.values { SheetImageCache.shared.removePins(pins) }
         heldScrollPins = [:]
@@ -260,11 +268,18 @@ final class SheetDocumentView: NSView {
         waiting.forEach { $0() }
     }
 
-    /// Decodes every sheet the animation will show first, then scrolls.
+    /// Decodes every sheet the animation will show first, then scrolls. Where nobody sees it, the canvas is there at once.
     func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
         scrollLink?.invalidate()
         scrollLink = nil
+        scrollDeadline?.invalidate()
+        scrollDeadline = nil
         scrollGeneration += 1
+        guard isSeen(window) else {
+            clipView.scroll(to: target)
+            scrollView.reflectScrolledClipView(clipView)
+            return endScroll()
+        }
         let generation = scrollGeneration
         let motion = Motion(start: visible.origin, target: target, shown: visible.height * 3,
                             isFollowing: ProcessInfo.processInfo.systemUptime - stoppedAt < 0.1)
@@ -288,8 +303,8 @@ final class SheetDocumentView: NSView {
             guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return }
             let started = CACurrentMediaTime()
             var last = clipView.bounds.origin
-            let proxy = DisplayLinkTarget { [weak self, weak clipView, weak scrollView] link in
-                guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return link.invalidate() }
+            let step = { [weak self, weak clipView, weak scrollView] in
+                guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return }
                 // The user scrolls or zooms, or the canvas was laid out again: it is where that put it.
                 guard clipView.bounds.origin == last else { return self.endScroll() }
                 let time = (CACurrentMediaTime() - started) / Self.motionDuration
@@ -298,9 +313,10 @@ final class SheetDocumentView: NSView {
                 last = clipView.bounds.origin
                 if time >= 1 { self.endScroll() }
             }
-            let link = self.displayLink(target: proxy, selector: #selector(DisplayLinkTarget.tick(_:)))
+            let link = self.displayLink(target: DisplayLinkTarget { _ in step() }, selector: #selector(DisplayLinkTarget.tick(_:)))
             link.add(to: .main, forMode: .common)
             self.scrollLink = link
+            self.scrollDeadline = Self.afterMotion(step)
         }
     }
 
@@ -330,10 +346,17 @@ final class SheetDocumentView: NSView {
     // MARK: - Reorder animation
 
     static let motionDuration: CFTimeInterval = 0.3
+    /// Once, when a motion that begins now is over.
+    private static func afterMotion(_ body: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer(timeInterval: motionDuration + 0.05, repeats: false) { _ in MainActor.assumeIsolated { body() } }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
     /// Offset from each sheet's frame to where it was before a reorder, keyed by its new index.
     private var reorderOffsets: [Int: CGPoint] = [:]
     private var reorderStarted: CFTimeInterval = 0
     private var reorderLink: CADisplayLink?
+    private var reorderDeadline: Timer?
     var isAnimatingReorder: Bool { !reorderOffsets.isEmpty }
 
     /// Slides sheets from where they were in `previous` (sheet IDs in their old order) to their frames. A reorder
@@ -348,11 +371,15 @@ final class SheetDocumentView: NSView {
             offsets[index] = CGPoint(x: sheetFrames[old].minX - sheetFrames[index].minX,
                                      y: sheetFrames[old].minY - sheetFrames[index].minY)
         }
+        guard !offsets.isEmpty, isSeen(window), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            if isAnimatingReorder { endReorder() }
+            needsDisplay = true
+            return
+        }
         reorderLink?.invalidate()
-        reorderLink = nil
-        reorderOffsets = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [:] : offsets
+        reorderDeadline?.invalidate()
+        reorderOffsets = offsets
         needsDisplay = true
-        guard !reorderOffsets.isEmpty else { return }
         reorderStarted = CACurrentMediaTime()
         syncVisibleTiles()
         showPageOutline()
@@ -361,19 +388,26 @@ final class SheetDocumentView: NSView {
             guard let self else { return link.invalidate() }
             self.reorderTick()
         }
+        reorderDeadline = Self.afterMotion { [weak self] in self?.reorderTick() }
         let link = displayLink(target: proxy, selector: #selector(DisplayLinkTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         reorderLink = link
     }
 
     private func reorderTick() {
-        if CACurrentMediaTime() - reorderStarted >= Self.motionDuration {
-            reorderLink?.invalidate()
-            reorderLink = nil
-            reorderOffsets = [:]
-            showPageOutline()
-            placeGuides()
-        }
+        if CACurrentMediaTime() - reorderStarted >= Self.motionDuration { return endReorder() }
+        syncVisibleTiles()
+        needsDisplay = true
+    }
+
+    private func endReorder() {
+        reorderLink?.invalidate()
+        reorderLink = nil
+        reorderDeadline?.invalidate()
+        reorderDeadline = nil
+        reorderOffsets = [:]
+        showPageOutline()
+        placeGuides()
         syncVisibleTiles()
         needsDisplay = true
     }

@@ -104,7 +104,7 @@ final class DocumentTestControl {
         return ["open": true, "shown": model.shown.map(\.id), "summary": model.summary, "buttons": model.buttons.filter(\.isEnabled).map(\.title), "menu": menu.filter(\.isEnabled).map(\.title),
                 "states": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.stateLabel ?? "") }), "sources": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.provider ?? "") }),
                 "unused": model.unusedFiles.map(\.id), "unusedTitle": model.unusedTitle, "progress": model.progress ?? NSNull(), "notice": model.notice ?? NSNull(), "isEnabled": model.isEnabled,
-                "sheet": window.window?.attachedSheet.map { UnreachableCopiesSheet.of($0)?.state.texts ?? Self.texts($0.contentView) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false]
+                "sheet": window.window?.attachedSheet.map { UnreachableCopiesSheet.of($0)?.state.texts ?? Self.texts($0.contentView) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false, "place": window.window.map { [$0.frame.minX, $0.frame.maxY] } ?? []]
     }
 
     init?(_ controller: BookDocumentController) {
@@ -236,7 +236,8 @@ final class DocumentTestControl {
             window.makeKeyAndOrderFront(nil)
             return ["was": before ?? NSNull()]
         case "action":
-            let window = try document(command).book!.bookWindow, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
+            let book = try document(command).book!, window = (command["text"] as? String).flatMap { book.textEditors.windows[$0]?.window } ?? book.bookWindow
+            let item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
             guard offer(item, window) else { return ["enabled": false] }
             return ["enabled": true, "done": NSApp.sendAction(item.action!, to: target(item, window), from: item)]
         case "type":
@@ -359,7 +360,8 @@ final class DocumentTestControl {
             configuration.activates = !QuietChecks.isOn
             _ = try? await NSWorkspace.shared.open([URL(fileURLWithPath: text("path"))], withApplicationAt: Bundle.main.bundleURL, configuration: configuration)
         case "validate":
-            let window = try document(command).book!.bookWindow
+            // `text`: in the window of this text.
+            let book = try document(command).book!, window = (command["text"] as? String).flatMap { book.textEditors.windows[$0]?.window } ?? book.bookWindow
             var offers: [String: Any] = [:]
             for action in command["actions"] as? [String] ?? [] {
                 let item = NSMenuItem(title: "", action: Selector((action)), keyEquivalent: "")
@@ -411,7 +413,10 @@ final class DocumentTestControl {
         case "manage": return try await manageAssets(command)
         case "picture":
             let window = try document(command).book!.bookWindow
-            try Self.picture(command["sheet"] as? Bool == true ? window.attachedSheet : window, text("path"), ofSheet: false)
+            // `drawn`: as AppKit draws it, title bar and all. The window server has no picture of a window while the screen is locked.
+            if command["drawn"] as? Bool == true, let frame = window.contentView?.superview { try Self.draw(frame, to: text("path")) } else {
+                try Self.picture(command["sheet"] as? Bool == true ? window.attachedSheet : window, text("path"), ofSheet: false)
+            }
         case "menus": return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }, "outside": Outside.opened, "dock": DockProgress.shown]
         case "agentStatus":
             guard let bar = try document(command).book?.statusBar else { throw EditorError("No window") }
@@ -438,7 +443,10 @@ final class DocumentTestControl {
     private func target(_ item: NSMenuItem, _ window: NSWindow) -> AnyObject? {
         guard let action = item.action else { return nil }
         var next: NSResponder? = window.firstResponder ?? window
-        while let one = next, !one.responds(to: action) { next = one.nextResponder }
+        while let one = next, !one.responds(to: action) {
+            if let other = one.supplementalTarget(forAction: action, sender: item) { return other as AnyObject }
+            next = one.nextResponder
+        }
         if let next { return next }
         if let controller = window.windowController, controller.responds(to: action) { return controller }
         if let document = window.windowController?.document as AnyObject?, document.responds(to: action) { return document }

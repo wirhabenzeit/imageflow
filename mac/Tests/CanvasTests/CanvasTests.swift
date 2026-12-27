@@ -53,6 +53,39 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(view.magnification, 1)
     }
 
+    /// The live editor waits for the end of a scroll, and nobody draws a window that is hidden or minimised.
+    func testAScrollInAWindowThatIsOutEndsAtOnce() {
+        let (window, view) = makeCanvas(NSRect(x: 0, y: 0, width: 700, height: 500), sheets: 6)
+        XCTAssertFalse(window.isVisible)
+        var ended = false
+        view.focusSheetForEditing(4, animated: true)
+        view.document.whenScrollEnds { ended = true }
+        XCTAssertTrue(ended)
+        XCTAssertFalse(view.document.isAnimatingScroll)
+        XCTAssertTrue(view.uncoveredRect.intersects(view.document.sheetFrames[4]))
+    }
+
+    /// The window goes, or the Mac is locked, once the scroll or the reorder has begun: the display link never fires.
+    func testAMotionWhoseDisplayLinkStandsStillEnds() {
+        let (window, view) = makeCanvas(NSRect(x: 0, y: 0, width: 700, height: 500), sheets: 6)
+        XCTAssertFalse(window.isVisible)
+        let document = view.document
+        document.isSeen = { _ in true }
+        let ended = expectation(description: "the scroll ends")
+        view.focusSheetForEditing(4, animated: true)
+        XCTAssertTrue(document.isAnimatingScroll)
+        document.whenScrollEnds { ended.fulfill() }
+        wait(for: [ended], timeout: 5)
+        XCTAssertTrue(view.uncoveredRect.intersects(document.sheetFrames[4]))
+
+        let before = document.sheets.map(\.id)
+        document.sheets.swapAt(0, 1)
+        document.animateReorder(from: before)
+        XCTAssertTrue(document.isAnimatingReorder)
+        let still = expectation(for: NSPredicate { _, _ in !document.isAnimatingReorder }, evaluatedWith: nil)
+        wait(for: [still], timeout: 5)
+    }
+
     func testClickOnAVisibleSheetNeverScrolls() {
         let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 6)
         view.contentView.scroll(to: CGPoint(x: 0, y: view.document.sheetFrames[1].minY - 300))

@@ -33,6 +33,8 @@ final class SidePane {
     /// so intermediate split-view resize notifications never overwrite the target mode or saved width.
     private(set) var isSetting = false
     private var transitionGeneration = 0
+    /// The width of the column while it slides from one mode to another.
+    private var slide: NSLayoutConstraint?
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
@@ -86,63 +88,63 @@ final class SidePane {
     /// Applies thickness bounds, collapse state, and target divider position directly to the owned `NSSplitViewItem`.
     private func applyToSplitView(_ next: PanelMode, animated: Bool, generation: Int) {
         guard let item = splitItem else { return }
-        let targetWidth = next == .compact ? PanelMode.compactExtent : savedWidth
-        let limits: ClosedRange<CGFloat> = next == .compact
-            ? PanelMode.compactExtent...PanelMode.compactExtent
-            : widths
+        // A slide on its way ends where it is.
+        let column = item.viewController.view, from = column.frame.width
+        slide?.isActive = false
+        slide = nil
 
-        let finish: @MainActor () -> Void = { [weak self] in
-            guard let self, self.transitionGeneration == generation else { return }
-            if self.mode != .hidden {
-                self.placeDivider(width: self.mode == .compact ? PanelMode.compactExtent : self.savedWidth, animated: false)
-            }
-            self.isSetting = false
-            self.onSettled?()
-        }
-
-        if next == .hidden {
-            if animated {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = PanelMotion.duration
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    item.animator().isCollapsed = true
-                }, completionHandler: {
-                    MainActor.assumeIsolated { finish() }
-                })
-            } else {
-                item.isCollapsed = true
-            }
-            return
-        }
-
-        item.minimumThickness = limits.lowerBound
-        item.maximumThickness = limits.upperBound
-
-        if animated {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = PanelMotion.duration
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                if item.isCollapsed { item.animator().isCollapsed = false }
-                placeDivider(width: targetWidth, animated: true)
-            }, completionHandler: {
-                MainActor.assumeIsolated { finish() }
-            })
-        } else {
+        let settle: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.slide?.isActive = false
+            self.slide = nil
+            if next == .hidden { return item.isCollapsed = true }
+            let limits = next == .compact ? PanelMode.compactExtent...PanelMode.compactExtent : self.widths
+            (item.minimumThickness, item.maximumThickness) = (limits.lowerBound, limits.upperBound)
             if item.isCollapsed { item.isCollapsed = false }
-            placeDivider(width: targetWidth, animated: false)
+            self.placeDivider(width: next == .compact ? PanelMode.compactExtent : self.savedWidth)
         }
+        guard animated else { return settle() }
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = PanelMotion.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            if next == .hidden {
+                item.animator().isCollapsed = true
+            } else if item.isCollapsed {
+                // Its width is that of the new mode from the start, and AppKit slides it in as a whole.
+                let width = next == .compact ? PanelMode.compactExtent : savedWidth
+                (item.minimumThickness, item.maximumThickness) = (width, width)
+                item.animator().isCollapsed = false
+            } else {
+                // The limits of the new mode would hold at once, and the pane jump to them: until it is there it may have every width between.
+                let to = next == .compact ? PanelMode.compactExtent : savedWidth
+                (item.minimumThickness, item.maximumThickness) = (min(from, to), max(from, to))
+                let width = column.widthAnchor.constraint(equalToConstant: from)
+                width.priority = NSLayoutConstraint.Priority(999)
+                width.isActive = true
+                slide = width
+                width.animator().constant = to
+            }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.transitionGeneration == generation else { return }
+                settle()
+                self.isSetting = false
+                self.onSettled?()
+            }
+        })
     }
 
-    func placeDivider(width: CGFloat, animated: Bool = false) {
+    func placeDivider(width: CGFloat) {
         guard let splitView, splitView.arrangedSubviews.count > 1 else { return }
         let dividerIndex = isLeading ? 0 : splitView.arrangedSubviews.count - 2
         let position = isLeading ? width : splitView.bounds.width - width - splitView.dividerThickness
         guard position.isFinite, position >= 0 else { return }
-        if animated {
-            splitView.animator().setPosition(position, ofDividerAt: dividerIndex)
-        } else {
-            splitView.setPosition(position, ofDividerAt: dividerIndex)
-        }
+        splitView.setPosition(position, ofDividerAt: dividerIndex)
+        // The divider beside a sidebar or an Inspector may take no room, whatever thickness the split view gives: the pane would be wider each time it opens.
+        splitView.layoutSubtreeIfNeeded()
+        guard !isLeading, let actual = splitView.arrangedSubviews.last?.frame.width, abs(actual - width) > 0.1, abs(actual - width) <= splitView.dividerThickness + 0.1 else { return }
+        splitView.setPosition(position + actual - width, ofDividerAt: dividerIndex)
     }
 
     /// Follows a user-driven edge-collapse or reopen of the underlying split-view item.
@@ -187,6 +189,9 @@ final class SidePane {
 @MainActor
 final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     static let minimumCanvasWidth: CGFloat = 400
+    /// Above the canvas (250), so that a window that is resized takes from it and gives to it first; below what drags a divider and resizes a window (490, 500),
+    /// or the panes could not be dragged and would keep the window from its least size.
+    private static let paneHolding = NSLayoutConstraint.Priority(260)
 
     private enum ToolbarID {
         static let toolbar = NSToolbar.Identifier("imageflow.book.toolbar")
@@ -270,7 +275,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorVC)
         inspectorItem.canCollapse = true
-        inspectorItem.holdingPriority = .defaultHigh
+        inspectorItem.holdingPriority = Self.paneHolding
         inspectorItem.minimumThickness = self.inspector.widths.lowerBound
         inspectorItem.maximumThickness = self.inspector.widths.upperBound
         inspectorItem.titlebarSeparatorStyle = .automatic
@@ -284,7 +289,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
         sidebarItem.allowsFullHeightLayout = true
         sidebarItem.canCollapse = true
-        sidebarItem.holdingPriority = .defaultHigh
+        sidebarItem.holdingPriority = Self.paneHolding
         sidebarItem.minimumThickness = self.sidebar.widths.lowerBound
         sidebarItem.maximumThickness = self.sidebar.widths.upperBound
         sidebarItem.titlebarSeparatorStyle = .automatic
@@ -338,8 +343,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             window.setContentSize(preservedSize)
         }
         outerSplit.view.layoutSubtreeIfNeeded()
-        sidebar.placeDivider(width: sidebar.savedWidth, animated: false)
-        inspector.placeDivider(width: inspector.savedWidth, animated: false)
+        sidebar.placeDivider(width: sidebar.savedWidth)
+        inspector.placeDivider(width: inspector.savedWidth)
         outerSplit.view.layoutSubtreeIfNeeded()
         lastWindowSize = window.frame.size
 
@@ -428,6 +433,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
+            // Over the sidebar the button is at its trailing edge.
+            .flexibleSpace,
             ToolbarID.sidebar,
             ToolbarID.sidebarTracking,
             ToolbarID.undo,
@@ -454,10 +461,13 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.label = "Sidebar"
             item.paletteLabel = "Sidebar"
             item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Sidebar")
-            item.showsIndicator = true
+            // The menu of modes is there on a long press.
+            item.showsIndicator = false
             item.isBordered = true
             item.target = self
             item.action = #selector(toggleSidebar)
+            // Before the title, where it is not over the sidebar.
+            item.isNavigational = sidebar.mode == .compact
             item.menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
             sidebarToolbarItem = item
             return item
@@ -494,6 +504,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.label = "Zoom"
             item.paletteLabel = "Zoom"
             item.view = zoomControl
+            item.menuFormRepresentation = makeZoomMenuItem()
             zoomToolbarItem = item
             return item
 
@@ -542,7 +553,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.label = "Inspector"
             item.paletteLabel = "Inspector"
             item.image = NSImage(systemSymbolName: "sidebar.trailing", accessibilityDescription: "Inspector")
-            item.showsIndicator = true
+            item.showsIndicator = false
             item.isBordered = true
             item.target = self
             item.action = #selector(toggleInspector)
@@ -553,6 +564,17 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         default:
             return nil
         }
+    }
+
+    /// The zoom in the overflow menu of a narrow window.
+    private func makeZoomMenuItem() -> NSMenuItem {
+        let menu = NSMenu(title: "Zoom")
+        for (title, action, target) in [
+            ("Zoom Out", #selector(zoomOut), self),
+            ("Zoom to Fit", #selector(BookWindowController.resetZoomToFit), book),
+            ("Zoom In", #selector(zoomIn), self),
+        ] as [(String, Selector, AnyObject)] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = target }
+        return MainMenu.item(menu)
     }
 
     private func makeExportMenu() -> NSMenu {
@@ -647,6 +669,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         chrome.sidebarMode = book.sidebar.mode
         chrome.inspectorMode = book.inspector.mode
 
+        placeSidebarButton()
         sidebarToolbarItem?.toolTip = chrome.sidebarTooltip
         undoToolbarItem?.isEnabled = chrome.canUndo
         undoToolbarItem?.toolTip = chrome.undoTooltip
@@ -677,6 +700,16 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         inspectorToolbarItem?.toolTip = chrome.inspectorTooltip
     }
 
+    /// Over the sidebar, but for the rail, which is no wider than the window's own buttons: there it leads the rest of the toolbar.
+    /// Beside a sidebar that is hidden it shows in either place, but not once it is moved into the section of one.
+    private func placeSidebarButton() {
+        let order = toolbar.items.map(\.itemIdentifier)
+        guard let button = order.firstIndex(of: ToolbarID.sidebar), let separator = order.firstIndex(of: ToolbarID.sidebarTracking),
+              sidebar.mode != .hidden, (sidebar.mode == .compact) != (button > separator) else { return }
+        toolbar.removeItem(at: button)
+        toolbar.insertItem(withItemIdentifier: ToolbarID.sidebar, at: separator)
+    }
+
     // MARK: - Test control hooks
 
     var testState: [[String: Any]] {
@@ -702,6 +735,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
                 "outEnabled": chrome.canZoomOut,
                 "inEnabled": chrome.canZoomIn,
                 "fitEnabled": true,
+                "overflow": zoomToolbarItem?.menuFormRepresentation?.submenu?.items.map(\.title) ?? [],
             ]),
             entry("presentation", label: "Presentation", enabled: chrome.canPresent, tip: chrome.presentationTooltip),
             entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
