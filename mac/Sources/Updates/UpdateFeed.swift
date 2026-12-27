@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowUI
 
 /// One release, as `update.json` has it (`NativeUpdateRelease` in src/update-feed.ts).
@@ -7,7 +8,7 @@ public struct UpdateRelease: Equatable, Sendable {
 
     init(_ json: Any?) throws {
         guard let json = json as? [String: Any], let version = json["version"] as? String, UpdateChannel(ofVersion: version) != nil, let link = json["url"] as? String,
-              let components = URLComponents(string: link), components.scheme?.lowercased() == "https", components.host?.isEmpty == false, let url = components.url,
+              let components = URLComponents(string: link), components.host?.isEmpty == false, Self.isSafe(components), let url = components.url,
               let name = json["name"] as? String, let notes = json["notes"] as? String, let published = json["pub_date"] as? String, Self.isDate(published),
               let sha256 = json["sha256"] as? String, sha256.wholeMatch(of: #/[a-f0-9]{64}/#) != nil, let size = Self.whole(json["size"]), size > 0,
               let build = json["build"] as? String, build.wholeMatch(of: #/[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}/#) != nil,
@@ -16,6 +17,8 @@ public struct UpdateRelease: Equatable, Sendable {
         (self.version, self.url, self.name, self.notes, self.published, self.sha256, self.size, self.build, minimumSystemVersion, edSignature) =
             (version, url, name, notes, published, sha256, size, build, system, signature)
     }
+    /// From a server on this Mac only for a check.
+    private static func isSafe(_ link: URLComponents) -> Bool { link.scheme?.lowercased() == "https" || !CheckMode.isRelease && link.scheme == "http" && link.host == "127.0.0.1" }
     private static func isDate(_ text: String) -> Bool { (try? Date(text, strategy: .iso8601)) != nil || (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) != nil }
     /// JSON's `true` is a number for Foundation.
     static func whole(_ value: Any?) -> Int? {

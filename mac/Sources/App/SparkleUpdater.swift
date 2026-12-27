@@ -61,9 +61,12 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
     private func finish(_ problem: (any Error)?) {
         guard let work else { return }
         self.work = nil
-        work.verification?.cancel()
-        let folder = work.folder
-        Task.detached { try? FileManager.default.removeItem(at: folder) }
+        // Not before the check of the archive has ended, which would make the folder again.
+        let (folder, verification) = (work.folder, work.verification)
+        Task.detached {
+            _ = await verification?.result
+            try? FileManager.default.removeItem(at: folder)
+        }
         if let problem { work.done.resume(throwing: problem) } else { work.done.resume() }
     }
 
@@ -118,9 +121,10 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
     }
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         acknowledgement()
-        let error = error as NSError, words = "Sparkle: \(error.localizedDescription) (\(error.code))" + ((error.userInfo[NSUnderlyingErrorKey] as? NSError).map { " " + $0.localizedDescription } ?? "")
-        // Its numbers from 3000 to 3999 are about the archive and its signature, 4000 and on about installing it.
-        finish(error.domain == SUSparkleErrorDomain && (3000..<4000).contains(error.code) ? UpdateError.refused(words) : UpdateError.feed(words))
+        // From the outside in: what installing it failed of is inside.
+        let chain = Array(sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }.prefix(5)), words = "Sparkle: " + chain.map { "\($0.localizedDescription) (\($0.code))" }.joined(separator: " ")
+        // Its numbers from 3000 to 3999 are about the archive and its signature.
+        finish(chain.contains { $0.domain == SUSparkleErrorDomain && (3000..<4000).contains($0.code) } ? UpdateError.refused(words) : UpdateError.feed(words))
         hasBegun()
     }
     func showDownloadInitiated(cancellation: @escaping () -> Void) { work?.progress(nil) }

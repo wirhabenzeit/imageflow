@@ -40,6 +40,9 @@ try {
   now = await settings({ press: 'Light' });
   assert.equal((await settings()).isDark, false);
   assert.match(now.texts.join(' '), /Version \d+\.\d+/);
+  // A development build cannot be updated, says so, and looks for nothing (mac/checks/upgrade.mjs has one that can be).
+  assert.ok(now.texts.includes('Updates are available in the signed macOS release of ImageFlow.'), now.texts.join('|'));
+  assert.deepEqual(now.buttons, []);
   await picture('general');
   const mine = async () => JSON.parse(await readFile(join(app.userData, 'native-settings.json'), 'utf8'));
   assert.deepEqual(await mine(), { agentAccess: true, appearance: 'light', keepOriginals: false });

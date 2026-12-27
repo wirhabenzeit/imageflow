@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const quick = ['menus', 'input', 'template-process'];
 /** The long ones first, so that none of them is left to run alone at the end. */
 const all = ['edits', 'template', 'sync', 'panels', 'no-node', 'book-check', 'canvas', 'agents', 'library-windows', 'new-books', 'export', 'late-pictures', 'template-trust', 'page-channel', 'asset-panel', 'import-library', 'picture-facts',
-  'import-files', 'text-editor', 'zoom', 'sandbox', 'preview-mode', 'template-text', 'settings', ...quick, 'documents', 'release'];
+  'import-files', 'text-editor', 'zoom', 'sandbox', 'preview-mode', 'template-text', 'settings', 'upgrade', ...quick, 'documents', 'release'];
 /** Parts of one file. */
 const parts = Object.fromEntries(['edits', 'panels', 'template', 'documents'].map((part) => [part, ['swift-document.mjs', '--only', part]]));
 /** `open -a` gives a book to any running app of the bundle; `release` builds another app first. */

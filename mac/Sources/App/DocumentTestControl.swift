@@ -112,7 +112,15 @@ final class DocumentTestControl {
         self.controller = controller
         let (lines, source) = AsyncStream<String>.makeStream()
         Thread.detachNewThread {
-            while let line = readLine() { source.yield(line) }
+            // Not `readLine`, which keeps C's standard input locked while it waits: what reads the appcast of an update for Sparkle (Foundation's XQuery) takes that lock on the main thread.
+            var rest = Data(), bytes = [UInt8](repeating: 0, count: 65536)
+            while case let count = read(STDIN_FILENO, &bytes, bytes.count), count > 0 {
+                rest.append(contentsOf: bytes[..<count])
+                while let end = rest.firstIndex(of: 10) {
+                    source.yield(String(decoding: rest[..<end], as: UTF8.self))
+                    rest = Data(rest[(end + 1)...])
+                }
+            }
             source.finish()
         }
         Task { [weak self] in
@@ -276,6 +284,7 @@ final class DocumentTestControl {
             default: break
             }
             if command["later"] as? Bool == true { state.isDismissed = true }
+            if let channel = UpdateChannel(rawValue: text("channel")) { state.onSetChannel?(channel) }
             if let title = command["press"] as? String, !state.press(title) { throw EditorError("No button " + title) }
             return ["phase": "\(state.phase)", "text": state.text ?? NSNull(), "commands": state.commands.map(\.rawValue), "notice": state.hasNotice, "automatic": state.isAutomatic, "channel": state.channel.rawValue]
         case "syncSettings":

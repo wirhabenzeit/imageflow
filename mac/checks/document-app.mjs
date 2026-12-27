@@ -8,7 +8,7 @@ import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-/** `source`: the book, or null for the app without one. `prepare` gets the folders before the app starts. `bundle`: another build than that of mac/build.sh. */
+/** `source`: the book, or null for the app without one. `prepare` gets the folders, and what the app is started with, before it starts. `bundle`: another build than that of mac/build.sh. */
 export async function launch({ source = 'sample/starter', env = {}, args = [], prepare, bundle = '.build/mac/ImageFlow.app' } = {}) {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-app-')));
   const home = join(work, 'home'), copies = join(work, 'copies'), userData = join(home, 'Library/Application Support/ImageFlow'), book = join(copies, 'books/Book.imageflow');
@@ -17,10 +17,12 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
     await cp(source, book, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => basename(path) !== 'node_modules' });
     if (source === 'sample/starter') await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
   }
-  await prepare?.({ work, home, userData, book });
-  const child = spawn(resolve(bundle, 'Contents/MacOS/ImageFlow'), ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
-    '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES', ...args], {
-    env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user'), ...env },
+  const given = ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
+    '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES', ...args];
+  const variables = { IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user') };
+  await prepare?.({ work, home, userData, book, args: given, env: variables });
+  const child = spawn(resolve(bundle, 'Contents/MacOS/ImageFlow'), given, {
+    env: { ...process.env, ...variables, ...env },
     stdio: ['pipe', 'ignore', 'pipe'] });
   const app = { child, work, home, userData, book, log: '', ended: undefined }, waiting = new Map();
   let last = 0;
