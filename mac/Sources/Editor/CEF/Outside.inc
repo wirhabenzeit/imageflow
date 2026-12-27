@@ -95,6 +95,7 @@ void IFCloseOutside() {
   // The default context, which no page uses, and which those of the pages begin as copies of.
   IFHPRef<cef_request_context_t> context(cef_request_context_get_global_context());
   gOutsideClosed = context.object && IFHPPrefer(context.object, @"proxy", nowhere) && closed;
+  gOutsideFailed = !gOutsideClosed;
   if (!gOutsideClosed) fprintf(stderr, "ImageFlow: Chromium's own requests could not be stopped, so it shows no pages\n");
 }
 

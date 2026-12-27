@@ -62,8 +62,8 @@ public struct SyncDivergence: Sendable, Identifiable {
         public let title: String, savedAt: Date?
         /// The Mac that sent it, if that can be told. A commit does not say: it is known only when the version has originals that are new.
         public let mac: String?
-        /// Its portable project.json and photos.json, for what only this version has a name for; empty where they are not known.
-        public internal(set) var project = Data(), photos = Data()
+        /// Its portable project.json and photos.json, and the facts of its photos by ID, for what only this version has a name for; empty where they are not known.
+        public internal(set) var project = Data(), photos = Data(), facts = Data()
     }
     /// Names what was compared: with it `resolve` and `keepBoth` act on nothing else.
     public let id: String
@@ -73,6 +73,8 @@ public struct SyncDivergence: Sendable, Identifiable {
     public let versions: [Version]
     /// This Mac, and when its version was last saved.
     public let mac: String?, savedAt: Date?
+    /// The facts of the photos of this Mac's version, by ID.
+    public internal(set) var facts = Data()
     /// When the version was sent that both began with.
     public let commonVersionAt: Date?
     /// Whole files or overlapping texts are among the conflicts, or a text or file of this Mac may leave the book, so a copy of this Mac's version is worth keeping.

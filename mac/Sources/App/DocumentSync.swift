@@ -199,7 +199,9 @@ final class DocumentSync {
         let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew, names: nil)
         conflicts = sheet
         Task {
-            sheet.state.names = await names(for: divergence)
+            let names = await names(for: divergence)
+            // The sheet may show later ones by now, with their names.
+            if sheet.choices.divergence.id == divergence.id { sheet.state.names = names }
             // A decision that still waits is made anew. From here on no agent decides.
             guard await resolver.userChooses() else {
                 conflicts = nil
@@ -217,7 +219,8 @@ final class DocumentSync {
         guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
         let sheets = window.sidebar.state.map { Dictionary(zip($0.ids, ($0.labels ?? []).map(\.name)), uniquingKeysWith: { first, _ in first }) }
         let sources = Dictionary((window.assets?.items ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources)
+        return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources,
+                             facts: [divergence.facts] + divergence.versions.reversed().map(\.facts))
     }
     private func lookAtConflicts(_ status: BookSyncStatus) {
         switch status.state {

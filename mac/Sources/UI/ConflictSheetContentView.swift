@@ -257,7 +257,8 @@ public struct ConflictSheetContentView: View {
                     .font(.subheadline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    // What tells two of one name apart is at the end.
+                    .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)

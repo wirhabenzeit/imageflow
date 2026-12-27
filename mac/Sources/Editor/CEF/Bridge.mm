@@ -66,6 +66,8 @@ void IFCloseHiddenPages();
 bool IFHiddenPagesLeft();
 // Chromium itself sends nothing (Outside.inc). Without its proxy there are no pages.
 bool gOutsideClosed = false;
+/// It could not be done, which is known before `cef_initialize` returns: the app says that Chromium could not start.
+bool gOutsideFailed = false;
 void IFKeepInside(cef_app_t *app, cef_browser_process_handler_t *browser);
 bool IFSeedProxy(NSString *folder);
 char kIFBoxAssociationKey;
@@ -1562,7 +1564,7 @@ NSString *IFStartCEF(void) {
 
     // Kick the external pump so initialization work starts promptly.
     IFScheduleWorkOnMain(0);
-    return nil;
+    return gOutsideFailed ? failed : nil;
   }
 }
 
