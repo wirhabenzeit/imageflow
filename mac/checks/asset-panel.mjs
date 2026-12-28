@@ -222,6 +222,8 @@ try {
     // The live sheet is larger than the canvas, so that it goes on behind the panel.
     await tell({ cmd: 'surface', zoom: 1.5, scroll: [0, 200] });
     await aligned();
+    // Headings of groups would take from the height of the tiles.
+    await assets('view', { grouping: 'none' });
     const turns = async () => (await tell({ cmd: 'wheel', op: 'places' })).turns;
     for (const [tab, extent] of [['file', smallest], ['file', 400], ['photo', usual]]) {
       await assets('tab', { tab });

@@ -351,7 +351,12 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     private var laidOutWidth: CGFloat = 0
     /// What stays in the middle while the strip changes its size or form. It is kept until the user scrolls or the list changes, not
     /// read anew with every step: a drag there and back ends where it began, also past an end of the list.
-    private var centre: AssetStripCentre?
+    private var held: Held?
+    private enum Held {
+        /// The whole list was in view, with nothing in its middle that the user could mean: it stays at its beginning, also when it grows past the strip.
+        case start
+        case centre(AssetStripCentre)
+    }
     private var seenOffset: CGFloat = 0
     /// The strip scrolls itself.
     private var isPlacing = false
@@ -561,7 +566,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         let isPlacingAlready = isPlacing
         isPlacing = true
         // Before the tiles get their new place.
-        if isMoved, centre == nil, bounds.size != laidOutSize { centre = currentCentre() }
+        if isMoved, held == nil, bounds.size != laidOutSize { held = whatToHold() }
         laidOutSize = bounds.size
         super.layout()
         let size = scrollView.bounds.size, isTall = abs(size.height - laidOutHeight) > 0.5
@@ -584,11 +589,16 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     private func holdCentre() {
         guard !allIndexPaths.isEmpty else { return }
         isMoved = true
-        if centre == nil { centre = currentCentre() }
+        if held == nil { held = whatToHold() }
     }
 
     /// The user scrolled, or the list is another one.
-    private func releaseCentre() { centre = nil }
+    private func releaseCentre() { held = nil }
+
+    private func whatToHold() -> Held? {
+        guard let content = collectionView.collectionViewLayout?.collectionViewContentSize.width else { return nil }
+        return content <= scrollView.contentView.bounds.width + 0.5 ? .start : currentCentre().map(Held.centre)
+    }
 
     private func currentCentre() -> AssetStripCentre? {
         let shown = scrollView.contentView.bounds
@@ -599,7 +609,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
 
     /// Scrolls what is held back into the middle, once the tiles lie as they now do.
     private func placeCentre() {
-        guard let centre, let path = indexPath(ofID: centre.id) else { return }
+        guard case .centre(let centre) = held, let path = indexPath(ofID: centre.id) else { return }
         let wasPlacing = isPlacing
         isPlacing = true
         defer { isPlacing = wasPlacing }
@@ -1049,10 +1059,10 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         // Content insets move the scroller too; push it back down into the band kept free for it below the tiles.
         scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: compact ? 0 : -Metrics.scrollerInset, right: 0)
         // The grouped strip's headings stay out of the compact row. The assets are the same, so what is in the middle stays there.
-        let held = centre
+        let kept = held
         isPlacing = true
         relist(restoring: selectedIDs)
-        centre = held
+        held = kept
         placeCentre()
         isPlacing = false
     }

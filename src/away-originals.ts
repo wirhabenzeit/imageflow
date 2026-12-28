@@ -79,8 +79,8 @@ export function awayText({ away, sources, copies }: Pick<AwayNote, 'away' | 'sou
   if (away === 'mirror') return mirrorText(copies ?? { texts: sources.length, files: 0 });
   const one = sources.length === 1;
   const subject = sources.length + (one ? ' original is ' : ' originals are ');
-  // The app knows whether Lightroom Classic is connected and which catalog is open, and each photo says so; what helps is the same.
-  if (away === 'catalog') return subject + 'in a Lightroom catalog. Open Lightroom Classic with that catalog to reach ' + (one ? 'it' : 'them') + '. Needed for printing.';
+  // The app knows whether Lightroom Classic is connected and which catalog is open, and each photo says so. This is true for both.
+  if (away === 'catalog') return subject + 'in a Lightroom catalog. Open that catalog in Lightroom Classic, with the ImageFlow plugin connected, to reach ' + (one ? 'it' : 'them') + '. Needed for printing.';
   return subject + { 'other-mac': 'on another Mac', photos: 'in Photos, but can’t be read on this Mac now', 'not-downloaded': 'not downloaded yet',
     uploading: 'still uploading from another Mac' }[away] + '. Needed for printing.';
 }

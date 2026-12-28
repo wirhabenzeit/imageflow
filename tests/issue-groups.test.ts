@@ -93,8 +93,8 @@ test('each reason has its own line, and what is really missing stays a finding',
   const { warnings, notes } = takeAway({ errors: [], warnings: sourceWarnings(statuses) });
   assert.deepEqual(notes.map(({ away, sources }) => [away, sources]), [['other-mac', ['a']], ['catalog', ['b']], ['not-downloaded', ['c']], ['uploading', ['d']]]);
   assert.equal(new Set(notes.map(awayText)).size, 4);
-  assert.equal(awayText(notes[1]), '1 original is in a Lightroom catalog. Open Lightroom Classic with that catalog to reach it. Needed for printing.');
-  assert.equal(awayText({ away: 'catalog', sources: ['a', 'b'] }), '2 originals are in a Lightroom catalog. Open Lightroom Classic with that catalog to reach them. Needed for printing.');
+  assert.equal(awayText(notes[1]), '1 original is in a Lightroom catalog. Open that catalog in Lightroom Classic, with the ImageFlow plugin connected, to reach it. Needed for printing.');
+  assert.equal(awayText({ away: 'catalog', sources: ['a', 'b'] }), '2 originals are in a Lightroom catalog. Open that catalog in Lightroom Classic, with the ImageFlow plugin connected, to reach them. Needed for printing.');
   assert.deepEqual(warnings.map(({ source }) => source), ['e', 'f']);
 });
 
