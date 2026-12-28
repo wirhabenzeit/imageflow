@@ -1,6 +1,7 @@
 import CFNetwork
 import Foundation
 import ImageFlowBookCore
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 
 extension CEFEngine: HiddenPageProviding {

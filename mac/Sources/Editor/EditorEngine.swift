@@ -1,16 +1,20 @@
 import AppKit
 import ImageFlowAppSupport
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
-
-struct EditorError: LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
 
 /// Answers a request of the editor's page or its frames; nil refuses it.
 typealias EditorAnswer = @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?
+
+/// An editor engine that can present a book on the whole screen (BookPresentation.swift).
+@MainActor
+protocol PresentationProviding {
+    /// The page at `url` in a view that fills a window, sharp on its screen. The rest is as for `EditorEngine.makeEditorView`, and `closeEditorView` closes it.
+    func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView?
+    /// The view has another size or is on another screen.
+    func presentationMoved(_ view: NSView, scale: CGFloat)
+}
 
 /// The embedded browser that runs the React editor over the selected sheet and renders sheet previews.
 /// CEFEngine is the only implementation; `makeEditorEngine()` makes it.
@@ -38,18 +42,6 @@ protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
     func stop()
     /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
     func exposeChannelToFrames(_ view: NSView)
-}
-
-/// Where the pages that draw previews get what they load.
-@MainActor
-protocol PreviewSource: AnyObject {
-    /// Where they are opened.
-    var pages: HiddenPageHost { get }
-    /// The page is about to show the render at `url`: its address there, and the sites it may reach.
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String])
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
-    /// What answers in place of `load`, where that needs nothing of the main thread.
-    var answer: HiddenPageAnswer? { get }
 }
 
 @MainActor

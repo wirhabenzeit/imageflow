@@ -14,9 +14,11 @@ let package = Package(
         .library(name: "ImageFlowModules", targets: ["ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookDocument", "ImageFlowEditing",
             "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowSyncConnection",
             "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowMacViews",
-            "ImageFlowAppSupport"]),
+            "ImageFlowAppSupport", "ImageFlowOpenBook"]),
     ],
     targets: [
+        .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
+            "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
@@ -63,5 +65,6 @@ let package = Package(
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
+        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook"], path: "Tests/OpenBookTests"),
     ]
 )

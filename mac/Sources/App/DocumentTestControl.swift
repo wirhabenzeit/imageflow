@@ -7,6 +7,7 @@ import ImageFlowBookPages
 import ImageFlowEditing
 import ImageFlowLibrary
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowUpdates

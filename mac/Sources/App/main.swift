@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAgentLink
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowOpenBook
 import ImageFlowSyncCloudKit
 
 /// Where the app keeps what is only of this run. `mac/run.mjs` and the checks pass it: `--work DIR`.

@@ -223,15 +223,3 @@ struct PreviewCache: Sendable {
         return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
     }
 }
-
-/// The addresses at which a sheet is drawn.
-enum RenderURL {
-    /// The drawing that a sheet's address names.
-    static func revision(_ string: String) -> String? {
-        guard let url = URL(string: string), let range = url.path.range(of: "/render/") else { return nil }
-        return url.path[range.upperBound...].split(separator: "/").first.map(String.init)
-    }
-    static func spread(_ string: String) -> String? {
-        URLComponents(string: string)?.queryItems?.first { $0.name == "spread" }?.value
-    }
-}

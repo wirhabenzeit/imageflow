@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAppSupport
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 
 @MainActor

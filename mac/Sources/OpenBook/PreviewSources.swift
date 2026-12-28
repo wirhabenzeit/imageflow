@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowBookPages
 
-extension HiddenPageResponse {
+public extension HiddenPageResponse {
     init(_ answer: BookPageServer.Answer) {
         switch answer.body {
         case .data(let data): self.init(status: answer.status, headers: answer.headers, body: data)
@@ -12,16 +12,16 @@ extension HiddenPageResponse {
 }
 
 extension SwiftPages: PreviewSource {
-    var pages: HiddenPageHost { host }
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
+    public var pages: HiddenPageHost { host }
+    public func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
         guard let id = RenderURL.revision(url), let book = server.book(id) else { throw EditorError("The book has changed since.") }
         return (url, sites.among(book.network))
     }
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await answer(url, upload) }
-    var answer: HiddenPageAnswer? { Self.answer(server) }
+    public func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await answer(url, upload) }
+    public var answer: HiddenPageAnswer? { Self.answer(server) }
 
     /// What a hidden page asks for.
-    func answer(_ url: String, _ upload: HiddenPageUpload? = nil) async throws -> HiddenPageResponse {
+    public func answer(_ url: String, _ upload: HiddenPageUpload? = nil) async throws -> HiddenPageResponse {
         let answer = Self.answer(server)
         // Not on the main thread: it may read or write a file.
         return try await Task.detached(priority: .userInitiated) { try await answer(url, upload) }.value
@@ -37,11 +37,11 @@ extension SwiftPages: PreviewSource {
 
 /// What a check changes of the pages of a book (mac/checks/template-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
 /// for their workers, so that only the app's own filter is left to refuse something.
-enum TestPages {
+public enum TestPages {
     private static let probe: String? = {
         CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_TEST_PROBE"] : nil
     }()
-    static func changed(_ url: String, _ response: HiddenPageResponse?) -> HiddenPageResponse? {
+    public static func changed(_ url: String, _ response: HiddenPageResponse?) -> HiddenPageResponse? {
         guard let probe else { return response }
         if url.contains("/template/probe.js?") { return HiddenPageResponse(status: 200, headers: ["content-type": "text/javascript"], file: probe) }
         guard let response else { return nil }

@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAppSupport
+import ImageFlowOpenBook
 import enum ImageFlowBookCore.PageSide
 import ImageFlowBookPages
 import ImageFlowMacViews

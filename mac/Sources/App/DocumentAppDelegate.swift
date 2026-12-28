@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSetup

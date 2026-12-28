@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowUI
 
 /// The photo box selected on the page, for the Inspector's section about it.

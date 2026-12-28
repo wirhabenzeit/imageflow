@@ -6,6 +6,7 @@ import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
@@ -77,7 +78,7 @@ final class BookEditing: DocumentHistory {
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
-        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages)
+        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, syntheticPhotos: PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos"))
         pages.synced = { [session] in
             (try? await session.syncRecord())?.lastSynced.map { PageContent.Synced(photos: $0.photoDigests, local: $0.localDigests) }
         }

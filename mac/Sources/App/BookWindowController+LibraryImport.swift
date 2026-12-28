@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowEditing
+import ImageFlowOpenBook
 import ImageFlowPictures
 
 /// Photos of Lightroom Classic and Apple Photos into a book: the library names those that were chosen, and one edit puts them on the

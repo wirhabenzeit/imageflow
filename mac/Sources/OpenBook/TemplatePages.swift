@@ -8,14 +8,14 @@ import ImageFlowTemplateCompiler
 /// What the template of an open book declares, read in a hidden page of the app from the bundle that Swift compiled (`DeclarationsPage`). It is read once for each
 /// state of the template: an edit of the book reads nothing. The rules are made before the book is open, so whoever asks before `begin` waits for it.
 @MainActor
-final class TemplatePages: TemplateDeclarationsSource {
+public final class TemplatePages: TemplateDeclarationsSource {
     /// The rules have the declarations of the template as it is now.
-    var onTemplate: (() -> Void)?
+    public var onTemplate: (() -> Void)?
     /// For checks: how many pages were opened.
-    private(set) var opened = 0
+    public private(set) var opened = 0
 
     /// The compiled template whose declarations the rules have. Its name says what is in it.
-    var bundle: URL? { given }
+    public var bundle: URL? { given }
 
     /// The built editor app, which `build.sh` puts into the app.
     private static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
@@ -52,12 +52,12 @@ final class TemplatePages: TemplateDeclarationsSource {
     /// The bundle whose declarations the rules have, or are about to have, and the one that `onTemplate` was told of.
     private var given: URL?, told: URL?
 
-    init(_ host: HiddenPageHost) { self.host = host }
+    public init(_ host: HiddenPageHost) { self.host = host }
 
     // MARK: The book
 
     /// The book is open: from here on the rules get the declarations with every change of its template.
-    func begin(_ session: BookSession, _ template: BookTemplate, _ rules: SwiftBookRules) {
+    public func begin(_ session: BookSession, _ template: BookTemplate, _ rules: SwiftBookRules) {
         following?.cancel()
         (book, isEnded) = ((session, template, rules), false)
         wake()
@@ -66,7 +66,7 @@ final class TemplatePages: TemplateDeclarationsSource {
         }
     }
     /// Nobody shows the book any more. A page that is still loading is closed at once.
-    func end() {
+    public func end() {
         (book, isEnded) = (nil, true)
         following?.cancel()
         looking?.cancel()
@@ -97,7 +97,7 @@ final class TemplatePages: TemplateDeclarationsSource {
         onTemplate?()
     }
 
-    nonisolated func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { try await first() }
+    nonisolated public func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { try await first() }
     private func first() async throws -> DefaultFormatDeclarations {
         let (bundle, declarations) = try await read()
         given = bundle
@@ -105,7 +105,7 @@ final class TemplatePages: TemplateDeclarationsSource {
     }
 
     /// The declarations of the template as it is now, which the rules have then too. Throws why there are none.
-    func current() async throws -> DefaultFormatDeclarations {
+    public func current() async throws -> DefaultFormatDeclarations {
         let (bundle, declarations) = try await read()
         await give(declarations, of: bundle)
         return declarations
@@ -205,15 +205,15 @@ final class TemplatePages: TemplateDeclarationsSource {
 
     // MARK: Without a book
 
-    /// Compiles a template of the library; what comes of it is kept as that of a book is, which has it at once then.
-    nonisolated static func compiled(_ template: TemplateSnapshot) async throws -> URL {
-        let compiler = EsbuildTemplateCompiler.inApp(), cache = await TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")), hash = template.templateHash
+    /// Compiles a template of the library; what comes of it is kept as that of a book is, which has it at once then. The cache is the app's (`PreviewCache`).
+    nonisolated public static func compiled(_ template: TemplateSnapshot, compiler: any TemplateCompiler, cache: TemplateBundleCache) async throws -> URL {
+        let hash = template.templateHash
         if let hash, let file = cache.bundle(templateHash: hash, compiler: compiler.fingerprint) { return file }
         return try cache.store(try await compiler.compile(template), templateHash: hash, compiler: compiler.fingerprint)
     }
     /// What the page of a template answers that no book names yet. The page wants to know by which ID a book would name it, and says which it is.
-    static func probe(_ template: TemplateSnapshot, in host: HiddenPageHost) async throws -> Data {
-        let bundle = try await compiled(template)
+    public static func probe(_ template: TemplateSnapshot, in host: HiddenPageHost, compiler: any TemplateCompiler, cache: TemplateBundleCache) async throws -> Data {
+        let bundle = try await compiled(template, compiler: compiler, cache: cache)
         func ask(_ id: String) async throws -> Data {
             let page = UUID().uuidString.lowercased()
             defer { host.close(page) }
@@ -253,10 +253,10 @@ final class TemplatePages: TemplateDeclarationsSource {
     // MARK: What is wrong
 
     /// Why there are no declarations of a template that compiles, for the user; nil when there are. What the compiler says is the affair of whoever asks that.
-    func problem() async -> String? { await failure()?.localizedDescription }
+    public func problem() async -> String? { await failure()?.localizedDescription }
 
     /// The same for the Book check.
-    func report() async -> CheckReport? {
+    public func report() async -> CheckReport? {
         let issues: [CheckFinding]
         switch await failure() {
         case nil: return nil

@@ -9,7 +9,7 @@ extension SwiftPages {
     /// Between two looks at a page that still draws.
     private static let pollMs = 5000, printMs = 300_000
     /// Answers "done" once the book is drawn or could not be, or after a while for how many milliseconds nothing has started or finished drawing.
-    static let wait = """
+    public static let wait = """
         new Promise((done) => { const start = Date.now(); const look = () => { if (window.imageflowRenderStatus) done('done'); \
         else if (Date.now() - start >= \(pollMs)) done(String(Date.now() - (window.imageflowRenderActivity || 0))); else setTimeout(look, 50); }; look(); })
         """
@@ -39,7 +39,7 @@ extension SwiftPages {
             reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000))
         }
     }
-    static func timedOut(_ idleMs: Int) -> String { "Timed out rendering the book: nothing finished drawing for \(idleMs / 1000) s." }
+    public static func timedOut(_ idleMs: Int) -> String { "Timed out rendering the book: nothing finished drawing for \(idleMs / 1000) s." }
     private static func value(_ reply: HiddenPageReply, timedOut: String, crashed: String) throws -> String {
         try Task.checkCancellation()
         switch reply.failure {
@@ -72,7 +72,7 @@ extension SwiftPages {
         }
     }
     /// Those of `diagnostics` alone.
-    nonisolated static func findings(in diagnostics: Data) throws -> [CheckFinding] { try findings(JSONDecoder().decode([Drawn.Finding].self, from: diagnostics)) }
+    nonisolated public static func findings(in diagnostics: Data) throws -> [CheckFinding] { try findings(JSONDecoder().decode([Drawn.Finding].self, from: diagnostics)) }
 
     /// What the app found itself, as the page's panel takes it.
     private struct Found: Encodable { let code: String?, message: String, path: String?, line: Int?, column: Int? }
@@ -92,7 +92,7 @@ extension SwiftPages {
     }
 
     /// Draws the whole book as it is now, with its `cover` if it has one, and says what the pages found, after `types`. Nil when it was cancelled.
-    func check(types: [CheckFinding], cover: Bool) async -> BookReport? {
+    public func check(types: [CheckFinding], cover: Bool) async -> BookReport? {
         do {
             let (book, end) = try await forCheck()
             defer { end() }
@@ -120,7 +120,7 @@ extension SwiftPages {
     // MARK: Print
 
     /// Draws and prints a copy of the book. The PDF is among the copy's files, and goes with them.
-    func printed(_ copy: PrintCopy, cover: Bool) async throws -> (pdf: URL, found: PrintedBook.Finished) {
+    public func printed(_ copy: PrintCopy, cover: Bool) async throws -> (pdf: URL, found: PrintedBook.Finished) {
         host.printFolder = copy.folder.path
         let printed = copy.folder.appendingPathComponent("printed.pdf"), finished = copy.folder.appendingPathComponent("finished.pdf")
         let plan = try await drawn(copy.book, cover ? "?view=cover" : "", print: true, idleMs: 180_000) { page in
@@ -167,7 +167,7 @@ extension SwiftPages {
         }
     }
     /// A design proof of the copy. The PDF is among its files, and goes with them. A cover that cannot be drawn is left out, which a warning says.
-    func proof(_ copy: PrintCopy, title: String, perSheet: Int, cover: Bool, progress: (_ stage: String) -> Void) async throws -> (pdf: URL, found: PrintedBook.Finished) {
+    public func proof(_ copy: PrintCopy, title: String, perSheet: Int, cover: Bool, progress: (_ stage: String) -> Void) async throws -> (pdf: URL, found: PrintedBook.Finished) {
         let about = [("title", title), ("date", Date().formatted(date: .abbreviated, time: .omitted))]
         let sheets = copy.folder.appendingPathComponent("proof.pdf"), first = copy.folder.appendingPathComponent("cover.pdf"), bound = copy.folder.appendingPathComponent("finished.pdf")
         progress("Laying out proof…")

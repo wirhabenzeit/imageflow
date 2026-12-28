@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageIO
 

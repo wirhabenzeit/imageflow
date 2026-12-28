@@ -5,6 +5,7 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowOpenBook
 import ImageFlowSyncSetup
 
 /// Whether agents may use the open books, and what they get. While it is on, the app listens for its helper (Contents/Helpers/imageflow-mcp), which agents start.

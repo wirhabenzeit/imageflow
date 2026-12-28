@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 
 extension BookWindowController {

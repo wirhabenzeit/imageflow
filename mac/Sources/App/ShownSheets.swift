@@ -17,18 +17,7 @@ struct ShownSheets {
     let selections: SpreadSelections
 }
 
-/// Where the pictures of a book's sheets are. It comes later than the sheets, so each is found by the id of its spread: the sheets on show may be others by then.
-struct ShownDrawing {
-    /// `FollowerBook.number` of the book that is drawn.
-    let number: Int
-    /// The drawing's own name: one book can be drawn again, with other pictures.
-    let id: String
-    let previews: [String: String]
-    /// It follows changes of the book, whose sheets the window knows.
-    var followsEdit: Bool
-    /// The sheets that look different besides those of the changes; nil: all.
-    var redraw: Set<String>?
-}
+/// Where the pictures of a book's sheets are (`ShownDrawing`, in `Sources/OpenBook`): it comes later than the sheets, so each is found by the id of its spread.
 
 extension SidebarState {
     /// What Undo offers is said by the document. `names`: of the rows.
