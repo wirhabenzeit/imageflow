@@ -1,6 +1,7 @@
 // What a bundle says of itself in its Info.plist: which app it is, its version, the key of its updates, and which documents are its own. For mac/bundle.sh, after which nothing of it is Xcode's.
 //   node mac/identity.mjs CONTENTS development|release
-// A development build stays an app of its own (ch.wirhabenzeit.imageflow.native), which imports the document types and ranks behind their owner. A release build is
+// A development build stays an app of its own (ch.wirhabenzeit.imageflow.native), which imports the document types and ranks behind their owner; it has the app's icon,
+// so that the Dock and what macOS asks about it show which app it is. A release build is
 // ImageFlow: the ID, types, icons, copyright and category of the Electron app that it replaces (scripts/mac-identity.mjs).
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
@@ -17,7 +18,7 @@ export const helperSuffixes = ['', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Aler
 export const helperId = (app, suffix) => app + '.helper' + suffix.replace(/[^a-zA-Z]/g, '');
 
 export function identity(configuration, version) {
-  if (configuration === 'development') return { CFBundleIdentifier: developmentId, CFBundleShortVersionString: version, CFBundleVersion: '1' };
+  if (configuration === 'development') return { CFBundleIdentifier: developmentId, CFBundleShortVersionString: version, CFBundleVersion: '1', ...bundleIcons };
   if (configuration !== 'release') throw new Error('Choose development or release, not ' + configuration);
   return {
     CFBundleIdentifier: bundleId, CFBundleShortVersionString: version, CFBundleVersion: buildNumber(version),
@@ -43,8 +44,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     setKeys(join(contents, 'Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'),
       { CFBundleIdentifier: helperId(values.CFBundleIdentifier, suffix), CFBundleShortVersionString: version, CFBundleVersion: values.CFBundleVersion });
   }
-  if (configuration === 'release') {
-    await mkdir(join(contents, 'Resources'), { recursive: true });
-    for (const file of iconFiles) await copyFile(join(root, 'resources', file), join(contents, 'Resources', file));
-  }
+  await mkdir(join(contents, 'Resources'), { recursive: true });
+  for (const file of iconFiles) await copyFile(join(root, 'resources', file), join(contents, 'Resources', file));
 }
