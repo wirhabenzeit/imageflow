@@ -15,7 +15,7 @@ extension NativeSettings {
     public var automaticUpdates: Bool { read()["automaticUpdates"] as? Bool ?? true }
     public func set(automaticUpdates: Bool) throws { try update { $0["automaticUpdates"] = automaticUpdates ? nil : false } }
     /// nil until it is chosen: then it is that of the running version.
-    public var updateChannel: UpdateChannel? { (read()["updateChannel"] as? String).flatMap(UpdateChannel.init) }
+    public var updateChannel: UpdateChannel? { (read()["updateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)) }
     public func set(updateChannel: UpdateChannel) throws { try update { $0["updateChannel"] = updateChannel.rawValue } }
 
     /// The settings of the Electron app beside these (`settings.json`), as long as this app has none of its own: so this happens once. A value that cannot be read
@@ -29,7 +29,7 @@ extension NativeSettings {
         if old["agentAccess"] as? Bool == true { mine["agentAccess"] = true }
         for key in ["keepOriginals", "syncAutomatically", "automaticUpdates"] where old[key] as? Bool == false { mine[key] = false }
         // Betas before 1.0.0 wrote their own channel without being asked. Beta counts as chosen only if a version did that knew better (`updateChannelGraduated` in desktop/settings.ts).
-        if let channel = (old["updateChannel"] as? String).flatMap(UpdateChannel.init), channel == .stable || old["updateChannelGraduated"] as? Bool == true { mine["updateChannel"] = channel.rawValue }
+        if let channel = (old["updateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)), channel == .stable || old["updateChannelGraduated"] as? Bool == true { mine["updateChannel"] = channel.rawValue }
         if let sync = Self.electronSync(old) { mine["sync"] = sync }
         // Also when there was nothing to take: what is changed in the other app later is no longer looked at.
         try update { $0 = mine }

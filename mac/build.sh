@@ -7,8 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-  '') configuration=Profile; kind=development; out="$PWD/.build/mac" ;;
-  --release) configuration=Release; kind=release; out="$PWD/.build/mac-release" ;;
+  '') configuration=Profile; kind=development; out="$PWD/.build/mac"; conditions=() ;;
+  --release) configuration=Release; kind=release; out="$PWD/.build/mac-release"; conditions=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) IMAGEFLOW_RELEASE') ;;
   *) echo "Usage: mac/build.sh [--release]" >&2; exit 2 ;;
 esac
 xcode="$PWD/.build/xcode"
@@ -24,9 +24,11 @@ derived="$xcode/$kind" log="$xcode/build-$kind.log"
 # it would compile every module anew whenever it changes.
 trap 'rm -f "$xcode/update-key"' EXIT
 if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then printf %s "$SPARKLE_ED_PUBLIC_KEY" > "$xcode/update-key"; else rm -f "$xcode/update-key"; fi
+# IMAGEFLOW_RELEASE: the project sets it for the app's own sources, and this for the package's modules too, whose code for checks (the fake Photos library) a release is
+# without; mac/checks/release.mjs looks for it in the program.
 # ARCHS: the project's own setting does not reach the package, whose modules would be compiled for Intel too.
 if ! xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -configuration "$configuration" -derivedDataPath "$derived" -skipPackagePluginValidation -skipMacroValidation \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build > "$log" 2>&1; then
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO ${conditions[@]+"${conditions[@]}"} build > "$log" 2>&1; then
   grep -E '(error|fatal)[: ]|^\*\* BUILD FAILED' "$log" | head -40 >&2 || true
   echo "The build failed: $log" >&2
   exit 1

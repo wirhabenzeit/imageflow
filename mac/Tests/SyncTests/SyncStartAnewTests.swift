@@ -2,6 +2,7 @@ import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowSync
 @testable import ImageFlowSyncSchedule
+@testable import ImageFlowSyncConnection
 @testable import ImageFlowSyncSetup
 
 /// A new history for a book whose old one was deleted, or is with another remote.

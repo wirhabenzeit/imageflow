@@ -5,6 +5,7 @@ import ImageFlowBookDocument
 import ImageFlowPictures
 import ImageFlowSync
 import ImageFlowSyncCloudKit
+import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
