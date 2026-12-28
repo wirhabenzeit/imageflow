@@ -67,6 +67,8 @@ editor_app() {
   cp -R dist/index.html dist/assets "$1/Resources/editor"
   # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
   cp mac/web/page-host.generated.js "$1/Resources/editor/page-host.js"
+  cp mac/web/sheet-editor.generated.js "$1/Resources/editor/sheet-editor.js"
+  cp mac/web/sheet-editor.generated.css "$1/Resources/editor/sheet-editor.css"
   cp mac/web/editor-bridge.js mac/web/live-editor.mjs mac/web/presentation-bridge.js "$1/Resources/editor/"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/OpenBook/BookSites.swift).

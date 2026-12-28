@@ -4,17 +4,13 @@
 //
 // Template code does not run in this document. It runs in frames of another origin, which cannot reach
 // `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in mac/README.md.
-import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
 import { createHostEdits } from '../../src/host-edits';
 import { createHostWindow, createPageMenus } from './page-menus';
-import { sheetPlaces } from '../../src/sheet-places';
-import type { SheetMetadata } from '../../src/desktop';
+import { connectPage } from './page-base';
 
 type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
 type Host = {
-  // The way to the app: CEF's DevTools binding (mac/Sources/Editor/CEF/Bridge.mm).
-  __imageflowToApp?: (text: string) => void;
   // What live-editor.mjs and editor-bridge.js put on the page, there once the editor is.
   __imageflowEditBar?: { action(name: string, payload?: unknown): Result<'editBarAction'> };
   __imageflowSelect?: (owner: unknown) => Promise<Result<'selectOwner'>>;
@@ -31,31 +27,12 @@ type Host = {
 };
 const host = window as unknown as Host;
 
-const channel = createPageChannel({
-  page: [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
-  post(text) {
-    if (!host.__imageflowToApp) throw new Error('This page is not in the app.');
-    host.__imageflowToApp(text);
-  },
-});
-Object.defineProperty(window, '__imageflowChannel', { value: channel });
+const channel = connectPage();
 
-channel.answer('ping', async ({ text, waitMs, length }) => {
-  if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
-  return { text: length === undefined ? text : 'x'.repeat(length) };
-});
-channel.onEvent('note', (note) => channel.event('note', note));
 
 channel.answer('editBarAction', ({ name, payload }) => host.__imageflowEditBar?.action(name, payload) ?? { ok: false });
 channel.answer('selectOwner', (owner) => host.__imageflowSelect?.(owner) ?? { opened: false });
 channel.answer('openEditor', (request) => host.__imageflowOpenEditor?.(request) ?? { opened: false });
-
-// The frame of a sheet says where its boxes are (`measureSheetMetadata` of src/render.tsx). The app outlines and finds them there itself where no page does.
-window.addEventListener('message', ({ data, source }: MessageEvent<{ type?: string; metadata?: SheetMetadata } | undefined>) => {
-  if (data?.type !== 'sheet-geometry' || !data.metadata) return;
-  if (![...document.querySelectorAll<HTMLIFrameElement>('iframe.canvas-live-frame')].some((frame) => frame.contentWindow === source)) return;
-  channel.event('places', sheetPlaces(data.metadata));
-});
 
 host.__imageflowMenus = createPageMenus(channel);
 host.__imageflowWindow = () => ({ ...createPageMenus(channel, true), ...createHostWindow(channel) });
@@ -70,38 +47,6 @@ channel.answer('showFinding', ({ spread, box, page }) => ({ ok: host.__imageflow
 channel.answer('openSheet', ({ spread, page }) => {
   if (!host.__imageflowOpenSheet) throw new Error('The editor cannot open a sheet yet.');
   return host.__imageflowOpenSheet(spread, page);
-});
-
-// A frame other than the sheet's is one of the template's editors, whose fields are not seen from here.
-const takesText = (element: Element | null) => !!element && (element.matches('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], iframe:not(.canvas-live-frame)')
-  || (element instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'range', 'color', 'submit', 'reset', 'file', 'image'].includes(element.type)));
-let typing = false;
-function lookForTyping() {
-  const now = takesText(document.activeElement);
-  if (now === typing) return;
-  typing = now;
-  channel.event('typing', { active: typing });
-}
-document.addEventListener('focusin', lookForTyping);
-// The next element has the focus only after this event; an element that is taken out sends none.
-document.addEventListener('focusout', () => setTimeout(lookForTyping));
-new MutationObserver(() => { if (typing) lookForTyping(); }).observe(document, { childList: true, subtree: true });
-
-// The key of src/inline-draft.ts, which keeps its backups of typed text there.
-const draftKey = 'imageflow.inline-text-drafts';
-type Draft = { session: string; at: number };
-channel.answer('readDrafts', () => ({ json: localStorage.getItem(draftKey) }));
-// The app's copies join the page's: a session the page has is the page's own, and a field keeps its newest three.
-channel.answer('addDrafts', ({ json }) => {
-  const incoming = JSON.parse(json) as Record<string, Draft[]>;
-  const current = JSON.parse(localStorage.getItem(draftKey) || '{}') as Record<string, Draft[]>;
-  for (const [field, list] of Object.entries(incoming)) {
-    const have = Array.isArray(current[field]) ? current[field] : [];
-    const sessions = new Set(have.map((draft) => draft.session));
-    current[field] = [...have, ...list.filter((draft) => !sessions.has(draft.session))].sort((a, b) => b.at - a.at).slice(0, 3);
-  }
-  localStorage.setItem(draftKey, JSON.stringify(current));
-  return { ok: true };
 });
 
 channel.announce();

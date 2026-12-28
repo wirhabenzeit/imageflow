@@ -14,8 +14,12 @@ public final class EditorPage: Sendable {
     public typealias Template = @Sendable () async throws -> Data
 
     private let server: BookPageServer, scope: String, template: Template
+    /// Whether the page is the sheet alone (mac/web/sheet-editor.tsx) and not the editor app with everything but its sheet hidden.
+    private let isSheetOnly: Bool
 
-    public init(_ server: BookPageServer, scope: String, template: @escaping Template) { (self.server, self.scope, self.template) = (server, scope, template) }
+    public init(_ server: BookPageServer, scope: String, sheetOnly: Bool = false, template: @escaping Template) {
+        (self.server, self.scope, self.template, isSheetOnly) = (server, scope, template, sheetOnly)
+    }
 
     /// What the page and its frames ask for. Nil for an address of another host.
     public func answer(_ address: String, upload: BookPageServer.Upload? = nil) async -> BookPageServer.Answer? {
@@ -24,7 +28,9 @@ public final class EditorPage: Sendable {
         guard upload == nil else { return BookPageServer.nothing(405) }
         let steps = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         switch steps {
-        case [""]: return page(Self.scripts)
+        case [""]: return isSheetOnly ? Self.sheetPage : page(Self.scripts)
+        case ["__imageflow", "sheet-editor.js"]: return server.file(server.app.appendingPathComponent("sheet-editor.js"), "text/javascript")
+        case ["__imageflow", "sheet-editor.css"]: return server.file(server.app.appendingPathComponent("sheet-editor.css"), "text/css")
         case ["presentation"]: return page(Self.presentationScripts)
         case ["__imageflow", "channel.js"]: return server.file(server.app.appendingPathComponent("page-host.js"), "text/javascript")
         case ["__imageflow", "bridge.js"]: return server.file(server.app.appendingPathComponent("editor-bridge.js"), "text/javascript")
@@ -58,6 +64,13 @@ public final class EditorPage: Sendable {
             <script>window.__imageflowHost={embedded:true};</script>
 
         """
+    /// The page of the sheet alone: its script brings the channel with it.
+    private static let sheetPage = BookPageServer.answer(Data("""
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><title>ImageFlow</title><link rel="stylesheet" href="/__imageflow/sheet-editor.css"></head>
+        <body><div id="root"></div><script src="/__imageflow/sheet-editor.js"></script></body></html>
+
+        """.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": policy])
     /// Of the page that only shows the book (src/PresentationWindow.tsx).
     private static let presentationScripts = """
         <script src="/__imageflow/channel.js"></script>

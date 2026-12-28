@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowBookTemplate
 import ImageFlowEditing
@@ -51,7 +52,8 @@ public final class SwiftPages {
         host.sites = sites
         // The live page shows an edit, and asks for its pages, before they are made.
         server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10))
-        page = EditorPage(server, scope: scope) { [weak declarations] in
+        // Until it is the only one: the page of the sheet alone, where a check or a developer asks for it.
+        page = EditorPage(server, scope: scope, sheetOnly: CheckMode.environment["IMAGEFLOW_SHEET_EDITOR"] == "1") { [weak declarations] in
             guard let declarations else { throw BookError.closed }
             return try await declarations.answerForBook()
         }

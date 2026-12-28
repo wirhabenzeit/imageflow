@@ -1,0 +1,2 @@
+/* The sheet fills the page: the app lays the page out at the sheet's size and draws everything around it. */
+html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overflow: hidden; background: transparent; }
