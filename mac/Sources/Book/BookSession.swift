@@ -1177,7 +1177,7 @@ public actor BookSession {
         let folder = try await locate(), coordination = self.coordination, linked = BookMirror.linked(in: snapshot.project)
         let wanted = copies.filter { linked.contains($0.key) }, probe = BookMirror.probe
         let written = try await offMain {
-            try BookMirror.$probe.withValue(probe) { try coordination.write(folder) { url in (try BookMirror.take(wanted, in: url.path), try? BookFiles.modified(url.path)) } }
+            try BookMirror.$probe.carrying(probe) { try coordination.write(folder) { url in (try BookMirror.take(wanted, in: url.path), try? BookFiles.modified(url.path)) } }
         }
         noteOwnWrite((!written.0.isEmpty, written.1))
         if !written.0.isEmpty { say(.mirror(written.0)) }
@@ -1214,7 +1214,7 @@ public actor BookSession {
         guard access == .edit, let state else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
         guard !files.isEmpty else { return }
         let folder = snapshot.folder.path, probe = BookImport.whileCopying
-        let own = try await offMain { try BookImport.$whileCopying.withValue(probe) { try BookImport.staged(files, in: folder, state, copied: copied, isWanted: isWanted) } }
+        let own = try await offMain { try BookImport.$whileCopying.carrying(probe) { try BookImport.staged(files, in: folder, state, copied: copied, isWanted: isWanted) } }
         do { try await replaceResources { try own.moveIn($0.path) } } catch {
             try? await offMain { own.takeBack(in: folder) }
             throw error
@@ -1335,7 +1335,7 @@ public actor BookSession {
     public func write(_ text: String, toLinked path: String, expecting expected: String) async throws {
         guard access == .edit, let state else { throw BookError.readOnly }
         let probe = LinkedText.probe
-        try await offMain { try LinkedText.$probe.withValue(probe) { try LinkedText.write(text, to: path, expecting: expected, state: state) } }
+        try await offMain { try LinkedText.$probe.carrying(probe) { try LinkedText.write(text, to: path, expecting: expected, state: state) } }
     }
     /// Finishes what was being written into linked texts when the app ended. Called once the book is open.
     public func recoverLinkedTexts() async -> [LinkedText.Recovery] {

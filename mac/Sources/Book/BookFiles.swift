@@ -383,13 +383,20 @@ enum BookFiles {
     static func newName() -> String { UUID().uuidString.lowercased() }
 }
 
+extension TaskLocal {
+    /// `withValue`, for the app's own code. Where Swift 6.3, which builds the releases, optimizes `withValue` for a value that is a closure, it gives the runtime no type for it, and the app crashes
+    /// (`swift_task_localValuePush`). So this one is not optimized, nor made anew for each type. Tests may call `withValue`: they are not optimized.
+    @_optimize(none)
+    func carrying<R>(_ value: Value, _ work: () throws -> R) rethrows -> R { try withValue(value, operation: work) }
+}
+
 /// Runs blocking file work away from the main thread and from Swift's own small pool of threads.
 func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
     let (flushed, fault) = (BookFiles.flushed, BookFiles.fault)
     return try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {
             continuation.resume(with: Result {
-                try BookFiles.$flushed.withValue(flushed) { try BookFiles.$fault.withValue(fault) { try work() } }
+                try BookFiles.$flushed.carrying(flushed) { try BookFiles.$fault.carrying(fault) { try work() } }
             })
         }
     }
