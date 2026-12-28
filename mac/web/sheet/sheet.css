@@ -1,2 +1,28 @@
-/* The sheet fills the page: the app lays the page out at the sheet's size and draws everything around it. */
-html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overflow: hidden; background: transparent; }
+/* The page of the sheet alone. The app lays it out at the sheet's size and draws everything around it (mac/README.md,
+   "The live sheet"), so the one sheet is the whole stage: no zoom, no scroll, no panels, none of the chrome that
+   styles.css gives the editor's canvas of many sheets. What that stylesheet and the old page's isolation
+   (live-editor.mjs) agree on is kept: the frame fills the page, the sheet's own marks stay out of the app's way. */
+html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overflow: hidden; background: #fff; }
+
+/* The shell is the sheet's place, nothing else; the app focuses it for the keys. */
+.sheet-editor { display: block; min-width: 0; min-height: 0; }
+.sheet-editor .canvas { position: absolute; inset: 0; overflow: hidden; background: #fff; }
+.sheet-editor .canvas:focus-visible { outline: none; }
+.sheet-editor .stage { position: absolute; inset: 0; display: block; margin: 0; padding: 0; border: 0; gap: 0;
+  max-width: none; grid-template: none; overflow: hidden; }
+.sheet-editor .canvas-sheet { position: absolute; inset: 0; display: block; margin: 0; padding: 0; gap: 0; }
+.sheet-editor .canvas-sheet-frame { position: absolute; inset: 0; max-width: none; max-height: none;
+  aspect-ratio: auto; margin: 0; box-shadow: none; background: #fff; }
+
+/* What the page draws over the sheet for an editor that opens on it is hidden, as the old page hides it
+   (live-editor.mjs): the app outlines what is being edited itself (event `edited`), twice as thick at every zoom, and
+   an editor over a full-bleed photo casts no shadow across the gutter. The editors come with later steps; the rules
+   are here so that the sheet looks as it will from the first one on. */
+.sheet-editor .edit-target.active { border-color: transparent; }
+.sheet-editor .crop-window { outline-color: transparent; box-shadow: none; }
+.sheet-editor .inline-editor.showing { box-shadow: none; }
+/* The bars of an open editor are the app's own, below the canvas; they stay laid out, only invisible, so the flyouts
+   anchored to them (a discarded draft, a save that failed) still show on the page. */
+.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *) { visibility: hidden; pointer-events: none; }
+.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact) .bar-flyout { visibility: visible; pointer-events: auto; }
+.sheet-editor .edit-popover-compact { background: none; border-color: transparent; box-shadow: none; outline: none; pointer-events: none; }

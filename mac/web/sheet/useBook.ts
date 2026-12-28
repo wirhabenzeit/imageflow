@@ -1,0 +1,77 @@
+// The book the sheet editor shows: read from the app once, then followed through its changes. Those arrive two ways
+// (src/host-edits.ts): as `applyChange`, which the host patches into the book the page has, and as whole books, when
+// a change brings what a patch cannot (a new picture, text or template). The template is read apart, at an address of
+// the page's own; it can arrive after the book, and after a book that brings another one.
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { ProjectSummary, TemplateInfo } from '../../../src/desktop';
+import type { SheetHost } from './host';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// How long the page keeps asking for the template of a book that will not give it. A book that arrives later asks again.
+const templatePatienceMs = 120_000;
+
+export type BookReading = {
+  /** The book as saved; the cover its format completes it to is a fact of the template (facts.ts). */
+  saved: ProjectSummary | undefined;
+  template: TemplateInfo | undefined;
+  /** What went wrong following the book, once; the app shows it, as the old page's status bar did (`showNotice`). */
+  error: string;
+};
+
+export function useBook(host: SheetHost): BookReading {
+  const [saved, setSaved] = useState<ProjectSummary>();
+  const [template, setTemplate] = useState<TemplateInfo>();
+  const [error, setError] = useState('');
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+
+  // The app answers once it has read the book's declarations; until then this keeps asking, within its patience.
+  const readTemplate = useEffectEvent(async () => {
+    for (const end = Date.now() + templatePatienceMs; ;) {
+      try {
+        const { info } = await host.readTemplate();
+        setTemplate((previous) => JSON.stringify(previous) === JSON.stringify(info) ? previous : info);
+        return;
+      } catch { if (Date.now() > end) return; await sleep(400); }
+    }
+  });
+
+  // What a whole book brings: a template another than the one the page has.
+  const bookArrived = useEffectEvent((next: ProjectSummary) => {
+    if (next.templateHash !== savedRef.current?.templateHash) void readTemplate();
+  });
+
+  useEffect(() => {
+    let alive = true;
+    // The changes the app sends as patches: the page shows them by adopting them where it is.
+    const offChanges = host.edits.onChange((next) => {
+      host.edits.adopted(next);
+      setSaved((previous) => previous === next ? previous : next);
+      return true;
+    });
+    // Whole books: a change that brought what a patch cannot, or the app's own revision of the book.
+    const offBooks = host.onBook((change) => {
+      if ('value' in change) {
+        host.edits.adopted(change.value);
+        setSaved((previous) => previous === change.value ? previous : change.value);
+        bookArrived(change.value);
+      } else if ('error' in change) setError(change.error);
+    });
+    void (async () => {
+      // The app's answer waits for its book to be made and fails while that is still going on, which is no state to
+      // tell the user of: the page keeps asking until there is a book, as `openSheet` waits for a sheet on its way.
+      while (alive) {
+        try {
+          const book = await host.readBook();
+          if (!alive) return;
+          host.edits.adopted(book);
+          setSaved(book);
+          return;
+        } catch { await sleep(1000); }
+      }
+    })();
+    void readTemplate();
+    return () => { alive = false; offChanges(); offBooks(); };
+  }, [host]);
+  return { saved, template, error };
+}

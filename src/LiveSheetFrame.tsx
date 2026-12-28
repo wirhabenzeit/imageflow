@@ -37,7 +37,7 @@ const sheetUrl = (revision: string, spread: string) =>
  * iframe replaces it when the template bundle, network permissions, print format, reload or render error asks for one.
  */
 export function LiveSheetFrame({
-  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onNames, onReady, accept,
+  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onNames, onReady, accept, renderData,
 }: {
   project: string;
   spread: string;
@@ -54,6 +54,8 @@ export function LiveSheetFrame({
   onNames?: (names: Record<string, string>, project: string) => void;
   onReady?: (project: string, spread: string) => void;
   accept?: (project: string) => boolean;
+  /** What a revision of the book is drawn with, where the page has another way than `window.imageflow` to read it. */
+  renderData?: (revision: string) => Promise<RenderProject | null>;
 }) {
   const origin = renderOrigin;
   const frameSeq = useRef(0);
@@ -104,10 +106,11 @@ export function LiveSheetFrame({
     }
   };
   const fetchData = async (revision: string) => {
-    const api = window.imageflow;
-    if (!api?.renderData) return undefined;
+    // A host without `window.imageflow` (the page of the sheet alone) hands its own way of reading the data in.
+    const read = renderData ?? window.imageflow?.renderData;
+    if (!read) return undefined;
     try {
-      const data = await api.renderData(revision);
+      const data = await read(revision);
       if (data) assignData(revision, data);
       return data ?? undefined;
     } catch {

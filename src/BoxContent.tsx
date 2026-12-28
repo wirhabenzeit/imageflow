@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import { CloseButton, useBarFlyout } from './EditingBar';
 import { Field } from './Fields';
-import type { EditOperation, ProjectSummary } from './desktop';
+import type { EditOperation, DesktopApi, ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { boxBase } from './project';
 import { takePhotoOut } from './photo-sets';
@@ -158,16 +158,17 @@ export function CropPhotoPanel({ summary, photo: { assigned, choose, fields }, l
 }
 
 // The Markdown box's text source: its menu as the edit bar describes it (`textSourceMenu`), and what each choice does.
-export function textSource({ summary, spread, box, label, change, importText, flow, quickLook, failure }: {
+export function textSource({ summary, spread, box, label, change, importText, flow, quickLook, failure, api = window.imageflow }: {
   summary: ProjectSummary; spread: SpreadState; box: string; label: string; change: Change;
   quickLook?: (source: SourceRef) => void; importText: () => void; flow?: { part: number; parts: number };
   failure?: (message: string) => void;
+  /** Where a page that has no `window.imageflow` (the native app's sheet alone) opens a text or its file. */
+  api?: Pick<DesktopApi, 'showMarkdown' | 'sourceAction'>;
 }) {
   const assigned = spread.boxes[box]?.text;
   const choices = textChoices(summary);
   const name = assigned ? choices.find(([id]) => id === assigned)?.[1] ?? 'Missing text' : 'No text';
   async function editText(id: string) {
-    const api = window.imageflow;
     if (!api) return;
     try { const result = await openMarkdown(api, { id }); if ('error' in result) failure?.(result.error); }
     catch { failure?.('Could not open the Markdown editor.'); }
@@ -175,7 +176,7 @@ export function textSource({ summary, spread, box, label, change, importText, fl
   // Show in Finder and Edit in Default App say what went wrong, as Edit Text… does.
   async function fileAction(action: 'reveal' | 'open' | 'open-app', id: string) {
     const fallback = action === 'reveal' ? 'Could not show the file in Finder.' : 'Could not open the file.';
-    try { const result = await window.imageflow?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
+    try { const result = await api?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
     catch (error) { failure?.(error instanceof Error ? error.message : fallback); }
   }
   function assign(value?: string) {
