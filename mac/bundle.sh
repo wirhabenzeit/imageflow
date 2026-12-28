@@ -58,7 +58,7 @@ type_checker() {
   # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateCompiler/AuthoringSDK.swift).
   for folder in @types/react csstype; do cp -R "node_modules/$folder/" "$types/${folder##*/}"; done
 }
-# The built editor app, in which the app runs templates (mac/Sources/App/TemplatePages.swift). A copy, so that the app has it wherever it is.
+# The built editor app, in which the app runs templates (mac/Sources/OpenBook/TemplatePages.swift). A copy, so that the app has it wherever it is.
 editor_app() {
   # $1 Contents folder
   rm -rf "$1/Resources/editor"
@@ -69,7 +69,7 @@ editor_app() {
   cp mac/web/page-host.generated.js "$1/Resources/editor/page-host.js"
   cp mac/web/editor-bridge.js mac/web/live-editor.mjs mac/web/presentation-bridge.js "$1/Resources/editor/"
 }
-# The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/App/BookSites.swift).
+# The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/OpenBook/BookSites.swift).
 own_templates() {
   # $1 Contents folder
   mkdir -p "$1/Resources"
