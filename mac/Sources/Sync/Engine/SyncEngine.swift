@@ -51,6 +51,8 @@ public actor SyncEngine {
     /// The commit after which previews that are stored may be others than the version names (`checkPreviews`): the one last synced when that was looked at last. Previews that this Mac
     /// sent or took since are right, as are those stored at the times in `checkedPreviews`.
     var previewsCheckedAt: String?, rightPreviews: Set<BlobKey> = [], checkedPreviews: [BlobKey: Date] = [:]
+    /// While previews are fetched: those that the remote does not have.
+    var previewsLacking = 0
     /// What `sync.json` is still to say of this Mac's originals, by photo.
     var unnoted: [String: OriginalNote] = [:]
     /// The originals that versions of the book name, as far as these snapshots say.

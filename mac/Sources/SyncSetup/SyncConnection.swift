@@ -33,8 +33,9 @@ public struct SyncConnection: Sendable {
         return nil
     }
 
-    /// `before`: the connection there was to the same setting. What it knew of the storage is kept if that is still the same. `open` makes the store of iCloud, and throws without entitlements.
-    public static func to(_ setting: SyncSetting?, before: SyncConnection? = nil, open: () throws -> CloudKitSyncStore = { try .iCloud() }) async -> SyncConnection {
+    /// `before`: the connection there was to the same setting. What it knew of the storage is kept if that is still the same. `keeping`: a folder of the app's own for what
+    /// iCloud has said of each book, for the next start (`FileRemoteCache`). A folder as storage has no change feed, and is listed each time. `open` makes the store of iCloud, and throws without entitlements.
+    public static func to(_ setting: SyncSetting?, before: SyncConnection? = nil, keeping: URL? = nil, open: () throws -> CloudKitSyncStore = { try .iCloud() }) async -> SyncConnection {
         switch setting {
         case nil: return SyncConnection(.none(reason: notSetUp))
         case .folder(let folder): return before ?? SyncConnection(.ready(SyncRemote(FolderStore(root: folder, isExpected: true)), account: nil))
@@ -45,7 +46,8 @@ public struct SyncConnection: Sendable {
                 try await store.checkAccount()
                 let user = try await store.userRecordID()
                 if let before, case .ready(_, user) = before.storage { return before }
-                return SyncConnection(.ready(SyncRemote(store, beforeCommit: store.accountCheck(for: user)), account: user), store)
+                let cache: any RemoteCache = keeping.map { FileRemoteCache($0, account: user) } ?? MemoryRemoteCache()
+                return SyncConnection(.ready(SyncRemote(store, cache: cache, beforeCommit: store.accountCheck(for: user)), account: user), store)
             } catch {
                 // One that was connected and cannot be asked just now is no other: its syncs say what is wrong.
                 if let before, case .ready = before.storage, (error as? SyncStoreError)?.kind == .offline { return before }

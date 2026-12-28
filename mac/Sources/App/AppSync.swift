@@ -140,7 +140,7 @@ final class AppSync {
             defer { if self?.attempts.ended() == true, !Task.isCancelled { self?.connectAgain() } }
             await before?.value
             guard let self, self.setting == setting, !Task.isCancelled else { return }
-            let next = await SyncConnection.to(setting, before: connection)
+            let next = await SyncConnection.to(setting, before: connection, keeping: userData.appendingPathComponent("sync-index", isDirectory: true))
             guard self.setting == setting, !Task.isCancelled else { return }
             let isNew = next.cloud != nil && next.cloud !== connection?.cloud
             connection = next

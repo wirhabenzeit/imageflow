@@ -31,7 +31,8 @@ public struct SyncDeletionWarning: Sendable {
 private extension SyncDeletionWarning {
     /// `commits`: those that can be read. The deletion takes all that the remote lists.
     mutating func look(for commits: [CommitHeader], of bookID: String, on remote: SyncRemote) async throws {
-        let listed = try await remote.objects(bookID, in: .snapshots)
+        // The store itself, not the key index: nothing may go that the user was not told of.
+        let listed = try await remote.objects(bookID, in: .snapshots, full: true)
         unread = try SyncRemote.unread(commits, listed, bookID)
         if try !SyncRemote.isWhole(commits, listed, bookID) { isIncomplete = true }
     }

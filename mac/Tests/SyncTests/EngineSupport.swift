@@ -66,6 +66,8 @@ final class Mac: @unchecked Sendable {
     let name: String, folder: URL, locations: BookLocations, store: WatchedStore, pictures = TestPictures(), clock: TestClock
     private(set) var session: BookSession!, engine: SyncEngine!, remote: SyncRemote!
     let rules: any BookRules
+    /// What each opening of the book finds of the remote; nil for nothing.
+    var cache: (@Sendable () -> any RemoteCache)?
 
     init(_ name: String, _ folder: URL, _ local: URL, _ store: any SyncStore, _ clock: TestClock, _ rules: any BookRules) {
         (self.name, self.folder, locations, self.store) = (name, folder, BookLocations(books: local), WatchedStore(store))
@@ -84,7 +86,7 @@ final class Mac: @unchecked Sendable {
         let session = try await BookSession.open(folder, locations: locations, rules: rules, saving: saving)
         // A copied folder: the user says that it is the same book.
         if await session.question != nil { try await session.answer(.same) }
-        let remote = SyncRemote(store), clock = clock
+        let remote = SyncRemote(store, cache: cache?() ?? MemoryRemoteCache()), clock = clock
         var options = SyncEngine.Options(mac: name)
         options.now = { clock.now }
         return (session, SyncEngine(session, remote, pictures: pictures, options: options), remote)
@@ -93,6 +95,21 @@ final class Mac: @unchecked Sendable {
     func edit(_ json: String) async throws { _ = try await session.apply(Data(json.utf8), basedOn: session.current.snapshot.revision) }
     func title(_ title: String) async throws { try await edit(#"{"project": {"title": "\#(title)"}}"#) }
     func caption(_ photo: String, _ caption: String) async throws { try await edit(#"{"photos": {"\#(photo).caption": "\#(caption)"}}"#) }
+    /// Photos of a library, say, of which this Mac has previews alone: these bytes nothing makes smaller.
+    func addPictures(_ count: Int, of size: Int, named name: String = "many") async throws {
+        try await session.save()
+        var photos = try json("photos.json") as? [String: Any] ?? [:], facts: [String: Data] = [:]
+        for number in 0..<count {
+            var bytes = Data(count: size)
+            bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, size) }
+            let id = "\(name)-\(number)", digest = SyncDigest.of(Data(UUID().uuidString.utf8))
+            photos[id] = ["path": "photos/\(id).jpg", "caption": ""]
+            facts[id] = Data(#"{"width": 10, "height": 8, "digest": "\#(digest)", "verified": "2026-12-01T10:00:00.000Z"}"#.utf8)
+            await pictures.keep(SyncPreview(bytes: bytes, type: .jpeg), of: digest)
+        }
+        try await edit(String(decoding: JSONSerialization.data(withJSONObject: ["photos": photos]), as: UTF8.self))
+        await session.record(pictureFacts: facts)
+    }
     func write(_ path: String, _ text: String) async throws { try await edit(#"{"texts": {"\#(path)": "\#(text.replacingOccurrences(of: "\n", with: "\\n"))"}}"#) }
 
     func text(_ path: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }

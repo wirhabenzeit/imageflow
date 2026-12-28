@@ -8,7 +8,7 @@ First the automated check with the real iCloud, on one Mac. Then, before the fir
 APPLE_PROVISIONING_PROFILE="<path>/<Mac Development profile>.provisionprofile" node mac/checks/icloud.mjs
 ```
 
-It takes a little over a minute, once the tests are built. It needs the one Apple Development certificate in the keychain (name it in `APPLE_SIGNING_IDENTITY` if there are several), the Mac Development profile with this Mac in it, and a Mac that is signed in to iCloud. Without certificate or profile it says so and does nothing. macOS may ask once to let `codesign` use the key. It refuses to start while ImageFlow runs, and never signs with a Developer ID. It is neither in `mac/checks/run.mjs` nor in CI. There the same tests run over a stand-in for iCloud (`FakeCloudKit`), so both are held to the same: `mac/Tests/SyncTests/ICloudTests.swift` has the list.
+It takes two to three minutes, once the tests are built. It needs the one Apple Development certificate in the keychain (name it in `APPLE_SIGNING_IDENTITY` if there are several), the Mac Development profile with this Mac in it, and a Mac that is signed in to iCloud. Without certificate or profile it says so and does nothing. macOS may ask once to let `codesign` use the key. It refuses to start while ImageFlow runs, and never signs with a Developer ID. It is neither in `mac/checks/run.mjs` nor in CI. There the same tests run over a stand-in for iCloud (`FakeCloudKit`), so both are held to the same: `mac/Tests/SyncTests/ICloudTests.swift` has the list.
 
 Two connections with state of their own are the two Macs. The check covers:
 
@@ -17,9 +17,10 @@ Two connections with state of their own are the two Macs. The check covers:
 - originals and previews, sizes around the limit for bytes in a record, 620 records at once, two writers of one key;
 - the change feed with tokens of an earlier start, and with ones that iCloud no longer takes;
 - the template library;
-- an upload that is cancelled, and one whose process is killed.
+- an upload that is cancelled, and one whose process is killed;
+- how long the first sync of a book with 300 previews takes, its download on the other Mac, and a start after it. Beside each is the time of the way it was before: previews one at a time, and the book listed in full. Last, and alone, so that nothing slows it down.
 
-It prints times, whatever iCloud asks to wait for, and what else there is in Development. It works in zones of its own, named `check-<time>-<random>-…`, with generated content of about 60 MB, and deletes them at the end, also after Ctrl-C. What a crash of the check leaves, the next run deletes if it is over an hour old.
+It prints times, whatever iCloud asks to wait for, and what else there is in Development. It works in zones of its own, named `check-<time>-<random>-…`, with generated content of about 100 MB, and deletes them at the end, also after Ctrl-C. What a crash of the check leaves, the next run deletes if it is over an hour old.
 
 The program that talks to iCloud is no app: a small bundle in a temporary folder, with ImageFlow's ID, signed for Development, which loads the tests and has a home folder of its own. Of the real ImageFlow it touches nothing, and the check compares before and after. One thing it cannot prevent: macOS (`cloudd`) keeps copies of what goes to and from iCloud in `~/Library/Caches/CloudKit/ch.wirhabenzeit.imageflow`, in a folder for Development beside that of Production, and clears it when it needs the room.
 

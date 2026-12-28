@@ -58,6 +58,7 @@ extension SyncRemote {
     public func planCleanUp() async throws -> CleanUpPlan {
         var plan = CleanUpPlan(), time: Date?
         let books = try await books()
+        await relist(books)
         for book in books {
             try Task.checkCancellation()
             switch book.state {
@@ -84,7 +85,9 @@ extension SyncRemote {
     @discardableResult
     public func cleanUp(_ plan: CleanUpPlan) async throws -> (bytes: Int, objects: Int) {
         var bytes = 0, objects = 0, time: Date?
-        let wanted = try await wantedElsewhere(plan, try await books())
+        let books = try await books()
+        await relist(books)
+        let wanted = try await wantedElsewhere(plan, books)
         for book in plan.books {
             try Task.checkCancellation()
             if book.isDeleted {
@@ -103,6 +106,9 @@ extension SyncRemote {
         }
         return (bytes, objects)
     }
+
+    /// Which commits there are says what may go. So for that no index counts that was made before.
+    private func relist(_ books: [Book]) async { for book in books { await forgetIndex(book.bookID) } }
 
     private struct LeftAlone: Error { let why: CleanUpPlan.Skipped }
 
