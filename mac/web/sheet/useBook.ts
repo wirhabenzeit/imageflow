@@ -14,6 +14,9 @@ export type BookReading = {
   /** The book as saved; the cover its format completes it to is a fact of the template (facts.ts). */
   saved: ProjectSummary | undefined;
   template: TemplateInfo | undefined;
+  /** Whether the app cannot read the template any more that the book has now, as while its declarations are not valid. The
+   * sheet stays as it was drawn before; `epoch` counts these times, as the frame is to be loaded anew after each. `why`: the app's words. */
+  held: { why?: string; epoch: number };
   /** What went wrong following the book, once; the app shows it, as the old page's status bar did (`showNotice`). */
   error: string;
 };
@@ -21,18 +24,32 @@ export type BookReading = {
 export function useBook(host: SheetHost): BookReading {
   const [saved, setSaved] = useState<ProjectSummary>();
   const [template, setTemplate] = useState<TemplateInfo>();
+  const [held, setHeld] = useState<BookReading['held']>({ epoch: 0 });
   const [error, setError] = useState('');
   const savedRef = useRef(saved);
   savedRef.current = saved;
 
   // The app answers once it has read the book's declarations; until then this keeps asking, within its patience.
+  // Only the newest book's asking goes on.
+  const asking = useRef(0);
   const readTemplate = useEffectEvent(async () => {
+    const turn = ++asking.current;
+    const hasTemplate = !!template;
     for (const end = Date.now() + templatePatienceMs; ;) {
       try {
         const { info } = await host.readTemplate();
+        if (turn !== asking.current) return;
+        setHeld((previous) => previous.why === undefined ? previous : { epoch: previous.epoch });
         setTemplate((previous) => JSON.stringify(previous) === JSON.stringify(info) ? previous : info);
         return;
-      } catch { if (Date.now() > end) return; await sleep(400); }
+      } catch (failure) {
+        if (turn !== asking.current) return;
+        // Without a template from before there is no sheet to hold either.
+        const why = failure instanceof Error ? failure.message : String(failure);
+        if (hasTemplate) setHeld((previous) => previous.why === why ? previous : { why, epoch: previous.epoch + (previous.why === undefined ? 1 : 0) });
+        if (Date.now() > end) return;
+        await sleep(400);
+      }
     }
   });
 
@@ -73,5 +90,5 @@ export function useBook(host: SheetHost): BookReading {
     void readTemplate();
     return () => { alive = false; offChanges(); offBooks(); };
   }, [host]);
-  return { saved, template, error };
+  return { saved, template, held, error };
 }

@@ -40,7 +40,7 @@ const layoutOf = (sheet: SpreadState) => JSON.stringify([sheet.definition, sheet
 
 /** `announce`: once the editor answers what the app asks, the app may ask. */
 export function SheetEditor({ host, announce }: { host: SheetHost; announce: () => void }) {
-  const { saved, template, error } = useBook(host);
+  const { saved, template, held, error } = useBook(host);
   const facts = useMemo(() => bookFacts(saved, template), [saved, template]);
   const factsRef = useRef(facts);
   factsRef.current = facts;
@@ -95,7 +95,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   editingRef.current = editors.editing;
   const usage = useMemo(() => usageOf(facts, template), [facts, template]);
   const view = useRef<LifecycleView>(undefined!);
-  view.current = { facts, sheet, ready: liveReady, open, showFinding: setFound, editors };
+  view.current = { facts, sheet, ready: liveReady, held: held.why, open, showFinding: setFound, editors };
   const [lifecycle] = useState(() => createSheetLifecycle(() => view.current, queue));
   // A wait the page is holding is looked at again whenever its state has changed.
   useEffect(() => { lifecycle.settle(); });
@@ -221,7 +221,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
         }}>
         {sheetId && book && <div data-canvas-spread={sheetId} className={'canvas-sheet' + (sheetId === coverInstance ? ' canvas-sheet-cover' : '')}>
           <div className="canvas-sheet-frame" style={{ '--sheet-aspect': ratio } as CSSProperties}>
-            <LiveSheetFrame project={book.id} spread={sheetId} bookKey={book.viewKey ?? book.folder}
+            <LiveSheetFrame project={book.id} spread={sheetId} bookKey={book.viewKey ?? book.folder} hold={held.why !== undefined} reloadEpoch={held.epoch}
               renderData={host.renderData} cropPreview={crop.preview} emptied={crop.emptied}
               inlineEditing={text.hidden ?? templateEditor.hidden} onInlineEditing={(key) => { if (key === 'null') templateEditor.uncovered(); }}
               accept={(revision) => revision === factsRef.current.summary?.id}

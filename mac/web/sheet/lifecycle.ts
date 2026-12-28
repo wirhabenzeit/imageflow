@@ -24,6 +24,8 @@ export type LifecycleView = {
   sheet: { spread: string; side?: PageSide } | undefined;
   /** What the live frame last said was ready: the revision it shows and the sheet. */
   ready: { project: string; spread: string } | undefined;
+  /** Why no other sheet can be drawn, while the template of the book cannot be read. */
+  held: string | undefined;
   /** Shows a sheet and selects the page of it; a side already selected stays where the caller leaves it. */
   open(spread: string, side?: PageSide): void;
   /** Keeps the box of a Book check finding outlined, on whichever sheet it is, until the next click. */
@@ -103,6 +105,9 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
       await sleep(100);
     }
     if (spread === COVER_SPREAD_ID) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
+    // It says so at once instead of waiting for a sheet that does not come.
+    const { held, ready } = view();
+    if (held !== undefined && ready?.spread !== spread) throw new Error(held);
     view().open(spread, page);
     await waitFor(() => {
       const { facts, sheet } = view();
