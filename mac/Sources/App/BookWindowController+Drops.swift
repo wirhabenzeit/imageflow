@@ -105,7 +105,7 @@ extension BookWindowController: CanvasDropTarget {
             let title = assets.first.map(title) ?? ""
             placeDropped(place, from: before, editing) { book in
                 guard let plan = book.plan(dropping: sources, at: place) else { return nil }
-                let label = sources.count > 1 ? "Placed \(plan.count) of \(sources.count) assets" : title + " placed" + (plan.boxes.first?.label.map { " in " + $0 } ?? "")
+                let label = sources.count > 1 ? plan.words(of: sources.count, onCover: place.spread == coverID.text) : title + " placed" + (plan.boxes.first?.label.map { " in " + $0 } ?? "")
                 return (EditOperation.place(plan, on: ExactString(place.spread), page: place.page(in: book)), label)
             }
         case .content(let content):
@@ -125,6 +125,33 @@ extension BookWindowController: CanvasDropTarget {
     }
 
     /// One edit, worked out with the book as it is once the page has entered what it had open. The window then goes to the sheet, unless the user went elsewhere meanwhile.
+    /// The asset menu's Place on Current Spread: into the empty boxes of the selected sheet, or of its selected page, and what is left over into a photo set with
+    /// room (`LiveBook.plan(dropping:)`), as one edit. Worked out on the book as it is when the edit has its turn.
+    func placeAssets(kind: AssetKind, ids: [String]) {
+        guard acceptsEdits, let spread = selectedSpread, !ids.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        revealSelection()
+        let page = selectedPage, sheet = ExactString(spread), editing = editing
+        editing.begin { [weak self] in
+            // The user has been told.
+            if await editing.settlePage?() != nil { return }
+            do {
+                let (book, snapshot) = try await editing.queue.book()
+                let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }.filter { book.lists($0.id) }
+                guard let plan = book.plan(dropping: sources, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil, box: nil) else { return NSSound.beep() }
+                let words = plan.words(of: sources.count, onCover: sheet == coverID)
+                guard plan.count > 0 else {
+                    self?.report(words + ".")
+                    return
+                }
+                guard await editing.edit(EditOperation.place(plan, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil), label: words, basedOn: snapshot.revision) else { return }
+                self?.report(words + ".")
+            } catch { editing.refuse(error.localizedDescription) }
+        }
+    }
+
     private func placeDropped(_ place: DropPlace, from before: Int, _ editing: BookEditing, _ work: @escaping @MainActor (LiveBook) -> (operations: [EditOperation], label: String)?) {
         editing.begin { [weak self] in
             // The user has been told.

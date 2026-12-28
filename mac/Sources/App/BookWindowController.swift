@@ -626,21 +626,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.focusSheetForEditing(index, animated: true)
     }
 
-    /// The asset menu's Place on Current Spread: the editor's own SourceCommand (App.tsx placeSources, the
-    /// Electron menu's path), sent over the page's channel, so the placement plan, its notice and its edit
-    /// are the editor's.
-    func placeAssets(kind: AssetKind, ids: [String]) {
-        guard editorShowsSheet, let page, !ids.isEmpty else {
-            NSSound.beep()
-            return
-        }
-        revealSelection()
-        let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
-        page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { result in
-            if case .success(let reply) = result, !reply.ok { NSSound.beep() }
-        }
-    }
-
     // MARK: - Import and repairs
 
     /// Imports `paths` (files or folders) with the chosen mode (`copy` or `link`), as the panel chose or a

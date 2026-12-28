@@ -185,6 +185,7 @@ final class TestControl {
             if let path = command["import"] as? String, let box = command["box"] as? String, let spread = book.selectedSpread {
                 book.importFile(path, isPhoto: command["photo"] as? Bool == true, spread: spread, sheet: book.requested, box: box, page: (command["page"] as? String).flatMap(PageSide.init))
             }
+            if let side = (command["side"] as? String).flatMap(PageSide.init) { book.choosePage(side) }
             reply(book.placeForChecks)
         case "hiddenPages":
             await hiddenPages(command, book)

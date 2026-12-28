@@ -169,8 +169,6 @@ export const pageAsks = {
     named('PageSelection', z.object({ opened: boolean, reason: string.optional(), kind: string.optional(), label: string.optional() }))),
   /** Opens one of the template's document editors by name. */
   openEditor: asks({ editor: string }, named('PageOpenedEditor', z.object({ opened: boolean }))),
-  /** Places assets of the book (`photo:…`, `markdown:…`) into the open sheet's empty boxes. */
-  placeSources: asks({ keys: z.array(string) }, done),
   /** The page's backups of typed text, as the JSON it keeps (src/inline-draft.ts); null when it has none. */
   readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
   /** Adds the app's own backups to the page's. */

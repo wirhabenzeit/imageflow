@@ -39,6 +39,11 @@ extension BookWindowController {
             if reportedSelection != PageSelected(spread: spread, page: side.rawValue) { page?.send(PageAsksSelectPage(spread: spread, page: side.rawValue)) { _ in } }
         } else if let reportedSelection, reportedSelection.spread == spread { setSide(reportedSelection.page.flatMap(PageSide.init)) }
     }
+    /// The page of the selected sheet that the panels and Place on Current Spread are about, as a click on it chooses it.
+    func choosePage(_ side: PageSide) {
+        setSide(side)
+        matchSelectedPage()
+    }
     private func setSide(_ side: PageSide?) {
         let before = selectedPage
         selectedSide = side

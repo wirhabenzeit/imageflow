@@ -19,7 +19,6 @@ type Host = {
   __imageflowEditBar?: { action(name: string, payload?: unknown): Result<'editBarAction'> };
   __imageflowSelect?: (owner: unknown) => Promise<Result<'selectOwner'>>;
   __imageflowOpenEditor?: (request: unknown) => Promise<Result<'openEditor'>>;
-  __imageflowSourceCommand?: (command: unknown) => boolean;
   __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }>; selectPage?(spread: string, page: 'left' | 'right'): boolean;
     showFinding?(finding: { spread: string; box: string; page?: 'left' | 'right' } | undefined): boolean };
   __imageflowOpenSheet?: (spread: string, page?: 'left' | 'right') => Promise<Result<'openSheet'>>;
@@ -50,7 +49,6 @@ channel.onEvent('note', (note) => channel.event('note', note));
 channel.answer('editBarAction', ({ name, payload }) => host.__imageflowEditBar?.action(name, payload) ?? { ok: false });
 channel.answer('selectOwner', (owner) => host.__imageflowSelect?.(owner) ?? { opened: false });
 channel.answer('openEditor', (request) => host.__imageflowOpenEditor?.(request) ?? { opened: false });
-channel.answer('placeSources', ({ keys }) => ({ ok: host.__imageflowSourceCommand?.({ action: 'place', keys }) ?? false }));
 
 // The frame of a sheet says where its boxes are (`measureSheetMetadata` of src/render.tsx). The app outlines and finds them there itself where no page does.
 window.addEventListener('message', ({ data, source }: MessageEvent<{ type?: string; metadata?: SheetMetadata } | undefined>) => {

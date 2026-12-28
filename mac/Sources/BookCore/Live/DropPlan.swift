@@ -16,9 +16,19 @@ public struct DropPlan: Equatable, Sendable {
     public fileprivate(set) var boxes: [Placed] = []
     /// A set, and the photos it gets.
     public fileprivate(set) var set: ExactString?, photos: [ExactString] = []
-    /// What the layout calls the set that had no room for them all.
-    public fileprivate(set) var full: String?
+    /// The set that had no room for them all: what the layout calls it, and how many photos it takes.
+    public fileprivate(set) var full: Full?
+    public struct Full: Equatable, Sendable { public let label: String, max: Int }
     public var count: Int { boxes.count + photos.count }
+
+    /// What the user is told of `total` sources that were to be placed (`placementNotice` of src/source-placement.ts), without the full stop: how many found a place, or why none did.
+    public func words(of total: Int, onCover: Bool) -> String {
+        guard count > 0 else {
+            guard let full else { return "There are no empty matching boxes " + (onCover ? "on the cover" : "in the spread") }
+            return "Photo set " + full.label + " is full: it holds at most " + String(full.max) + (full.max == 1 ? " photo" : " photos")
+        }
+        return "Placed " + String(count) + " of " + String(total) + " assets" + (full.map { "; photo set " + $0.label + " is full" } ?? "")
+    }
 }
 
 extension LiveBook {
@@ -30,7 +40,7 @@ extension LiveBook {
         var plan = DropPlan()
         func fill(_ set: String, _ photos: [ExactString]) {
             let room = layout.boxes[set]?.max.map { max(0, $0 - sets.items(of: set).count) } ?? .max
-            if photos.count > room { plan.full = layout.boxes[set]?.label }
+            if photos.count > room, let box = layout.boxes[set], let most = box.max { plan.full = .init(label: box.label ?? set, max: most) }
             if room > 0, !photos.isEmpty { (plan.set, plan.photos) = (ExactString(set), Array(photos.prefix(room))) }
         }
         /// Each into the first box of its kind that is free, `first` before all others.

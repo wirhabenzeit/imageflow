@@ -108,7 +108,11 @@ final class SourceCommandTests: XCTestCase {
         let held = sets["strip"]?.list?.count ?? 0, room = 3 - held
         let full = try XCTUnwrap(plan(book, (0..<5).map { photo("p\($0)") }, "strip"))
         XCTAssertEqual(full.photos.count, max(0, room))
-        XCTAssertEqual(full.full, "Strip")
+        XCTAssertEqual(full.full, .init(label: "Strip", max: 3))
+        XCTAssertEqual(full.words(of: 5, onCover: false), room > 0 ? "Placed \(room) of 5 assets; photo set Strip is full" : "Photo set Strip is full: it holds at most 3 photos")
+        XCTAssertEqual(three.words(of: 3, onCover: false), "Placed \(three.count) of 3 assets")
+        XCTAssertEqual(DropPlan().words(of: 2, onCover: true), "There are no empty matching boxes on the cover")
+        XCTAssertEqual(DropPlan().words(of: 2, onCover: false), "There are no empty matching boxes in the spread")
         XCTAssertNil(plan(book, [text], "strip"))
         if let item = sets["more"]?.list?.first?.text?.text { XCTAssertEqual(plan(book, [photo("a")], item)?.set, "more") }
     }

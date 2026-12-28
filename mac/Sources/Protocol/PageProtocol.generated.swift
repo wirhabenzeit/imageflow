@@ -648,15 +648,6 @@ public struct PageAsksOpenEditor: PageAsk {
     }
 }
 
-public struct PageAsksPlaceSources: PageAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "placeSources"
-    public let keys: [String]
-    public init(keys: [String]) {
-        self.keys = keys
-    }
-}
-
 public struct PageAsksReadDrafts: PageAsk {
     public typealias Reply = PageDrafts
     public static let operation = "readDrafts"
