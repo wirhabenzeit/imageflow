@@ -39,8 +39,8 @@ public struct AssetHeaderContentView: View {
     private var leadingControls: some View {
         HStack(spacing: state.controlSpacing) {
             Picker("", selection: Binding(
-                get: { state.activeTab },
-                set: { state.onSelectTab?($0) }
+                get: { state.list.activeTab },
+                set: { state.list.setTab($0) }
             )) {
                 ForEach(state.tabs) { tab in
                     Text(tab.label).tag(tab.kind)
@@ -59,7 +59,7 @@ public struct AssetHeaderContentView: View {
                 HStack(spacing: 4) {
                     ForEach(state.chips) { chip in
                         AssetChipButton(chip: chip, spaceName: spaceName, onRemove: {
-                            state.onRemoveChip?(chip.remove)
+                            state.list.setFilter(chip.remove)
                         }, onMeasure: { rect in
                             state.geometry.chips[chip.id] = rect
                         }, onMeasureIdeal: { width in
@@ -81,8 +81,8 @@ public struct AssetHeaderContentView: View {
             TextField(
                 state.searchPlaceholder,
                 text: Binding(
-                    get: { state.searchText },
-                    set: { state.onSearchChanged?($0) }
+                    get: { state.list.searchText },
+                    set: { state.list.setSearch($0) }
                 )
             )
             .textFieldStyle(.plain)
@@ -91,9 +91,9 @@ public struct AssetHeaderContentView: View {
             .focused($searchFocused)
             .accessibilityLabel("Search assets")
 
-            if !state.searchText.isEmpty {
+            if !state.list.searchText.isEmpty {
                 Button {
-                    state.onSearchChanged?("")
+                    state.list.setSearch("")
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
@@ -136,9 +136,9 @@ public struct AssetHeaderContentView: View {
     private var trailingControls: some View {
         HStack(spacing: state.controlSpacing) {
             Button {
-                state.onToggleFilter?()
+                state.showFilter(!state.showsFilter)
             } label: {
-                let symbol = state.activeFilter.isActive
+                let symbol = state.list.activeFilter.isActive
                     ? "line.3.horizontal.decrease.circle.fill"
                     : "line.3.horizontal.decrease.circle"
                 if state.showsTitles {
@@ -149,12 +149,16 @@ public struct AssetHeaderContentView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .tint(state.activeFilter.isActive ? .accentColor : nil)
+            .tint(state.list.activeFilter.isActive ? .accentColor : nil)
             .fixedSize()
             .help(state.filterTooltip)
             .accessibilityLabel("Filter")
             .accessibilityValue(state.filterAccessibilityValue)
             .measureBarControl("Filter", in: spaceName, geometry: { state.geometry.filter = $0 }, ideal: { state.geometry.idealWidths["Filter"] = $0 })
+            // It stays open while filters combine; a click outside closes it.
+            .popover(isPresented: Binding { state.showsFilter } set: { state.showFilter($0) }, arrowEdge: .top) {
+                AssetFilterContentView(state: state.filter)
+            }
 
             if state.showsViewMenu {
                 Menu {
@@ -178,8 +182,8 @@ public struct AssetHeaderContentView: View {
 
             if state.showsFilesMenu {
                 Menu {
-                    Button("Locate Folder…") { state.onLocateFolder?() }.disabled(state.isReadOnly || !state.hasMissingFiles)
-                    if state.outsideFiles > 0 { Button(state.copyFilesTitle) { state.onCopyFiles?() }.disabled(state.isReadOnly) }
+                    Button("Locate Folder…") { state.onLocateFolder?() }.disabled(state.isReadOnly || !state.list.hasMissingFiles)
+                    if !state.list.outsideFiles.isEmpty { Button(state.copyFilesTitle) { state.onCopyFiles?() }.disabled(state.isReadOnly) }
                     Divider()
                     Button("Manage Assets…") { state.onManage?() }
                 } label: {
@@ -263,27 +267,23 @@ public struct AssetHeaderContentView: View {
 
 /// The Asset panel's empty state overlay when no assets match the active tab, search, or filters.
 public struct AssetEmptyStateView: View {
-    public let state: AssetHeaderState
+    let model: AssetStripModel
 
-    public init(state: AssetHeaderState) {
-        self.state = state
-    }
+    public init(model: AssetStripModel) { self.model = model }
 
     public var body: some View {
-        if !state.emptyMessage.isEmpty {
+        if !model.emptyMessage.isEmpty {
             VStack(spacing: 6) {
-                Text(state.emptyMessage)
+                Text(model.emptyMessage)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
 
-                if state.showsClearButton && !state.compact {
-                    Button(state.clearButtonTitle) {
-                        state.onClearEmptyState?()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                if let title = model.clearTitle, !model.isCompact {
+                    Button(title) { model.clear() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                 }
             }
             .padding(.horizontal, 16)

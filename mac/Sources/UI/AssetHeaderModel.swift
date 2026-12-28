@@ -116,19 +116,9 @@ public struct AssetHeaderGeometry: Equatable {
     public init() {}
 }
 
-/// Observable state for the Asset panel's header bar and empty state, shared between macOS and iPadOS.
+/// The Asset panel's header bar: how its controls fit into its width, its menus, and what they do. What is listed is `AssetStripModel`'s.
 @MainActor @Observable
 public final class AssetHeaderState {
-    public struct TabCounts: Equatable, Sendable {
-        public var shown: Int
-        public var total: Int
-
-        public init(shown: Int = 0, total: Int = 0) {
-            self.shown = shown
-            self.total = total
-        }
-    }
-
     /// What the bar gives up as it narrows, one step after another: nothing is ever cut off or truncated.
     /// A button without its title keeps its symbol and its tooltip.
     public enum BarFit: Int, CaseIterable, Sendable {
@@ -174,28 +164,11 @@ public final class AssetHeaderState {
     public static let smallSearchWidth: CGFloat = 80
     public static let tightSearchWidth: CGFloat = 34
 
-    public var activeTab: AssetKind = .photo
-    public var offersFiles = false
-    public var photoCounts = TabCounts()
-    public var textCounts = TabCounts()
-    public var fileCounts = TabCounts()
-    public var tabFiltersActive: [AssetKind: Bool] = [:]
-    public var activeFilter: AssetFilter = .all
-    public var searchText = ""
-    public var viewOptions = AssetViewOptions.standard
-    public var multipleSources = false
-    public var compact = false
+    public let list: AssetStripModel
+    public let filter: AssetFilterState
+    public private(set) var showsFilter = false
     /// Nothing can be added to a book that is open for reading only.
     public var isReadOnly = false
-    /// The marks that the libraries of the book's photos have.
-    public var declaredMarks: Set<AssetViewOptions.Mark> = []
-    /// How many of the files have their original outside the book, and whether one is missing that a folder may have.
-    public var outsideFiles = 0
-    public var hasMissingFiles = false
-
-    public var emptyMessage = ""
-    public var showsClearButton = false
-    public var clearButtonTitle = "Clear Filters"
 
     public var barWidth: CGFloat = 0 {
         didSet {
@@ -213,22 +186,24 @@ public final class AssetHeaderState {
     /// What was in the bar then.
     @ObservationIgnored private var measuredContent: [String] = []
 
-    @ObservationIgnored public var onSelectTab: ((AssetKind) -> Void)?
-    @ObservationIgnored public var onSearchChanged: ((String) -> Void)?
-    @ObservationIgnored public var onToggleFilter: (() -> Void)?
-    @ObservationIgnored public var onRemoveChip: ((AssetFilter) -> Void)?
-    @ObservationIgnored public var onUpdateView: (((inout AssetViewOptions) -> Void) -> Void)?
     @ObservationIgnored public var onCustomGap: (() -> Void)?
     @ObservationIgnored public var onNewText: (() -> Void)?
     @ObservationIgnored public var onLocateFolder: (() -> Void)?
     @ObservationIgnored public var onCopyFiles: (() -> Void)?
     @ObservationIgnored public var onManage: (() -> Void)?
     @ObservationIgnored public var onImport: (() -> Void)?
-    @ObservationIgnored public var onClearEmptyState: (() -> Void)?
 
-    public init() {}
+    public init(_ list: AssetStripModel) {
+        self.list = list
+        filter = AssetFilterState(list)
+        list.willTell = { [weak self] in self?.recomputeFit() }
+    }
 
     // MARK: - Derived chrome state
+
+    private var activeTab: AssetKind { list.activeTab }
+    private var activeFilter: AssetFilter { list.activeFilter }
+    private var outsideFiles: Int { list.outsideFiles.count }
 
     public func isPast(_ step: BarFit) -> Bool { barFit.rawValue >= step.rawValue }
     public var showsTitles: Bool { !isPast(.symbols) }
@@ -253,6 +228,12 @@ public final class AssetHeaderState {
         isPast(.withoutCounts) ? 4 : 8
     }
 
+    /// Opens the filter's popover, or closes it.
+    public func showFilter(_ shows: Bool) {
+        if shows, !showsFilter { filter.prepare() }
+        if showsFilter != shows { showsFilter = shows }
+    }
+
     public var filterTooltip: String {
         activeFilter.isActive
             ? "Filtered: " + activeFilter.summary(for: activeTab)
@@ -265,11 +246,11 @@ public final class AssetHeaderState {
 
     public var tabs: [TabItem] {
         var items = [
-            TabItem(kind: .photo, label: tabLabel("Photos", kind: .photo, counts: photoCounts, includeCounts: showsCounts)),
-            TabItem(kind: .text, label: tabLabel("Texts", kind: .text, counts: textCounts, includeCounts: showsCounts)),
+            TabItem(kind: .photo, label: tabLabel("Photos", kind: .photo, includeCounts: showsCounts)),
+            TabItem(kind: .text, label: tabLabel("Texts", kind: .text, includeCounts: showsCounts)),
         ]
-        if offersFiles {
-            items.append(TabItem(kind: .file, label: tabLabel("Files", kind: .file, counts: fileCounts, includeCounts: showsCounts)))
+        if list.state.offersFiles {
+            items.append(TabItem(kind: .file, label: tabLabel("Files", kind: .file, includeCounts: showsCounts)))
         }
         return items
     }
@@ -287,10 +268,10 @@ public final class AssetHeaderState {
         return result
     }
 
-    public func tabLabel(_ name: String, kind: AssetKind, counts: TabCounts, includeCounts: Bool) -> String {
+    func tabLabel(_ name: String, kind: AssetKind, includeCounts: Bool) -> String {
         guard includeCounts else { return name }
-        let narrowed = (tabFiltersActive[kind] ?? false) || !searchText.isEmpty
-        return narrowed ? "\(name) \(counts.shown)/\(counts.total)" : "\(name) \(counts.total)"
+        let narrowed = list.filter(of: kind).isActive || !list.searchText.isEmpty, total = list.totalCount(of: kind)
+        return narrowed ? "\(name) \(list.shownCount(of: kind))/\(total)" : "\(name) \(total)"
     }
 
     public func requestSearchFocus() {
@@ -300,14 +281,14 @@ public final class AssetHeaderState {
     @discardableResult
     public func removeChip(labeled prefix: String) -> Bool {
         guard let chip = chips.first(where: { ($0.label + "  ×").hasPrefix(prefix) }) else { return false }
-        onRemoveChip?(chip.remove)
+        list.setFilter(chip.remove)
         return true
     }
 
     // MARK: - Shared View menu
 
     public func viewMenuSections() -> [AssetViewMenuSection] {
-        let options = viewOptions
+        let options = list.viewOptions
         var sections: [AssetViewMenuSection] = []
         switch activeTab {
         case .photo:
@@ -327,10 +308,10 @@ public final class AssetHeaderState {
             var toggles = [
                 AssetViewMenuItem(id: "show.captureTime", title: "Show Capture Time", isChecked: options.showCaptureTime, action: .toggleCaptureTime),
             ]
-            if multipleSources {
+            if list.hasMultipleSources {
                 toggles.append(AssetViewMenuItem(id: "show.sources", title: "Show Source Indicators", isChecked: options.showSourceIndicators, action: .toggleSourceIndicators))
             }
-            for mark in AssetViewOptions.Mark.allCases where declaredMarks.contains(mark) {
+            for mark in AssetViewOptions.Mark.allCases where list.declaredMarks.contains(mark) {
                 toggles.append(AssetViewMenuItem(id: "show." + mark.rawValue, title: mark.title, isChecked: !options.hiddenMarks.contains(mark), action: .toggleMark(mark)))
             }
             sections.append(AssetViewMenuSection(id: "toggles", heading: nil, items: toggles))
@@ -339,7 +320,7 @@ public final class AssetHeaderState {
                 AssetViewMenuItem(id: "sort.name", title: "Name", isChecked: options.textSort == .name, action: .textSort(.name)),
                 AssetViewMenuItem(id: "sort.import", title: "Import Order", isChecked: options.textSort == .importOrder, action: .textSort(.importOrder)),
             ]))
-            if multipleSources {
+            if list.hasMultipleSources {
                 sections.append(AssetViewMenuSection(id: "toggles", heading: nil, items: [
                     AssetViewMenuItem(id: "show.sources", title: "Show Source Indicators", isChecked: options.showSourceIndicators, action: .toggleSourceIndicators),
                 ]))
@@ -352,21 +333,21 @@ public final class AssetHeaderState {
 
     public func performViewMenuAction(_ action: AssetViewMenuAction) {
         switch action {
-        case .photoSort(let sort): onUpdateView? { $0.photoSort = sort }
-        case .textSort(let sort): onUpdateView? { $0.textSort = sort }
-        case .grouping(let grouping): onUpdateView? { $0.grouping = grouping }
-        case .gapMinutes(let minutes): onUpdateView? { $0.grouping = .gap; $0.gapMinutes = minutes }
+        case .photoSort(let sort): list.updateView { $0.photoSort = sort }
+        case .textSort(let sort): list.updateView { $0.textSort = sort }
+        case .grouping(let grouping): list.updateView { $0.grouping = grouping }
+        case .gapMinutes(let minutes): list.updateView { $0.grouping = .gap; $0.gapMinutes = minutes }
         case .customGap: onCustomGap?()
-        case .toggleCaptureTime: onUpdateView? { $0.showCaptureTime.toggle() }
-        case .toggleSourceIndicators: onUpdateView? { $0.showSourceIndicators.toggle() }
-        case .toggleMark(let mark): onUpdateView? { $0.hiddenMarks.formSymmetricDifference([mark]) }
+        case .toggleCaptureTime: list.updateView { $0.showCaptureTime.toggle() }
+        case .toggleSourceIndicators: list.updateView { $0.showSourceIndicators.toggle() }
+        case .toggleMark(let mark): list.updateView { $0.hiddenMarks.formSymmetricDifference([mark]) }
         }
     }
 
     // MARK: - Responsive fit
 
     public func recomputeFit() {
-        guard !compact, barWidth > 0 else {
+        guard !list.isCompact, barWidth > 0 else {
             if barFit != .full { barFit = .full }
             return
         }
@@ -381,12 +362,12 @@ public final class AssetHeaderState {
         }
         let next = Self.bestFit(
             barWidth: barWidth,
-            offersFiles: offersFiles,
+            offersFiles: list.state.offersFiles,
             activeTab: activeTab,
             photoLabels: (
-                tabLabel("Photos", kind: .photo, counts: photoCounts, includeCounts: true),
-                tabLabel("Texts", kind: .text, counts: textCounts, includeCounts: true),
-                tabLabel("Files", kind: .file, counts: fileCounts, includeCounts: true)
+                tabLabel("Photos", kind: .photo, includeCounts: true),
+                tabLabel("Texts", kind: .text, includeCounts: true),
+                tabLabel("Files", kind: .file, includeCounts: true)
             ),
             chipLabels: chipTitles
         )
@@ -400,14 +381,14 @@ public final class AssetHeaderState {
         (measuredFit, measuredContent) = (fit, content)
         geometry.leadingWidth = leadingWidth
         geometry.trailingWidth = trailingWidth
-        guard !compact, overflows else { return }
+        guard !list.isCompact, overflows else { return }
         let next = step(after: fit)
         if next.rawValue > barFit.rawValue { barFit = next }
     }
     /// What the widths depend on, besides the step.
     private var content: [String] {
-        [activeTab.rawValue, tabLabel("", kind: .photo, counts: photoCounts, includeCounts: true), tabLabel("", kind: .text, counts: textCounts, includeCounts: true),
-         offersFiles ? tabLabel("", kind: .file, counts: fileCounts, includeCounts: true) : "-"] + chipTitles
+        [activeTab.rawValue, tabLabel("", kind: .photo, includeCounts: true), tabLabel("", kind: .text, includeCounts: true),
+         list.state.offersFiles ? tabLabel("", kind: .file, includeCounts: true) : "-"] + chipTitles
     }
     private var overflows: Bool {
         guard barWidth > 0, geometry.leadingWidth > 0, geometry.trailingWidth > 0 else { return false }

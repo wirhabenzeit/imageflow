@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowMacViews
 import ImageFlowPhotosLibrary
+import ImageFlowUI
 
 /// Access to the Photos library, as the Electron app asks for it (desktop/main.ts, the `allow` repair; desktop/
 /// document-session.ts `askForPhotosAccess`): the system asks once, after that only System Settings gives it. The

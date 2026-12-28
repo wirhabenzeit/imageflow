@@ -121,17 +121,11 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
 
     init(_ model: MarkdownEditorModel, _ text: BookText, of book: BookWindowController?) {
         (self.model, self.text, self.book) = (model, text, book)
-        let window = EditorPanelWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        let window = EditorPanelWindow([.titled, .closable, .miniaturizable, .resizable])
         textView = MarkdownTextView(model)
         super.init(window: window)
-        (window.isReleasedWhenClosed, window.isRestorable, window.minSize, window.delegate) = (false, false, NSSize(width: 680, height: 420), self)
         window.toolbarStyle = .unifiedCompact
-        let host = NSHostingController(rootView: MarkdownEditorView(model: model) { MarkdownSource(view: textView) })
-        host.sizingOptions = []
-        host.sceneBridgingOptions = [.toolbars]
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 1060, height: 720))
-        QuietChecks.keepBack(window)
+        fillWindow(with: MarkdownEditorView(model: model) { [textView] in MarkdownSource(view: textView) }, size: NSSize(width: 1060, height: 720), minSize: NSSize(width: 680, height: 420), hasToolbar: true, isListed: true)
         model.onChange = { [weak self] in self?.showState() }
         model.onFollow = { [weak textView] in textView?.follow() }
         showState()

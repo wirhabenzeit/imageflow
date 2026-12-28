@@ -17,22 +17,14 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
 
     init(_ templates: AppTemplates, _ books: BookDocumentController) {
         (self.templates, self.books) = (templates, books)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 500), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        let window = NSWindow([.titled, .closable, .resizable])
         super.init(window: window)
         window.title = "New Book"
-        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize) = (false, false, true, NSSize(width: 520, height: 400))
         state.onCreate = { [weak self] in self?.create($0, withOpeningSpreads: $1) }
         state.onCancel = { [weak self] in self?.window?.performClose(nil) }
         state.onManage = { NSApp.sendAction(#selector(DocumentAppDelegate.showTemplates(_:)), to: nil, from: nil) }
         templates.onChange { [weak self] in self?.show() }
-        let host = NSHostingController(rootView: NewBookContentView(state: state))
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 720, height: 500))
-        window.delegate = self
-        window.center()
-        if !BookJobs.automated { windowFrameAutosaveName = "NewBookWindow" }
-        QuietChecks.keepBack(window)
+        fillWindow(with: NewBookContentView(state: state), size: NSSize(width: 720, height: 500), minSize: NSSize(width: 520, height: 400), savedAs: "NewBookWindow")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowPictures
+import ImageFlowUI
 import UniformTypeIdentifiers
 
 /// The files of a drag from another app that the book can take: those of the Finder, or ones that the other app has yet to write, as a browser's pictures.

@@ -313,7 +313,7 @@ final class TestControl {
     private func trust(_ command: [String: Any], _ book: BookWindowController) async {
         if command["op"] as? String == "answer" {
             guard book.trustQuestion.isAsking else { return reply(["error": "no trust question is on show"]) }
-            book.trustQuestion.choose(trust: command["trust"] as? Bool ?? false)
+            if command["trust"] as? Bool == true { book.trustQuestion.state?.trust() } else { book.trustQuestion.state?.decline() }
             for _ in 0..<50 where book.trustQuestion.isAsking || book.bookWindow.attachedSheet != nil {
                 try? await Task.sleep(for: .milliseconds(20))
             }
@@ -955,7 +955,7 @@ final class TestControl {
         var menuTitles: [String]?
         switch command["op"] as? String {
         case "tab":
-            if let raw = command["tab"] as? String, let kind = AssetKind(rawValue: raw) { strip.setTab(kind) }
+            if let raw = command["tab"] as? String, let kind = AssetKind(rawValue: raw) { strip.model.setTab(kind) }
         case "filter":
             // A placement name, or the filter's fields.
             var filter = AssetFilter.all
@@ -965,11 +965,11 @@ final class TestControl {
             if let raw = command["flag"] as? String, let flag = AssetFilter.Flag(rawValue: raw) { filter.flag = flag }
             if let colors = command["colors"] as? [String] { filter.colors = Set(colors.compactMap(AssetColorLabel.init(rawValue:))) }
             if let sources = command["sources"] as? [String] { filter.sources = Set(sources) }
-            strip.setFilter(filter)
+            strip.model.setFilter(filter)
         case "search":
-            strip.setSearch(command["text"] as? String ?? "")
+            strip.model.setSearch(command["text"] as? String ?? "")
         case "view":
-            var options = strip.viewOptions
+            var options = strip.model.viewOptions
             if let raw = command["sort"] as? String, let sort = AssetViewOptions.PhotoSort(rawValue: raw) { options.photoSort = sort }
             if let raw = command["textSort"] as? String, let sort = AssetViewOptions.TextSort(rawValue: raw) { options.textSort = sort }
             if let raw = command["grouping"] as? String, let grouping = AssetViewOptions.Grouping(rawValue: raw) { options.grouping = grouping }
@@ -977,7 +977,7 @@ final class TestControl {
             if let show = command["showSourceIndicators"] as? Bool { options.showSourceIndicators = show }
             if let marks = command["hiddenMarks"] as? [String] { options.hiddenMarks = Set(marks.compactMap(AssetViewOptions.Mark.init)) }
             if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
-            strip.setViewOptions(options)
+            strip.model.setViewOptions(options)
         case "select":
             strip.select(ids: command["ids"] as? [String] ?? [], chooses: true)
         case "shot":
@@ -1006,21 +1006,21 @@ final class TestControl {
         case "popover":
             // The Filter popover (C-8): `open`, `close`, or `choose` the control with that title; it stays open.
             switch command["do"] as? String {
-            case "open": strip.openFilterPopover()
-            case "close": strip.closeFilterPopover()
+            case "open": strip.headerState.showFilter(true)
+            case "close": strip.headerState.showFilter(false)
             case "shot":
                 guard let path = command["path"] as? String, let content = strip.filterPopoverContent, Self.shot(content, path: path) else {
                     return reply(["error": "could not capture the popover"])
                 }
             case "choose":
-                guard let title = command["title"] as? String, strip.chooseInFilterPopover(titled: title) else {
+                guard let title = command["title"] as? String, strip.headerState.filter.choose(titled: title) else {
                     return reply(["error": "no popover control " + (command["title"] as? String ?? "")])
                 }
             default: break
             }
-            menuTitles = strip.filterPopoverTitles()
+            menuTitles = strip.headerState.filter.controlTitles()
         case "chip":
-            guard let label = command["label"] as? String, strip.removeChip(labeled: label) else {
+            guard let label = command["label"] as? String, strip.headerState.removeChip(labeled: label) else {
                 return reply(["error": "no chip " + (command["label"] as? String ?? "")])
             }
         case "toggle":
@@ -1064,9 +1064,9 @@ final class TestControl {
         let tiles = strip.tileFrames
         var value: [String: Any] = [
             "visible": book.assetsVisible,
-            "chips": strip.chipTitles,
-            "tabs": strip.tabTitles,
-            "popoverShown": strip.filterPopoverVisible,
+            "chips": strip.headerState.chipTitles,
+            "tabs": strip.headerState.tabTitles,
+            "popoverShown": strip.headerState.showsFilter,
             "files": state?.fileList.map(\.id) ?? [],
             "fileNames": state.map { Dictionary(uniqueKeysWithValues: $0.fileList.map { ($0.id, $0.fileName) }) } ?? [:],
             "offersFiles": state?.offersFiles ?? false,
@@ -1075,27 +1075,27 @@ final class TestControl {
             "scrolledBy": strip.scrolledBy,
             "centre": strip.centreID ?? NSNull(),
             "preferredHeight": strip.preferredHeight,
-            "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
+            "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.headerState.barButtonTitles, "searchWidth": strip.headerState.searchFieldWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,
             "cards": strip.cardParts.mapValues { $0.map { ["name": $0.name, "text": $0.text, "frame": [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height]] as [String: Any] } },
-            "gapMinutes": strip.viewOptions.gapMinutes,
-            "showSourceIndicators": strip.viewOptions.showSourceIndicators,
-            "tab": strip.activeTab.rawValue,
-            "filter": strip.activeFilter.placement.rawValue,
-            "filterActive": strip.activeFilter.isActive,
-            "search": strip.searchText,
-            "sort": strip.viewOptions.photoSort.rawValue,
-            "grouping": strip.viewOptions.grouping.rawValue,
+            "gapMinutes": strip.model.viewOptions.gapMinutes,
+            "showSourceIndicators": strip.model.viewOptions.showSourceIndicators,
+            "tab": strip.model.activeTab.rawValue,
+            "filter": strip.model.activeFilter.placement.rawValue,
+            "filterActive": strip.model.activeFilter.isActive,
+            "search": strip.model.searchText,
+            "sort": strip.model.viewOptions.photoSort.rawValue,
+            "grouping": strip.model.viewOptions.grouping.rawValue,
             "displayedIDs": strip.displayedIDs,
             "selectedIDs": strip.selectedIDs,
-            "sections": strip.sectionLabels,
+            "sections": strip.model.sections.compactMap(\.label),
             "captured": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, $0.captured ?? "") }) } ?? [:],
             "titles": state.map { Dictionary($0.photos.map { ($0.id, $0.title) } + $0.texts.map { ($0.id, $0.title) }) { first, _ in first } } ?? [:],
             "sheet": book.requested,
             "photoPlaces": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, ($0.places ?? []).map(\.sheet)) }) } ?? [:],
             "photos": state?.photos.count ?? 0,
             "texts": state?.texts.count ?? 0,
-            "visibleCount": strip.visibleCount,
+            "visibleCount": strip.model.visibleCount,
             "photoUsage": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, $0.usage) }) } ?? [:],
             "textUsage": state.map { Dictionary(uniqueKeysWithValues: $0.texts.map { ($0.id, $0.usage) }) } ?? [:],
             "unusedPhotos": state?.photos.filter(\.unused).count ?? 0,
@@ -1278,7 +1278,7 @@ final class TestControl {
     }
 
     /// `{"cmd":"layouts", …}`: the picker's state for checks, plus the actions that drive it. A switch runs the
-    /// real tile-click path — the picker's own `onChooseLayout`, which routes through the coordinator like a
+    /// real tile-click path — the picker's own `onChoose`, which routes through the coordinator like a
     /// sidebar edit — with the definition named, or the first allowed choice that is not the current one.
     private func layouts(_ command: [String: Any], _ book: BookWindowController) {
         let inspector = book.inspector!
@@ -1291,7 +1291,7 @@ final class TestControl {
             guard let definition, !state.spreadId.isEmpty else {
                 return reply(["error": "switch needs a layout choice"])
             }
-            picker.onChooseLayout?(definition)
+            picker.onChoose?(definition)
         case "toggle":
             inspector.toggle()
         case "state", nil:
@@ -1325,12 +1325,9 @@ final class TestControl {
         value["owed"] = LayoutPreviewCache.shared.isOwed(state.previewKey)
         value["clock"] = book.tileClock.map { ["sheet": $0.sheet, "done": $0.isDone, "cached": $0.isCached, "milliseconds": $0.steps.last?.at ?? 0] as [String: Any] } ?? NSNull()
         // Every tile's place as the span grid lays it out (id, span, row and frame), for the span checks.
-        value["tiles"] = picker.tileFrames()
-        value["aspectRatios"] = state.choices.map(\.aspectRatio)
-        if command["tileStats"] as? Bool == true {
-            var stats: [String: Any] = [:]
-            for choice in state.choices { stats[choice.id] = picker.tileColorStatistics(for: choice.id) ?? NSNull() }
-            value["tileStats"] = stats
+        let grid = LayoutGrid(choices: state.choices, isCompact: inspector.sections.isCompact)
+        value["tiles"] = zip(state.choices, grid.tiles(width: picker.width)).map { choice, tile in
+            ["id": choice.id, "span": tile.span, "row": tile.row, "x": tile.frame.minX, "y": tile.frame.minY, "width": tile.frame.width, "height": tile.frame.height] as [String: Any]
         }
         if let sheet = inspector.stateSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
         reply(value)
@@ -1492,7 +1489,6 @@ final class TestControl {
             "axes": state.axes.map { ["tag": $0.tag, "current": $0.current ?? NSNull(), "layouts": $0.options.map(\.layout)] as [String: Any] },
             "fields": Self.fields(form.visibleFields),
             "bookFields": Self.fields(book.sidebar.list.bookSettings.visibleFields),
-            "pickerHeight": inspector.layoutPicker.window == nil ? 0 : inspector.layoutPicker.frame.height,
             "inspectorHeight": inspector.sections.showsParameters ? form.fold.height : 0,
             "contentsTitle": contents.title,
             "contentsCount": contents.items.count,
@@ -1515,7 +1511,6 @@ final class TestControl {
             "scrollHeight": inspector.pane.documentHeight,
             "scrollViewport": inspector.pane.viewportHeight,
             "contentHeight": inspector.pane.contentHeight,
-            "pickerContentHeight": inspector.layoutPicker.contentHeight(width: inspector.layoutPicker.frame.width),
         ]
         let picked = selected.state?.selectedPhoto
         var selectedPhoto: [String: Any] = [
@@ -1645,17 +1640,14 @@ final class TestControl {
             return reply(["error": "unknown panels op"])
         }
         book.bookWindow.contentView?.layoutSubtreeIfNeeded()
-        let picker = inspector.layoutPicker, showsPicker = picker.window != nil
         reply([
             "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden,
                         "compact": sidebar.list.compact, "savedWidth": sidebar.savedWidth],
             "inspector": ["mode": inspector.mode.rawValue, "width": inspector.occupiedWidth,
                           "hidden": !inspector.isShown, "savedWidth": inspector.savedWidth,
-                          "pickerCompact": picker.compact, "pickerLabels": picker.showsLabels,
-                          "columns": picker.columnCount, "templateCollapsed": !inspector.sections.layouts.isOpen,
-                          "pickerHeight": showsPicker ? picker.frame.height : 0, "parametersHidden": !inspector.sections.showsParameters,
+                          "templateCollapsed": !inspector.sections.layouts.isOpen,
+                          "parametersHidden": !inspector.sections.showsParameters,
                           "parametersHeight": inspector.sections.showsParameters ? inspector.sections.parameters.fold.height : 0,
-                          "pickerContentHeight": picker.contentHeight(width: picker.frame.width),
                           "scrollHeight": inspector.pane.documentHeight, "scrollViewport": inspector.pane.viewportHeight,
                           "scrollY": inspector.pane.scrollOffset, "contentHeight": inspector.pane.contentHeight],
             "assets": ["mode": book.assetsMode.rawValue, "height": book.assetStrip.isHidden ? 0 : book.assetStrip.frame.height,
