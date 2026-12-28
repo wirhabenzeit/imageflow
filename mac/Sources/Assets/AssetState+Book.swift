@@ -65,19 +65,3 @@ extension AssetState {
             + use.aside.compactMap { place in place.sheet.map { AssetPlace(label: place.label + " (Set Aside)", sheet: $0) } }
     }
 }
-
-// MARK: - What a tile says of its state
-
-/// In a word or two, as the Electron strip's label; nil for a source that is as it should be.
-public func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil, isOutOfDate: Bool = false) -> String? {
-    if isPending { return "Loading" }
-    if isOutOfDate, state == nil || state == "available" { return "Out of date" }
-    switch state {
-    case nil, "available": return nil
-    case "missing": return "Missing"
-    case "offline": return "Offline"
-    case "denied": return "No access"
-    case "unapproved": return problem == "Original on another Mac" ? "On another Mac" : "Not approved"
-    default: return "Unavailable"
-    }
-}

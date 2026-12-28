@@ -16,7 +16,7 @@ public final class AssetFilterState {
     public private(set) var showsFavorites = false
 
     /// The icon of a source, if the platform has one, as that of the app on the Mac.
-    @ObservationIgnored public var sourceIcon: ((String) -> CGImage?)?
+    @ObservationIgnored public var sourceIcon: ((AssetSource) -> CGImage?)?
 
     init(_ list: AssetStripModel) { self.list = list }
 
@@ -257,27 +257,9 @@ public struct AssetFilterContentView: View {
         }
     }
 
-    @ViewBuilder private func sourceBadge(_ source: String) -> some View {
-        if let cg = state.sourceIcon?(source) {
-            Image(decorative: cg, scale: 2)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 14, height: 14)
-        } else {
-            Image(systemName: sourceSymbol(source))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func sourceSymbol(_ source: String) -> String {
-        switch source {
-        case "package": "book.closed"
-        case "linked": "link"
-        case "lightroom": "camera.aperture"
-        case "photos": "photo.on.rectangle"
-        default: "folder"
-        }
+    private func sourceBadge(_ provider: String) -> some View {
+        let source = AssetSource(provider: provider)
+        return AssetSourceMark(source: source, icon: state.sourceIcon?(source)).frame(width: 14, height: 14)
     }
 
     private func swatchColor(_ label: AssetColorLabel) -> Color {

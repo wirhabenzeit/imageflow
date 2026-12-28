@@ -21,17 +21,6 @@ private func assetSnapshot(of view: NSView) -> NSImage? {
     return image
 }
 
-/// The AppKit colour of a Lightroom label.
-func assetLabelColor(_ label: AssetColorLabel) -> NSColor {
-    switch label {
-    case .red: .systemRed
-    case .yellow: .systemYellow
-    case .green: .systemGreen
-    case .blue: .systemBlue
-    case .purple: .systemPurple
-    }
-}
-
 /// A menu item that runs a closure: the strip's menus are rebuilt from state on every open, so their actions
 /// capture what they change instead of routing through tags.
 @MainActor
@@ -302,11 +291,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
             onCopy?(model.outsideFiles.map { (AssetKind.file, $0.id) })
         }
         headerState.onImport = { [weak self] in self?.onImport?() }
-        headerState.filter.sourceIcon = { source in
-            let image = AssetSourceBadge.image(for: source)
-            var rect = NSRect(origin: .zero, size: image.size)
-            return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        }
+        headerState.filter.sourceIcon = { AssetAppIcons.images[$0] }
 
         // Its place is the bar's: with sizes of its own SwiftUI and Auto Layout change each other without end.
         barHost.sizingOptions = []
@@ -603,35 +588,21 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         var texts: [String: [String]] = [:]
         for item in collectionView.visibleItems() {
             guard let id = item.view.identifier?.rawValue else { continue }
-            texts[id] = Self.badgeTexts(in: item.view)
+            guard let badges = (item as? AssetPhotoItem)?.model.badges else {
+                texts[id] = ((item as? AssetTextItem)?.model.words.source ?? (item as? AssetFileItem)?.model.words.source) == nil ? [] : ["source"]
+                continue
+            }
+            texts[id] = [badges.count.map { "count:" + $0 }, badges.source.map { _ in "source" }, badges.time.map { "time:" + $0 }, badges.state.map { "state:" + $0 }].compactMap { $0 }
         }
         return texts
-    }
-
-    private static func badgeTexts(in view: NSView) -> [String] {
-        var found: [String] = []
-        if let badge = view as? AssetCountBadge, !badge.isHidden { found.append("count:" + badge.shownText) }
-        if let chip = view as? AssetPhotoChip, !chip.isHidden { found.append(chip.name + ":" + chip.shownText) }
-        if let source = view as? AssetSourceBadge, !source.isHidden { found.append("source") }
-        for subview in view.subviews { found += badgeTexts(in: subview) }
-        return found
     }
 
     /// What each visible photo tile shows of its picture ("loaded", "loading" or "failed"), by asset ID, for checks.
     public var tileThumbnailStates: [String: String] {
         var states: [String: String] = [:]
-        func find(in view: NSView) -> AssetThumbnailView? {
-            if let thumbnail = view as? AssetThumbnailView { return thumbnail }
-            for subview in view.subviews { if let found = find(in: subview) { return found } }
-            return nil
-        }
-        for item in collectionView.visibleItems() {
-            guard let id = item.view.identifier?.rawValue, let thumbnail = find(in: item.view) else { continue }
-            switch thumbnail.loadState {
-            case .loaded: states[id] = thumbnail.image == nil ? "loading" : "loaded"
-            case .loading: states[id] = "loading"
-            case .failed: states[id] = "failed"
-            }
+        for case let item as AssetPhotoItem in collectionView.visibleItems() {
+            guard let id = item.view.identifier?.rawValue else { continue }
+            states[id] = item.model.loadState.rawValue
         }
         return states
     }
@@ -873,12 +844,21 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         layoutSubtreeIfNeeded()
         var cards: [String: [(name: String, text: String, frame: NSRect)]] = [:]
         for item in collectionView.visibleItems() {
-            guard let id = item.view.identifier?.rawValue, let parts = (item as? AssetTextItem)?.parts ?? (item as? AssetFileItem)?.parts else { continue }
+            guard let id = item.view.identifier?.rawValue else { continue }
             item.view.layoutSubtreeIfNeeded()
-            cards[id] = parts.map { ($0.name, $0.text, $0.view.frame) }
+            let frames: [String: CGRect], texts: [String: String]
+            if let model = (item as? AssetTextItem)?.model {
+                (frames, texts) = (model.parts.frames, ["title": model.words.title, "file": model.words.fileName, "excerpt": model.words.excerpt, "line": Self.line(model.words.state, model.words.line)])
+            } else if let model = (item as? AssetFileItem)?.model {
+                (frames, texts) = (model.parts.frames, ["title": model.words.title, "line": Self.line(model.words.state, model.words.line)])
+            } else { continue }
+            let height = item.view.bounds.height
+            cards[id] = frames.sorted { $0.key < $1.key }.map { ($0.key, texts[$0.key] ?? "", NSRect(x: $0.value.minX, y: height - $0.value.maxY, width: $0.value.width, height: $0.value.height)) }
         }
         return cards
     }
+
+    private static func line(_ state: String?, _ rest: String) -> String { [state, rest].compactMap { $0 }.joined(separator: " · ") }
 
     // MARK: - Keyboard
 
@@ -1018,8 +998,8 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         let contents: NSImage
         switch asset {
         case .photo(let photo):
-            let item = visibleItem(withID: photo.id) as? AssetPhotoItem
-            let box = item.map { collectionView.convert($0.thumbnailView.bounds, from: $0.thumbnailView) } ?? .zero
+            let item = visibleItem(withID: photo.id)
+            let box = item.map { collectionView.convert($0.view.bounds, from: $0.view) } ?? .zero
             if let path = photo.thumbnailPath ?? photo.originalPath,
                let image = AssetThumbnailCache.shared.cachedImage(for: path) {
                 frame = assetAspectFitRect(for: NSSize(width: image.width, height: image.height), in: box)

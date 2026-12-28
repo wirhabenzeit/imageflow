@@ -360,6 +360,49 @@ final class AssetStripTests: XCTestCase {
         XCTAssertFalse(viewTitles.contains("Show Source Indicators"), "only once photos come from several sources")
     }
 
+    /// The tiles are SwiftUI, and clicks and drags the collection view's.
+    func testAPhotoTileLeavesThePointerToTheCollection() throws {
+        let (window, strip) = makeStrip()
+        strip.model.apply(AssetState(photos: [photo("a"), photo("b")], texts: []))
+        strip.layoutSubtreeIfNeeded()
+        let tile = try XCTUnwrap(strip.tileFrames.first), content = try XCTUnwrap(window.contentView)
+        for point in [NSPoint(x: tile.midX, y: tile.midY), NSPoint(x: tile.minX + 8, y: tile.minY + 8), NSPoint(x: tile.minX + 8, y: tile.maxY - 8)] {
+            var view = content.hitTest(point)
+            XCTAssertFalse(String(describing: view.map { type(of: $0) }).contains("Hosting"))
+            while let one = view, !(one is NSCollectionView) { view = one.superview }
+            XCTAssertNotNil(view, "the click goes up to the collection view")
+        }
+    }
+
+    /// Of a card only the pencil takes clicks itself, and only where the text can be edited.
+    func testThePencilOfATextTakesItsClicks() throws {
+        let (window, strip) = makeStrip()
+        strip.model.apply(AssetState(photos: [], texts: [text("a")]))
+        strip.model.setTab(.text)
+        strip.layoutSubtreeIfNeeded()
+        let tile = try XCTUnwrap(strip.tileFrames.first), content = try XCTUnwrap(window.contentView)
+        let pencil = try XCTUnwrap(strip.cardParts["a"]?.first { $0.name == "edit" }?.frame).offsetBy(dx: tile.minX, dy: tile.minY)
+        func isHosted(_ point: NSPoint) -> Bool { String(describing: content.hitTest(point).map { type(of: $0) }).contains("Hosting") }
+        XCTAssertTrue(isHosted(NSPoint(x: pencil.midX, y: pencil.midY)))
+        XCTAssertFalse(isHosted(NSPoint(x: tile.midX, y: tile.midY)))
+        strip.isReadOnly = true
+        strip.model.apply(AssetState(photos: [], texts: [text("a")]))
+        XCTAssertFalse(isHosted(NSPoint(x: pencil.midX, y: pencil.midY)))
+    }
+
+    func testTheCardsSayWhereTheirPartsAre() throws {
+        let (_, strip) = makeStrip()
+        var plain = text("plain")
+        plain.provider = "linked"
+        strip.model.apply(AssetState(photos: [], texts: [plain, TextAsset(id: "named", title: "A headline", fileName: "named.md", excerpt: "We left early", words: 3, originalPath: nil, usage: "", unused: true)]))
+        strip.model.setTab(.text)
+        let cards = strip.cardParts
+        XCTAssertEqual(cards["plain"]?.map(\.name), ["edit", "excerpt", "file", "line", "title"])
+        XCTAssertEqual(cards["named"]?.first { $0.name == "line" }?.text, "3 words · Not placed")
+        let card = NSRect(origin: .zero, size: try XCTUnwrap(strip.tileFrames.first).size)
+        for part in try XCTUnwrap(cards["named"]) { XCTAssertTrue(card.contains(part.frame), part.name) }
+    }
+
     func testStripAppliesStateTabsAndFilters() {
         let (_, strip) = makeStrip()
         XCTAssertEqual(strip.preferredHeight, 170)
