@@ -3,14 +3,14 @@ import QuartzCore
 
 /// The sheets of the book, drawn from `SheetImageCache`. Scrolls to a sheet without showing undecoded previews,
 /// and slides sheets to their new places after a reorder.
-final class SheetDocumentView: NSView {
-    struct ViewportAnchor {
+public final class SheetDocumentView: NSView {
+    public struct ViewportAnchor {
         let sheetIndex: Int
         let u: CGFloat
         let v: CGFloat
     }
 
-    var sheets: [SheetItem] = [] {
+    public var sheets: [SheetItem] = [] {
         didSet {
             if oldValue.count == sheets.count, sheetFrames.count == sheets.count {
                 var changed: [Int] = []
@@ -32,23 +32,23 @@ final class SheetDocumentView: NSView {
         }
     }
     /// What stands above each sheet.
-    var captions: [SheetCaption] = [] { didSet { if oldValue != captions { needsDisplay = true } } }
+    public var captions: [SheetCaption] = [] { didSet { if oldValue != captions { needsDisplay = true } } }
     /// The guides of a spread and of the cover, whether they show, and which sheet the cover is.
-    var spreadGuides: [SheetGuide] = [], coverGuides: [SheetGuide] = []
-    var showsGuides = false
-    var coverIndex: Int?
-    var guideViews: [Int: SheetGuidesView] = [:]
-    var hoverView: SheetHoverView?
+    public var spreadGuides: [SheetGuide] = [], coverGuides: [SheetGuide] = []
+    public var showsGuides = false
+    public var coverIndex: Int?
+    public var guideViews: [Int: SheetGuidesView] = [:]
+    public var hoverView: SheetHoverView?
     /// Of a sheet: the box at a point of it, in parts of it; and whether its pages have layouts of their own.
-    var boxUnder: ((Int, CGPoint) -> CGRect?)?
-    var isSplit: ((Int) -> Bool)?
+    public var boxUnder: ((Int, CGPoint) -> CGRect?)?
+    public var isSplit: ((Int) -> Bool)?
     /// The menu of a sheet other than the one being edited.
-    var onMenu: ((Int) -> NSMenu?)?
+    public var onMenu: ((Int) -> NSMenu?)?
     /// Sheets with no place on the canvas: a hidden cover.
-    var hiddenSheets: Set<Int> = []
-    var columns = 1
+    public var hiddenSheets: Set<Int> = []
+    public var columns = 1
 
-    var selection = 0 {
+    public var selection = 0 {
         didSet {
             guard oldValue != selection else { return }
             hoverView?.hover = nil
@@ -69,17 +69,17 @@ final class SheetDocumentView: NSView {
     }
 
     /// A click on another sheet than the selected one.
-    var onSelect: ((Int, _ point: CGPoint) -> Void)?
+    public var onSelect: ((Int, _ point: CGPoint) -> Void)?
     /// A plain click on the selected sheet, with its position as a fraction of the sheet's size.
-    var onSelectedClick: ((Int, CGPoint) -> Void)?
+    public var onSelectedClick: ((Int, CGPoint) -> Void)?
     /// A smaller decoded image for jumps beyond the canvas cache. Match the exact
     /// item ID so an edited or reordered sheet never borrows another revision.
-    var fallbackImage: ((UUID) -> CGImage?)?
+    public var fallbackImage: ((UUID) -> CGImage?)?
     /// What would get what is dragged over the canvas (CanvasDrops.swift).
-    var drop: DropHighlight? { didSet { if oldValue != drop || drop != nil { showDrop() } } }
-    var dropOutline: BoxOutlineView?
+    public var drop: DropHighlight? { didSet { if oldValue != drop || drop != nil { showDrop() } } }
+    public var dropOutline: BoxOutlineView?
     /// What the open editor edits: its outline is the stronger one while it is there.
-    var edited: DropHighlight? {
+    public var edited: DropHighlight? {
         didSet {
             guard oldValue != edited else { return }
             showEdited()
@@ -88,24 +88,24 @@ final class SheetDocumentView: NSView {
             if (oldValue?.box == nil) != (edited?.box == nil) { needsDisplay = true }
         }
     }
-    var editedOutline: BoxOutlineView?
-    var isEditingBox: Bool { editedOutline?.isHidden == false }
+    public var editedOutline: BoxOutlineView?
+    public var isEditingBox: Bool { editedOutline?.isHidden == false }
     /// The page of the selected sheet that is meant.
-    var pageOutline: PageOutline? {
+    public var pageOutline: PageOutline? {
         didSet {
             guard oldValue != pageOutline else { return }
             needsDisplay = true
             showPageOutline()
         }
     }
-    var pageOutlineView: PageOutlineView?
+    public var pageOutlineView: PageOutlineView?
     /// An arrow key while the canvas has the keys.
-    var onArrowKey: ((NSEvent.SpecialKey) -> Void)?
+    public var onArrowKey: ((NSEvent.SpecialKey) -> Void)?
     private var clickStart: (index: Int, point: CGPoint)?
 
-    private(set) var sheetFrames: [CGRect] = []
+    public private(set) var sheetFrames: [CGRect] = []
     /// Placeholders drawn to the screen so far. Tests check that replacing or moving previews adds none.
-    private(set) var placeholderDraws = 0
+    public private(set) var placeholderDraws = 0
     /// Sheets that currently have a placeholder rect painted in our backing store and need clearing once decoded.
     private var placeholderIndices = Set<Int>()
     /// GPU-composited sheet preview and shadow layers, sitting below the live editor and overlays so scrolling and
@@ -123,9 +123,9 @@ final class SheetDocumentView: NSView {
 
     private let selectionOutset: CGFloat = 4
 
-    override var isFlipped: Bool { true }
+    public override var isFlipped: Bool { true }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func ensureTilesHost() {
         if tilesHost.superview !== self {
@@ -147,7 +147,7 @@ final class SheetDocumentView: NSView {
     /// AppKit and web views ask the enclosing views to reveal a focused rect through this. A click on a visible sheet
     /// must never move the canvas, so only a rect entirely outside the viewport scrolls, and only far enough.
     @discardableResult
-    override func scrollToVisible(_ rect: NSRect) -> Bool {
+    public override func scrollToVisible(_ rect: NSRect) -> Bool {
         // An animated scroll is already on its way; jumping now would show the destination before it is decoded.
         if isAnimatingScroll { return false }
         return ensureRectVisible(rect)
@@ -156,7 +156,7 @@ final class SheetDocumentView: NSView {
     /// Scrolls `rect` minimally into view if no part of it is visible, or, with `whole`, if any part is not. What
     /// lies under the toolbar is not visible. Returns whether the viewport moves.
     @discardableResult
-    func ensureRectVisible(_ rect: NSRect, padding: CGFloat = 0, whole: Bool = false, animated: Bool = false) -> Bool {
+    public func ensureRectVisible(_ rect: NSRect, padding: CGFloat = 0, whole: Bool = false, animated: Bool = false) -> Bool {
         guard let scrollView = enclosingScrollView else { return false }
         let clipView = scrollView.contentView
         let covered = clipView.documentVisibleRect
@@ -194,7 +194,7 @@ final class SheetDocumentView: NSView {
     /// view can give them back if it deallocates before the animation completes.
     private var heldScrollPins: [Int: Set<UUID>] = [:]
     /// From the request until the animated scroll lands, including while its sheets decode.
-    private(set) var isAnimatingScroll = false
+    public private(set) var isAnimatingScroll = false
 
     deinit {
         scrollLink?.invalidate()
@@ -237,9 +237,9 @@ final class SheetDocumentView: NSView {
     /// Ends a scroll whose display link stands still, as it does once the window is hidden or minimised, or the Mac locked.
     private var scrollDeadline: Timer?
     /// Whether anybody can see what moves. Tests replace it.
-    var isSeen: (NSWindow?) -> Bool = { $0?.isVisible == true && $0?.occlusionState.contains(.visible) == true }
+    public var isSeen: (NSWindow?) -> Bool = { $0?.isVisible == true && $0?.occlusionState.contains(.visible) == true }
     /// The user's Reduce Motion. Tests replace it: it is on where they run on hosted Macs.
-    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    public var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// A running display link that tells `target` of every frame. Tests replace it with one that stands still.
     lazy var startDisplayLink: (DisplayLinkTarget) -> CADisplayLink? = { [unowned self] target in
         let link = displayLink(target: target, selector: #selector(DisplayLinkTarget.tick(_:)))
@@ -250,12 +250,12 @@ final class SheetDocumentView: NSView {
     private var afterScroll: [() -> Void] = []
 
     /// Runs `body` once no scroll is on its way: at once, or when the canvas has come to rest.
-    func whenScrollEnds(_ body: @escaping () -> Void) {
+    public func whenScrollEnds(_ body: @escaping () -> Void) {
         if isAnimatingScroll { afterScroll.append(body) } else { body() }
     }
 
     /// The canvas stays where it is, whatever scroll is on its way.
-    func stopScroll() {
+    public func stopScroll() {
         guard isAnimatingScroll else { return }
         if scrollLink != nil { stoppedAt = ProcessInfo.processInfo.systemUptime }
         scrollGeneration += 1
@@ -277,7 +277,7 @@ final class SheetDocumentView: NSView {
     }
 
     /// Decodes every sheet the animation will show first, then scrolls. Where nobody sees it, the canvas is there at once.
-    func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
+    public func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
         scrollLink?.invalidate()
         scrollLink = nil
         scrollDeadline?.invalidate()
@@ -351,7 +351,7 @@ final class SheetDocumentView: NSView {
 
     // MARK: - Reorder animation
 
-    static let motionDuration: CFTimeInterval = 0.3
+    public static let motionDuration: CFTimeInterval = 0.3
     /// Once, when a motion that begins now is over.
     private static func afterMotion(_ body: @escaping @MainActor () -> Void) -> Timer {
         let timer = Timer(timeInterval: motionDuration + 0.05, repeats: false) { _ in MainActor.assumeIsolated { body() } }
@@ -363,11 +363,11 @@ final class SheetDocumentView: NSView {
     private var reorderStarted: CFTimeInterval = 0
     private var reorderLink: CADisplayLink?
     private var reorderDeadline: Timer?
-    var isAnimatingReorder: Bool { !reorderOffsets.isEmpty }
+    public var isAnimatingReorder: Bool { !reorderOffsets.isEmpty }
 
     /// Slides sheets from where they were in `previous` (sheet IDs in their old order) to their frames. A reorder
     /// keeps every sheet's size, so a sheet's old position is the frame now at its old index.
-    func animateReorder(from previous: [UUID]) {
+    public func animateReorder(from previous: [UUID]) {
         var oldIndex: [UUID: Int] = [:]
         for (index, id) in previous.enumerated() where oldIndex[id] == nil { oldIndex[id] = index }
         var offsets: [Int: CGPoint] = [:]
@@ -417,7 +417,7 @@ final class SheetDocumentView: NSView {
     }
 
     /// Where a sheet is drawn: its frame, or on its way there during a reorder (ease-out cubic).
-    func displayFrame(_ index: Int) -> NSRect {
+    public func displayFrame(_ index: Int) -> NSRect {
         let frame = sheetFrames[index]
         guard let offset = reorderOffsets[index] else { return frame }
         let t = min(1, max(0, (CACurrentMediaTime() - reorderStarted) / Self.motionDuration))
@@ -428,7 +428,7 @@ final class SheetDocumentView: NSView {
     // MARK: - Layout
 
     @discardableResult
-    func layoutSheets(width: CGFloat) -> Bool {
+    public func layoutSheets(width: CGFloat) -> Bool {
         guard width >= 1 else { return false }
         let (frames, height) = SheetLayout.frames(aspects: sheets.map(\.aspectRatio), hidden: hiddenSheets, columns: columns, width: width)
         let size = CGSize(width: width, height: height)
@@ -443,7 +443,7 @@ final class SheetDocumentView: NSView {
         return true
     }
 
-    func viewportAnchor(in scrollView: NSScrollView) -> ViewportAnchor? {
+    public func viewportAnchor(in scrollView: NSScrollView) -> ViewportAnchor? {
         let visible = scrollView.contentView.documentVisibleRect
         guard !sheetFrames.isEmpty, visible.width > 0, visible.height > 0 else { return nil }
         let point = CGPoint(x: visible.midX, y: visible.midY)
@@ -454,7 +454,7 @@ final class SheetDocumentView: NSView {
                               v: frame.height > 0 ? (point.y - frame.minY) / frame.height : 0)
     }
 
-    func restoreViewport(_ anchor: ViewportAnchor, in scrollView: NSScrollView) {
+    public func restoreViewport(_ anchor: ViewportAnchor, in scrollView: NSScrollView) {
         guard !sheetFrames.isEmpty else { return }
         let frame = sheetFrames[min(max(anchor.sheetIndex, 0), sheetFrames.count - 1)]
         let point = CGPoint(x: frame.minX + anchor.u * frame.width, y: frame.minY + anchor.v * frame.height)
@@ -469,9 +469,9 @@ final class SheetDocumentView: NSView {
 
     // MARK: - Keys
 
-    override var acceptsFirstResponder: Bool { true }
+    public override var acceptsFirstResponder: Bool { true }
 
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
         let keys: [NSEvent.SpecialKey] = [.upArrow, .downArrow, .leftArrow, .rightArrow]
         guard let key = event.specialKey, keys.contains(key), event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]), let onArrowKey else {
             return super.keyDown(with: event)
@@ -481,22 +481,22 @@ final class SheetDocumentView: NSView {
 
     // MARK: - Mouse
 
-    override func updateTrackingAreas() {
+    public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
-    override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
-    override func mouseExited(with event: NSEvent) { hover(at: nil) }
+    public override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+    public override func mouseExited(with event: NSEvent) { hover(at: nil) }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    public override func menu(for event: NSEvent) -> NSMenu? {
         guard let index = sheetIndex(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
         window?.makeFirstResponder(self)
         hover(at: nil)
         return onMenu?(index)
     }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         clickStart = nil
         let point = convert(event.locationInWindow, from: nil)
         guard let index = sheetFrames.firstIndex(where: { $0.contains(point) }), index < sheets.count else { return }
@@ -509,13 +509,13 @@ final class SheetDocumentView: NSView {
         }
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    public override func mouseDragged(with event: NSEvent) {
         guard let start = clickStart else { return }
         let point = convert(event.locationInWindow, from: nil)
         if hypot(point.x - start.point.x, point.y - start.point.y) > 4 { clickStart = nil }
     }
 
-    override func mouseUp(with event: NSEvent) {
+    public override func mouseUp(with event: NSEvent) {
         defer { clickStart = nil }
         guard let start = clickStart, selection == start.index, sheetFrames.indices.contains(selection) else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -526,14 +526,14 @@ final class SheetDocumentView: NSView {
 
     // MARK: - Drawing
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
     /// Synchronizes GPU-composited `CALayer`s for every visible or sliding sheet and its shadow, retains visible sheets
     /// plus two neighbours in `SheetImageCache`, and kicks off background decodes (visible sheets first).
-    func syncVisibleTiles() {
+    public func syncVisibleTiles() {
         ensureTilesHost()
         guard let hostLayer = tilesHost.layer, let shadowHostLayer = shadowsHost.layer else { return }
         let visible = visibleRect
@@ -671,7 +671,7 @@ final class SheetDocumentView: NSView {
         if layer.isHidden { layer.isHidden = false }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         let visible = visibleRect
         let dirty = dirtyRect.intersection(visible)
         guard !dirty.isEmpty else { return }
@@ -782,7 +782,7 @@ final class DisplayLinkTarget: NSObject {
 
 /// Layer-backed pass-through host for visible sheet `CALayer` thumbnails, kept below the live editor and overlays.
 private final class SheetTilesHostView: NSView {
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = false

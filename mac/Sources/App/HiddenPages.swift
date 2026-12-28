@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageFlowPageChannel
 
 /// An answer to a hidden page's request.
 struct HiddenPageResponse: Sendable {

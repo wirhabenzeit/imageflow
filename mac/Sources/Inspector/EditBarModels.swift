@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowPageChannel
 import ImageFlowUI
 
 /// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
@@ -6,8 +7,8 @@ import ImageFlowUI
 ///
 /// `version` only ever increases, and changes whenever anything else does, so a new state can be told from the one
 /// already applied.
-struct EditBarState: Decodable, Equatable {
-    enum Kind: String, Equatable {
+public struct EditBarState: Decodable, Equatable {
+    public enum Kind: String, Equatable {
         case none
         case crop
         case text
@@ -17,44 +18,44 @@ struct EditBarState: Decodable, Equatable {
 
     /// How the photo's print resolution compares with the template's limits: fine, below the target (`warn`),
     /// or below the minimum (`low`).
-    enum ResolutionStatus: String, Equatable {
+    public enum ResolutionStatus: String, Equatable {
         case ok
         case warn
         case low
     }
 
-    var kind: Kind
-    var version: Int
+    public var kind: Kind
+    public var version: Int
     /// The name of the box or field being edited: "Main photo", "Title".
-    var label: String
+    public var label: String
     /// Crop: the current zoom and its range.
-    var zoom: Double
-    var minZoom: Double
-    var maxZoom: Double
+    public var zoom: Double
+    public var minZoom: Double
+    public var maxZoom: Double
     /// Crop: the middle of the part that shows, in parts of the photo.
-    var center: CGPoint?
+    public var center: CGPoint?
     /// Crop: the print resolution of the visible part of the photo, when the box has a print size.
-    var ppi: Int?
-    var resolutionStatus: ResolutionStatus
-    var canReset: Bool
-    var canTurn: Bool
-    var canRemove: Bool
+    public var ppi: Int?
+    public var resolutionStatus: ResolutionStatus
+    public var canReset: Bool
+    public var canTurn: Bool
+    public var canRemove: Bool
     /// Crop: the photo box's rectangle in editor-viewport CSS pixels, so zoom over the photo can pass through.
-    var frame: EditBarRect?
+    public var frame: EditBarRect?
     /// Crop: the box's identity for the native Inspector's selected-photo section: the sheet's spread ID, its page
     /// (on a split sheet), the box key, and the marked edit paths attached to its box node.
-    var spread: String?
-    var page: String?
-    var box: String?
-    var attached: [String]
+    public var spread: String?
+    public var page: String?
+    public var box: String?
+    public var attached: [String]
     /// Text: the formatting buttons.
-    var buttons: [EditBarButton]
+    public var buttons: [EditBarButton]
     /// Text: what is typed in the field so far, which the app keeps if the page ends before it saves it.
-    var draft: EditBarDraft?
+    public var draft: EditBarDraft?
     /// Element and popover: the bar's controls.
-    var bar: EditBarDescription?
+    public var bar: EditBarDescription?
 
-    init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
+    public init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
          ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
          canRemove: Bool = false, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil,
          attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil) {
@@ -80,7 +81,7 @@ struct EditBarState: Decodable, Equatable {
 
     /// Only `kind` and `version` are always there; each editor sends the fields it has. A kind this build does not know
     /// shows no bar.
-    init(_ report: EditBarReport) {
+    public init(_ report: EditBarReport) {
         self.init(kind: Kind(rawValue: report.kind) ?? .none, version: report.version, label: report.label ?? "",
                   zoom: report.zoom ?? 1, minZoom: report.minZoom ?? 1, maxZoom: report.maxZoom ?? 1, ppi: report.ppi,
                   resolutionStatus: report.resolutionStatus.flatMap(ResolutionStatus.init) ?? .ok,
@@ -93,19 +94,19 @@ struct EditBarState: Decodable, Equatable {
         if bar == nil, kind == .element || kind == .popover { kind = .none }
     }
 
-    init(from decoder: Decoder) throws { self.init(try EditBarReport(from: decoder)) }
+    public init(from decoder: Decoder) throws { self.init(try EditBarReport(from: decoder)) }
 
     /// No editor is open: the bar is hidden.
-    static let none = EditBarState()
+    public static let none = EditBarState()
 
     /// Whether the two show the same bar, whatever their versions.
-    func sameBar(as other: EditBarState) -> Bool {
+    public func sameBar(as other: EditBarState) -> Bool {
         var copy = other
         copy.version = version
         return self == copy
     }
 
-    var uiSnapshot: EditBarSnapshot {
+    public var uiSnapshot: EditBarSnapshot {
         let mappedKind: EditBarKind = switch kind {
         case .none: .none
         case .crop: .crop

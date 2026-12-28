@@ -3,12 +3,19 @@ import ImageFlowUI
 
 /// What stands above a sheet: its pages and layout, a dot where the Book check found something, and for the selected
 /// sheet how its pages are laid out.
-struct SheetCaption: Equatable {
-    var title: String
-    var mark: BookCheckRow.Level?
+public struct SheetCaption: Equatable {
+    public var title: String
+    public var mark: BookCheckRow.Level?
     /// An SF Symbol and what it says, such as two page layouts.
-    var symbol: String?
-    var symbolName: String?
+    public var symbol: String?
+    public var symbolName: String?
+
+    public init(title: String, mark: BookCheckRow.Level? = nil, symbol: String? = nil, symbolName: String? = nil) {
+        self.title = title
+        self.mark = mark
+        self.symbol = symbol
+        self.symbolName = symbolName
+    }
 }
 
 extension SheetDocumentView {

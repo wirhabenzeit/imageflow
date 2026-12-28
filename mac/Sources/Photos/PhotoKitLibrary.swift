@@ -2,6 +2,7 @@ import AppKit
 import CoreLocation
 import Foundation
 import ImageFlowBookCore
+import ImageFlowPageChannel
 import ImageIO
 import Photos
 import UniformTypeIdentifiers

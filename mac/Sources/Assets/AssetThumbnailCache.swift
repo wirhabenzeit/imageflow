@@ -7,10 +7,10 @@ import ImageIO
 /// plenty, and a path whose file was replaced simply decodes again under a new request. Duplicate requests
 /// for a decode already in flight share one read, and every completion runs on the main actor.
 @MainActor
-final class AssetThumbnailCache {
-    static let shared = AssetThumbnailCache()
+public final class AssetThumbnailCache {
+    public static let shared = AssetThumbnailCache()
     /// Of the few tiles in sight while the panel is tall, from the photos' own files: a thumbnail on disk has 240 pixels.
-    static let large = AssetThumbnailCache(maxEntries: 40, maxPixelSize: 1200, maxCost: 128 * 1024 * 1024)
+    public static let large = AssetThumbnailCache(maxEntries: 40, maxPixelSize: 1200, maxCost: 128 * 1024 * 1024)
 
     /// Longest edge of a decoded thumbnail: the largest tile artwork at 2x, with a little headroom.
     private let maxPixelSize: Int
@@ -37,7 +37,7 @@ final class AssetThumbnailCache {
         self.maxEntries = max(1, maxEntries)
     }
 
-    func clear() {
+    public func clear() {
         images.removeAll()
         costs.removeAll()
         recency.removeAll()
@@ -45,7 +45,7 @@ final class AssetThumbnailCache {
         totalCost = 0
     }
 
-    func cachedImage(for path: String) -> CGImage? {
+    public func cachedImage(for path: String) -> CGImage? {
         guard let image = images[path] else { return nil }
         touch(path)
         return image
@@ -58,7 +58,7 @@ final class AssetThumbnailCache {
     /// The cached image, or nil after starting a decode; `completion` then runs on the main actor, once per
     /// request, when the decode finishes (nil when the file could not be read).
     @discardableResult
-    func request(path: String, completion: @escaping (CGImage?) -> Void) -> CGImage? {
+    public func request(path: String, completion: @escaping (CGImage?) -> Void) -> CGImage? {
         if let image = cachedImage(for: path) {
             completion(image)
             return image

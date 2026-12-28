@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookCore
+import ImageFlowPageChannel
 import ImageFlowUI
 import SwiftUI
 
@@ -7,15 +8,15 @@ import SwiftUI
 /// Keeps the floating pill shadow, `availableWidth`, `onAction` protocol bridge, Escape handling,
 /// and test control surface (`settings`, `pressDone()`).
 @MainActor
-final class EditBarView: NSView {
+public final class EditBarView: NSView {
     /// Called with an action name and its payload whenever a control is used.
-    var onAction: ((String, [String: ParameterValue]?) -> Void)?
+    public var onAction: ((String, [String: ParameterValue]?) -> Void)?
 
     /// Cross-platform observable controller owning the bar's state and schema-driven settings.
-    let settings = EditBarController()
+    public let settings = EditBarController()
 
     /// How wide the bar may be.
-    var availableWidth: CGFloat {
+    public var availableWidth: CGFloat {
         get { settings.availableWidth }
         set {
             guard settings.availableWidth != newValue else { return }
@@ -26,7 +27,7 @@ final class EditBarView: NSView {
 
     private let host: NSHostingView<EditBarContentView>
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         host = NSHostingView(rootView: EditBarContentView(controller: settings))
         super.init(frame: frameRect)
         build()
@@ -95,17 +96,17 @@ final class EditBarView: NSView {
     }
 
     /// Shows `newState`: hidden for no editor, else crop, text, or schema-driven controls.
-    func apply(_ newState: EditBarState) {
+    public func apply(_ newState: EditBarState) {
         settings.apply(newState.uiSnapshot)
         isEmpty = newState.kind == .none
         updateHidden()
     }
 
     /// What it is about is out of view: the bar stays away until that is back.
-    var isAway = false { didSet { if oldValue != isAway { updateHidden() } } }
+    public var isAway = false { didSet { if oldValue != isAway { updateHidden() } } }
     private var isEmpty = true
     /// Whether what is typed goes to one of its fields, or to a popover of it.
-    var hasKeys: Bool {
+    public var hasKeys: Bool {
         (window?.firstResponder as? NSView)?.isDescendant(of: self) == true || settings.isMorePresented || settings.cropPanel != nil
     }
 
@@ -124,13 +125,13 @@ final class EditBarView: NSView {
     }
 
     /// Escape in one of the bar's own fields.
-    override func cancelOperation(_ sender: Any?) {
+    public override func cancelOperation(_ sender: Any?) {
         settings.cancelEditing()
     }
 
     // MARK: - For checks
 
-    func pressDone() {
+    public func pressDone() {
         settings.pressDone()
     }
 }

@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 

@@ -1,6 +1,7 @@
 #if !IMAGEFLOW_RELEASE
 import AppKit
 import Foundation
+import ImageFlowPageChannel
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -20,7 +21,7 @@ import UniformTypeIdentifiers
 ///       "dragged": [ { "local": "L1", "file": "/…/Some.photoslibrary/…/x.jpeg", "isImage": true } ] }   // the last drag
 ///
 /// A picture is the asset's colour with a lighter frame, 1400 px on its long edge or at full size.
-final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
+public final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     struct Asset: Codable, Equatable, Sendable {
         var local: String
         var cloud: String
@@ -88,22 +89,22 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     // MARK: What a test sees and sets
 
-    var status: String { lock.lock(); defer { lock.unlock() }; return _status }
+    public var status: String { lock.lock(); defer { lock.unlock() }; return _status }
     /// How many times access was asked for.
-    var requestAccessCalls: Int { lock.lock(); defer { lock.unlock() }; return _requests }
+    public var requestAccessCalls: Int { lock.lock(); defer { lock.unlock() }; return _requests }
     /// The local identifiers whose pictures were asked for, in order.
-    var imageRequests: [String] { lock.lock(); defer { lock.unlock() }; return _images }
+    public var imageRequests: [String] { lock.lock(); defer { lock.unlock() }; return _images }
     /// How many picture requests were cancelled.
-    var cancelledImages: Int { lock.lock(); defer { lock.unlock() }; return _cancelled }
+    public var cancelledImages: Int { lock.lock(); defer { lock.unlock() }; return _cancelled }
     /// Every set of photos `track` was given.
-    var trackedSets: [[String]] { lock.lock(); defer { lock.unlock() }; return _tracked }
-    var imageDelay: Duration {
+    public var trackedSets: [[String]] { lock.lock(); defer { lock.unlock() }; return _tracked }
+    public var imageDelay: Duration {
         get { lock.lock(); defer { lock.unlock() }; return _imageDelay }
         set { lock.lock(); _imageDelay = newValue; lock.unlock() }
     }
 
     /// Makes the status what it is: as the user's answer in System Settings would, and tells the subscribers.
-    func setStatus(_ next: String) {
+    public func setStatus(_ next: String) {
         lock.lock()
         let changed = _status != next
         _status = next
@@ -112,22 +113,22 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     }
 
     /// Reports `locals` as changed, as the library does for tracked photos.
-    func emitChange(_ locals: [String]) { subscribers.send(.changed(locals)) }
+    public func emitChange(_ locals: [String]) { subscribers.send(.changed(locals)) }
 
     func replaceAssets(_ next: [Asset]) { lock.lock(); assets = next; lock.unlock() }
 
     // MARK: The library
 
-    func requestAccess() async -> String {
+    public func requestAccess() async -> String {
         let (ask, answer): (Bool, String) = locked { _requests += 1; return (_status == "notDetermined", onRequest) }
         guard ask else { return status }
         setStatus(answer)
         return answer
     }
 
-    func dragged() -> [DraggedPhoto] { drag }
+    public func dragged() -> [DraggedPhoto] { drag }
 
-    func subscribe(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription { subscribers.add(listener) }
+    public func subscribe(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription { subscribers.add(listener) }
 
     private func asset(_ local: String) -> Asset? {
         lock.lock()
@@ -139,17 +140,17 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         if status != "authorized" { throw AppFailure.photosNoAccess }
     }
 
-    func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
+    public func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
         try requireAccess()
         return locals.map { asset($0)?.cloud }
     }
 
-    func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
+    public func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
         try requireAccess()
         return locked { clouds.map { cloud in assets.first { $0.cloud == cloud && $0.missing != true }?.local } }
     }
 
-    func facts(_ locals: [String]) async throws -> [PhotosFact?] {
+    public func facts(_ locals: [String]) async throws -> [PhotosFact?] {
         try requireAccess()
         return locals.map { local in
             guard let asset = asset(local) else { return nil }
@@ -167,7 +168,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         }
     }
 
-    func image(local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> PhotosImageResult {
+    public func image(local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> PhotosImageResult {
         try requireAccess()
         let delay = locked { _images.append(local); return _imageDelay }
         do {
@@ -190,7 +191,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         return PhotosImageResult(width: width, height: height)
     }
 
-    func track(_ locals: [String]) {
+    public func track(_ locals: [String]) {
         lock.lock()
         _tracked.append(locals)
         lock.unlock()

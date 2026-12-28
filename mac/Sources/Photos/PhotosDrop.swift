@@ -2,7 +2,7 @@ import AppKit
 import ImageFlowPictures
 
 /// A photo of the last drag from Photos, as the system's drag pasteboard names it.
-struct DraggedPhoto: Codable, Equatable, Sendable {
+public struct DraggedPhoto: Codable, Equatable, Sendable {
     /// Its identifier on this Mac.
     let local: String
     /// The small JPEG that Photos wrote for it inside its library, which is the file that a window gets.
@@ -22,13 +22,13 @@ struct DraggedPhoto: Codable, Equatable, Sendable {
 
 /// Files that were dropped or chosen and are pictures inside a Photos library (desktop/photos-drop.ts). They are small copies that Photos keeps for itself, so they are never imported:
 /// the drag names the photos themselves, and the book gets those.
-enum PhotosDrop {
+public enum PhotosDrop {
     struct Refused: LocalizedError, Equatable { let errorDescription: String? }
 
-    static func isInLibrary(_ path: String) -> Bool { path.range(of: #"\.photoslibrary(/|$)"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    public static func isInLibrary(_ path: String) -> Bool { path.range(of: #"\.photoslibrary(/|$)"#, options: [.regularExpression, .caseInsensitive]) != nil }
 
     /// The photos among `paths`, and the files that are left. `dragged` is what the pasteboard had when they were dropped. Asks for access where that was never asked.
-    static func split(_ paths: [String], _ dragged: [DraggedPhoto], _ library: PhotosLibraryPort) async throws -> (photos: [PickedPhoto], files: [String]) {
+    public static func split(_ paths: [String], _ dragged: [DraggedPhoto], _ library: PhotosLibraryPort) async throws -> (photos: [PickedPhoto], files: [String]) {
         let own = paths.filter(isInLibrary), files = paths.filter { !isInLibrary($0) }
         guard !own.isEmpty else { return ([], files) }
         let isOne = own.count == 1, come = isOne ? "This photo comes" : "These photos come"

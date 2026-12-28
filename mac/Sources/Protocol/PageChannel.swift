@@ -1,36 +1,41 @@
 import Foundation
 
 /// One request's parameters; the generated types (src/page-protocol.ts) say what it is called and what answers it.
-protocol PageMessageRequest: Codable, Equatable {
+public protocol PageMessageRequest: Codable, Equatable {
     associatedtype Reply: Codable, Equatable
     static var operation: String { get }
 }
 /// What the app asks of the page.
-protocol PageAsk: PageMessageRequest {}
+public protocol PageAsk: PageMessageRequest {}
 /// What the page asks of the app.
-protocol AppAsk: PageMessageRequest {}
+public protocol AppAsk: PageMessageRequest {}
 
 /// A kind of event: the present state of something, which a newer one replaces.
-protocol PageMessageEvent {
+public protocol PageMessageEvent {
     associatedtype State: Codable, Equatable
     static var operation: String { get }
 }
 /// What the page tells the app.
-protocol PageEvent: PageMessageEvent {}
+public protocol PageEvent: PageMessageEvent {}
 /// What the app tells the page.
-protocol AppEvent: PageMessageEvent {}
+public protocol AppEvent: PageMessageEvent {}
 
 /// Why a request got no reply.
-struct PageFailure: Error, Codable, Equatable, LocalizedError {
-    let code: PageErrorCode
-    let message: String
-    var errorDescription: String? { message }
+public struct PageFailure: Error, Codable, Equatable, LocalizedError {
+    public let code: PageErrorCode
+    public let message: String
+    public var errorDescription: String? { message }
+
+    public init(code: PageErrorCode, message: String) {
+        self.code = code
+        self.message = message
+    }
 }
 
 /// How an engine reaches the page of one editor view. The engine in turn tells the channel what arrives (`received`),
 /// that another document is there (`pageMayHaveChanged`) and that its renderer ended (`pageEnded`).
 @MainActor
-protocol PageTransport: AnyObject {
+public protocol PageTransport: AnyObject {
     /// Has the document the main frame shows now introduce itself: it sends `hello` with `nonce`. Answers with the name
     /// it says it has; nil when there is no document with a channel, or it does not answer.
     func introduce(nonce: String, then: @escaping @MainActor (String?) -> Void)
@@ -49,20 +54,20 @@ protocol PageTransport: AnyObject {
 /// **Which page.** Every document has a name of its own, which is in every message both ways. When the document changes,
 /// what was asked of the old one fails with `pageGone`, and what the old one asked is not answered.
 @MainActor
-final class PageChannel {
-    typealias Completion<R: PageAsk> = @MainActor (Result<R.Reply, PageFailure>) -> Void
+public final class PageChannel {
+    public typealias Completion<R: PageAsk> = @MainActor (Result<R.Reply, PageFailure>) -> Void
 
     /// How long a document may take to say who it is before another is asked.
     private let introductionTime: Double
     /// How long a request waits for its answer unless its sender says otherwise. A page can hang.
-    nonisolated static let patience: Duration = .milliseconds(PageProtocol.timeoutMs)
+    nonisolated public static let patience: Duration = .milliseconds(PageProtocol.timeoutMs)
 
     /// The page connected, or the one that was is gone.
-    var onChange: ((_ connected: Bool) -> Void)?
+    public var onChange: ((_ connected: Bool) -> Void)?
     /// The user types, or a command of the Edit menu, an input method or dictation is about to change what is typed. Called before the page has it.
-    var onInput: (() -> Void)?
+    public var onInput: (() -> Void)?
     /// Called before a request goes, for a sender that holds something back which the request must not overtake.
-    var beforeRequest: (() -> Void)?
+    public var beforeRequest: (() -> Void)?
 
     private struct Header: Codable {
         var type: String
@@ -125,21 +130,21 @@ final class PageChannel {
     private var stateOrder: [String] = []
 
     /// Texts that were not from the page the channel is connected to. For checks.
-    private(set) var refused = 0
-    var isConnected: Bool { connection != nil }
+    public private(set) var refused = 0
+    public var isConnected: Bool { connection != nil }
     /// Its renderer ended: only another view gets a page again.
-    private(set) var hasEnded = false
-    var page: String? { connection?.page }
-    var inFlight: Int { waiting.count }
+    public private(set) var hasEnded = false
+    public var page: String? { connection?.page }
+    public var inFlight: Int { waiting.count }
 
-    init(introductionTime: Double = 2, log: @escaping (String) -> Void = { fputs("Page channel: \($0)\n", stderr) }) {
+    public init(introductionTime: Double = 2, log: @escaping (String) -> Void = { fputs("Page channel: \($0)\n", stderr) }) {
         self.introductionTime = introductionTime
         self.log = log
     }
 
     // MARK: - The page
 
-    func attach(_ transport: PageTransport) { self.transport = transport }
+    public func attach(_ transport: PageTransport) { self.transport = transport }
 
     private func abandonIntroduction() {
         introductions += 1
@@ -150,7 +155,7 @@ final class PageChannel {
     /// The main frame loaded a document, something claims to be a new page, or the old one cannot be reached: asks the
     /// main frame's document who it is.
     /// Harmless when nothing changed.
-    func pageMayHaveChanged() {
+    public func pageMayHaveChanged() {
         guard !closed, let transport else { return }
         guard !introducing else { introduceAgain = true; return }
         introducing = true
@@ -178,14 +183,14 @@ final class PageChannel {
     }
 
     /// The page's renderer process ended: there is no page until another is loaded.
-    func pageEnded() {
+    public func pageEnded() {
         hasEnded = true
         abandonIntroduction()
         lose()
     }
 
     /// The editor is being closed: every request still waiting fails, and so does any made later.
-    func close() {
+    public func close() {
         guard !closed else { return }
         closed = true
         transport = nil
@@ -243,8 +248,8 @@ final class PageChannel {
     /// Asks the page. `completion` runs once: with the reply, or with why there is none. A request made while no page is
     /// connected waits for one, within the same `timeout`. `mustGo` is for what a person did, which is not to be lost
     /// because the page is slow: it goes also when `maxRequests` are in flight.
-    func send<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false,
-                          then completion: @escaping Completion<R>) {
+    public func send<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false,
+                                 then completion: @escaping Completion<R>) {
         beforeRequest?()
         let kind = R.operation
         if closed { return completion(.failure(PageFailure(code: .closed, message: "The editor was closed."))) }
@@ -281,7 +286,7 @@ final class PageChannel {
     /// Runs `then` once every `mustGo` request has been answered or has failed, those held back by `beforeRequest`
     /// included; at once when there is none. For what reaches the page another way (a new address), which
     /// has no order with this channel. A page that hangs holds it up for as long as a request may take, no longer.
-    func afterActions(_ then: @escaping @MainActor () -> Void) {
+    public func afterActions(_ then: @escaping @MainActor () -> Void) {
         beforeRequest?()
         afterwards.append(then)
         actionsMayBeDone()
@@ -294,7 +299,7 @@ final class PageChannel {
         for then in ready { then() }
     }
 
-    func request<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false) async throws -> R.Reply {
+    public func request<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false) async throws -> R.Reply {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<R.Reply, Error>) in
             send(request, timeout: timeout, mustGo: mustGo) { continuation.resume(with: $0.mapError { $0 as Error }) }
         }
@@ -317,7 +322,7 @@ final class PageChannel {
     // MARK: - Events of the app
 
     /// Tells the page the present state of a kind. Kept for the page that connects next.
-    func post<E: AppEvent>(_ event: E.Type, _ state: E.State) {
+    public func post<E: AppEvent>(_ event: E.Type, _ state: E.State) {
         guard !closed, let body = try? Self.encode(state) else { return }
         guard Self.fits(body) else { return log(Self.tooLarge("The event \(E.operation)", body).message) }
         var outgoing = states[E.operation] ?? Outgoing(body: body)
@@ -339,7 +344,7 @@ final class PageChannel {
     // MARK: - What the page asks and tells
 
     /// Answers the page's requests of one kind; what `handler` throws becomes the error.
-    func answer<R: AppAsk>(_ request: R.Type, _ handler: @escaping @MainActor (R) async throws -> R.Reply) {
+    public func answer<R: AppAsk>(_ request: R.Type, _ handler: @escaping @MainActor (R) async throws -> R.Reply) {
         answers[R.operation] = { data in
             let params: R
             do { params = try JSONDecoder().decode(R.self, from: data) }
@@ -348,13 +353,13 @@ final class PageChannel {
         }
     }
 
-    func observe<E: PageEvent>(_ event: E.Type, _ handler: @escaping @MainActor (E.State) -> Void) {
+    public func observe<E: PageEvent>(_ event: E.Type, _ handler: @escaping @MainActor (E.State) -> Void) {
         observers[E.operation] = { data in handler(try JSONDecoder().decode(E.State.self, from: data)) }
     }
 
     /// Takes one text: its UTF-8 and how many UTF-16 units it has. `sender` is who the engine says sent it; 0 is someone it
     /// knows not to be the page. (Not a `String`: one bridged from the engine's `NSString` is read character by character.)
-    func received(_ text: Data, length: Int, from sender: Int) {
+    public func received(_ text: Data, length: Int, from sender: Int) {
         guard !closed else { return }
         guard let connection, connection.sender == sender else { return introduced(text, by: sender) }
         guard let (header, body) = Self.split(text) else { return refuse("what is not a message") }

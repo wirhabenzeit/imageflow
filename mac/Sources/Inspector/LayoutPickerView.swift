@@ -18,9 +18,9 @@ import AppKit
 /// once, while the tiles keep the previews of the last one until its own can replace them all in one step. The tile sizes are recomputed in `layout()`, in the very pass that draws
 /// a new inspector width, so a divider drag never wobbles.
 @MainActor
-final class LayoutPickerView: NSView, NSCollectionViewDataSource {
+public final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     /// Called with the layout definition ID of an allowed tile the user clicked that is not the current one.
-    var onChooseLayout: ((String) -> Void)?
+    public var onChooseLayout: ((String) -> Void)?
 
     enum Metrics {
         /// The grid: side insets, the gutter between columns, and the gap between rows.
@@ -83,7 +83,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     private var tileWidth: CGFloat = 0
 
     /// The compact rail: one label-less column.
-    var compact = false {
+    public var compact = false {
         didSet {
             guard compact != oldValue else { return }
             updateEmptyState()
@@ -91,7 +91,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         }
     }
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setAccessibilityLabel("Layouts")
 
@@ -131,14 +131,14 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var isFlipped: Bool { true }
+    public override var isFlipped: Bool { true }
 
     // MARK: - Public API
 
     /// Installs a spread's layout choices. `images` carries the spread's decoded previews when the host
     /// already has them (a cache hit, or a decode that finished); nil leaves whatever is painted on a
     /// matching tile in place while the new batch renders, so nothing flashes.
-    func apply(_ state: LayoutsState, images: [String: CGImage]?) {
+    public func apply(_ state: LayoutsState, images: [String: CGImage]?) {
         let previousIDs = layoutState.choices.map(\.id)
         let sameTarget = state.spreadId == layoutState.spreadId && state.page == layoutState.page
         layoutState = state
@@ -165,7 +165,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
 
     /// Paints a decoded batch onto the tiles, without reloading. A batch that no longer matches the
     /// spread shown (the user switched while it rendered) is ignored.
-    func applyImages(_ images: [String: CGImage], for previewKey: String) {
+    public func applyImages(_ images: [String: CGImage], for previewKey: String) {
         guard !previewKey.isEmpty, previewKey == layoutState.previewKey, !images.isEmpty else { return }
         keepEarlier(nil)
         for (id, image) in images {
@@ -188,7 +188,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     }
 
     /// What a tile shows of its choice.
-    enum Look: String {
+    public enum Look: String {
         case preview
         /// The preview of the same layout on the sheet before.
         case earlier
@@ -203,25 +203,25 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         return earlier[id].map { (.earlier, $0) } ?? (.empty, nil)
     }
     /// What the tiles show, by the ID of their choice (checks read it).
-    var looks: [String: Look] { Dictionary(layoutState.choices.map { ($0.id, look(of: $0.id).look) }) { $1 } }
+    public var looks: [String: Look] { Dictionary(layoutState.choices.map { ($0.id, look(of: $0.id).look) }) { $1 } }
 
     /// The state last applied.
-    var state: LayoutsState { layoutState }
+    public var state: LayoutsState { layoutState }
 
     /// The grid's column count at the current width (checks read it).
-    var columnCount: Int { grid(width: max(0, scrollView.contentSize.width)).columns }
+    public var columnCount: Int { grid(width: max(0, scrollView.contentSize.width)).columns }
 
     /// Whether the tiles show their labels: never in the compact rail.
-    var showsLabels: Bool { !compact }
+    public var showsLabels: Bool { !compact }
 
     /// How many of the spread's choices have a rendered preview available.
-    var renderedTileCount: Int {
+    public var renderedTileCount: Int {
         layoutState.choices.reduce(0) { $0 + (images[$1.id] != nil ? 1 : 0) }
     }
 
     /// A summary of one rendered tile's pixels, for checks: how many quantized colours a 12 × 12 sample finds and
     /// the largest share any one of them takes. A blank failed picture is one colour; a drawn map has many.
-    func tileColorStatistics(for id: String) -> [String: Any]? {
+    public func tileColorStatistics(for id: String) -> [String: Any]? {
         guard let image = images[id], image.width > 0, image.height > 0 else { return nil }
         let rep = NSBitmapImageRep(cgImage: image)
         var counts: [Int: Int] = [:]
@@ -246,7 +246,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
 
     // MARK: - Layout
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         scrollView.frame = bounds
         emptyLabel.frame = NSRect(x: 0, y: 12, width: bounds.width, height: 16)
@@ -332,7 +332,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     }
 
     /// The height that all rows of the grid need at `width`.
-    func contentHeight(width: CGFloat) -> CGFloat {
+    public func contentHeight(width: CGFloat) -> CGFloat {
         guard !layoutState.choices.isEmpty else { return 40 }
         let plan = gridPlan(width: width)
         var height = plan.insets.top + plan.insets.bottom
@@ -345,7 +345,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
 
     /// Every tile's place in the grid as the span layout lays it out, for checks: the choice's ID, its span,
     /// its row, and its frame in the collection's coordinates.
-    func tileFrames() -> [[String: Any]] {
+    public func tileFrames() -> [[String: Any]] {
         let plan = gridPlan(width: max(0, scrollView.contentSize.width))
         var frames: [[String: Any]] = []
         var y = plan.insets.top
@@ -416,11 +416,11 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
 
     // MARK: - Collection data source
 
-    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
         layoutState.choices.count
     }
 
-    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+    public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         guard let choice = choice(at: indexPath.item) else { return NSCollectionViewItem() }
         let item = (collectionView.makeItem(withIdentifier: Self.tileItemID, for: indexPath) as? LayoutTileItem)
             ?? LayoutTileItem()

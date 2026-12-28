@@ -1,5 +1,6 @@
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowMacViews
 
 /// The sheets of a book, as the app knows them at once with every edit.
 struct ShownSheets {
@@ -32,13 +33,13 @@ struct ShownDrawing {
 extension SidebarState {
     /// What Undo offers is said by the document. `names`: of the rows.
     init(_ list: SheetList, names: [String]) {
-        self.init(ids: list.rows.map(\.id.text), movable: list.rows.map(\.isMovable), swappable: list.rows.map(\.canSwapPages), canUndo: false, canRedo: false)
-        labels = zip(list.rows, names).map { SidebarSheetLabel(pages: $0.pages, name: $1) }
-        actions = list.rows.map(\.actions).map {
-            SidebarSheetActions(add: $0.add, duplicate: $0.duplicate, delete: $0.delete, up: $0.up, down: $0.down, start: $0.start, end: $0.end)
-        }
-        layouts = list.rows.map { row in SidebarSheetLayouts(current: row.layout, choices: row.layoutChoices.map { .init(id: $0.id, label: $0.label) }) }
-        book = SidebarBookInfo(title: list.title, pages: list.pageCount, spreads: list.spreadCount, cover: list.listsCover ? "laid-out" : "none", coverLabel: list.coverLabel)
+        self.init(ids: list.rows.map(\.id.text), movable: list.rows.map(\.isMovable), swappable: list.rows.map(\.canSwapPages), canUndo: false, canRedo: false,
+                  labels: zip(list.rows, names).map { SidebarSheetLabel(pages: $0.pages, name: $1) },
+                  actions: list.rows.map(\.actions).map {
+                      SidebarSheetActions(add: $0.add, duplicate: $0.duplicate, delete: $0.delete, up: $0.up, down: $0.down, start: $0.start, end: $0.end)
+                  },
+                  layouts: list.rows.map { row in SidebarSheetLayouts(current: row.layout, choices: row.layoutChoices.map { .init(id: $0.id, label: $0.label) }) },
+                  book: SidebarBookInfo(title: list.title, pages: list.pageCount, spreads: list.spreadCount, cover: list.listsCover ? "laid-out" : "none", coverLabel: list.coverLabel))
     }
 }
 

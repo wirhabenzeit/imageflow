@@ -1,6 +1,7 @@
 import CFNetwork
 import Foundation
 import ImageFlowBookCore
+import ImageFlowPageChannel
 
 extension CEFEngine: HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }

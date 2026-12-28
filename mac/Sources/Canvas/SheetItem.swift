@@ -2,15 +2,15 @@ import AppKit
 import ImageIO
 
 /// One sheet preview on disk. Only the header is read; pixels are decoded on demand by `SheetImageCache`.
-struct SheetItem {
+public struct SheetItem {
     /// Unique per item, so a replaced preview at the same path never reuses old decoded pixels.
-    let id = UUID()
-    let url: URL
-    let pixelSize: CGSize
-    let aspectRatio: CGFloat
-    let isReadable: Bool
+    public let id = UUID()
+    public let url: URL
+    public let pixelSize: CGSize
+    public let aspectRatio: CGFloat
+    public let isReadable: Bool
     /// The picture is drawn with its left and its right half in each other's place.
-    var isExchanged: Bool { exchanged?.isExchanged == true }
+    public var isExchanged: Bool { exchanged?.isExchanged == true }
     private let exchanged: Exchanged?
 
     /// The file of an exchanged picture, under a name of its own: the new picture of the sheet takes the place of the old one's file while
@@ -26,12 +26,12 @@ struct SheetItem {
     }
 
     /// The sheet of `other` as it looks once its pages are swapped, until it is drawn: what there is of it, cut at the gutter. nil for one without a preview.
-    init?(swappingPagesOf other: SheetItem) {
+    public init?(swappingPagesOf other: SheetItem) {
         guard other.isReadable, let file = Exchanged(other.url, isExchanged: !other.isExchanged) else { return nil }
         (url, pixelSize, aspectRatio, isReadable, exchanged) = (file.url, other.pixelSize, other.aspectRatio, true, file)
     }
 
-    init(url: URL) {
+    public init(url: URL) {
         exchanged = nil
         self.url = url
         let size = Self.readPixelSize(at: url)
@@ -47,7 +47,7 @@ struct SheetItem {
     }
 
     /// A preview whose dimensions are already known from the PNG bytes written to `url`, avoiding a redundant disk read.
-    init(url: URL, pixelSize: CGSize) {
+    public init(url: URL, pixelSize: CGSize) {
         exchanged = nil
         self.url = url
         if pixelSize.width > 0, pixelSize.height > 0 {
@@ -62,7 +62,7 @@ struct SheetItem {
     }
 
     /// A sheet whose preview does not exist yet, laid out at the size it will have.
-    init(url: URL, placeholderSize: CGSize) {
+    public init(url: URL, placeholderSize: CGSize) {
         exchanged = nil
         self.url = url
         if placeholderSize.width.isFinite, placeholderSize.height.isFinite,
@@ -108,7 +108,7 @@ struct SheetItem {
 }
 
 /// A picture of a sheet with its two halves in each other's place.
-func exchangingHalves(of image: CGImage) -> CGImage? {
+public func exchangingHalves(of image: CGImage) -> CGImage? {
     let width = image.width, height = image.height, half = width / 2
     let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
     guard half > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -123,7 +123,7 @@ func exchangingHalves(of image: CGImage) -> CGImage? {
 /// selected sheet so leaving its editor needs no blocking capture, then outwards from the viewport. Of the sheets out of
 /// view, those that have no preview at all (`lacking`) come before those that have an older one: while pictures arrive, a
 /// pass is replaced by the next before it ends, and the last sheets of a long book would never get their turn.
-func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGRect], visible: CGRect, lacking: Set<Int> = []) -> Int? {
+public func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGRect], visible: CGRect, lacking: Set<Int> = []) -> Int? {
     let remaining = frames.indices.filter { !completed.contains($0) }
     let gaps = remaining.filter { $0 != selected && frames[$0].intersects(visible) }
     if let closest = gaps.min(by: { abs(frames[$0].midY - visible.midY) < abs(frames[$1].midY - visible.midY) }) {

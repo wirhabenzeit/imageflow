@@ -6,16 +6,16 @@ import ImageIO
 /// Main-actor isolated: every dictionary read and write happens on the main actor, while the ImageIO decoding
 /// itself runs on a private queue and completes on the main actor.
 @MainActor
-final class SheetImageCache {
-    static let shared = SheetImageCache()
+public final class SheetImageCache {
+    public static let shared = SheetImageCache()
 
-    struct Key: Hashable {
+    public struct Key: Hashable {
         let itemID: UUID
         let bucket: Int
     }
 
     /// Decoded widths. A sheet is decoded at the smallest one that covers its on-screen pixel width.
-    static let buckets = [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400]
+    public static let buckets = [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400]
 
     private let maxEntries: Int
     private let maxCost: Int
@@ -34,14 +34,14 @@ final class SheetImageCache {
     /// Sheets an animation is about to show: stored when decoded and never evicted until unpinned. Ref-counted,
     /// so one animation finishing never unpins a sheet another still-running animation depends on.
     private var pinCounts: [UUID: Int] = [:]
-    var pinnedItemIDs: Set<UUID> { Set(pinCounts.keys) }
+    public var pinnedItemIDs: Set<UUID> { Set(pinCounts.keys) }
 
-    init(maxEntries: Int = 12, maxCost: Int = 96 * 1024 * 1024) {
+    public init(maxEntries: Int = 12, maxCost: Int = 96 * 1024 * 1024) {
         self.maxEntries = max(1, maxEntries)
         self.maxCost = max(1, maxCost)
     }
 
-    static func bucket(forPixelWidth width: CGFloat) -> Int {
+    public static func bucket(forPixelWidth width: CGFloat) -> Int {
         buckets.first { CGFloat($0) >= max(1, width) } ?? buckets[buckets.count - 1]
     }
 
@@ -58,7 +58,7 @@ final class SheetImageCache {
     }
 
     /// Evicts cached images for the given sheet IDs (e.g. when a book window closes).
-    func evict(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
+    public func evict(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
         if let owner { retainedByOwner.removeValue(forKey: owner) }
         guard !itemIDs.isEmpty else {
             if owner != nil { rebuildRetained() }
@@ -72,7 +72,7 @@ final class SheetImageCache {
     }
 
     /// Drops all cached images when no book windows remain open.
-    func clear() {
+    public func clear() {
         retainedByOwner.removeAll()
         retainedItemIDs.removeAll()
         images.removeAll()
@@ -82,7 +82,7 @@ final class SheetImageCache {
     }
 
     /// Keeps the images of these sheets (and pinned ones) and evicts every other.
-    func retain(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
+    public func retain(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
         retainedByOwner[owner] = itemIDs
         rebuildRetained()
         for key in Array(images.keys) where !retainedItemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
@@ -91,12 +91,12 @@ final class SheetImageCache {
     }
 
     /// Pins these sheets for one caller at a time; every `addPins` needs a matching `removePins`.
-    func addPins(_ ids: Set<UUID>) {
+    public func addPins(_ ids: Set<UUID>) {
         for id in ids { pinCounts[id, default: 0] += 1 }
     }
 
     /// Gives back the pins of one `addPins` call. A sheet stays pinned until its last holder removes it.
-    func removePins(_ ids: Set<UUID>) {
+    public func removePins(_ ids: Set<UUID>) {
         for id in ids {
             guard let count = pinCounts[id] else { continue }
             if count > 1 {
@@ -107,7 +107,7 @@ final class SheetImageCache {
         }
     }
 
-    func image(for key: Key) -> CGImage? {
+    public func image(for key: Key) -> CGImage? {
         guard let image = images[key] else { return nil }
         touch(key)
         return image
@@ -115,7 +115,7 @@ final class SheetImageCache {
 
     /// The cached size of this sheet closest to `bucket`, preferring larger ones. Drawn while the exact size decodes
     /// (after a zoom or resize changes the bucket), so the sheet never falls back to a placeholder.
-    func nearestImage(for id: UUID, bucket: Int) -> CGImage? {
+    public func nearestImage(for id: UUID, bucket: Int) -> CGImage? {
         let keys = images.keys.filter { $0.itemID == id }
         func cost(_ key: Key) -> Int { key.bucket >= bucket ? key.bucket - bucket : (bucket - key.bucket) * 4 }
         guard let key = keys.min(by: { cost($0) < cost($1) }) else { return nil }
@@ -127,7 +127,7 @@ final class SheetImageCache {
 
     /// The cached image, or nil after starting a decode; `completion` then runs on the main actor when it is ready.
     @discardableResult
-    func request(item: SheetItem, bucket: Int, completion: @escaping () -> Void) -> CGImage? {
+    public func request(item: SheetItem, bucket: Int, completion: @escaping () -> Void) -> CGImage? {
         let key = Key(itemID: item.id, bucket: bucket)
         if let image = image(for: key) { return image }
         guard item.isReadable else { return nil }
@@ -160,7 +160,7 @@ final class SheetImageCache {
 
     /// Decodes a replacement preview before it is installed, so its first frame is not a placeholder. Install it with
     /// no suspension in between: the next draw evicts images of sheets the canvas does not show.
-    func prepareReplacement(_ item: SheetItem, pixelWidth: CGFloat) async {
+    public func prepareReplacement(_ item: SheetItem, pixelWidth: CGFloat) async {
         let bucket = Self.bucket(forPixelWidth: pixelWidth)
         let size = Self.decodeSize(item, bucket: bucket)
         let url = item.url, isExchanged = item.isExchanged
@@ -171,12 +171,12 @@ final class SheetImageCache {
     }
 
     /// Has the picture of a sheet whose pages are swapped at once, from what is there of the sheet it stands in for.
-    func exchange(_ item: SheetItem, for standIn: SheetItem) {
+    public func exchange(_ item: SheetItem, for standIn: SheetItem) {
         guard let key = images.keys.filter({ $0.itemID == item.id }).max(by: { $0.bucket < $1.bucket }), let image = images[key].flatMap(exchangingHalves) else { return }
         store(image, for: Key(itemID: standIn.id, bucket: key.bucket))
     }
 
-    func store(_ image: CGImage, for key: Key) {
+    public func store(_ image: CGImage, for key: Key) {
         // Evict any superseded zoom bucket for the same sheet now that this target bucket is ready:
         // keeping every intermediate zoom bucket for retained sheets bloats CG Raster Data across zooms.
         for existing in Array(images.keys) where existing.itemID == key.itemID && existing.bucket != key.bucket {
@@ -213,7 +213,7 @@ final class SheetImageCache {
     /// The max pixel size to hand ImageIO so the decode is `bucket` pixels wide. `kCGImageSourceThumbnailMaxPixelSize`
     /// constrains the *longest* edge: for a portrait sheet that is its height, so the request is scaled by
     /// `height / width` (never past the source's longest edge) to decode portrait sheets at full target width.
-    static func decodeSize(_ item: SheetItem, bucket: Int) -> Int {
+    public static func decodeSize(_ item: SheetItem, bucket: Int) -> Int {
         let width = max(1, Int(item.pixelSize.width.rounded(.up)))
         let height = max(1, Int(item.pixelSize.height.rounded(.up)))
         guard item.pixelSize.height > item.pixelSize.width else {

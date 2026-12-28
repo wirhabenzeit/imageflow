@@ -4,11 +4,11 @@ import SwiftUI
 
 /// Holds the shared SwiftUI `InspectorView` inside AppKit, plugging in the `NSCollectionView` layout picker.
 @MainActor
-final class InspectorPane: NSView {
+public final class InspectorPane: NSView {
     private let host: NSHostingView<InspectorView<LayoutGrid>>
     private let sections: InspectorSections
 
-    init(_ sections: InspectorSections, picker: LayoutPickerView) {
+    public init(_ sections: InspectorSections, picker: LayoutPickerView) {
         self.sections = sections
         let root = InspectorView(sections: sections, layoutTileInset: LayoutPickerView.Metrics.tileInset) {
             LayoutGrid(picker: picker)
@@ -26,16 +26,16 @@ final class InspectorPane: NSView {
         return find(host)
     }
     /// The height that the sections need together, that of the whole document, and that of what is in view, for checks.
-    var contentHeight: CGFloat { sections.height }
-    var documentHeight: CGFloat { scrollView?.documentView?.frame.height ?? 0 }
-    var viewportHeight: CGFloat { scrollView?.contentSize.height ?? 0 }
+    public var contentHeight: CGFloat { sections.height }
+    public var documentHeight: CGFloat { scrollView?.documentView?.frame.height ?? 0 }
+    public var viewportHeight: CGFloat { scrollView?.contentSize.height ?? 0 }
     /// Where the first section begins, in the window.
-    var contentTop: CGFloat { scrollView?.documentView.map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
+    public var contentTop: CGFloat { scrollView?.documentView.map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
     /// The scroll view goes on under the toolbar: at rest its content is that much further down.
     private var topInset: CGFloat { scrollView?.contentView.contentInsets.top ?? 0 }
     /// From the first section at the toolbar's lower edge, which is 0.
-    var scrollOffset: CGFloat { (scrollView?.contentView.bounds.minY ?? 0) + topInset }
-    func scroll(to y: CGFloat) {
+    public var scrollOffset: CGFloat { (scrollView?.contentView.bounds.minY ?? 0) + topInset }
+    public func scroll(to y: CGFloat) {
         guard let scrollView else { return }
         let furthest = max(0, documentHeight - viewportHeight + topInset)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), furthest) - topInset))

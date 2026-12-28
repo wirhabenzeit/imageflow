@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
+import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSetup

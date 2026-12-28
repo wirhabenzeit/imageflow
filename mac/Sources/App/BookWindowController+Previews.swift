@@ -1,5 +1,7 @@
 import AppKit
 import CryptoKit
+import ImageFlowMacViews
+import ImageFlowPageChannel
 
 extension BookWindowController {
     /// Where the canvas reads a sheet's preview. Named after the spread, so a reorder keeps each file with its spread.

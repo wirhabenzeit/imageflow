@@ -5,7 +5,7 @@ import ImageFlowUI
 
 extension AssetState {
     /// Every asset as the Inspector and the window that manages them show it, the photos first.
-    var items: [AssetItem] { photos.map(AssetItem.init) + texts.map(AssetItem.init) + fileList.map(AssetItem.init) }
+    public var items: [AssetItem] { photos.map(AssetItem.init) + texts.map(AssetItem.init) + fileList.map(AssetItem.init) }
 }
 
 extension AssetItem {
@@ -31,13 +31,13 @@ extension AssetItem {
         self.places = (places ?? []).map { Place($0.label, sheet: $0.sheet) }
     }
     /// With the layouts of the sheets, and with the settings of the whole book, which are on none.
-    mutating func take(_ use: BookSources.Use) {
+    public mutating func take(_ use: BookSources.Use) {
         places = use.places.map { Place($0.label, layout: $0.layout, sheet: $0.sheet) } + use.aside.map { Place($0.label, layout: $0.layout, sheet: $0.sheet, isAside: true) }
     }
 }
 
 extension AssetInspectorModel.Photo {
-    init(_ details: PictureDetails?, own: [String: String], resolution: Double?) {
+    public init(_ details: PictureDetails?, own: [String: String], resolution: Double?) {
         self.init()
         (self.own, self.resolution) = (own, resolution)
         guard let details else { return }

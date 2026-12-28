@@ -1,5 +1,7 @@
 #if !IMAGEFLOW_RELEASE
 import AppKit
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowUI
 
 /// The drags of checks in the window of a book, and how its canvas moves (`TestControl`). The pointer is not moved: behind a locked screen AppKit neither moves nor

@@ -6,6 +6,7 @@ import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 

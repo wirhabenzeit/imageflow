@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
 /// Which sites the template of an open book may reach (ADR 0006). `TemplateGate` decides, from what the template declares and what the user allowed this book on this Mac; this

@@ -1,5 +1,7 @@
 import AppKit
+import ImageFlowAppSupport
 import ImageFlowBookCore
+import ImageFlowPageChannel
 
 /// The backups of what is typed on the page, which the app keeps for it (`InlineDraftStore`), and when the window takes an edit.
 extension BookWindowController {

@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 

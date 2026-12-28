@@ -1,5 +1,7 @@
 import AppKit
 import ImageFlowBookCore
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowUI
 import SwiftUI
 import UniformTypeIdentifiers

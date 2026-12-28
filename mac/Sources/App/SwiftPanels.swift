@@ -1,7 +1,10 @@
 import Foundation
+import ImageFlowAppSupport
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowUI
 

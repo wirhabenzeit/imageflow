@@ -1,7 +1,10 @@
 import AppKit
+import ImageFlowAppSupport
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowUI
 
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter

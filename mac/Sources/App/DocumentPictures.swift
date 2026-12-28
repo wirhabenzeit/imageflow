@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowEditing
+import ImageFlowPhotosLibrary
 import ImageFlowPictures
 import ImageFlowSyncSchedule
 

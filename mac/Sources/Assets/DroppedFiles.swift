@@ -3,14 +3,14 @@ import ImageFlowPictures
 import UniformTypeIdentifiers
 
 /// The files of a drag from another app that the book can take: those of the Finder, or ones that the other app has yet to write, as a browser's pictures.
-struct DroppedFiles {
+public struct DroppedFiles {
     /// All of them, if the book takes one: the import counts the others as skipped.
-    var files: [URL] = []
+    public var files: [URL] = []
     var promises: [NSFilePromiseReceiver] = []
     /// How many the book takes, as far as their names say.
-    private(set) var accepted = 0
+    public private(set) var accepted = 0
     /// What there is for a box, `photo` or `markdown`. A folder may hold both.
-    private(set) var kinds: Set<String> = []
+    public private(set) var kinds: Set<String> = []
 
     static let types: [NSPasteboard.PasteboardType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
@@ -43,19 +43,19 @@ struct DroppedFiles {
     }
 
     /// What a drop does: the book's own way, and the other one while Option is held (ADR 0011).
-    @MainActor static func mode(_ state: AssetState?, optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String {
+    @MainActor public static func mode(_ state: AssetState?, optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String {
         let policy = state?.importPolicy ?? "copy"
         return optionHeld ? (policy == "link" ? "copy" : "link") : policy
     }
     /// The badge at the pointer: a plus for a copy, the arrow of an alias for a link, where the source of the drag allows it.
-    func operation(_ allowed: NSDragOperation, mode: String) -> NSDragOperation {
+    public func operation(_ allowed: NSDragOperation, mode: String) -> NSDragOperation {
         // What is only promised has no original to link to.
         let wanted: NSDragOperation = mode == "link" && promises.isEmpty ? .link : .copy
         return allowed.contains(wanted) ? wanted : allowed.intersection([.copy, .link, .generic])
     }
 
     /// Lets the other app write what it promised into a folder of its own, which whoever asked removes. To be called while the drop is taken.
-    @MainActor func receive() -> (folder: URL, files: Task<[URL], Never>)? {
+    @MainActor public func receive() -> (folder: URL, files: Task<[URL], Never>)? {
         guard !promises.isEmpty else { return nil }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-promised-" + UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
@@ -99,22 +99,22 @@ final class DropReader<Read> {
 }
 
 /// The content of a book's window. It takes the files that are dropped where nothing in it does, on the sidebar or the inspector: they are imported.
-final class FileDropView: NSView {
-    var assets: () -> AssetState? = { nil }
-    var takesFiles: () -> Bool = { false }
-    var onDrop: ((DroppedFiles, String) -> Void)? { didSet { registerForDraggedTypes(onDrop == nil ? [] : DroppedFiles.types) } }
+public final class FileDropView: NSView {
+    public var assets: () -> AssetState? = { nil }
+    public var takesFiles: () -> Bool = { false }
+    public var onDrop: ((DroppedFiles, String) -> Void)? { didSet { registerForDraggedTypes(onDrop == nil ? [] : DroppedFiles.types) } }
     private let reader = DropReader<DroppedFiles>()
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         reader.forget()
         return draggingUpdated(sender)
     }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard takesFiles(), let dropped = dropped(sender) else { return [] }
         sender.numberOfValidItemsForDrop = dropped.accepted
         return dropped.operation(sender.draggingSourceOperationMask, mode: DroppedFiles.mode(assets()))
     }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard takesFiles(), let dropped = dropped(sender) else { return false }
         onDrop?(dropped, DroppedFiles.mode(assets()))
         return true

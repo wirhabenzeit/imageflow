@@ -2,20 +2,20 @@
 // `npm run generate:protocol`.
 import Foundation
 
-enum PageProtocol {
-    static let version = 1
+public enum PageProtocol {
+    public static let version = 1
     /// The most UTF-16 code units one message may have.
-    static let maxMessage = 2097152
+    public static let maxMessage = 2097152
     /// The most requests one side may have in flight.
-    static let maxRequests = 64
+    public static let maxRequests = 64
     /// How long a request waits for its answer unless its sender says otherwise.
-    static let timeoutMs = 10000
+    public static let timeoutMs = 10000
     /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.
-    static let reservedForApp: [String] = ["readBook"]
-    static let reservedForPage: [String] = []
+    public static let reservedForApp: [String] = ["readBook"]
+    public static let reservedForPage: [String] = []
 }
 
-enum PageErrorCode: String, Codable, Equatable {
+public enum PageErrorCode: String, Codable, Equatable {
     case pageGone = "page-gone"
     case closed
     case tooLarge = "too-large"
@@ -28,462 +28,746 @@ enum PageErrorCode: String, Codable, Equatable {
     case unavailable
 }
 
-struct CanvasGuideShape: Codable, Equatable {
-    let kind: String
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-}
-
-struct EditBarButton: Codable, Equatable {
-    let id: String
-    let label: String
-    var symbol: String? = nil
-    let active: Bool
-    var disabled: Bool? = nil
-}
-
-struct EditBarRect: Codable, Equatable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-}
-
-struct EditBarDraft: Codable, Equatable {
-    let field: String
-    let session: String
-    let text: String
-    let before: String
-}
-
-struct EditBarReport: Codable, Equatable {
-    let kind: String
-    let version: Int
-    var label: String? = nil
-    var zoom: Double? = nil
-    var minZoom: Double? = nil
-    var maxZoom: Double? = nil
-    var centerX: Double? = nil
-    var centerY: Double? = nil
-    var ppi: Int? = nil
-    var resolutionStatus: String? = nil
-    var canReset: Bool? = nil
-    var canTurn: Bool? = nil
-    var canRemove: Bool? = nil
-    var frame: EditBarRect? = nil
-    var spread: String? = nil
-    var page: String? = nil
-    var box: String? = nil
-    var attached: [String]? = nil
-    var buttons: [EditBarButton]? = nil
-    var draft: EditBarDraft? = nil
-    var bar: String? = nil
-}
-
-struct PageActionResult: Codable, Equatable {
-    let ok: Bool
-}
-
-struct PagePong: Codable, Equatable {
-    let text: String
-}
-
-struct PageMenuItem: Codable, Equatable {
-    var id: String? = nil
-    var label: String? = nil
-    var enabled: Bool? = nil
-    var checked: Bool? = nil
-    var toolTip: String? = nil
-    var shortcut: String? = nil
-    var submenu: [PageMenuItem]? = nil
-}
-
-struct PageMarkOwner: Codable, Equatable {
-    let type: String
-    let id: String
-}
-
-struct PageMark: Codable, Equatable {
-    let edits: [String]
-    let occurrence: Int
-    let order: Int
-    var owner: PageMarkOwner? = nil
-}
-
-struct PageMarkedPlace: Codable, Equatable {
-    var page: String? = nil
-    let layout: String
-    let targets: [PageMark]
-}
-
-struct PageMarks: Codable, Equatable {
-    let spread: String
-    let places: [PageMarkedPlace]
-}
-
-struct SheetPlace: Codable, Equatable {
-    let kind: String
-    let id: String
-    var page: String? = nil
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-}
-
-struct SheetPlaces: Codable, Equatable {
-    let spread: String
-    let places: [SheetPlace]
-}
-
-struct PageEditAnswer: Codable, Equatable {
-    let outcome: String
-    var label: String? = nil
-    var code: String? = nil
-    var message: String? = nil
-}
-
-struct PageMenuChoice: Codable, Equatable {
-    var id: String? = nil
-}
-
-struct PageSourceAnswer: Codable, Equatable {
-    var error: String? = nil
-}
-
-struct PageSelection: Codable, Equatable {
-    let opened: Bool
-    var reason: String? = nil
-    var kind: String? = nil
-    var label: String? = nil
-}
-
-struct PageOpenedEditor: Codable, Equatable {
-    let opened: Bool
-}
-
-struct PageDrafts: Codable, Equatable {
-    let json: String?
-}
-
-struct PageTookChange: Codable, Equatable {
-    let taken: Bool
-}
-
-struct PageFinished: Codable, Equatable {
-    var revision: String? = nil
-    var spread: String? = nil
-}
-
-struct PageOpenedSheet: Codable, Equatable {
-    var spread: String? = nil
-    var revision: String? = nil
-}
-
-struct PageEditing: Codable, Equatable {
-    let active: Bool
-    var label: String? = nil
-    var spread: String? = nil
-    var page: String? = nil
-    var field: String? = nil
-}
-
-struct PagePending: Codable, Equatable {
-    let active: Bool
-}
-
-struct PageTyping: Codable, Equatable {
-    let active: Bool
-}
-
-struct PageSelected: Codable, Equatable {
-    let spread: String
-    var page: String? = nil
-}
-
-struct PageEditedPlace: Codable, Equatable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-}
-
-struct PageEdited: Codable, Equatable {
-    let spread: String
-    var place: PageEditedPlace? = nil
-}
-
-struct PageCarrying: Codable, Equatable {
-    let active: Bool
-    var kind: String? = nil
-    var source: String? = nil
-    var spread: String? = nil
-    var page: String? = nil
-    var box: String? = nil
-}
-
-struct PageNames: Codable, Equatable {
-    let revision: String
-    let names: [String: String]
-}
-
-struct PagePresentation: Codable, Equatable {
-    var spread: String? = nil
-    let ended: Bool
-}
-
-struct PageNote: Codable, Equatable {
-    let text: String
-}
-
-struct AppBookChanged: Codable, Equatable {
-    let id: String
-    let order: Int
-}
-
-struct AppAsksPing: AppAsk {
-    typealias Reply = PagePong
-    static let operation = "ping"
-    let text: String
-    var waitMs: Int? = nil
-    var length: Int? = nil
-}
-
-struct AppAsksRequestEdit: AppAsk {
-    typealias Reply = PageEditAnswer
-    static let operation = "requestEdit"
-    let operationId: String
-    let basedOn: String
-    var operations: String? = nil
-    var history: String? = nil
-    var label: String? = nil
-}
-
-struct AppAsksShowMenu: AppAsk {
-    typealias Reply = PageMenuChoice
-    static let operation = "showMenu"
-    let items: [PageMenuItem]
-    var x: Double? = nil
-    var y: Double? = nil
-    var sheet: Bool? = nil
-}
-
-struct AppAsksCanvasInfo: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "canvasInfo"
-    let spread: [CanvasGuideShape]
-    let cover: [CanvasGuideShape]
-    let coverLabel: String
-}
-
-struct AppAsksSpreadCommand: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "spreadCommand"
-    let command: String
-    let spread: String
-}
-
-struct AppAsksStartPresentation: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "startPresentation"
-    let spread: String
-}
-
-struct AppAsksArrowKey: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "arrowKey"
-    let key: String
-}
-
-struct AppAsksShowLayouts: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "showLayouts"
-}
-
-struct AppAsksShowNotice: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "showNotice"
-    let text: String
-    let isError: Bool
-}
-
-struct AppAsksSourceAction: AppAsk {
-    typealias Reply = PageSourceAnswer
-    static let operation = "sourceAction"
-    let action: String
-    let kind: String
-    let id: String
-}
-
-struct AppAsksChooseFiles: AppAsk {
-    typealias Reply = PageActionResult
-    static let operation = "chooseFiles"
-    let kind: String
-    let spread: String
-    let box: String
-    var page: String? = nil
-}
-
-struct PageAsksPing: PageAsk {
-    typealias Reply = PagePong
-    static let operation = "ping"
-    let text: String
-    var waitMs: Int? = nil
-    var length: Int? = nil
-}
-
-struct PageAsksEditBarAction: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "editBarAction"
-    let name: String
-    var payload: [String: ParameterValue]? = nil
-}
-
-struct PageAsksSelectOwner: PageAsk {
-    typealias Reply = PageSelection
-    static let operation = "selectOwner"
-    let type: String
-    let id: String
-    var edits: [String]? = nil
-    var occurrence: Int? = nil
-    var page: String? = nil
-}
-
-struct PageAsksOpenEditor: PageAsk {
-    typealias Reply = PageOpenedEditor
-    static let operation = "openEditor"
-    let editor: String
-}
-
-struct PageAsksPlaceSources: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "placeSources"
-    let keys: [String]
-}
-
-struct PageAsksReadDrafts: PageAsk {
-    typealias Reply = PageDrafts
-    static let operation = "readDrafts"
-}
-
-struct PageAsksAddDrafts: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "addDrafts"
-    let json: String
-}
-
-struct PageAsksApplyChange: PageAsk {
-    typealias Reply = PageTookChange
-    static let operation = "applyChange"
-    let from: String
-    let to: String
-    let order: Int
-    let change: String
-    var undo: String? = nil
-    var redo: String? = nil
-}
-
-struct PageAsksFinishEditing: PageAsk {
-    typealias Reply = PageFinished
-    static let operation = "finishEditing"
-}
-
-struct PageAsksOpenSheet: PageAsk {
-    typealias Reply = PageOpenedSheet
-    static let operation = "openSheet"
-    let spread: String
-    var page: String? = nil
-}
-
-struct PageAsksSelectPage: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "selectPage"
-    let spread: String
-    let page: String
-}
-
-struct PageAsksShowFinding: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "showFinding"
-    var spread: String? = nil
-    var box: String? = nil
-    var page: String? = nil
-}
-
-struct PageAsksPresentationZoom: PageAsk {
-    typealias Reply = PageActionResult
-    static let operation = "presentationZoom"
-    let command: String
-}
-
-enum PageEventEditBar: PageEvent {
-    typealias State = EditBarReport
-    static let operation = "editBar"
-}
-
-enum PageEventEditing: PageEvent {
-    typealias State = PageEditing
-    static let operation = "editing"
-}
-
-enum PageEventPending: PageEvent {
-    typealias State = PagePending
-    static let operation = "pending"
-}
-
-enum PageEventTyping: PageEvent {
-    typealias State = PageTyping
-    static let operation = "typing"
-}
-
-enum PageEventSelection: PageEvent {
-    typealias State = PageSelected
-    static let operation = "selection"
-}
-
-enum PageEventMarks: PageEvent {
-    typealias State = PageMarks
-    static let operation = "marks"
-}
-
-enum PageEventEdited: PageEvent {
-    typealias State = PageEdited
-    static let operation = "edited"
-}
-
-enum PageEventPlaces: PageEvent {
-    typealias State = SheetPlaces
-    static let operation = "places"
-}
-
-enum PageEventCarrying: PageEvent {
-    typealias State = PageCarrying
-    static let operation = "carrying"
-}
-
-enum PageEventNames: PageEvent {
-    typealias State = PageNames
-    static let operation = "names"
-}
-
-enum PageEventPresentation: PageEvent {
-    typealias State = PagePresentation
-    static let operation = "presentation"
-}
-
-enum PageEventNote: PageEvent {
-    typealias State = PageNote
-    static let operation = "note"
-}
-
-enum AppEventNote: AppEvent {
-    typealias State = PageNote
-    static let operation = "note"
-}
-
-enum AppEventBookChanged: AppEvent {
-    typealias State = AppBookChanged
-    static let operation = "bookChanged"
+public struct CanvasGuideShape: Codable, Equatable {
+    public let kind: String
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(kind: String, x: Double, y: Double, width: Double, height: Double) {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct EditBarButton: Codable, Equatable {
+    public let id: String
+    public let label: String
+    public var symbol: String? = nil
+    public let active: Bool
+    public var disabled: Bool? = nil
+    public init(id: String, label: String, symbol: String? = nil, active: Bool, disabled: Bool? = nil) {
+        self.id = id
+        self.label = label
+        self.symbol = symbol
+        self.active = active
+        self.disabled = disabled
+    }
+}
+
+public struct EditBarRect: Codable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct EditBarDraft: Codable, Equatable {
+    public let field: String
+    public let session: String
+    public let text: String
+    public let before: String
+    public init(field: String, session: String, text: String, before: String) {
+        self.field = field
+        self.session = session
+        self.text = text
+        self.before = before
+    }
+}
+
+public struct EditBarReport: Codable, Equatable {
+    public let kind: String
+    public let version: Int
+    public var label: String? = nil
+    public var zoom: Double? = nil
+    public var minZoom: Double? = nil
+    public var maxZoom: Double? = nil
+    public var centerX: Double? = nil
+    public var centerY: Double? = nil
+    public var ppi: Int? = nil
+    public var resolutionStatus: String? = nil
+    public var canReset: Bool? = nil
+    public var canTurn: Bool? = nil
+    public var canRemove: Bool? = nil
+    public var frame: EditBarRect? = nil
+    public var spread: String? = nil
+    public var page: String? = nil
+    public var box: String? = nil
+    public var attached: [String]? = nil
+    public var buttons: [EditBarButton]? = nil
+    public var draft: EditBarDraft? = nil
+    public var bar: String? = nil
+    public init(kind: String, version: Int, label: String? = nil, zoom: Double? = nil, minZoom: Double? = nil, maxZoom: Double? = nil, centerX: Double? = nil, centerY: Double? = nil, ppi: Int? = nil, resolutionStatus: String? = nil, canReset: Bool? = nil, canTurn: Bool? = nil, canRemove: Bool? = nil, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil, attached: [String]? = nil, buttons: [EditBarButton]? = nil, draft: EditBarDraft? = nil, bar: String? = nil) {
+        self.kind = kind
+        self.version = version
+        self.label = label
+        self.zoom = zoom
+        self.minZoom = minZoom
+        self.maxZoom = maxZoom
+        self.centerX = centerX
+        self.centerY = centerY
+        self.ppi = ppi
+        self.resolutionStatus = resolutionStatus
+        self.canReset = canReset
+        self.canTurn = canTurn
+        self.canRemove = canRemove
+        self.frame = frame
+        self.spread = spread
+        self.page = page
+        self.box = box
+        self.attached = attached
+        self.buttons = buttons
+        self.draft = draft
+        self.bar = bar
+    }
+}
+
+public struct PageActionResult: Codable, Equatable {
+    public let ok: Bool
+    public init(ok: Bool) {
+        self.ok = ok
+    }
+}
+
+public struct PagePong: Codable, Equatable {
+    public let text: String
+    public init(text: String) {
+        self.text = text
+    }
+}
+
+public struct PageMenuItem: Codable, Equatable {
+    public var id: String? = nil
+    public var label: String? = nil
+    public var enabled: Bool? = nil
+    public var checked: Bool? = nil
+    public var toolTip: String? = nil
+    public var shortcut: String? = nil
+    public var submenu: [PageMenuItem]? = nil
+    public init(id: String? = nil, label: String? = nil, enabled: Bool? = nil, checked: Bool? = nil, toolTip: String? = nil, shortcut: String? = nil, submenu: [PageMenuItem]? = nil) {
+        self.id = id
+        self.label = label
+        self.enabled = enabled
+        self.checked = checked
+        self.toolTip = toolTip
+        self.shortcut = shortcut
+        self.submenu = submenu
+    }
+}
+
+public struct PageMarkOwner: Codable, Equatable {
+    public let type: String
+    public let id: String
+    public init(type: String, id: String) {
+        self.type = type
+        self.id = id
+    }
+}
+
+public struct PageMark: Codable, Equatable {
+    public let edits: [String]
+    public let occurrence: Int
+    public let order: Int
+    public var owner: PageMarkOwner? = nil
+    public init(edits: [String], occurrence: Int, order: Int, owner: PageMarkOwner? = nil) {
+        self.edits = edits
+        self.occurrence = occurrence
+        self.order = order
+        self.owner = owner
+    }
+}
+
+public struct PageMarkedPlace: Codable, Equatable {
+    public var page: String? = nil
+    public let layout: String
+    public let targets: [PageMark]
+    public init(page: String? = nil, layout: String, targets: [PageMark]) {
+        self.page = page
+        self.layout = layout
+        self.targets = targets
+    }
+}
+
+public struct PageMarks: Codable, Equatable {
+    public let spread: String
+    public let places: [PageMarkedPlace]
+    public init(spread: String, places: [PageMarkedPlace]) {
+        self.spread = spread
+        self.places = places
+    }
+}
+
+public struct SheetPlace: Codable, Equatable {
+    public let kind: String
+    public let id: String
+    public var page: String? = nil
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(kind: String, id: String, page: String? = nil, x: Double, y: Double, width: Double, height: Double) {
+        self.kind = kind
+        self.id = id
+        self.page = page
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct SheetPlaces: Codable, Equatable {
+    public let spread: String
+    public let places: [SheetPlace]
+    public init(spread: String, places: [SheetPlace]) {
+        self.spread = spread
+        self.places = places
+    }
+}
+
+public struct PageEditAnswer: Codable, Equatable {
+    public let outcome: String
+    public var label: String? = nil
+    public var code: String? = nil
+    public var message: String? = nil
+    public init(outcome: String, label: String? = nil, code: String? = nil, message: String? = nil) {
+        self.outcome = outcome
+        self.label = label
+        self.code = code
+        self.message = message
+    }
+}
+
+public struct PageMenuChoice: Codable, Equatable {
+    public var id: String? = nil
+    public init(id: String? = nil) {
+        self.id = id
+    }
+}
+
+public struct PageSourceAnswer: Codable, Equatable {
+    public var error: String? = nil
+    public init(error: String? = nil) {
+        self.error = error
+    }
+}
+
+public struct PageSelection: Codable, Equatable {
+    public let opened: Bool
+    public var reason: String? = nil
+    public var kind: String? = nil
+    public var label: String? = nil
+    public init(opened: Bool, reason: String? = nil, kind: String? = nil, label: String? = nil) {
+        self.opened = opened
+        self.reason = reason
+        self.kind = kind
+        self.label = label
+    }
+}
+
+public struct PageOpenedEditor: Codable, Equatable {
+    public let opened: Bool
+    public init(opened: Bool) {
+        self.opened = opened
+    }
+}
+
+public struct PageDrafts: Codable, Equatable {
+    public let json: String?
+    public init(json: String?) {
+        self.json = json
+    }
+}
+
+public struct PageTookChange: Codable, Equatable {
+    public let taken: Bool
+    public init(taken: Bool) {
+        self.taken = taken
+    }
+}
+
+public struct PageFinished: Codable, Equatable {
+    public var revision: String? = nil
+    public var spread: String? = nil
+    public init(revision: String? = nil, spread: String? = nil) {
+        self.revision = revision
+        self.spread = spread
+    }
+}
+
+public struct PageOpenedSheet: Codable, Equatable {
+    public var spread: String? = nil
+    public var revision: String? = nil
+    public init(spread: String? = nil, revision: String? = nil) {
+        self.spread = spread
+        self.revision = revision
+    }
+}
+
+public struct PageEditing: Codable, Equatable {
+    public let active: Bool
+    public var label: String? = nil
+    public var spread: String? = nil
+    public var page: String? = nil
+    public var field: String? = nil
+    public init(active: Bool, label: String? = nil, spread: String? = nil, page: String? = nil, field: String? = nil) {
+        self.active = active
+        self.label = label
+        self.spread = spread
+        self.page = page
+        self.field = field
+    }
+}
+
+public struct PagePending: Codable, Equatable {
+    public let active: Bool
+    public init(active: Bool) {
+        self.active = active
+    }
+}
+
+public struct PageTyping: Codable, Equatable {
+    public let active: Bool
+    public init(active: Bool) {
+        self.active = active
+    }
+}
+
+public struct PageSelected: Codable, Equatable {
+    public let spread: String
+    public var page: String? = nil
+    public init(spread: String, page: String? = nil) {
+        self.spread = spread
+        self.page = page
+    }
+}
+
+public struct PageEditedPlace: Codable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct PageEdited: Codable, Equatable {
+    public let spread: String
+    public var place: PageEditedPlace? = nil
+    public init(spread: String, place: PageEditedPlace? = nil) {
+        self.spread = spread
+        self.place = place
+    }
+}
+
+public struct PageCarrying: Codable, Equatable {
+    public let active: Bool
+    public var kind: String? = nil
+    public var source: String? = nil
+    public var spread: String? = nil
+    public var page: String? = nil
+    public var box: String? = nil
+    public init(active: Bool, kind: String? = nil, source: String? = nil, spread: String? = nil, page: String? = nil, box: String? = nil) {
+        self.active = active
+        self.kind = kind
+        self.source = source
+        self.spread = spread
+        self.page = page
+        self.box = box
+    }
+}
+
+public struct PageNames: Codable, Equatable {
+    public let revision: String
+    public let names: [String: String]
+    public init(revision: String, names: [String: String]) {
+        self.revision = revision
+        self.names = names
+    }
+}
+
+public struct PagePresentation: Codable, Equatable {
+    public var spread: String? = nil
+    public let ended: Bool
+    public init(spread: String? = nil, ended: Bool) {
+        self.spread = spread
+        self.ended = ended
+    }
+}
+
+public struct PageNote: Codable, Equatable {
+    public let text: String
+    public init(text: String) {
+        self.text = text
+    }
+}
+
+public struct AppBookChanged: Codable, Equatable {
+    public let id: String
+    public let order: Int
+    public init(id: String, order: Int) {
+        self.id = id
+        self.order = order
+    }
+}
+
+public struct AppAsksPing: AppAsk {
+    public typealias Reply = PagePong
+    public static let operation = "ping"
+    public let text: String
+    public var waitMs: Int? = nil
+    public var length: Int? = nil
+    public init(text: String, waitMs: Int? = nil, length: Int? = nil) {
+        self.text = text
+        self.waitMs = waitMs
+        self.length = length
+    }
+}
+
+public struct AppAsksRequestEdit: AppAsk {
+    public typealias Reply = PageEditAnswer
+    public static let operation = "requestEdit"
+    public let operationId: String
+    public let basedOn: String
+    public var operations: String? = nil
+    public var history: String? = nil
+    public var label: String? = nil
+    public init(operationId: String, basedOn: String, operations: String? = nil, history: String? = nil, label: String? = nil) {
+        self.operationId = operationId
+        self.basedOn = basedOn
+        self.operations = operations
+        self.history = history
+        self.label = label
+    }
+}
+
+public struct AppAsksShowMenu: AppAsk {
+    public typealias Reply = PageMenuChoice
+    public static let operation = "showMenu"
+    public let items: [PageMenuItem]
+    public var x: Double? = nil
+    public var y: Double? = nil
+    public var sheet: Bool? = nil
+    public init(items: [PageMenuItem], x: Double? = nil, y: Double? = nil, sheet: Bool? = nil) {
+        self.items = items
+        self.x = x
+        self.y = y
+        self.sheet = sheet
+    }
+}
+
+public struct AppAsksCanvasInfo: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "canvasInfo"
+    public let spread: [CanvasGuideShape]
+    public let cover: [CanvasGuideShape]
+    public let coverLabel: String
+    public init(spread: [CanvasGuideShape], cover: [CanvasGuideShape], coverLabel: String) {
+        self.spread = spread
+        self.cover = cover
+        self.coverLabel = coverLabel
+    }
+}
+
+public struct AppAsksSpreadCommand: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "spreadCommand"
+    public let command: String
+    public let spread: String
+    public init(command: String, spread: String) {
+        self.command = command
+        self.spread = spread
+    }
+}
+
+public struct AppAsksStartPresentation: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "startPresentation"
+    public let spread: String
+    public init(spread: String) {
+        self.spread = spread
+    }
+}
+
+public struct AppAsksArrowKey: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "arrowKey"
+    public let key: String
+    public init(key: String) {
+        self.key = key
+    }
+}
+
+public struct AppAsksShowLayouts: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "showLayouts"
+    public init() {
+    }
+}
+
+public struct AppAsksShowNotice: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "showNotice"
+    public let text: String
+    public let isError: Bool
+    public init(text: String, isError: Bool) {
+        self.text = text
+        self.isError = isError
+    }
+}
+
+public struct AppAsksSourceAction: AppAsk {
+    public typealias Reply = PageSourceAnswer
+    public static let operation = "sourceAction"
+    public let action: String
+    public let kind: String
+    public let id: String
+    public init(action: String, kind: String, id: String) {
+        self.action = action
+        self.kind = kind
+        self.id = id
+    }
+}
+
+public struct AppAsksChooseFiles: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "chooseFiles"
+    public let kind: String
+    public let spread: String
+    public let box: String
+    public var page: String? = nil
+    public init(kind: String, spread: String, box: String, page: String? = nil) {
+        self.kind = kind
+        self.spread = spread
+        self.box = box
+        self.page = page
+    }
+}
+
+public struct PageAsksPing: PageAsk {
+    public typealias Reply = PagePong
+    public static let operation = "ping"
+    public let text: String
+    public var waitMs: Int? = nil
+    public var length: Int? = nil
+    public init(text: String, waitMs: Int? = nil, length: Int? = nil) {
+        self.text = text
+        self.waitMs = waitMs
+        self.length = length
+    }
+}
+
+public struct PageAsksEditBarAction: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "editBarAction"
+    public let name: String
+    public var payload: [String: ParameterValue]? = nil
+    public init(name: String, payload: [String: ParameterValue]? = nil) {
+        self.name = name
+        self.payload = payload
+    }
+}
+
+public struct PageAsksSelectOwner: PageAsk {
+    public typealias Reply = PageSelection
+    public static let operation = "selectOwner"
+    public let type: String
+    public let id: String
+    public var edits: [String]? = nil
+    public var occurrence: Int? = nil
+    public var page: String? = nil
+    public init(type: String, id: String, edits: [String]? = nil, occurrence: Int? = nil, page: String? = nil) {
+        self.type = type
+        self.id = id
+        self.edits = edits
+        self.occurrence = occurrence
+        self.page = page
+    }
+}
+
+public struct PageAsksOpenEditor: PageAsk {
+    public typealias Reply = PageOpenedEditor
+    public static let operation = "openEditor"
+    public let editor: String
+    public init(editor: String) {
+        self.editor = editor
+    }
+}
+
+public struct PageAsksPlaceSources: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "placeSources"
+    public let keys: [String]
+    public init(keys: [String]) {
+        self.keys = keys
+    }
+}
+
+public struct PageAsksReadDrafts: PageAsk {
+    public typealias Reply = PageDrafts
+    public static let operation = "readDrafts"
+    public init() {
+    }
+}
+
+public struct PageAsksAddDrafts: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "addDrafts"
+    public let json: String
+    public init(json: String) {
+        self.json = json
+    }
+}
+
+public struct PageAsksApplyChange: PageAsk {
+    public typealias Reply = PageTookChange
+    public static let operation = "applyChange"
+    public let from: String
+    public let to: String
+    public let order: Int
+    public let change: String
+    public var undo: String? = nil
+    public var redo: String? = nil
+    public init(from: String, to: String, order: Int, change: String, undo: String? = nil, redo: String? = nil) {
+        self.from = from
+        self.to = to
+        self.order = order
+        self.change = change
+        self.undo = undo
+        self.redo = redo
+    }
+}
+
+public struct PageAsksFinishEditing: PageAsk {
+    public typealias Reply = PageFinished
+    public static let operation = "finishEditing"
+    public init() {
+    }
+}
+
+public struct PageAsksOpenSheet: PageAsk {
+    public typealias Reply = PageOpenedSheet
+    public static let operation = "openSheet"
+    public let spread: String
+    public var page: String? = nil
+    public init(spread: String, page: String? = nil) {
+        self.spread = spread
+        self.page = page
+    }
+}
+
+public struct PageAsksSelectPage: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "selectPage"
+    public let spread: String
+    public let page: String
+    public init(spread: String, page: String) {
+        self.spread = spread
+        self.page = page
+    }
+}
+
+public struct PageAsksShowFinding: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "showFinding"
+    public var spread: String? = nil
+    public var box: String? = nil
+    public var page: String? = nil
+    public init(spread: String? = nil, box: String? = nil, page: String? = nil) {
+        self.spread = spread
+        self.box = box
+        self.page = page
+    }
+}
+
+public struct PageAsksPresentationZoom: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "presentationZoom"
+    public let command: String
+    public init(command: String) {
+        self.command = command
+    }
+}
+
+public enum PageEventEditBar: PageEvent {
+    public typealias State = EditBarReport
+    public static let operation = "editBar"
+}
+
+public enum PageEventEditing: PageEvent {
+    public typealias State = PageEditing
+    public static let operation = "editing"
+}
+
+public enum PageEventPending: PageEvent {
+    public typealias State = PagePending
+    public static let operation = "pending"
+}
+
+public enum PageEventTyping: PageEvent {
+    public typealias State = PageTyping
+    public static let operation = "typing"
+}
+
+public enum PageEventSelection: PageEvent {
+    public typealias State = PageSelected
+    public static let operation = "selection"
+}
+
+public enum PageEventMarks: PageEvent {
+    public typealias State = PageMarks
+    public static let operation = "marks"
+}
+
+public enum PageEventEdited: PageEvent {
+    public typealias State = PageEdited
+    public static let operation = "edited"
+}
+
+public enum PageEventPlaces: PageEvent {
+    public typealias State = SheetPlaces
+    public static let operation = "places"
+}
+
+public enum PageEventCarrying: PageEvent {
+    public typealias State = PageCarrying
+    public static let operation = "carrying"
+}
+
+public enum PageEventNames: PageEvent {
+    public typealias State = PageNames
+    public static let operation = "names"
+}
+
+public enum PageEventPresentation: PageEvent {
+    public typealias State = PagePresentation
+    public static let operation = "presentation"
+}
+
+public enum PageEventNote: PageEvent {
+    public typealias State = PageNote
+    public static let operation = "note"
+}
+
+public enum AppEventNote: AppEvent {
+    public typealias State = PageNote
+    public static let operation = "note"
+}
+
+public enum AppEventBookChanged: AppEvent {
+    public typealias State = AppBookChanged
+    public static let operation = "bookChanged"
 }

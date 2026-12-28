@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowEditing
+import ImageFlowMacViews
 import ImageFlowUI
 
 /// The Inspector's section for the one asset that is selected in the strip, in a window whose book the app edits itself.

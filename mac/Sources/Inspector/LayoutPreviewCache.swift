@@ -4,8 +4,8 @@ import CoreGraphics
 /// `previewKey`. One batch holds every tile of one spread, so a spread revisited finds its decoded
 /// previews at once instead of rendering again. Bounded LRU by both spread count and total decoded bytes.
 @MainActor
-final class LayoutPreviewCache {
-    static let shared = LayoutPreviewCache()
+public final class LayoutPreviewCache {
+    public static let shared = LayoutPreviewCache()
 
     /// Spreads whose tiles are kept, bounded by both count and decoded pixel bytes so switching across
     /// many spreads cannot accumulate hundreds of megabytes of uncompressed CG Raster Data.
@@ -24,7 +24,7 @@ final class LayoutPreviewCache {
         self.maxCost = max(1, maxCost)
     }
 
-    func clear() {
+    public func clear() {
         batches.removeAll()
         costs.removeAll()
         order.removeAll()
@@ -33,17 +33,17 @@ final class LayoutPreviewCache {
     }
 
     /// The spread's decoded tiles, marked recently used; nil when none are cached.
-    func cached(for previewKey: String) -> [String: CGImage]? {
+    public func cached(for previewKey: String) -> [String: CGImage]? {
         guard let images = batches[previewKey] else { return nil }
         touch(previewKey)
         return images
     }
 
-    func isOwed(_ previewKey: String) -> Bool { owed.contains(previewKey) }
+    public func isOwed(_ previewKey: String) -> Bool { owed.contains(previewKey) }
 
     /// Stores the tiles under `previewKey`; a batch without any is not stored, so it is rendered again rather than cached as empty.
     @discardableResult
-    func storeImages(_ images: [String: CGImage], for previewKey: String, isOwed: Bool = false) -> [String: CGImage] {
+    public func storeImages(_ images: [String: CGImage], for previewKey: String, isOwed: Bool = false) -> [String: CGImage] {
         if !images.isEmpty, !previewKey.isEmpty {
             store(images, for: previewKey)
             if isOwed { owed.insert(previewKey) } else { owed.remove(previewKey) }

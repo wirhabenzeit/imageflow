@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookRules
 import ImageFlowBookTemplate
+import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
 /// What the template of an open book declares, read in a hidden page of the app from the bundle that Swift compiled (`DeclarationsPage`). It is read once for each

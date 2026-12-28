@@ -3,80 +3,80 @@ import ImageFlowUI
 
 // The assets themselves, and the snapshot of them the controller pushes through `apply`.
 
-struct AssetState: Equatable {
-    let photos: [PhotoAsset]
-    let texts: [TextAsset]
-    var files: [FileAsset]? = nil
-    var fileTypes: [String]? = nil
-    var book: String? = nil
-    var importMode: String? = nil
+public struct AssetState: Equatable {
+    public let photos: [PhotoAsset]
+    public let texts: [TextAsset]
+    public var files: [FileAsset]? = nil
+    public var fileTypes: [String]? = nil
+    public var book: String? = nil
+    public var importMode: String? = nil
 }
 
-struct PhotoAsset: Equatable {
-    let id: String
-    let title: String
-    let fileName: String
-    let thumbnailPath: String?
-    let originalPath: String?
-    let rating: Int?
-    let flag: String?
-    let usage: String
-    let unused: Bool
-    let aspectRatio: Double?
-    var color: String? = nil
-    var favorite: Bool? = nil
-    var provider: String? = nil
-    var sourceState: String? = nil
-    var sourceProblem: String? = nil
-    var repairs: [String]? = nil
-    var sourcePending: Bool? = nil
-    var sourceOutOfDate: Bool? = nil
-    var properties: [String]? = nil
-    var keywords: [String]? = nil
-    var caption: String? = nil
-    var captured: String? = nil
-    var capturedEstimated: Bool? = nil
-    var importIndex: Int? = nil
-    var places: [AssetPlace]? = nil
+public struct PhotoAsset: Equatable {
+    public let id: String
+    public let title: String
+    public let fileName: String
+    public let thumbnailPath: String?
+    public let originalPath: String?
+    public let rating: Int?
+    public let flag: String?
+    public let usage: String
+    public let unused: Bool
+    public let aspectRatio: Double?
+    public var color: String? = nil
+    public var favorite: Bool? = nil
+    public var provider: String? = nil
+    public var sourceState: String? = nil
+    public var sourceProblem: String? = nil
+    public var repairs: [String]? = nil
+    public var sourcePending: Bool? = nil
+    public var sourceOutOfDate: Bool? = nil
+    public var properties: [String]? = nil
+    public var keywords: [String]? = nil
+    public var caption: String? = nil
+    public var captured: String? = nil
+    public var capturedEstimated: Bool? = nil
+    public var importIndex: Int? = nil
+    public var places: [AssetPlace]? = nil
 }
 
-struct TextAsset: Equatable {
-    let id: String
-    let title: String
-    let fileName: String
-    let excerpt: String
-    let words: Int
-    let originalPath: String?
-    let usage: String
-    let unused: Bool
-    var provider: String? = nil
-    var sourceState: String? = nil
-    var sourceProblem: String? = nil
-    var repairs: [String]? = nil
-    var sourcePending: Bool? = nil
-    var sourceOutOfDate: Bool? = nil
-    var importIndex: Int? = nil
-    var places: [AssetPlace]? = nil
+public struct TextAsset: Equatable {
+    public let id: String
+    public let title: String
+    public let fileName: String
+    public let excerpt: String
+    public let words: Int
+    public let originalPath: String?
+    public let usage: String
+    public let unused: Bool
+    public var provider: String? = nil
+    public var sourceState: String? = nil
+    public var sourceProblem: String? = nil
+    public var repairs: [String]? = nil
+    public var sourcePending: Bool? = nil
+    public var sourceOutOfDate: Bool? = nil
+    public var importIndex: Int? = nil
+    public var places: [AssetPlace]? = nil
 }
 
-struct FileAsset: Equatable {
-    let id: String
-    let fileName: String
-    let originalPath: String?
-    let usage: String
-    let unused: Bool
-    var provider: String? = nil
-    var sourceState: String? = nil
-    var sourceProblem: String? = nil
-    var repairs: [String]? = nil
-    var sourcePending: Bool? = nil
-    var sourceOutOfDate: Bool? = nil
-    var places: [AssetPlace]? = nil
+public struct FileAsset: Equatable {
+    public let id: String
+    public let fileName: String
+    public let originalPath: String?
+    public let usage: String
+    public let unused: Bool
+    public var provider: String? = nil
+    public var sourceState: String? = nil
+    public var sourceProblem: String? = nil
+    public var repairs: [String]? = nil
+    public var sourcePending: Bool? = nil
+    public var sourceOutOfDate: Bool? = nil
+    public var places: [AssetPlace]? = nil
 }
 
-struct AssetPlace: Equatable {
-    let label: String
-    let sheet: Int
+public struct AssetPlace: Equatable {
+    public let label: String
+    public let sheet: Int
 }
 
 extension PhotoAsset: Identifiable {
@@ -88,17 +88,17 @@ extension TextAsset: Identifiable {}
 extension FileAsset: Identifiable {}
 
 extension AssetState {
-    static let empty = AssetState(photos: [], texts: [])
+    public static let empty = AssetState(photos: [], texts: [])
 
     /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
-    var importPolicy: String { importMode == "link" ? "link" : "copy" }
+    public var importPolicy: String { importMode == "link" ? "link" : "copy" }
 
     /// The files of the book, or none.
-    var fileList: [FileAsset] { files ?? [] }
+    public var fileList: [FileAsset] { files ?? [] }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the
     /// book already holds files (Sources.tsx `hasAssets`).
-    var offersFiles: Bool { !(fileTypes ?? []).isEmpty || !fileList.isEmpty }
+    public var offersFiles: Bool { !(fileTypes ?? []).isEmpty || !fileList.isEmpty }
 }
 
 // MARK: - Filter matching against protocol asset records

@@ -1,12 +1,13 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowPageChannel
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.
 // `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
 // desktop/native/photos.mm) and a fake for tests (FakePhotosLibrary.swift) are interchangeable.
 
 /// What happened in the library, as a subscriber hears it, on any thread.
-enum PhotosEvent: Equatable, Sendable {
+public enum PhotosEvent: Equatable, Sendable {
     /// The access to the library changed to this status (the names of desktop/photos-library.ts `PhotosAccess`).
     case status(String)
     /// Tracked photos (their local identifiers) changed; `*` stands for all of them.
@@ -14,13 +15,13 @@ enum PhotosEvent: Equatable, Sendable {
 }
 
 /// A subscription to a library's events. Dropping it or `cancel()` ends it.
-final class PhotosSubscription: @unchecked Sendable {
+public final class PhotosSubscription: @unchecked Sendable {
     private let lock = NSLock()
     private var end: (() -> Void)?
 
     init(_ end: @escaping () -> Void) { self.end = end }
 
-    func cancel() {
+    public func cancel() {
         lock.lock()
         let end = end
         self.end = nil
@@ -56,7 +57,7 @@ final class PhotosSubscribers: @unchecked Sendable {
     }
 }
 
-struct PhotosFact: Equatable {
+public struct PhotosFact: Equatable {
     let width: Int
     let height: Int
     var created: Double? = nil
@@ -73,7 +74,7 @@ struct PhotosFact: Equatable {
     var favorite: Bool? = nil
 }
 
-struct PhotosImageResult: Equatable {
+public struct PhotosImageResult: Equatable {
     let width: Int
     let height: Int
 }
@@ -83,7 +84,7 @@ struct PhotosImageResult: Equatable {
 /// of the NSError: `PHPhotosErrorDomain:3169` for a network error,
 /// `ImageFlowPhotos:3072` for a cancelled request, `ImageFlowPhotos:3311` without access; `underlying` is the network
 /// error an iCloud download failed with.
-protocol PhotosLibraryPort: AnyObject, Sendable {
+public protocol PhotosLibraryPort: AnyObject, Sendable {
     /// 'authorized', 'notDetermined', 'denied', 'restricted', 'limited', 'unsupported-system' or 'unsupported-build'.
     var status: String { get }
     /// Asks the system (its prompt, once) while the status is `notDetermined`; answers the status after it.
@@ -114,8 +115,8 @@ extension AppFailure {
 
 /// The library the app uses, one for the whole app: every window reads the same. A test run (`IMAGEFLOW_TEST_CONTROL=1`) with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture gets the fake and
 /// never touches PhotoKit, not even for its status; nothing else can select it.
-enum PhotosLibraries {
-    @MainActor static let shared: PhotosLibraryPort = make(CheckMode.environment)
+public enum PhotosLibraries {
+    @MainActor public static let shared: PhotosLibraryPort = make(CheckMode.environment)
 
     static func make(_ environment: [String: String]) -> PhotosLibraryPort {
         #if !IMAGEFLOW_RELEASE

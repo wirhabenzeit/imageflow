@@ -3,7 +3,7 @@ import ImageFlowBookCore
 import ImageFlowPictures
 
 /// A text or a parameter file of the book, as the strip shows it.
-struct AssetDocument: Equatable {
+public struct AssetDocument: Equatable {
     /// As of a photo (`PictureReport.State`); nil while it is not known.
     var state: String?
     var problem: String?
@@ -11,11 +11,18 @@ struct AssetDocument: Equatable {
     var file: URL?
     /// Of a text: what it holds, or what the book's copy of it held last.
     var excerpt: TextExcerpt?
+
+    public init(state: String? = nil, problem: String? = nil, file: URL? = nil, excerpt: TextExcerpt? = nil) {
+        self.state = state
+        self.problem = problem
+        self.file = file
+        self.excerpt = excerpt
+    }
 }
 
 extension AssetState {
     /// The strip of a book that the app edits itself: what the book says of its sources, how the pictures are, and what the texts hold. `documents` are by key, as `markdown:<id>`.
-    init(_ sources: BookSources, pictures: [String: PictureDetails], documents: [String: AssetDocument]) {
+    public init(_ sources: BookSources, pictures: [String: PictureDetails], documents: [String: AssetDocument]) {
         let photos = sources.photos.enumerated().map { index, photo in
             let own = pictures[photo.id] ?? PictureDetails(.unreadable, problem: "ImageFlow does not know yet how this photo is.")
             let isPending = own.state == .pending
@@ -61,7 +68,7 @@ extension AssetState {
 // MARK: - What a tile says of its state
 
 /// In a word or two, as the Electron strip's label; nil for a source that is as it should be.
-func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil, isOutOfDate: Bool = false) -> String? {
+public func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil, isOutOfDate: Bool = false) -> String? {
     if isPending { return "Loading" }
     if isOutOfDate, state == nil || state == "available" { return "Out of date" }
     switch state {

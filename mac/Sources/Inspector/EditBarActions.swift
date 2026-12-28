@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowPageChannel
 
 /// The edit bar's actions on their way to the page. All of them reach it, however slow it is: a finished, discarded or
 /// turned photo is something the user did. One the page does not take (its editor is closing) is logged.
@@ -8,7 +9,7 @@ import Foundation
 /// request sends them first, so nothing overtakes them (`PageChannel.beforeRequest`), and what finishes the
 /// editor waits until they are done (`PageChannel.afterActions`).
 @MainActor
-final class EditBarActions {
+public final class EditBarActions {
     enum Zoom: Equatable {
         /// To a zoom, about the middle of the frame: the slider. `final` when it was let go.
         case to(Double, final: Bool)
@@ -64,13 +65,13 @@ final class EditBarActions {
     private var zoomsInFlight = 0
     private(set) var waiting: [Zoom] = []
 
-    init(page: PageChannel, log: @escaping (String) -> Void = { fputs("Edit bar: \($0)\n", stderr) }) {
+    public init(page: PageChannel, log: @escaping (String) -> Void = { fputs("Edit bar: \($0)\n", stderr) }) {
         self.page = page
         self.log = log
         page.beforeRequest = { [weak self] in self?.flush() }
     }
 
-    func perform(_ name: String, _ payload: [String: ParameterValue]?) {
+    public func perform(_ name: String, _ payload: [String: ParameterValue]?) {
         guard let zoom = Zoom(name, payload) else { return send(PageAsksEditBarAction(name: name, payload: payload)) { _ in } }
         guard zoomsInFlight > 0 else { return send(zoom) }
         if let last = waiting.last, let both = last.followed(by: zoom) { waiting[waiting.count - 1] = both } else { waiting.append(zoom) }

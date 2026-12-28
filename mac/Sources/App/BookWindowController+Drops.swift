@@ -1,6 +1,9 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
+import ImageFlowPageChannel
+import ImageFlowPhotosLibrary
 import ImageFlowUI
 
 /// A place on a sheet that a drop is on.

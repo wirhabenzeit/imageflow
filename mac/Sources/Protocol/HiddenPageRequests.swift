@@ -1,36 +1,73 @@
 // The jobs on a page of the app's browser engine that is never shown (`HiddenPageHost`).
 
-struct OpenHiddenPageRequest: Equatable {
-    let page: String
-    let script: String
-    let timeoutMs: Int
-    let maxLength: Int
-    let url: String
-    var network: [String]? = nil
-    var print: Bool? = nil
-    var maxRequests: Int? = nil
+public struct OpenHiddenPageRequest: Equatable {
+    public let page: String
+    public let script: String
+    public let timeoutMs: Int
+    public let maxLength: Int
+    public let url: String
+    public var network: [String]? = nil
+    public var print: Bool? = nil
+    public var maxRequests: Int? = nil
+
+    public init(page: String, script: String, timeoutMs: Int, maxLength: Int, url: String, network: [String]? = nil,
+                print: Bool? = nil, maxRequests: Int? = nil) {
+        self.page = page
+        self.script = script
+        self.timeoutMs = timeoutMs
+        self.maxLength = maxLength
+        self.url = url
+        self.network = network
+        self.print = print
+        self.maxRequests = maxRequests
+    }
 }
 
-struct EvaluateHiddenPageRequest: Equatable {
-    let page: String
-    let script: String
-    let timeoutMs: Int
-    let maxLength: Int
+public struct EvaluateHiddenPageRequest: Equatable {
+    public let page: String
+    public let script: String
+    public let timeoutMs: Int
+    public let maxLength: Int
+
+    public init(page: String, script: String, timeoutMs: Int, maxLength: Int) {
+        self.page = page
+        self.script = script
+        self.timeoutMs = timeoutMs
+        self.maxLength = maxLength
+    }
 }
 
-struct PrintHiddenPageRequest: Equatable {
-    let page: String
-    let path: String
-    let timeoutMs: Int
-    let paperWidthInches: Double
-    let paperHeightInches: Double
-    let scale: Double
-    let preferCSSPageSize: Bool
-    let printBackground: Bool
+public struct PrintHiddenPageRequest: Equatable {
+    public let page: String
+    public let path: String
+    public let timeoutMs: Int
+    public let paperWidthInches: Double
+    public let paperHeightInches: Double
+    public let scale: Double
+    public let preferCSSPageSize: Bool
+    public let printBackground: Bool
+
+    public init(page: String, path: String, timeoutMs: Int, paperWidthInches: Double, paperHeightInches: Double, scale: Double,
+                preferCSSPageSize: Bool, printBackground: Bool) {
+        self.page = page
+        self.path = path
+        self.timeoutMs = timeoutMs
+        self.paperWidthInches = paperWidthInches
+        self.paperHeightInches = paperHeightInches
+        self.scale = scale
+        self.preferCSSPageSize = preferCSSPageSize
+        self.printBackground = printBackground
+    }
 }
 
-struct HiddenPageReply: Equatable {
-    var value: String? = nil
-    var failure: String? = nil
-    var message: String? = nil
+public struct HiddenPageReply: Equatable {
+    public var value: String? = nil
+    public var failure: String? = nil
+    public var message: String? = nil
+
+    public init(value: String? = nil, failure: String? = nil, message: String? = nil) {
+        self.value = value
+        self.failure = failure
+        self.message = message
+    }
 }

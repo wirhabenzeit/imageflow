@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowPageChannel
 
 /// The live surface shares the sheet's document coordinates. AppKit handles
 /// scrolling and zoom. Only a resolution change requires a new Chromium paint.

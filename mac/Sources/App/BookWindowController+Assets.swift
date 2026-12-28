@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowEditing
+import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 

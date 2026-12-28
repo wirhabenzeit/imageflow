@@ -1,4 +1,7 @@
 import AppKit
+import ImageFlowAppSupport
+import ImageFlowMacViews
+import ImageFlowPageChannel
 
 struct EditorError: LocalizedError {
     let message: String
