@@ -38,7 +38,7 @@ The ad-hoc-signed app is written to `out/ImageFlow-darwin-arm64/ImageFlow.app` o
 
 ## Icons and branding
 
-The app, book and template icons have SVG sources in `resources/brand/`. The app also has a layered Icon Composer source, `ImageFlow.icon`, for macOS 26 Liquid Glass. After editing these sources, run `npm run build:icons` on a Mac with Xcode 26. Commit the sources together with the generated `.icns` files, `resources/Assets.car` and DMG background in `resources/dmg/`.
+The app, book and template icons have SVG sources in `resources/brand/`. The app also has a layered Icon Composer source, `ImageFlow.icon`, for macOS 26 Liquid Glass. Draw its layers as filled shapes, not strokes: macOS 26 closes an open stroked path for the glass edge and shows a line between its ends. After editing these sources, run `npm run build:icons` on a Mac with Xcode 26. Commit the sources together with the generated `.icns` files, `resources/Assets.car` and DMG background in `resources/dmg/`.
 
 The DMG window layout comes from `scripts/build-dmg-layout.py`. Outlined logo and wordmark SVGs live in `resources/brand/logo/`, in horizontal and stacked versions for light and dark backgrounds. They use Inter Display under the SIL Open Font License.
 
