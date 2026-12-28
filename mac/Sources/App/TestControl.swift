@@ -1073,6 +1073,7 @@ final class TestControl {
             "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
             "stripHeight": strip.frame.height,
             "scrolledBy": strip.scrolledBy,
+            "centre": strip.centreID ?? NSNull(),
             "preferredHeight": strip.preferredHeight,
             "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,

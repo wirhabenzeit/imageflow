@@ -15,6 +15,9 @@ const char *const kIFFeaturesOff[] = {
   "NetworkTimeServiceQuerying",                 // asks clients2.google.com for the time
   "OptimizationHints",
   "MediaRouter",                                // looks for Chromecasts in the local network
+  // Not a request, but as unasked for: with it Chromium starts its two notification services on every launch, only so that macOS asks the user to allow the
+  // notifications of the app and of "ImageFlow Helper (Alerts)" (NotificationDispatcherMojo). The app shows none, and the silent pushes of CloudKit need no permission.
+  "SystemNotifications",
 };
 const char *const kIFSwitches[] = {
   "disable-component-update",  // else Chromium fetches parts of itself from update.googleapis.com

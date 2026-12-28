@@ -186,7 +186,7 @@ final class SidePane {
 
 /// Native macOS AppKit workspace shell: full-height sidebar `NSSplitViewController` paired with an inner
 /// canvas + trailing inspector `NSSplitViewController` above the status bar, plus a native `NSToolbar` with
-/// divider-aligned tracking separators. Cross-platform iPadOS builds continue to use `BookWorkspaceView`.
+/// a separator that follows the sidebar's divider. Cross-platform iPadOS builds continue to use `BookWorkspaceView`.
 @MainActor
 final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     static let minimumCanvasWidth: CGFloat = 400
@@ -204,7 +204,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         static let presentation = NSToolbarItem.Identifier("imageflow.presentation")
         static let export = NSToolbarItem.Identifier("imageflow.export")
         static let focus = NSToolbarItem.Identifier("imageflow.focus")
-        static let inspectorTracking = NSToolbarItem.Identifier("imageflow.inspector.tracking")
         static let inspector = NSToolbarItem.Identifier("imageflow.inspector")
     }
 
@@ -444,9 +443,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             .flexibleSpace,
             ToolbarID.presentation,
             ToolbarID.export,
+            // At the window's trailing edge whether the Inspector shows or not: the toolbar goes across it.
             ToolbarID.focus,
-            ToolbarID.inspectorTracking,
-            .flexibleSpace,
             ToolbarID.inspector,
         ]
     }
@@ -545,9 +543,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.action = #selector(toggleFocusMode)
             focusToolbarItem = item
             return item
-
-        case ToolbarID.inspectorTracking:
-            return NSTrackingSeparatorToolbarItem(identifier: itemIdentifier, splitView: innerSplit.splitView, dividerIndex: 0)
 
         case ToolbarID.inspector:
             let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
