@@ -210,8 +210,11 @@ final class WorkspaceShellTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             pumpRunLoop(0.05)
         }
-        pumpRunLoop(0.35)
-        XCTAssertEqual(window.toolbar?.items.filter { $0.itemIdentifier.rawValue.hasPrefix("imageflow.sidebar") && $0.view != nil }.count, 1)
+        // A slow Mac is still within the last transition after a fixed while.
+        let shown = { window.toolbar?.items.filter { $0.itemIdentifier.rawValue.hasPrefix("imageflow.sidebar") && $0.view != nil }.count }
+        let until = Date().addingTimeInterval(5)
+        repeat { pumpRunLoop(0.35) } while shown() != 1 && Date() < until
+        XCTAssertEqual(shown(), 1)
     }
 
     func testNarrowingWindowDoesNotOverwriteSavedPaneWidths() {
