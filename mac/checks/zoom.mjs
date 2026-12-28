@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pageOpenEditor } from './document-app.mjs';
 import { painted } from './surface.mjs';
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-zoom-')));
@@ -175,7 +176,7 @@ try {
       const [side, now] = [await tell({ cmd: 'sidebar', op: 'state' }), await inspector({ op: 'state' })];
       return side.ready && side.aligned && now.spreadId === ids[sheet] && now.contents;
     });
-    if (kind === 'element') await tell({ cmd: 'eval', script: `window.__imageflowOpenEditor({ element: 'map' }).then(() => 'true')` });
+    if (kind === 'element') await tell({ cmd: 'eval', script: `${pageOpenEditor}({ element: 'map' }).then(() => 'true')` });
     else await inspector({ op: 'selectContent', id });
     const bar = await until('the bar of the ' + kind, async () => { const now = await tell({ cmd: 'editBar' }); return now.kind === kind && !now.hidden && now; }, 20);
     for (const zoom of [1, 2.5, 3.6]) {

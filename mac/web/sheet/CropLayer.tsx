@@ -14,7 +14,7 @@ import { orientationKey, orientationOf, orientedSource } from '../../../src/spre
 import type { EditQueue } from './edits';
 import type { Crop, ShownCrop } from './useCrop';
 import { declarationOf } from './view';
-import type { SheetView } from './view';
+import type { BoxAt, SheetView } from './view';
 
 /** The half of the sheet that the faded photo around its box stays on: a photo of one page does not reach across the
  * gutter. One as wide as its page, or on both, is not held back. */
@@ -32,7 +32,7 @@ function printOf({ facts, template }: SheetView, spread: string) {
 }
 
 /** Whether the box prints its photo's caption, as far as the template says so (App.tsx, `captionPrinted`). */
-const captionPrinted = (view: SheetView, { spread, page, box }: ShownCrop['open']) =>
+export const captionPrinted = (view: SheetView, { spread, page, box }: BoxAt) =>
   view.geometry?.targets.some((target) => target.caption === box && target.spread === spread && target.page === page)
     || printsCaption(declaresCaptionBoxes(view.template), declarationOf(view, { spread, page, box }, true)?.parameters);
 

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pageBook } from './document-app.mjs';
+import { pageBook, pageEditing, pageOpenEditor } from './document-app.mjs';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import sharp from 'sharp';
@@ -275,8 +275,8 @@ try {
   await check('what the user changes in an open editor is saved, whatever an agent does beside it', async () => {
     const { ids } = await window.settled(), before = await shown();
     await window.select(ids.indexOf('dial'));
-    const editing = () => window.evaluate('JSON.stringify(window.__imageflowEditing ?? "")');
-    await window.evaluate(`(void window.__imageflowOpenEditor({ element: 'dial' }), 'true')`);
+    const editing = () => window.evaluate(`JSON.stringify(${pageEditing})`);
+    await window.evaluate(`(void ${pageOpenEditor}({ element: 'dial' }), 'true')`);
     await until('the editor is open', async () => await editing() === 'element editor', 30);
     const turns = async () => spread(await saved('project'), 'dial').elements.dial.params?.turns ?? 0;
     const click = async () => { const last = await turns(); await window.click(0.5, 0.5); return last; };

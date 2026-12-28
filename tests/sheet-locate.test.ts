@@ -2,7 +2,7 @@
 // order the Electron canvas picks it — the box drawn on top, the smallest marked node, and a photo set's target.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locate } from '../mac/web/sheet/geometry';
+import { dropAt, locate } from '../mac/web/sheet/geometry';
 import type { BookGeometry } from '../src/desktop';
 
 const geometry: BookGeometry = {
@@ -66,4 +66,15 @@ test('the page of a split sheet follows the pointer; a sheet still drawing says 
 
 test('the page of a whole sheet, printed as one, is none of the two', () => {
   assert.equal(locate(geometry, { x: 250, y: 250 }, { number: 1 }, true).side, undefined);
+});
+
+test('what is dragged lands on the box of its kind on top, and a photo on a set where no smaller box is', () => {
+  assert.equal(dropAt(geometry, { x: 160, y: 160 }, 'photo').box?.id, 'inset');
+  assert.deepEqual(dropAt(geometry, { x: 160, y: 160 }, 'text'), { box: undefined });
+  // An element takes nothing, and hides nothing under it.
+  assert.deepEqual(dropAt(geometry, { x: 450, y: 60 }, 'photo'), { box: undefined });
+  assert.equal(dropAt(geometry, { x: 800, y: 350 }, 'photo').setTarget?.set, 'strip');
+  assert.deepEqual(dropAt(geometry, { x: 800, y: 350 }, 'text'), { box: undefined });
+  // Let go far outside, as the app ends a drag it took over.
+  assert.deepEqual(dropAt(geometry, { x: -10000, y: -10000 }, 'photo'), { box: undefined });
 });

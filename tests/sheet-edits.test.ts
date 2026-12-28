@@ -2,7 +2,7 @@
 // each is meant for, in what order the edits go, and what a finish is told of those that failed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clearEdit, cropEdit, fieldEdit, resetCropEdit, storedValue, turnEdit } from '../mac/web/sheet/actions';
+import { boxEdit, clearEdit, cropEdit, fieldEdit, resetCropEdit, storedValue, turnEdit } from '../mac/web/sheet/actions';
 import type { SheetEdit } from '../mac/web/sheet/actions';
 import { boxMenuEdit, boxMenuItems } from '../mac/web/sheet/boxMenu';
 import { gutterSide } from '../mac/web/sheet/CropLayer';
@@ -10,8 +10,11 @@ import { createEditBar } from '../mac/web/sheet/editBar';
 import { createEditQueue } from '../mac/web/sheet/edits';
 import { sheetIds, sheetInPlace } from '../mac/web/sheet/facts';
 import type { BookFacts } from '../mac/web/sheet/facts';
+import { moveEdit } from '../mac/web/sheet/moves';
+import { nextNode } from '../mac/web/sheet/owner';
+import { createParameterSaves, ownedPaths } from '../mac/web/sheet/parameters';
 import { fieldTarget, isOwnClick } from '../mac/web/sheet/useEditors';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary, TemplateInfo } from '../src/desktop';
 import { finishEmbeddedEdits } from '../src/embedded-editor';
 import type { Project, SpreadState } from '../src/project';
 
@@ -40,8 +43,7 @@ test('a turn, a reset and a removal are operations of their own, on a page and o
 test('a text names the value the book stores where typing started, or that there is none', () => {
   const sheet = { id: 'one', definition: 'photo', params: { heading: 'Coast' }, elements: { map: { params: { title: 'Map' } } }, boxes: {} } as SpreadState;
   const project = { params: { author: 'Ada' } } as unknown as Project;
-  const param = { type: 'string', label: 'Text', default: '' } as const;
-  const stored = (scope: 'spread' | 'document' | 'element' | 'box', key: string, owner?: string) => storedValue(project, sheet, { scope, key, owner, path: key, param });
+  const stored = (scope: 'spread' | 'document' | 'element' | 'box', key: string, owner?: string) => storedValue(project, sheet, { scope, key, owner });
   assert.deepEqual([stored('spread', 'heading'), stored('spread', 'subtitle'), stored('document', 'author'), stored('element', 'title', 'map'), stored('box', 'note', 'hero')],
     ['Coast', undefined, 'Ada', 'Map', undefined]);
   const operation = { op: 'set_parameter', scope: 'spread', spread: 'one', key: 'heading', value: 'Shore' };
@@ -151,4 +153,68 @@ test('a sheet that leaves the book makes way for the one now in its place, the l
   assert.deepEqual(sheetIds(facts(['one', 'two'], true)), ['.cover', 'one', 'two']);
   assert.deepEqual([sheetInPlace(facts(['one', 'three'], true), 2), sheetInPlace(facts(['one']), 1), sheetInPlace(facts([], true), 1), sheetInPlace(facts([]), 0)],
     ['three', 'one', '.cover', undefined]);
+});
+
+test('a photo dragged to a box, an item or a set says where from and where to, and what Undo will call it', () => {
+  const names = { moved: 'Dunes', held: 'Coast' }, at = { spread: 'one', label: 'Second photo' };
+  const swap = moveEdit(hero, { ...at, page: 'left', box: 'second', held: 'coast' }, names, false);
+  assert.deepEqual(swap, { label: 'Dunes and Coast swapped', expects,
+    operations: [{ op: 'drag_content', from: { spread: 'one', box: 'hero' }, to: { spread: 'one', page: 'left', box: 'second' } }] });
+  assert.equal(moveEdit(hero, { ...at, box: 'second' }, { moved: 'Dunes' }, false).label, 'Dunes moved to Second photo');
+  // From outside a set the photo joins it, on an item too; within the set the two change places.
+  const full = { set: 'strip', label: 'Strip', max: 3 }, item = { ...at, box: 'item', held: 'coast', full };
+  assert.deepEqual([moveEdit(hero, item, names, false).label, moveEdit(hero, item, names, true).label], ['Dunes moved to Second photo', 'Dunes and Coast swapped']);
+  const joined = moveEdit(hero, { spread: 'one', label: 'Strip', set: 'strip', full }, { moved: 'Dunes' }, false);
+  assert.deepEqual((joined as { operations: object[] }).operations, [{ op: 'drag_content', from: { spread: 'one', box: 'hero' }, to: { spread: 'one', set: 'strip' } }]);
+  assert.deepEqual(joined.refusals, { SET_FULL: 'Photo set Strip is full: it holds at most 3 photos.' });
+  const story = moveEdit({ ...hero, spread: '.cover', kind: 'text', source: 'story' }, { ...at, box: 'body' }, { moved: 'Story' }, false);
+  assert.deepEqual((story as { operations: object[] }).operations, [{ op: 'swap_content', from: { cover: true, box: 'hero' }, to: { spread: 'one', box: 'body' } }]);
+});
+
+test('an empty box is expected to be empty', () => {
+  assert.deepEqual(boxEdit({ spread: 'one', layout: 'photo', box: 'hero', kind: 'photo' }, 'Dunes placed in Main photo', { op: 'assign_source', kind: 'photo', source: 'dunes' }),
+    { label: 'Dunes placed in Main photo', operations: [{ op: 'assign_source', kind: 'photo', source: 'dunes', spread: 'one', box: 'hero' }],
+      expects: { sheet: 'one', layout: 'photo', box: { id: 'hero', kind: 'photo' } } });
+});
+
+test('the second of two saves expects what the first one asked for, until the page has it', async () => {
+  const asked: { values?: unknown; answer: (applied: boolean) => void }[] = [];
+  const save = createParameterSaves((edit) => new Promise((answer) => { asked.push({ values: 'expects' in edit ? edit.expects.values : undefined, answer }); }));
+  const sheet = { id: 'one', definition: 'photo', params: {}, elements: { map: { params: { zoom: 3 } } }, boxes: {} } as unknown as SpreadState;
+  const zoom = (value: number) => save({ at: { spread: 'one', layout: 'photo' }, project: { params: { size: 9 } } as unknown as Project, sheet, label: 'Map updated',
+    operations: [{ op: 'set_parameter', scope: 'element', spread: 'one', owner: 'map', key: 'zoom', value }], also: ['elements.map.zoom', 'elements.map.title', 'document.size'] });
+  const others = [{ parameter: 'elements.map.title' }, { parameter: 'document.size', value: 9 }];
+  const first = zoom(4), second = zoom(5);
+  assert.deepEqual(asked.map(({ values }) => values), [[{ parameter: 'elements.map.zoom', value: 3 }, ...others], [{ parameter: 'elements.map.zoom', value: 4 }, ...others]]);
+  asked[0].answer(true);
+  await first;
+  // The first one's answer is not the second's.
+  void zoom(6);
+  assert.deepEqual(asked[2].values, [{ parameter: 'elements.map.zoom', value: 5 }, ...others]);
+  asked[1].answer(false);
+  asked[2].answer(false);
+  assert.equal(await second, false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  void zoom(7);
+  assert.deepEqual(asked[3].values, [{ parameter: 'elements.map.zoom', value: 3 }, ...others], 'refused, the book is as the page shows it');
+});
+
+test('Tab goes through the nodes line by line, and around', () => {
+  const node = (id: string, x: number, y: number) => ({ id, x, y });
+  const nodes = [node('foot', 0, 90), node('right', 50, 12), node('left', 0, 10)], from = (id: string, direction: 1 | -1) => nextNode(nodes, (one) => one.id === id, direction)?.id;
+  assert.deepEqual([from('left', 1), from('right', 1), from('foot', 1), from('left', -1)], ['right', 'foot', 'left', 'foot']);
+  assert.equal(nextNode([], () => false, 1), undefined);
+});
+
+test('an editor of the template depends on all of its element, and on what it owns of the layout or the document', () => {
+  const template = { parameters: { start: {}, size: {} }, editors: { days: { parameters: ['start', 'gone'] } },
+    spreads: { map: { parameters: { theme: {}, title: {} }, elements: { map: { parameters: { zoom: {}, route: {} }, editor: { parameters: ['route'], spread: ['theme'] } } } } } } as unknown as TemplateInfo;
+  assert.deepEqual(ownedPaths(template, 'map', { kind: 'element', spread: 'one', element: 'map' }), ['elements.map.zoom', 'elements.map.route', 'theme']);
+  assert.deepEqual(ownedPaths(template, 'map', { kind: 'document', spread: 'one', layout: 'map', editor: 'days' }), ['document.start']);
+});
+
+test('a refusal is told in the words an edit has for it', async () => {
+  const { queue, said } = queueOf(async () => { throw Object.assign(new Error('Photo set strip holds at most 3.'), { code: 'SET_FULL' }); });
+  assert.equal(await queue.run({ ...named('full'), refusals: { SET_FULL: 'Strip is full.' } }), false);
+  assert.ok(said.includes('error Strip is full.'));
 });

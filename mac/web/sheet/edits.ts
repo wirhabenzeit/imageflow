@@ -26,8 +26,9 @@ export function createEditQueue({ edits, channel, hostWindow }: Host) {
       if (applied) hostWindow.notice(edit.label, false);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'ImageFlow could not complete the request.';
-      failures.push({ message, told: (error as { code?: string } | null)?.code !== undefined });
+      const code = (error as { code?: string } | null)?.code;
+      const message = (code !== undefined && edit.refusals?.[code]) || (error instanceof Error ? error.message : 'ImageFlow could not complete the request.');
+      failures.push({ message, told: code !== undefined });
       hostWindow.notice(message, true);
       return false;
     }

@@ -1,10 +1,11 @@
-// The editors that open on the sheet, one at a time: the crop of a photo (useCrop.ts) and the text that is typed on the
-// page (useText.ts). What opens one is a click, the box's menu, or the app, whose Inspector names a box or a field
-// (`selectOwner`). A box of text, an element and a node with other parameters than a text have editors of their own,
-// which this page does not have: naming or clicking one of those opens nothing.
+// The editors that open on the sheet, one at a time: the crop of a photo (useCrop.ts), the text that is typed on the page
+// (useText.ts), the parameters of a node, box or element (usePopover.ts), and those a template brings (useTemplateEditor.ts).
+// What opens one is a click, Tab, the box's menu, or the app, whose Inspector names a box or a field (`selectOwner`) and
+// whose book settings name an editor of the document (`openEditor`).
 import { useRef } from 'react';
-import { editedPlace } from '../../../src/inline-editors';
-import { textEditorOwner, textFits } from '../../../src/inline-text';
+import { clickWithin, editedPlace } from '../../../src/inline-editors';
+import { targetKey } from '../../../src/edit-targets';
+import { textFits } from '../../../src/inline-text';
 import type { PageSide } from '../../../src/project';
 import type { PageAsks, PageEvents } from '../../../src/page-protocol';
 import { boxMenuEdit, boxMenuItems, takeWindowEntry } from './boxMenu';
@@ -12,15 +13,19 @@ import type { BoxPlace } from './actions';
 import type { EditQueue } from './edits';
 import type { Located } from './geometry';
 import type { SheetHost } from './host';
+import { nextNode, ownerDeclaration, textOwnerOf } from './owner';
+import type { Owner as BoxOwner } from './owner';
 import type { sheetMenuState } from './sheetMenu';
 import { cropBlocked, useCrop } from './useCrop';
+import { usePopover } from './usePopover';
+import { useTemplateEditor } from './useTemplateEditor';
 import { useText } from './useText';
-import { declarationOf, sourceOf, stateOf, templateOf } from './view';
+import { declarationOf, sourceOf, stateOf } from './view';
 import type { BoxAt, SheetView, Target } from './view';
 
 type Owner = PageAsks['selectOwner']['params'];
 type Selection = PageAsks['selectOwner']['result'];
-const notHere: Selection = { opened: false, reason: 'no editor on this page' };
+const updating: Selection = { opened: false, reason: 'The book preview is updating; try again in a moment.' };
 
 /** The node a field of the Inspector is typed at, by what it edits and which of its nodes it is. */
 export const fieldTarget = (targets: Target[] | undefined, spread: string, { edits, occurrence = 0, page }: Omit<Owner, 'type' | 'id'>) =>
@@ -33,57 +38,98 @@ export const isOwnClick = ({ top, target }: Pick<Located, 'top' | 'target'>) => 
     (target.owner?.id === top.id && (target.owner.type === 'element') === (top.type === 'element')))));
 
 export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, select: (spread: string, side?: PageSide) => void) {
-  const crop = useCrop(view, queue), text = useText(view, queue);
+  const crop = useCrop(view, queue), text = useText(view, queue), popover = usePopover(view, queue), templateEditor = useTemplateEditor(view, queue);
   const { notice } = host.hostWindow;
+  const all = { crop: crop.drop, text: text.close, popover: popover.close, templateEditor: templateEditor.drop };
+  /** Another editor opens on a sheet, or on a page of it. */
+  function makeWay(kind: keyof typeof all, { spread, page }: { spread: string; page?: PageSide }) {
+    for (const [other, end] of Object.entries(all)) if (other !== kind) end();
+    select(spread, page);
+  }
 
+  /** The settings of a box or element. For a photo box that is where its photo is chosen, and `caption` typed. */
+  function openSettings(spread: string, owner: BoxOwner, caption = false): Selection {
+    if (!ownerDeclaration(view, spread, owner)) return { opened: false, reason: 'not drawn' };
+    makeWay('popover', { spread, page: owner.page });
+    popover.startOwner(spread, owner, caption);
+    return { opened: true, kind: 'popover', label: ownerDeclaration(view, spread, owner)?.label ?? owner.id };
+  }
   function openPhoto(at: BoxAt, caption = false): Selection {
-    const { active } = crop;
+    if (!view.interactive) { notice(updating.reason!, false); return updating; }
+    const { active } = crop, label = declarationOf(view, at, true)?.label ?? at.box;
     // The photo that is selected stays so, and nothing of its crop is lost.
     if (active && active.spread === at.spread && active.page === at.page && active.box === at.box) {
       if (caption) crop.askCaption();
-    } else {
-      const blocked = crop.start(at, caption);
-      if (blocked) {
-        // An empty box has nothing to select; a photo that cannot be selected says why.
-        if (sourceOf(view, at)) notice(blocked, false);
-        return { opened: false, reason: blocked };
-      }
-      text.close();
+      select(at.spread, at.page);
+      return { opened: true, kind: 'crop', label };
     }
-    select(at.spread, at.page);
-    return { opened: true, kind: 'crop', label: declarationOf(view, at)?.label ?? at.box };
+    // An item beyond what its set shows is not on the page, so there is no photo to select there.
+    if (declarationOf(view, at)) {
+      const blocked = crop.start(at, caption);
+      if (!blocked) {
+        makeWay('crop', at);
+        return { opened: true, kind: 'crop', label };
+      }
+      // An empty box has nothing to select; a photo that cannot be selected says why, and has its crop in numbers.
+      if (sourceOf(view, at)) notice(blocked, false);
+    }
+    return openSettings(at.spread, { type: 'photo', id: at.box, page: at.page }, caption);
   }
-  function openText(target: Target): Selection {
-    if (!target.inlineText) return notHere;
-    const template = templateOf(view, target.spread), layout = stateOf(view, target.spread, target.page)?.definition;
-    // An editor of the template that owns the field stays the only place it is edited.
-    if (!template || layout === undefined || (target.edits.length === 1 && textEditorOwner(template, layout, target.edits[0]))) return notHere;
-    // A caption that is too small or turned to be typed where it is printed is typed in the photo's own field.
-    if (!textFits(target)) return target.caption === undefined ? notHere : openPhoto({ spread: target.spread, page: target.page, box: target.caption }, true);
-    crop.drop();
-    select(target.spread, target.page);
-    text.start(target);
-    return { opened: true, kind: 'text' };
+  function openElement(spread: string, element: string, page?: PageSide): Selection {
+    if (!templateEditor.startElement(spread, element, page)) return { opened: false, reason: view.interactive ? 'no editor' : updating.reason };
+    makeWay('templateEditor', { spread, page });
+    return { opened: true, kind: 'element', label: ownerDeclaration(view, spread, { type: 'element', id: element, page })?.label };
+  }
+  function openDocument(target: Target, click?: { x: number; y: number; alt: boolean }): boolean {
+    if (!templateEditor.startAt(target, click)) return false;
+    makeWay('templateEditor', target);
+    return true;
+  }
+  /** The editor of a box or element: a photo is selected, an element's own editor opens, and else its settings. */
+  function openOwner(spread: string, owner: BoxOwner): Selection {
+    if (owner.type === 'photo') return openPhoto({ spread, page: owner.page, box: owner.id });
+    if (!view.interactive) { notice(updating.reason!, false); return updating; }
+    const own = owner.type === 'element' ? openElement(spread, owner.id, owner.page) : undefined;
+    return own?.opened ? own : openSettings(spread, owner);
+  }
+  /** A marked node: a text is typed where it is printed, if there is room to, and other parameters have their settings. */
+  function openNode(target: Target): Selection {
+    if (target.inlineText) {
+      // An editor of the template that owns the field stays the only place it is edited.
+      const owner = textOwnerOf(view, target);
+      if (owner) {
+        const opened = owner.kind === 'element' ? openElement(target.spread, owner.element, target.page).opened : openDocument(target);
+        if (!opened) notice(updating.reason!, false);
+        return opened ? { opened, kind: 'element' } : updating;
+      }
+      if (view.interactive && textFits(target)) {
+        makeWay('text', target);
+        text.start(target);
+        return { opened: true, kind: 'text' };
+      }
+      // A caption that is too small or turned to be typed where it is printed is typed in the photo's own field.
+      if (target.caption !== undefined) return openPhoto({ spread: target.spread, page: target.page, box: target.caption }, true);
+    }
+    makeWay('popover', target);
+    popover.start(target);
+    return { opened: true, kind: 'popover' };
   }
 
-  /** Tab goes from the open text to the next one of the sheet in reading order. */
+  /** Tab goes from the node that is open to the next one of the sheet in reading order. */
   function step(direction: 1 | -1) {
-    const { geometry, interactive, spread } = view;
+    const { geometry, interactive, spread } = view, key = popover.shown ? popover.key : text.key;
     if (!geometry || !interactive) return;
-    const key = text.shown?.target;
-    const texts = geometry.targets.filter((target) => target.spread === spread && target.inlineText && textFits(target))
-      .sort((a, b) => Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x);
-    const at = texts.findIndex((target) => target.page === key?.page && target.occurrence === key?.occurrence && target.edits.join(' ') === key?.edits.join(' '));
-    const next = texts[(at + direction + texts.length) % texts.length];
-    if (next) openText(next);
+    const next = nextNode(geometry.targets.filter((target) => target.spread === spread), (target) => targetKey(target) === key, direction);
+    if (next) openNode(next);
   }
 
-  /** What a click on the sheet opens: a text that is typed there, or the photo under it. */
-  function click({ sheet, top, target }: Located) {
-    if (!sheet) return;
-    if (target?.inlineText) openText(target);
-    // The box of a text, an element, and a node with other parameters open their own editors from here.
-    else if (top?.type === 'photo' && isOwnClick({ top, target })) openPhoto({ spread: top.spread, page: top.page, box: top.id });
+  /** What a click on the sheet opens, by what is drawn on top: a text that is typed there, the box or element, or a
+   * smaller node over it. `at`: where the click was, in the stage's coordinates, for an editor that goes on from it. */
+  function click({ sheet, top, target }: Located, at: { x: number; y: number; alt: boolean }) {
+    if (!sheet || !view.interactive) return;
+    if (target?.inlineText) openNode(target);
+    else if (top && isOwnClick({ top, target })) openOwner(top.spread, { type: top.type, id: top.id, page: top.page });
+    else if (target && !openDocument(target, { ...clickWithin(target, at.x, at.y), alt: at.alt })) openNode(target);
   }
 
   /** The editor of a box or field that the app names, as a click on it would open it. */
@@ -92,9 +138,21 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
     if (!spread || !geometry) return { opened: false, reason: 'no live sheet' };
     if (type === 'field') {
       const target = fieldTarget(geometry.targets, spread, { edits, occurrence, page });
-      return target ? openText(target) : { opened: false, reason: 'not drawn' };
+      if (!target) return { opened: false, reason: 'not drawn' };
+      return !target.inlineText && openDocument(target) ? { opened: true, kind: 'element' } : openNode(target);
     }
-    return type === 'photo' ? openPhoto({ spread, page, box: id }) : notHere;
+    // The Inspector's list calls a box of text by what is in it.
+    return openOwner(spread, { type: type === 'photo' || type === 'element' ? type : 'markdown', id, page });
+  }
+  /** An editor the app names by itself: one of the document's, as a dialog, or an element's, drawn or not. */
+  function openEditor({ editor, element, page }: { editor?: string; element?: string; page?: PageSide }): boolean {
+    const { spread } = view;
+    if (!spread || (editor === undefined) === (element === undefined)) return false;
+    const side = page ?? (stateOf(view, spread)?.split ? 'left' : undefined);
+    if (element !== undefined) return openElement(spread, element, side).opened;
+    if (!templateEditor.startDocument(editor!, spread, side)) return false;
+    makeWay('templateEditor', { spread, page: side });
+    return true;
   }
 
   // A menu stays open as long as the user likes: what it opens is of the page as it is by then.
@@ -122,20 +180,23 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
     if (edit) void queue.run(edit);
   }
 
-  const editing: PageEvents['editing'] = text.shown ? { active: true, label: 'text editor', spread: text.shown.target.spread,
-    ...(text.shown.target.page ? { page: text.shown.target.page } : {}), field: text.shown.target.edits.join(', ') || text.shown.target.caption }
-    : crop.active ? { active: true, label: 'crop editor', spread: crop.active.spread, ...(crop.active.page ? { page: crop.active.page } : {}), field: crop.active.box }
-      : { active: false };
+  const { active } = templateEditor, { shown: settings } = popover;
+  const placed = (at: { spread: string; page?: PageSide }) => ({ active: true, spread: at.spread, ...(at.page ? { page: at.page } : {}) });
+  const editing: PageEvents['editing'] = text.shown ? { ...placed(text.shown.target), label: 'text editor', field: text.shown.target.edits.join(', ') || text.shown.target.caption }
+    : settings ? { ...placed(settings.target), label: 'parameter editor', field: settings.target.edits.join(', ') || settings.open.owner?.id }
+      : active ? { ...placed(active), label: active.kind === 'element' ? 'element editor' : 'document editor', field: active.kind === 'element' ? active.element : active.editor }
+        : crop.active ? { ...placed(crop.active), label: 'crop editor', field: crop.active.box }
+          : { active: false };
   return {
-    crop, text, step, click, menu, selectOwner,
+    crop, text, popover, templateEditor, step, click, menu, selectOwner, openEditor, openPhoto, openElement,
     /** An editor is open, or its overlay still on the sheet: the keys and commands of the sheet are not for it. */
-    isOpen: !!text.shown || crop.isOpen,
-    /** The editor the app names is the one that is open. */
+    isOpen: !!text.shown || crop.isOpen || !!settings || templateEditor.isOpen,
+    /** The photo the app names is the one that is selected. */
     isAt: ({ type, id, page }: Owner) => type === 'photo' && crop.active?.box === id && crop.active.page === page,
     editing,
-    place: editedPlace(view.geometry, view.spread, text.place ?? (crop.active && crop.shown?.frame)),
+    place: editedPlace(view.geometry, view.spread, text.place ?? settings?.target ?? templateEditor.place ?? (crop.active && crop.shown?.frame)),
     /** What saves and closes the editor that is open. */
-    flush: () => [text.finishRef.current, crop.finishRef.current].filter((finish) => finish !== null),
+    flush: () => [text.finishRef.current, popover.finishRef.current, active ? templateEditor.finishRef.current : null, crop.finishRef.current].filter((finish) => finish !== null),
   };
 }
 export type Editors = ReturnType<typeof useEditors>;

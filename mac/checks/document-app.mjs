@@ -12,6 +12,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export const pageBook = '(window.imageflow ? window.imageflow.currentProject().then(one => one.value) : Promise.resolve(window.__imageflowSheetTest?.book()))';
 /** A script's function that opens the editor of a box or field, as the app's Inspector has the page do. */
 export const pageSelect = '(window.__imageflowSelect ?? window.__imageflowSheetTest.select)';
+/** A script's function that opens an editor by its name, or that of an element, as the app has the page do for its book settings. */
+export const pageOpenEditor = '(window.__imageflowOpenEditor ?? window.__imageflowSheetTest.openEditor)';
+/** What the user edits on the page, as the page tells the app; empty for nothing. */
+export const pageEditing = '(window.__imageflowEditing ?? window.__imageflowSheetTest?.editing() ?? "")';
 
 /** `source`: the book, or null for the app without one. `prepare` gets the folders, and what the app is started with, before it starts. `bundle`: another build than that of mac/build.sh. */
 export async function launch({ source = 'sample/starter', env = {}, args = [], prepare, bundle = '.build/mac/ImageFlow.app' } = {}) {

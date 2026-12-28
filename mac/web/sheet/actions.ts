@@ -13,13 +13,15 @@ import type { Dimensions, Placement, Turn } from '../../../src/spread';
 export type Place = { spread: string; page?: PageSide; layout: string };
 /** A box there, with the photo or text the user saw in it. */
 export type BoxPlace = Place & { box: string; kind: 'photo' | 'text'; source: string };
-export type SheetEdit = { label: string } & ({ operations: EditOperation[]; expects: EditBasis } | { caption: CaptionRequest });
+/** `refusals`: what the user is told in place of the app's words, by the code of the refusal. */
+export type SheetEdit = { label: string; refusals?: Partial<Record<string, string>> } & ({ operations: EditOperation[]; expects: EditBasis } | { caption: CaptionRequest });
 
-const addressOf = ({ spread, page }: Place) => spread === coverInstance ? { cover: true } : { spread, ...(page ? { page } : {}) };
-const basisOf = ({ spread, page, layout }: Place): EditBasis => ({ sheet: spread, ...(page ? { page } : {}), layout });
-const boxEdit = (at: BoxPlace, label: string, operation: EditOperation): SheetEdit => ({ label,
+export const addressOf = ({ spread, page }: Omit<Place, 'layout'>) => spread === coverInstance ? { cover: true } : { spread, ...(page ? { page } : {}) };
+export const basisOf = ({ spread, page, layout }: Place): EditBasis => ({ sheet: spread, ...(page ? { page } : {}), layout });
+/** An operation on a box, which has the photo or text the user saw in it, or neither (no `source`). */
+export const boxEdit = (at: Omit<BoxPlace, 'source'> & { source?: string }, label: string, operation: EditOperation): SheetEdit => ({ label,
   operations: [{ ...operation, ...addressOf(at), box: at.box }],
-  expects: { ...basisOf(at), box: { id: at.box, kind: at.kind, source: at.source } } });
+  expects: { ...basisOf(at), box: { id: at.box, kind: at.kind, ...(at.source === undefined ? {} : { source: at.source }) } } });
 
 /** The crop a gesture left. One that fills the frame as a photo without a crop does is saved as that. */
 export function cropEdit(at: BoxPlace, placement: Placement, photo: Dimensions, aspect: number, label = 'Crop updated'): SheetEdit {
@@ -34,7 +36,7 @@ export const clearEdit = (at: BoxPlace, name: string) =>
   boxEdit(at, (at.kind === 'photo' ? 'Photo' : 'Text') + ' removed from ' + name, { op: 'clear_box' });
 
 /** The value the book stores for a field; none where it has the template's default, which is not in the book. */
-export function storedValue(project: Project, sheet: SpreadState, { scope, page, owner, key }: EditTarget): unknown {
+export function storedValue(project: Project, sheet: SpreadState, { scope, page, owner, key }: Pick<EditTarget, 'scope' | 'page' | 'owner' | 'key'>): unknown {
   const state = scopeSpread(sheet, page);
   const group = scope === 'element' ? state?.elements : state?.boxes;
   const values = scope === 'document' ? project.params : scope === 'spread' ? state?.params

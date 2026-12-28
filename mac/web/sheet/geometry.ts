@@ -61,3 +61,12 @@ export function locate(geometry: BookGeometry | undefined, at: { x: number; y: n
   return { sheet, side, top: setTarget ? undefined : top,
     target: target && (!top || area(target) <= area(top)) ? target : undefined, setTarget };
 }
+
+/** Where a photo or text that is dragged over the sheet lands: on the box of its kind drawn on top, or for a photo on a
+ * photo set as a whole, where a smaller box does not sit on it. */
+export function dropAt(geometry: BookGeometry | undefined, at: { x: number; y: number }, kind: 'photo' | 'text'): Pick<Located, 'setTarget'> & { box?: BookGeometry['boxes'][number] } {
+  const inside = (rect: Rect) => at.x >= rect.x && at.x <= rect.x + rect.width && at.y >= rect.y && at.y <= rect.y + rect.height;
+  const box = geometry?.boxes.findLast((rect) => rect.type === (kind === 'photo' ? 'photo' : 'markdown') && inside(rect));
+  const setTarget = kind === 'photo' ? geometry?.setTargets?.findLast((rect) => inside(rect)) : undefined;
+  return setTarget && (!box || setTarget.width * setTarget.height <= box.width * box.height) ? { setTarget } : { box };
+}

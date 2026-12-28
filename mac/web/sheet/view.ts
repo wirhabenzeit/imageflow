@@ -10,7 +10,8 @@ import type { PageSide, SpreadState } from '../../../src/project';
 import { sheetOf } from './facts';
 import type { BookFacts } from './facts';
 
-export type Target = BookGeometry['targets'][number];
+/** `hidden`: made for a box or element that the sheet does not draw. */
+export type Target = BookGeometry['targets'][number] & { hidden?: boolean };
 /** A box of a sheet, with the page it is on where the sheet is shown as pages. */
 export type BoxAt = { spread: string; page?: PageSide; box: string };
 

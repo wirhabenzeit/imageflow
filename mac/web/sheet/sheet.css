@@ -27,6 +27,7 @@ html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overf
 .sheet-editor .edit-popover-compact { background: none; border-color: transparent; box-shadow: none; outline: none; pointer-events: none; }
 /* Where the bars are laid out: over the whole sheet, which stays the pointer's but for what opens on it. */
 .sheet-editor .sheet-bars { position: absolute; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; container-type: size; }
+.sheet-editor .sheet-bars > :not(.edit-popover-compact, .inline-editor-bar, .crop-toolbar) { pointer-events: auto; }
 /* The faded photo around the crop of one page does not reach across the gutter (CropLayer.tsx). */
 .sheet-editor .crop-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .sheet-editor .crop-layer[data-side="left"] { clip-path: inset(0 50% 0 0); }

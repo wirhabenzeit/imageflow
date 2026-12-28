@@ -4,8 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InlineEditing } from '../../../src/BookFrame';
 import type { EditOperations, TemplateInfo } from '../../../src/desktop';
-import { resolveTarget, targetAnchor, targetKey } from '../../../src/edit-targets';
-import type { TargetAnchor } from '../../../src/edit-targets';
+import { targetKey } from '../../../src/edit-targets';
 import { readEdit, resolveEditPath } from '../../../src/editing';
 import type { EmbeddedFinishRef } from '../../../src/embedded-editor';
 import { scopeSpread } from '../../../src/project';
@@ -13,11 +12,12 @@ import type { Project, SpreadState } from '../../../src/project';
 import { fieldEdit, storedValue } from './actions';
 import type { EditQueue } from './edits';
 import { hasSheet, sheetOf } from './facts';
+import { useNode } from './useNode';
 import { templateOf } from './view';
 import type { SheetView, Target } from './view';
 
 type Context = { project: Project; spread: SpreadState; template: TemplateInfo; target: Target };
-/** `session` names one opening of the editor: it stays while the node it is on is renamed (`key`). */
+/** `session` names one opening of the editor, `key` the node it opened on (useNode.ts). */
 type Open = { session: number; key: string; held: Context; stored: unknown };
 
 const fieldOf = ({ spread, template, target }: Context) => {
@@ -42,18 +42,8 @@ export function useText(view: SheetView, queue: EditQueue) {
   const close = useCallback(() => setOpen(undefined), []);
   const { summary } = view.facts;
 
-  /** The node as it is drawn now. It is found by where it was, since a drawing can count its field's nodes anew. */
-  const anchor = useRef<{ session: number; at: TargetAnchor }>(undefined);
   const spread = open?.held.spread.id;
-  const sheet = open && view.geometry?.sheets.find((rect) => rect.spread === spread);
-  const target = open && view.geometry && resolveTarget(view.geometry.targets, open.key,
-    anchor.current?.session === open.session ? anchor.current.at : undefined, sheet) as Target | undefined;
-  const key = target ? targetKey(target) : open?.key;
-  useEffect(() => {
-    if (!open) anchor.current = undefined;
-    else if (target && sheet) anchor.current = { session: open.session, at: targetAnchor(target, sheet) };
-    if (key !== undefined) setOpen((now) => now && now.session === open?.session && now.key !== key ? { ...now, key } : now);
-  }, [open, target, sheet, key]);
+  const { target, key } = useNode(view, open && { session: open.session, key: open.key, spread: open.held.spread.id });
   // A sheet that left the book, by an Undo in the app, takes its editor along; what was typed is backed up.
   const isGone = !!spread && !hasSheet(view.facts, spread);
   useEffect(() => { if (isGone) setOpen(undefined); }, [isGone]);

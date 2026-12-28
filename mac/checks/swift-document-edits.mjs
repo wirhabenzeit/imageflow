@@ -20,38 +20,6 @@ const watch = `(() => {
   }
   return JSON.stringify(window.__shown);
 })()`;
-/** What a drag of a photo tells the page at a point of its window. */
-const dragsOver = `const tell = (type, photo, x, y) => {
-  const dataTransfer = new DataTransfer(), event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer });
-  dataTransfer.setData('application/x-imageflow-photo', photo);
-  document.elementFromPoint(x, y)?.dispatchEvent(event);
-  return event.defaultPrevented;
-};`;
-/** A place where the page takes a photo, by dragging it over the sheet. */
-const dropPlace = id => `(async () => {
-  ${dragsOver}
-  const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'), photo = ${JSON.stringify(id)};
-  if (!frame) return 'null';
-  const rect = frame.getBoundingClientRect();
-  let found = null, x, y;
-  for (let column = 1; !found && column < 10; column++) for (let row = 2; !found && row <= 8; row += 2) {
-    [x, y] = [rect.left + rect.width * column / 10, rect.top + rect.height * row / 10];
-    tell('dragover', photo, x, y);
-    // Turns of the page's loop, not timers: a window behind a locked screen gets no frame.
-    for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
-    const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
-    if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
-  }
-  tell('dragleave', photo, x, y);
-  return JSON.stringify(found);
-})()`;
-/** The same photo let go there. */
-const letGo = (photo, [x, y]) => `(() => {
-  ${dragsOver}
-  const at = [${JSON.stringify(photo)}, ${x} * innerWidth, ${y} * innerHeight];
-  return JSON.stringify(tell('dragover', ...at) && tell('drop', ...at));
-})()`;
-
 /** Without what the Electron app writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
 const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
@@ -140,17 +108,26 @@ export function windowOf(tell, until) {
       const definition = allowedChoices.find(one => one !== current && one !== '__blank__' && spans[choices.indexOf(one)] === spans[choices.indexOf(current)]);
       return definition && { sheet, id, definition, current };
     }),
-    /** A box for a photo as the app was told of it, for a page that takes no drag over it: its middle and its height. */
-    async photoBox(sheet) {
-      const box = ((await tell({ cmd: 'pointer', op: 'places', sheet })).live ?? []).find(({ kind, width, height }) => kind === 'photo' && width > 0.05 && height > 0.05);
-      return box && [box.x + box.width / 2, box.y + box.height / 2, box.height];
+    /** A place of the live sheet that takes a photo, as the page told the app of it: its middle and its height, in parts of the sheet. With `photo` it is one
+     * that a drag of that photo from the strip outlines there, asked of the views without letting go. */
+    async photoBox(sheet, photo) {
+      const boxes = ((await tell({ cmd: 'pointer', op: 'places', sheet })).live ?? []).filter(({ kind, width, height }) => kind === 'photo' && width > 0.05 && height > 0.05);
+      const middle = box => [box.x + box.width / 2, box.y + box.height / 2, box.height];
+      if (photo === undefined) return boxes[0] && middle(boxes[0]);
+      const { rect: [x, y, width, height] } = await tell({ cmd: 'pointer', op: 'rect', sheet }), { canvas } = await tell({ cmd: 'pointer', op: 'canvas' });
+      for (const box of boxes) {
+        const place = middle(box), at = [x + place[0] * width, y + place[1] * height];
+        // Beside the canvas there is another view.
+        if (at[1] < canvas[1] || at[1] > canvas[1] + canvas[3]) continue;
+        const { outlines } = await tell({ cmd: 'pointer', op: 'dragAsset', asset: photo, path: [at], cancel: true }), found = outlines.at(-1);
+        if (found?.sheet === sheet && found.box && [box.x, box.y, box.width, box.height].every((one, side) => Math.abs(one - found.box[side]) < 0.002)) return place;
+      }
     },
-    /** A photo on a page, and where; `any` is the id of a photo to look with. */
+    /** A photo on a page, and where. */
     findPhoto: async () => {
-      const [any] = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces);
       return window.find(async (sheet, id) => {
         if (!Object.values((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).some(places => places.includes(sheet))) return undefined;
-        const place = await evaluate(dropPlace(any)) ?? await window.photoBox(sheet);
+        const place = await window.photoBox(sheet);
         // The sheet may be scrolled: not every point of it can be clicked.
         for (const part of place ? [0, -0.3, 0.3] : []) {
           const point = [place[0], place[1] + part * place[2]];
@@ -209,7 +186,7 @@ export function windowOf(tell, until) {
       const strip = await tell({ cmd: 'assets', op: 'state' });
       return window.find(async (sheet, id) => {
         const photo = Object.keys(strip.photoPlaces).find(one => !strip.photoPlaces[one].includes(sheet));
-        const place = photo && await evaluate(dropPlace(photo));
+        const place = photo && await window.photoBox(sheet, photo);
         return place && { sheet, id, photo, place };
       });
     },
@@ -221,8 +198,6 @@ export function windowOf(tell, until) {
         if (await inspector('type', { key, text: ' typed' }).then(() => true, () => false)) return { sheet, id, key, value: values[key] + ' typed' };
       }
     }),
-    /** In the page itself, as a photo dragged within it. */
-    dropInPage: ({ photo, place }) => evaluate(letGo(photo, place)),
   };
   return window;
 }
@@ -812,16 +787,20 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const one = await window.typeInInspector();
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(one.value)));
   });
-  await check('edits: closed while the page still has two drops to tell, both are in the book', async () => {
-    const one = await window.findDrop(), { photoPlaces } = await tell({ cmd: 'assets', op: 'state' });
-    const other = Object.keys(photoPlaces).find(photo => photo !== one.photo && !photoPlaces[photo].includes(one.sheet));
+  await check('edits: closed while the page still has two edits to tell, both are in the book', async () => {
+    const one = await window.findPhoto(), before = boxesOf(sheetOf(await project(), one.id));
+    await window.click(...one.place);
+    await until('the photo is selected', async () => await window.bar() === 'crop', 10);
     const { number } = await state();
     // As while the template is read, or the app is busy.
     await window.evaluate(requests({ delay: 700 }));
-    for (const photo of [one.photo, other]) assert.equal(await window.dropInPage({ ...one, photo }), true);
+    const turn = { name: 'turn', payload: { by: 90 } };
+    await window.acts(turn, turn);
     assert.equal((await state()).number, number, 'the app knows of neither');
-    // The second is where the first was: what counts is the last one.
-    assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));
+    // The second goes on from the first: only the two together turn the photo upside down.
+    const after = boxesOf(sheetOf(await reopen(), one.id)), changed = Object.keys(before).filter(id => JSON.stringify(after[id]) !== JSON.stringify(before[id]));
+    assert.equal(changed.length, 1, 'one photo is turned: ' + changed);
+    assert.equal(after[changed[0]].rotation ?? 0, ((before[changed[0]].rotation ?? 0) + 180) % 360);
   });
 }
 

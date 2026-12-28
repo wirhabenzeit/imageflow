@@ -14,6 +14,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long the change that brings a new sheet may take to reach the page. */
 const arrivingMs = 15_000;
 
+/** An editor of the template's document by its name, or the one of an element of the open sheet. */
+export type EditorRequest = { editor?: string; element?: string; page?: PageSide };
+
 /** What the lifecycle needs of the page around it, read fresh at every call. */
 export type LifecycleView = {
   facts: BookFacts;
@@ -30,6 +33,7 @@ export type LifecycleView = {
     flush(): (() => Promise<void>)[];
     isAt(owner: PageAsks['selectOwner']['params']): boolean;
     selectOwner(owner: PageAsks['selectOwner']['params']): PageAsks['selectOwner']['result'];
+    openEditor(request: EditorRequest): boolean;
   };
 };
 
@@ -132,6 +136,13 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
         return { opened: false, reason: error instanceof Error ? error.message : String(error) };
       }
       return view().editors.selectOwner(owner);
+    },
+    /** Opens an editor that no node of the sheet has to be drawn for, in its turn as `selectOwner` does; false where there is none. */
+    async openEditor(request: EditorRequest): Promise<boolean> {
+      await opening;
+      await finish();
+      await waitFor(isReady, 30_000, 'the sheet to be ready');
+      return view().editors.openEditor(request);
     },
     /** Selects a page of the sheet that is open; false where another sheet is. */
     selectPage(spread: string, page: PageSide): boolean {
