@@ -143,6 +143,7 @@ See [Parameters](#parameters) and [List parameters](#list-parameters) for value 
 | Remove sources from the book | `{"op":"remove_sources","kind":"photo","sources":["photo-1","photo-3"]}` |
 | Exchange content between boxes | `{"op":"swap_content","from":{"spread":"arrival","box":"hero"},"to":{"spread":"$pair","page":"right","box":"hero"}}` |
 | Set a photo crop, and optionally turn (`rotation`: 0, 90, 180 or 270 degrees clockwise) or `mirror` the photo in its box | `{"op":"set_crop","spread":"arrival","box":"hero","centerX":0.5,"centerY":0.5,"zoom":1.25,"rotation":90}` |
+| Turn the photo in a box a quarter to the `left` or `right`, or flip it (`flip-horizontal`, `flip-vertical`), from how it stands now. Its crops in every layout keep the same part of the picture in view | `{"op":"turn_photo","spread":"arrival","box":"hero","by":"right"}` |
 | Update or clear photo metadata | `{"op":"set_photo_metadata","photo":"photo-1","values":{"caption":"First morning","credit":null}}` |
 
 `replace_source` changes every box that holds the photo, on spreads, pages and the cover, also content set aside by a layout change, which `assign_source` cannot reach. Crops and focus stay when the two photos have the same shape (within 1%), and are dropped otherwise. The change names each box under `crop kept`, `crop reset` (a centred fill now) or `no crop saved` (marking those set aside), as many names as fit the change line, then `and N more`. A saved caption is copied to a photo that has none; nothing else of the registry entry moves.

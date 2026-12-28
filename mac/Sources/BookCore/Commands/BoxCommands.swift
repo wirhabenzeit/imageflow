@@ -9,5 +9,6 @@ let boxCommands: [any BookCommand.Type] = [
     PlaceKept.self,
     RemoveSetItem.self,
     SetCrop.self,
+    TurnPhoto.self,
     SwapContent.self,
 ]

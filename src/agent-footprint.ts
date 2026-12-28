@@ -25,7 +25,7 @@ function unitOf(target: unknown): AgentUnit | undefined {
 }
 
 // Operations that change one layout's own state, by the field that addresses it.
-const local = new Set(['clear_page', 'swap_pages', 'switch_layout', 'assign_source', 'clear_box', 'set_crop']);
+const local = new Set(['clear_page', 'swap_pages', 'switch_layout', 'assign_source', 'clear_box', 'set_crop', 'turn_photo']);
 const parameters = new Set(['set_parameter', 'reset_parameter', 'insert_list_item', 'update_list_item', 'remove_list_item', 'move_list_item']);
 
 /** The footprint of an MCP mutation, from its raw (not yet validated) arguments. */
