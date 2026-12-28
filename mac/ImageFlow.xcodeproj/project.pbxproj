@@ -240,7 +240,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
 		};
 		1F100000000000000000003F /* Fill the bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -256,7 +256,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\"\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

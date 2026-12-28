@@ -101,7 +101,6 @@ jobs:
           path: |
             .build/cef.tar.bz2
             .build/sparkle-*.tar.xz
-            .build/mac-modules
             .build/mac-agent-helper
           key: ${{ runner.os }}-${{ runner.arch }}-app-${{ hashFiles('mac/bundle.sh') }}-${{ github.sha }}
           restore-keys: |

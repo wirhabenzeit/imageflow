@@ -63,11 +63,10 @@ the real Sparkle. More in [Releasing the native Mac app](../docs/development/nat
 
 ### Xcode
 
-`mac/ImageFlow.xcodeproj` builds, runs, debugs and profiles the app from Xcode 27. Run `npm ci` and `npm run build` first, as for `mac/build.sh`. The app's target has
+`mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` (Profile for the development build, Release for `--release`) into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. It also builds with the hosted runner's Xcode 26.6. Run `npm ci` and `npm run build` first. The app's target has
 `Sources/App`, `Protocol`, `Canvas`, `Sidebar`, `Assets`, `Inspector`, `Photos`, `Navigation` and `Editor` as folders, so a new file there needs no change of the
-project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, which `mac/build.sh`
-uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. Its **Release** configuration is
-the app as users get it, with the ID of the Electron app: do not build it on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. **Profile**, which Product → Profile
+project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
+the app as users get it, with the ID of the Electron app: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build. **Profile**, which Product → Profile
 uses, is an optimized development build. The unit
 tests run with `swift test`, not from the project's scheme.
 
@@ -319,7 +318,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 
 | Path | What it is |
 | --- | --- |
-| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.sh`). |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.mjs`). |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
@@ -835,7 +834,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
 - **Not there yet:** Ctrl-C as a quit.
 
-`build.sh` compiles the book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
+`build.sh` leaves the modules to Xcode, which compiles each only when it changed (`.build/xcode`). An unchanged build takes about 15 seconds, most of it the script phases.
 
 ### Starting a book
 
