@@ -1,7 +1,7 @@
 name: Packaged app
 
-# Builds the Mac app and runs the packaged smoke tests (the ones the Release workflow repeats after signing) on every
-# commit that reaches main. Pull requests don't wait for this: it takes about fifteen minutes. A red run names the
+# Builds the Mac app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app from
+# 1.2 on) and tests it as packaged, on every commit that reaches main. Pull requests don't wait for this: it takes about fifteen minutes. A red run names the
 # merge that broke the release path, and the Release workflow refuses a tag whose commit has no passing run
 # (scripts/release-packaged.mjs). It can also be started from Actions, for example to rerun a flaky failure.
 on:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   packaged:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       IMAGEFLOW_HIDE_WINDOW: '1'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -35,7 +35,11 @@ jobs:
           cache: npm
       - name: Check Apple silicon runner
         run: node -e "if (process.arch !== 'arm64') throw new Error('Packaged tests require an arm64 runner')"
+      - name: Choose the app by the version
+        id: app
+        run: node scripts/release-app.mjs
       - name: Cache Electron downloads
+        if: steps.app.outputs.app == 'electron'
         uses: actions/cache@v5
         with:
           path: |
@@ -44,6 +48,21 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
       - run: npm ci
       - name: Install PDF test tools
+        if: steps.app.outputs.app == 'electron'
         run: brew install poppler
-      - name: Build the app without release credentials and test it
+      - name: Build the Electron app without release credentials and test it
+        if: steps.app.outputs.app == 'electron'
         run: npm run test:packaged
+      - name: Build the native app
+        if: steps.app.outputs.app == 'native'
+        run: |
+          swift --version && xcrun --show-sdk-version
+          npm run build
+          bash mac/build.sh
+      # It builds the release build too, with a throwaway key for updates, and signs both ad hoc.
+      - name: Test the native release build
+        if: steps.app.outputs.app == 'native'
+        run: node mac/checks/release.mjs
+      - name: Test an update of the native app
+        if: steps.app.outputs.app == 'native'
+        run: node mac/checks/upgrade.mjs
