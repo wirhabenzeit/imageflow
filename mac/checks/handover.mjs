@@ -141,7 +141,7 @@ try {
   assert.deepEqual([info.CFBundleIdentifier, info.CFBundleShortVersionString], [id, to]);
   await run('codesign', ['--verify', '--deep', '--strict', installed]);
   assert.equal(JSON.parse(await readFile(join(plan.book, 'project.json'), 'utf8')).spreads[0].params.heading, heading);
-  const settings = JSON.parse(await readFile(join(plan.profile, 'native-settings.json'), 'utf8'));
+  const settings = JSON.parse(await readFile(join(plan.profile, 'preferences.json'), 'utf8'));
   assert.deepEqual([settings.appearance, settings.automaticUpdates, settings.updateChannel], ['dark', false, 'beta']);
   ok((rehearsal ? 'rehearsal, not by Squirrel: ' : 'Squirrel installed and opened it: ') + 'the native app has the book, its edit, the settings and the user data of the Electron app');
 } catch (error) {

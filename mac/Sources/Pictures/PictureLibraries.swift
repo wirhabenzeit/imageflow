@@ -12,8 +12,11 @@ public final class PictureLibraries: @unchecked Sendable {
         public var version: String
         /// Whether the time zone of a place may be asked of Apple (`PlaceZones`), which needs the network.
         public var looksUpPlaces: Bool
-        public init(userData: URL, staging: URL, version: String, looksUpPlaces: Bool) {
-            (self.userData, self.staging, self.version, self.looksUpPlaces) = (userData, staging, version, looksUpPlaces)
+        /// Where what can be made again is kept (`~/Library/Caches/<bundle id>/pictures`): the renditions and the originals for print. nil keeps them in
+        /// `userData`, as an app with a folder of its own and the tests have them. The previews are never here: one of a picture that is away cannot be made again.
+        public var caches: URL?
+        public init(userData: URL, staging: URL, version: String, looksUpPlaces: Bool, caches: URL? = nil) {
+            (self.userData, self.staging, self.version, self.looksUpPlaces, self.caches) = (userData, staging, version, looksUpPlaces, caches)
         }
     }
 
@@ -38,8 +41,8 @@ public final class PictureLibraries: @unchecked Sendable {
     }
     init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
-        renditions = try PictureRenditions(folder: PictureRenditions.folder(userData: options.userData))
-        originals = try PictureOriginalStore(folder: PictureOriginalStore.folder(userData: options.userData))
+        renditions = try PictureRenditions(folder: options.caches?.appendingPathComponent("renditions", isDirectory: true) ?? PictureRenditions.folder(userData: options.userData))
+        originals = try PictureOriginalStore(folder: options.caches?.appendingPathComponent("originals", isDirectory: true) ?? PictureOriginalStore.folder(userData: options.userData))
         listener = LightroomListener(listening)
         photosSource = source
         photos = PhotosProvider(library: source)

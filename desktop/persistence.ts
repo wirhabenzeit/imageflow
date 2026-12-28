@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
 import { createLockOwner, isLockOwnerAlive } from './lock-owner';
+import { nativeAppHolds } from './native-lock';
 import { sourceBookKey } from './source-identity';
 
 const names = ['project.json', 'photos.json'] as const;
@@ -118,7 +119,9 @@ async function directory(path: string, parent: string, create: boolean) {
 // book keyed by its filesystem identity (ADR 0010), so a package in a synced folder never carries it to another Mac.
 // A same-volume move keeps the inode and birth time and so the state; a Finder duplicate starts with its own.
 let stateRoot: string | undefined;
-export function configurePersistence(directory: string) { stateRoot = directory; }
+/** The native app's states of books (`<userData>/books`), beside this app's. */
+let nativeBooks: string | undefined;
+export function configurePersistence(directory: string) { stateRoot = directory; nativeBooks = join(dirname(directory), 'books'); }
 
 async function stateFolder(folder: string, create: boolean) {
   const root = stateRoot;
@@ -904,11 +907,15 @@ async function sweepAcquisitionLeftovers(internal: string, directoryIdentity: { 
   }
 }
 
+const nativeMessage = 'This book is open for editing in the newer ImageFlow app. Close it there first.';
+
 export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   const location = await realpath(folder);
   const rootInfo = await stat(location, { bigint: true });
   const directoryIdentity = { device: String(rootInfo.dev), inode: String(rootInfo.ino) };
   const identity = await sourceBookKey(location);
+  // The native app would not know of this app's edits while it has the book, and both would save it.
+  if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) throw new Error(nativeMessage);
   // A writer from a release before ADR 0010 recorded its lock in the package. Honor a live one, but never write there.
   const legacy = await legacyFolder(location);
   const legacyOwner = legacy && await readOwner(join(legacy, 'writer.lock')).catch((error: unknown) => {
@@ -1019,6 +1026,12 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       await proof!.close();
     }
   };
+  // Again, now that this lock is there for the native app to see: it looks for it after taking its own, so of two
+  // opens at once at least one is refused.
+  if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) {
+    await release();
+    throw new Error(nativeMessage);
+  }
   let current = location;
   return Object.assign(release, {
     // The lock is keyed by the book's identity, not its path, so a same-volume move leaves it where it is. Only confirm

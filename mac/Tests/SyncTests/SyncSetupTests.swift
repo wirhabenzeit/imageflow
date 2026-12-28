@@ -44,7 +44,7 @@ final class SyncSetupTests: XCTestCase {
             try Data(damaged.utf8).write(to: settings.file)
             try settings.set(keepOriginals: false)
             XCTAssertFalse(settings.keepOriginals)
-            let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("native-settings.damaged-") }
+            let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("preferences.damaged-") }
             XCTAssertEqual(kept.count, number + 1)
             XCTAssertTrue(try kept.contains { try Data(contentsOf: $0) == Data(damaged.utf8) }, damaged)
             XCTAssertEqual(problems.all.count, number + 1)

@@ -69,7 +69,10 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
   for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/zoom.mjs', 'mac/web/page-host.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-host.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  // The job compiles the app too, which these decide.
+  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs']) assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
+  assert.match(await readFile('.github/workflows/ci.yml', 'utf8'), /\n      - name: Compile the app\n        run: bash mac\/build\.sh\n/);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
   const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);

@@ -205,6 +205,8 @@ final class PictureRenditions: @unchecked Sendable {
 
     private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool, isForPrint: Bool = false) throws -> URL {
         guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
+        // The system may clear a folder of caches while the app runs.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let staging = folder.appendingPathComponent(".render-" + UUID().uuidString.lowercased() + ".tmp")
         let file = folder.appendingPathComponent(name + (transparent ? ".png" : ".jpg"))
         do {

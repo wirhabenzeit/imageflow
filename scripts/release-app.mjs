@@ -20,7 +20,7 @@ export function appOfVersion(version) {
 }
 /** The files of a release, all of which it needs. Those of the native app are `nativeAppAssets` of src/update-feed.ts, which needs a package; a test holds them together. */
 export const releaseAssets = (version, app = appOfVersion(version)) => app === 'native'
-  ? [`ImageFlow-${version}-native-mac-arm64.zip`, `ImageFlow-${version}-native-mac-arm64.json`, `ImageFlow-${version}-native-arm64.dmg`]
+  ? [`ImageFlow-${version}-native-mac-arm64.zip`, `ImageFlow-${version}-native-mac-arm64.json`, `ImageFlow-${version}-native-arm64.dmg`, `ImageFlow-${version}-native-mac-arm64.dSYM.zip`]
   : [`ImageFlow-${version}-mac-arm64.zip`, `ImageFlow-${version}-arm64.dmg`];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

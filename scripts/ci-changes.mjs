@@ -51,7 +51,8 @@ export function onlyMacScriptsDiffer(before, after) {
 // to them is tested before it merges. Outside `mac/` its tests read the Electron app's template bundling and the
 // installed esbuild, which the Swift template compiler must match. The same job tests the helper that agents start
 // (`mac/AgentHelper`, a package of its own that builds on this one). ci.yml defines the job and this file decides it.
-const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,
+// The job also compiles the app (mac/build.sh), so what that reads counts as well.
+const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key)\.mjs|Info\.plist)$/, /^mac\/entitlements\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,
   /^\.github\/workflows\/ci\.yml$/, /^scripts\/ci-changes\.mjs$/];
 
 export function swiftRelevant(files) {

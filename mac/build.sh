@@ -16,7 +16,8 @@ canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Side
 # The book store, the document rules, the picture libraries and the template compiler are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed.
 modules=.build/mac-modules
-module_flags=(-O -whole-module-optimization -target arm64-apple-macosx15.0 -parse-as-library)
+# -g: what a crash report needs for the file and the line (the dSYM below); the program itself is none the larger for it.
+module_flags=(-O -g -whole-module-optimization -target arm64-apple-macosx15.0 -parse-as-library)
 compiler="$(swiftc --version 2>/dev/null)"
 module() {
   # $1 name, $2 folder of its sources (`folder!name`: without what is in folder/name), $3… the modules it imports
@@ -74,8 +75,15 @@ mkdir -p "$contents/MacOS"
 # Xcode writes it by itself, so it is not in `bundle`. Without it the app has no document type, and File › Open… is off.
 app_plist "$contents"
 bundle "$contents" "$out"
-clang++ "${flags[@]}" ${define[@]+"${define[@]}"} -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
-swiftc -O ${define[@]+"${define[@]}"} -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
+clang++ "${flags[@]}" -g ${define[@]+"${define[@]}"} -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
+swiftc -O -g ${define[@]+"${define[@]}"} -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
   "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \
  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -F "$frameworks" -framework "$cef_name" -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++ -o "$contents/MacOS/ImageFlow"
+# The debug information, beside the app and never in it: mac/release.mjs keeps that of a release with it, for crash reports. swiftc writes one next to the program when it
+# links; if it did not, it is made from what the modules kept.
+dsym="$out/ImageFlow.app.dSYM"
+rm -rf "$dsym"
+if [[ -d "$contents/MacOS/ImageFlow.dSYM" ]]; then mv "$contents/MacOS/ImageFlow.dSYM" "$dsym"; else dsymutil "$contents/MacOS/ImageFlow" -o "$dsym"; fi
+# What points at the files of this build, which the dSYM has now. The names of the functions stay (mac/checks/release.mjs).
+if [[ "$IMAGEFLOW_CONFIGURATION" == release ]]; then strip -S "$contents/MacOS/ImageFlow"; fi

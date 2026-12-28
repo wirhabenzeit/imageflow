@@ -69,6 +69,14 @@ struct BookClaim: Sendable {
     /// Everything here can be interrupted and repeated: a new state folder is built beside its place and renamed into it
     /// when complete, and nothing refers to it before that.
     mutating func settle() throws -> Result {
+        let result = try claim()
+        // The older app looks for this lock only after taking its own, and so does this one: whichever came second in
+        // a race sees the other. Read anew, since its state folder may be minutes or moments old.
+        guard try !ElectronState(folder, locations).isOpen(folder) else { throw BookError.alreadyOpen }
+        return result
+    }
+
+    private mutating func claim() throws -> Result {
         try BookFiles.checkWritable(folder)
         let electron = try ElectronState(folder, locations)
         guard try !electron.isOpen(folder) else { throw BookError.alreadyOpen }

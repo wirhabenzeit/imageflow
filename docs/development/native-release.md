@@ -31,8 +31,8 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 
 The same places as the Electron app, as it is the same app:
 
-- `~/Library/Application Support/ImageFlow` (or `--user-data`): `settings.json` (read once), `native-settings.json`, `books/`, `Templates/`, `persistence/`, `source-access/`, `source-cache/`, `Cache/`, `recent-documents.json`, `lightroom-bridge.json`, `mcp-connection.json`, and `Local Storage/` (read once, for the panels, the arrangement of the photos and hidden covers)
-- `~/Library/Application Support/ch.wirhabenzeit.imageflow/inline-drafts`, `~/Library/Caches/ch.wirhabenzeit.imageflow` and the preferences `ch.wirhabenzeit.imageflow`
+- `~/Library/Application Support/ImageFlow` (or `--user-data`): `settings.json` (read once), `preferences.json`, `books/`, `Templates/`, `persistence/`, `source-access/`, `source-cache/`, `Cache/proxies` (the previews; `Cache/renditions` and `Cache/originals` of the Electron app are moved to the caches below once), `recents.json`, `recent-documents.json` (read once), `lightroom-bridge.json`, `mcp-connection.json`, and `Local Storage/` (read once, for the panels, the arrangement of the photos and hidden covers)
+- `~/Library/Application Support/ch.wirhabenzeit.imageflow/inline-drafts`, `~/Library/Caches/ch.wirhabenzeit.imageflow` (with `pictures/renditions` and `pictures/originals`, which can be made again; with `--user-data` they stay in that folder) and the preferences `ch.wirhabenzeit.imageflow`
 - `~/Library/Logs/ImageFlow`
 
 A development build differs in the second line only, where it has its own ID. An app that is started with `IMAGEFLOW_TEST_CONTROL=1` ends at once if any folder it is given is the user's own `Application Support/ImageFlow` or in it.
@@ -92,6 +92,7 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 | `ImageFlow-<version>-native-mac-arm64.zip` | updates |
 | `ImageFlow-<version>-native-mac-arm64.json` | the feed: the EdDSA signature, the build number and the oldest macOS of that ZIP |
 | `ImageFlow-<version>-native-arm64.dmg` | the first installation |
+| `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM` beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
 
 `scripts/generate-update-feeds.mjs` makes these from them, and those of the Electron app as before:
 
@@ -166,7 +167,7 @@ For the native app only `-test.N` tags work now, which stay drafts: `mac/credent
 2. **The bridge** ([above](#the-macos-cut-off)) is in the code, and has to be released.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
-   - The Electron app **started second** knows nothing of the native one, and can open the same book. Both would then save it.
+   - The Electron app **started second**: from the bridge on it refuses a book whose native lock is held (`desktop/native-lock.ts`). A copy older than the bridge knows nothing of the native app, and can open the same book. Both would then save it.
    - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 
 ## The workflow

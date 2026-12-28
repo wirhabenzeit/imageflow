@@ -73,7 +73,7 @@ let app;
 const words = () => (app?.log ?? '').split('\n').filter((line) => !/^(Launch|Preview|Layout tiles|OSR|open spread|First preview)/.test(line)).join('\n').slice(-1500) + '\n' + appLog();
 try {
   app = await launch({ bundle: installed, prepare: async (given) => {
-    await writeFile(join(given.userData, 'native-settings.json'), JSON.stringify({ appearance: 'dark', updateChannel: 'stable' }));
+    await writeFile(join(given.userData, 'preferences.json'), JSON.stringify({ appearance: 'dark', updateChannel: 'stable' }));
     await Promise.all([make(installed, from, given), make(next, to, given).then(() => createMacZip(next, zip))]);
     archive = await readFile(zip);
     await rm(next, { recursive: true });
@@ -159,7 +159,7 @@ try {
   assert.equal(versionOf(installed), to);
   execFileSync('codesign', ['--verify', '--deep', '--strict', installed]);
   assert.match(JSON.parse(await readFile(join(app.book, 'project.json'), 'utf8')).title, /before the update$/);
-  const settings = JSON.parse(await readFile(join(app.userData, 'native-settings.json'), 'utf8'));
+  const settings = JSON.parse(await readFile(join(app.userData, 'preferences.json'), 'utf8'));
   assert.deepEqual([settings.appearance, settings.updateChannel], ['dark', 'beta']);
   // It looks for updates by itself, too, and finds that it is the newest.
   for (const end = Date.now() + 30_000; !(await says()).update.startsWith('current');) { assert.ok(Date.now() < end, JSON.stringify(await says())); await sleep(100); }
