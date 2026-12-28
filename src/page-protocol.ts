@@ -115,6 +115,9 @@ const pageEditBasis = named('PageEditBasis', z.object({
   values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: string.optional() }))).optional(),
 }));
 
+/** How an edit the page asked for ended. `label` is what Undo calls it; `code` and `message` say why it was refused. */
+const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }));
+
 /** What the page asks of the app. */
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
@@ -128,7 +131,12 @@ export const appAsks = {
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
   requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional(), expects: pageEditBasis.optional() },
-    named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
+    pageEditAnswer),
+  /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
+   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. Answered as
+   * `requestEdit`. */
+  saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional() },
+    pageEditAnswer),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */
   showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional(),

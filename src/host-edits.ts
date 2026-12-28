@@ -114,12 +114,15 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
     return { taken: true };
   });
 
+  const answered = (answer: { outcome: string; label?: string; code?: string; message?: string }) => {
+    if (answer.outcome === 'refused') throw Object.assign(new Error(answer.message ?? 'The change was not made.'), { code: answer.code });
+    return { applied: answer.outcome === 'applied', ...(answer.label ? { label: answer.label } : {}) };
+  };
   async function ask(edit: { operations?: string; history?: 'undo' | 'redo'; label?: string; expects?: Sent }) {
     if (revision === undefined) throw new Error('The editor has no open book.');
     // The app may wait for the template to be read, up to 20 s, before it answers.
     const answer = await channel.request('requestEdit', { operationId: crypto.randomUUID(), basedOn: revision, ...edit }, { timeoutMs: 30_000 });
-    if (answer.outcome === 'refused') throw Object.assign(new Error(answer.message ?? 'The change was not made.'), { code: answer.code });
-    return { applied: answer.outcome === 'applied', ...(answer.label ? { label: answer.label } : {}) };
+    return answered(answer);
   }
 
   const edits: HostEdits = {
@@ -128,6 +131,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
       const sent = expects && { ...place as Omit<EditBasis, 'values'>,
         ...(values ? { values: values.map(({ value, ...of }): SentValue => ({ ...of, ...(value === undefined ? {} : { value: JSON.stringify(value) }) })) } : {}) };
       return ask({ ...(operations ? { operations: JSON.stringify(operations) } : {}), ...(label ? { label } : {}), ...(sent ? { expects: sent } : {}) });
+    },
+    caption: async (request) => {
+      if (revision === undefined) throw new Error('The editor has no open book.');
+      return answered(await channel.request('saveCaption', { operationId: crypto.randomUUID(), ...request }, { timeoutMs: 30_000 }));
     },
     history: async (direction) => { await ask({ history: direction }); },
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },

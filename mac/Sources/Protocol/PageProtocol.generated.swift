@@ -495,6 +495,31 @@ public struct AppAsksRequestEdit: AppAsk {
     }
 }
 
+public struct AppAsksSaveCaption: AppAsk {
+    public typealias Reply = PageEditAnswer
+    public static let operation = "saveCaption"
+    public let operationId: String
+    public let photo: String
+    public let caption: String
+    public let before: String
+    public let spread: String
+    public var page: String? = nil
+    public let layout: String
+    public let box: String
+    public var label: String? = nil
+    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil) {
+        self.operationId = operationId
+        self.photo = photo
+        self.caption = caption
+        self.before = before
+        self.spread = spread
+        self.page = page
+        self.layout = layout
+        self.box = box
+        self.label = label
+    }
+}
+
 public struct AppAsksShowMenu: AppAsk {
     public typealias Reply = PageMenuChoice
     public static let operation = "showMenu"

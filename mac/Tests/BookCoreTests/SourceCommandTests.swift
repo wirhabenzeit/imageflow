@@ -117,6 +117,24 @@ final class SourceCommandTests: XCTestCase {
         if let item = sets["more"]?.list?.first?.text?.text { XCTAssertEqual(plan(book, [photo("a")], item)?.set, "more") }
     }
 
+    /// The first caption of a photo switches on that its box prints it; a switch that is on, another photo, another layout or a box without one leave it be.
+    func testTheSwitchAFirstCaptionTurnsOn() throws {
+        let book = try Golden.edits(of: "everything").open()
+        // "aside" has the switch at its default, the left page of "water" has it off, that of "arriving" on.
+        let address = ParameterAddress(sheet: "aside", owner: .box("hero"), key: "caption")
+        XCTAssertEqual(book.captionSwitch(of: "hero", holding: "peaks", on: "aside", page: nil, layout: "photo"), address)
+        XCTAssertEqual(book.captionSwitch(of: "hero", holding: "shore", on: "water", page: .left, layout: "photo"), ParameterAddress(sheet: "water", page: .left, owner: .box("hero"), key: "caption"))
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "segla", on: "arriving", page: .left, layout: "photo"), "it is on")
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "shore", on: "aside", page: nil, layout: "photo"), "another photo is there")
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "peaks", on: "aside", page: nil, layout: "panorama"), "the sheet has another layout")
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "peaks", on: "aside", page: .left, layout: "photo"), "the sheet is not shown as two pages")
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "shore", on: "water", page: nil, layout: "photo"), "the sheet is shown as two pages")
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "segla", on: "every", page: nil, layout: "everything"), "the box declares no switch")
+        XCTAssertNil(book.captionSwitch(of: "strip-kkkkkkk0", holding: "segla", on: "every", page: nil, layout: "everything"), "nor does the set")
+        XCTAssertNil(book.captionSwitch(of: "none", holding: "peaks", on: "aside", page: nil, layout: "photo"))
+        XCTAssertNil(book.captionSwitch(of: "hero", holding: "peaks", on: "gone", page: nil, layout: "photo"))
+    }
+
     /// An import that goes on to place its photos of a library says what they are to be called; one that the book has keeps its ID.
     func testLibraryPhotosGetTheIDsTheirImportNames() throws {
         let book = try Golden.edits(of: "everything").open()

@@ -135,7 +135,8 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     const applied = await edit((files) => (captioned
       ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value, captionOperations)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
-    opened.param.label + ' updated', opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }] : () => captionOperations);
+    opened.param.label + ' updated', opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]
+      : captioned ? { caption: { photo: captioned.photo, caption: value, before: opened.before, ...captioned.at } } : () => captionOperations);
     if (applied) {
       forgetInlineDraft(opened.backup);
       setSaved(true);

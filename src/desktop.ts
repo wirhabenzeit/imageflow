@@ -733,7 +733,9 @@ declare global {
 export type EditOperation = { op: string } & Record<string, unknown>;
 /** The operations of an edit, or how to say them from the book as the edit left it: whatever they take from the book is then not that of
  * a moment ago, which an edit before this one may have changed. */
-export type EditOperations = EditOperation[] | ((files: { project: import('./project').Project }) => EditOperation[] | undefined);
+/** A caption typed for the photo of a box, over the caption `before`: the host says what it changes (`saveCaption` of src/page-protocol.ts). */
+export type CaptionRequest = { photo: string; caption: string; before: string; spread: string; page?: PageSide; layout: string; box: string };
+export type EditOperations = EditOperation[] | { caption: CaptionRequest } | ((files: { project: import('./project').Project }) => EditOperation[] | { caption: CaptionRequest } | undefined);
 
 /** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what
  * is in it, and values the edit replaces. `requestEdit` of src/page-protocol.ts. */
@@ -750,6 +752,8 @@ export type HostEdits = {
    * refused edit rejects with the app's words and `code`. Without `expects` the edit is refused if its sheet has changed since
    * the page's book; with it, if what it names is no longer so. */
   request(edit: { operations?: EditOperation[]; label?: string; expects?: EditBasis }): Promise<{ applied: boolean; label?: string }>;
+  /** As `request`, for a caption. */
+  caption(request: CaptionRequest & { label?: string }): Promise<{ applied: boolean; label?: string }>;
   history(direction: 'undo' | 'redo'): Promise<void>;
   /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;

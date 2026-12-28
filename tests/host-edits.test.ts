@@ -128,3 +128,16 @@ test('an edit says what it is meant for, and whether it changed the book', async
   assert.deepEqual(await host.edits.request({ operations: [] }), { applied: false });
   assert.equal('expects' in asked[1][1], false);
 });
+
+test('a caption goes to the app as what was typed and where, and is answered as an edit', async () => {
+  const { host, asked, refuse } = connected();
+  host.edits.adopted(summary('render', 1, project(spread('a')), 'r1'));
+  const typed = { photo: 'segla', caption: 'A peak', before: '', spread: 'a', page: 'left' as const, layout: 'photo', box: 'hero' };
+  assert.deepEqual(await host.edits.caption({ ...typed, label: 'Caption updated' }), { applied: true });
+  const [kind, { operationId, ...sent }] = asked[0];
+  assert.equal(kind, 'saveCaption');
+  assert.deepEqual(sent, { ...typed, label: 'Caption updated' });
+  assert.equal(appAsks.saveCaption.params.safeParse({ operationId, ...sent }).success, true);
+  refuse({ outcome: 'refused', code: 'PLACE_CHANGED', message: 'Another photo is there now.' });
+  await assert.rejects(host.edits.caption(typed), (error: any) => error.code === 'PLACE_CHANGED' && error.message === 'Another photo is there now.');
+});
