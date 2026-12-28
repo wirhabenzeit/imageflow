@@ -358,6 +358,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.present(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
+        next.answer(AppAsksChooseLayout.self) { [weak self] ask in
+            guard let self, self.acceptsEdits, self.sidebar.state?.ids.contains(ask.spread) == true else { return PageActionResult(ok: false) }
+            // The choices are read anew: the edit is of the book they are of.
+            self.switchLayout(of: ask.spread, page: ask.page, to: ask.layout, shown: nil, ifStale: .applyBeside)
+            return PageActionResult(ok: true)
+        }
         next.onChange = { [weak self, weak next] connected in
             guard let self, let next, self.page === next, !connected else { return }
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
@@ -624,21 +630,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         select(index)
         canvas.focusSheetForEditing(index, animated: true)
-    }
-
-    /// The asset menu's Place on Current Spread: the editor's own SourceCommand (App.tsx placeSources, the
-    /// Electron menu's path), sent over the page's channel, so the placement plan, its notice and its edit
-    /// are the editor's.
-    func placeAssets(kind: AssetKind, ids: [String]) {
-        guard editorShowsSheet, let page, !ids.isEmpty else {
-            NSSound.beep()
-            return
-        }
-        revealSelection()
-        let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
-        page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { result in
-            if case .success(let reply) = result, !reply.ok { NSSound.beep() }
-        }
     }
 
     // MARK: - Import and repairs

@@ -513,11 +513,11 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await edit('undo of the removal', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
     // Beside the photos: the sheet's own menu, whose commands are the window's.
-    const beside = await window.find(async (sheet) => {
+    const beside = await window.find(async (sheet, id) => {
       await window.settled();
       for (const at of [[0.03, 0.03], [0.5, 0.05], [0.97, 0.97], [0.25, 0.5]]) {
         const { menu: titles } = await window.chooses(() => window.rightClick(...at), null);
-        if (titles.includes('Duplicate Spread')) return { sheet, at };
+        if (titles.includes('Duplicate Spread')) return { sheet, id, at, titles };
       }
     });
     const copied = await edit('duplicated by the menu', () => window.chooses(() => window.rightClick(...beside.at), 'Duplicate Spread'));
@@ -525,6 +525,15 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.equal(copied.undo, 'Spread duplicated');
     await until('the copy is selected', async () => (await window.settled()).selection === beside.sheet + 1, 30);
     await edit('undo of the copy', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+    // Another layout from the same menu: the app says what it changes, as for a choice in its Layouts panel.
+    const other = beside.titles.map(title => /^Change Layout > ([^✓\[].*)$/.exec(title)?.[1]).find(Boolean);
+    assert.ok(other, 'the menu offers another layout: ' + beside.titles.join());
+    await until('the sheet again', async () => (await window.settled()).selection === beside.sheet, 30);
+    const laidOut = await edit('another layout by the menu', () => window.chooses(() => window.rightClick(...beside.at), other));
+    assert.notEqual(JSON.stringify(sheetOf(laidOut.saved, beside.id)), JSON.stringify(sheetOf(start, beside.id)));
+    assert.ok(laidOut.undo.startsWith(other), laidOut.undo);
+    await edit('undo of the layout', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
   await check('edits: a photo is replaced in the Inspector, turned, removed, and swapped with another on the page, and Undo takes each back', async () => {

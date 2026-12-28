@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 import ImageFlowUI
 import ObjectiveC
 import QuickLookUI
@@ -893,7 +894,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         guard key != viewDefaultsKey else { return }
         viewDefaultsKey = key
         guard let key else { return }
-        let own = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
+        let own = ViewOptionsStore.data(key).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
         guard let stored = own ?? viewOptionsBefore?() else { return }
         let before = preferredHeight
         viewOptions = stored
@@ -903,7 +904,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
 
     private func saveViewOptions() {
         guard let key = viewDefaultsKey, let data = try? JSONEncoder().encode(viewOptions) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        ViewOptionsStore.set(data, key)
     }
 
     // MARK: - Chrome
@@ -1763,4 +1764,15 @@ private final class AssetPreviewItem: NSObject, @MainActor QLPreviewItem {
 
     var previewItemURL: URL? { url }
     var previewItemTitle: String? { title }
+}
+
+/// Where the strip keeps how each book is viewed: the app's preferences. A check keeps it for its own run only, as it does the panels' sizes (`PanelPreferences`): none
+/// then sees what another one left there, or what the user chose for a book of the same name.
+@MainActor
+private enum ViewOptionsStore {
+    private static var ofCheck: [String: Data] = [:]
+    static func data(_ key: String) -> Data? { CheckMode.isOn ? ofCheck[key] : UserDefaults.standard.data(forKey: key) }
+    static func set(_ data: Data, _ key: String) {
+        if CheckMode.isOn { ofCheck[key] = data } else { UserDefaults.standard.set(data, forKey: key) }
+    }
 }

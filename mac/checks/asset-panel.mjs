@@ -351,6 +351,34 @@ try {
       await shows('photo:aurora');
     });
 
+    await step('Place on Current Spread puts a photo into an empty box of the selected page, says so, and Undo takes it back', async () => {
+      // "details": a photo on the left, which has it, and a grid on the right with two of its boxes filled.
+      const pages = async () => (await manifest('project.json')).spreads[8].pages, held = boxes => Object.values(boxes).map(box => box.photo);
+      const place = () => inWindow({ cmd: 'assets', op: 'menu', choose: 'Place on Current Spread' });
+      const words = text => soon(text, async () => (await inWindow({ cmd: 'assets', op: 'state' })).status === text);
+      await inWindow({ cmd: 'sidebar', op: 'select', sheet: 9 });
+      await soon('the sheet', async () => { const now = await inWindow({ cmd: 'place' }); return now.isLive && now.sheet === 9; });
+      await inWindow({ cmd: 'assets', op: 'tab', tab: 'photo' });
+      await soon('the photo in the strip', async () => (await inWindow({ cmd: 'assets', op: 'select', ids: [pier] })).selectedIDs?.includes(pier));
+      const before = await pages();
+      await inWindow({ cmd: 'place', side: 'left' });
+      assert.equal((await place()).error, undefined);
+      await words('There are no empty matching boxes in the spread.');
+      assert.deepEqual(await pages(), before);
+
+      await inWindow({ cmd: 'place', side: 'right' });
+      await soon('the page', async () => (await inWindow({ cmd: 'place' })).side === 'right');
+      assert.equal((await place()).error, undefined);
+      await soon('the photo in a box of the page', async () => held((await pages()).right.boxes).includes(pier));
+      await words('Placed 1 of 1 assets.');
+      assert.deepEqual((await pages()).left, before.left);
+      assert.equal((await editing()).undo, 'Placed 1 of 1 assets');
+      await saved();
+      await inWindow({ cmd: 'sidebar', op: 'undo' });
+      await soon('the box is empty again', async () => !held((await pages()).right.boxes).includes(pier));
+      await saved();
+    });
+
     await step('Copy into Book leaves the originals alone and is no step of Undo', async () => {
       const { undo } = await editing(), original = await readFile(join(outside, 'pier.jpg')), { texts } = await manifest('project.json');
       const note = Object.keys(texts).find(key => texts[key].path?.endsWith('/Note.md')), editor = action => ask({ cmd: 'text', text: note, ...action });

@@ -78,7 +78,7 @@ import type { EditOperation, EditOperations } from './desktop';
 import { textEditorOwner, textFits } from './inline-text';
 import { boxPhoto, PhotoContent, textSource } from './BoxContent';
 import type { BoxOperation } from './BoxContent';
-import { captionAddress } from './inline-caption';
+import { captionAddress, printedCaption } from './inline-caption';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
 import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
@@ -855,7 +855,7 @@ export function App() {
       if (api.hostEdits) {
         const { hostEdits } = api;
         const asked = typeof operations === 'function' ? operations(files) : operations;
-        try { await persist(() => hostEdits.request({ operations: asked, label })); }
+        try { await persist(() => asked && 'caption' in asked ? hostEdits.caption({ ...asked.caption, label }) : hostEdits.request({ operations: asked, label })); }
         catch (error) {
           const words = refused?.((error as { code?: string }).code ?? '');
           if (words === undefined) throw error;
@@ -1661,7 +1661,12 @@ export function App() {
       { type: 'separator' }, 'delete-spread'], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
-    if (command === 'change-layout' && result?.value && choices.includes(result.value)) applyEditorLayout(id, result.value, side);
+    if (command === 'change-layout' && result?.value && choices.includes(result.value)) {
+      // A host that edits the book says itself what the layout changes.
+      // The place in the book decides which page a layout is for: none at the ends of the book.
+      if (api.hostWindow) api.hostWindow.chooseLayout(id, result.value, editorLayoutTarget(template.spreads, result.value, template.format, { index: at, count: spreads.length }, side).page);
+      else applyEditorLayout(id, result.value, side);
+    }
     else if (command && isSpreadCommand(command)) runSpread(command, 'context', { id, ids });
     else if (command === 'book-check') { setCheckScope(id); setCheckRequest((value) => value + 1); }
   }
@@ -2089,7 +2094,7 @@ export function App() {
     return edit(captionEdit(summary, photo, caption, parameters && { parameters, address: captionAddress(at), find: ({ project }) => {
       const state = editableSpread(sheetIn(project, at.spread), at.page);
       return state?.definition === at.layout ? state.boxes[at.box] : undefined;
-    } }, operations), 'Caption updated', undefined, undefined, () => operations);
+    } }, operations), 'Caption updated', undefined, undefined, { caption: { photo, caption, before: printedCaption(summary, photo), ...at, ofPhoto: true } });
   }
   // Opens the popover of a node the template marked, such as a ctx.Text heading, from the sidebar's list.
   function openTarget(target: Target, panel = false) {

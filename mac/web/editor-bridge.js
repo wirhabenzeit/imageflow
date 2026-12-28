@@ -232,14 +232,6 @@
       }).catch((error) => console.error('ImageFlow could not read the changed book:', error));
     });
   }
-  // The native asset strip's Place on Current Spread: the same SourceCommand the Electron menu sends, so the editor
-  // plans the placement into the live sheet's empty boxes (App.tsx placeSources) and saves it as any edit.
-  window.__imageflowSourceCommand = (command) => {
-    const listening = listeners.get('sourceCommand')?.size > 0;
-    emit('sourceCommand', command);
-    return listening;
-  };
-
   // Opens an editor by name (App.tsx, `openEditor`): a document editor listed in the native Book settings, or the
   // editor of an element the sheet does not draw. It waits its turn among what else the app asks.
   window.__imageflowOpenEditor = (request) => new Promise((resolve, reject) => enqueueEvent(() => waitForEmbeddedEditor()

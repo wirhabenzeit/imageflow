@@ -2338,6 +2338,44 @@
            "properties": {
             "op": {
              "type": "string",
+             "const": "turn_photo"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "by": {
+             "type": "string",
+             "enum": [
+              "left",
+              "right",
+              "flip-horizontal",
+              "flip-vertical"
+             ],
+             "description": "A quarter turn, or a flip."
+            }
+           },
+           "required": [
+            "op",
+            "box",
+            "by"
+           ],
+           "additionalProperties": false,
+           "description": "Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
              "const": "add_set_items"
             },
             "spread": {
@@ -4668,6 +4706,44 @@
          ],
          "additionalProperties": false,
          "description": "Set the crop of the photo in a box for the spread's current layout, measured on the photo as turned. A turn applies in every layout."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "turn_photo"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "by": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right",
+            "flip-horizontal",
+            "flip-vertical"
+           ],
+           "description": "A quarter turn, or a flip."
+          }
+         },
+         "required": [
+          "op",
+          "box",
+          "by"
+         ],
+         "additionalProperties": false,
+         "description": "Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture."
         },
         {
          "type": "object",

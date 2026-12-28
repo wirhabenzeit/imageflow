@@ -444,6 +444,8 @@ extension BookWindowController {
     func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule) {
         editing.begin { [self] in
             var answer = shown
+            // Read anew, the choices are of the book with what the page still had to enter. The user has been told if that failed.
+            if answer == nil, await editing.settlePage?() != nil { return }
             if answer == nil { answer = try? await editing.panels.layouts(of: sheet, page: page.flatMap(PageSide.init)) }
             guard let answer else { return refuseUnsupported() }
             let state = answer.state

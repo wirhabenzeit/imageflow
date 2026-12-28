@@ -50,6 +50,7 @@ group needs beyond them goes into a file of its own.
 | `assign_source` | yes | spreads, cover | own | |
 | `clear_box` | yes | spreads, cover | own | |
 | `set_crop` | yes | spreads, cover | own | |
+| `turn_photo` | yes | spreads, cover | own | |
 | `add_set_items`, `remove_set_item`, `move_set_item` | yes | spreads | own | |
 | `place_kept`, `discard_kept` | yes | spreads, cover | own | |
 

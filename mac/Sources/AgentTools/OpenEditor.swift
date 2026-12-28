@@ -50,7 +50,7 @@ enum EditFootprint: Equatable {
     case sheets([Sheet])
 
     static let cover = ".cover"
-    private static let local: Set<String> = ["clear_page", "swap_pages", "switch_layout", "assign_source", "clear_box", "set_crop"]
+    private static let local: Set<String> = ["clear_page", "swap_pages", "switch_layout", "assign_source", "clear_box", "set_crop", "turn_photo"]
     private static let parameters: Set<String> = ["set_parameter", "reset_parameter", "insert_list_item", "update_list_item", "remove_list_item", "move_list_item"]
 
     init(_ operations: [Value]) {

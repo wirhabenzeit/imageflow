@@ -102,6 +102,22 @@ const sheetPlaces = named('SheetPlaces', z.object({ spread: string, places: z.ar
 type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
 const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
+/** What an edit of the page is meant for (`EditRequest.Expectation` of mac/Sources/Editing): the layout of a sheet, or of one of
+ * its pages, and what the user saw there. The app carries the edit out if that is still so in the book as it is by then, and
+ * refuses it otherwise. */
+const pageEditBasis = named('PageEditBasis', z.object({
+  /** The spread's ID, or `cover`. */
+  sheet: string, page: page.optional(), layout: string,
+  /** One of its boxes, with the photo or text in it: no `source` for an empty one. */
+  box: named('PageEditBasisBox', z.object({ id: string, kind: z.enum(['photo', 'text']), source: string.optional() })).optional(),
+  /** Values the edit replaces. `parameter` is a parameter as the template marks it (`resolveEditPath` of src/editing.ts);
+   * `photo` with `field` is one of the texts the book saves for a photo. `value` is JSON; without it there is none. */
+  values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: string.optional() }))).optional(),
+}));
+
+/** How an edit the page asked for ended. `label` is what Undo calls it; `code` and `message` say why it was refused. */
+const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }));
+
 /** What the page asks of the app. */
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
@@ -109,12 +125,20 @@ export const appAsks = {
   /** An edit of a book the app edits itself (docs/decisions/0018, decision 2), or a step of its history. `operations` is
    * the JSON of a list of operations of src/project-commands.ts; without it and `history` the page has no words for the
    * edit yet, and the app says so to the user. `basedOn` is the revision the edit was made against: a session that has
-   * moved past it refuses. The same `operationId` is never carried out twice.
+   * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
+   * that holds there. The same `operationId` is never carried out twice.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional() },
-    named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
+  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional(), expects: pageEditBasis.optional() },
+    pageEditAnswer),
+  /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
+   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
+   * `ofPhoto` it was typed for the photo itself, beside the page: it is saved whatever the box holds by then, and only the switch is a matter of the box.
+   * Answered as `requestEdit`. */
+  saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional(),
+    ofPhoto: boolean.optional() },
+    pageEditAnswer),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */
   showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional(),
@@ -127,6 +151,9 @@ export const appAsks = {
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
+  /** A layout chosen on the page for this spread, or for one of its pages, as a choice of the window's Layouts panel: the app works out what it changes.
+   * `ok`: the window has the spread and began. */
+  chooseLayout: asks({ spread: string, page: page.optional(), layout: string }, done),
   /** Shows the book in its presentation, from this spread (or `.cover`) on: ⇧W while the page has the keys. `ok`: it is shown. */
   startPresentation: asks({ spread: string }, done),
   /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */
@@ -155,8 +182,6 @@ export const pageAsks = {
     named('PageSelection', z.object({ opened: boolean, reason: string.optional(), kind: string.optional(), label: string.optional() }))),
   /** Opens one of the template's document editors by name. */
   openEditor: asks({ editor: string }, named('PageOpenedEditor', z.object({ opened: boolean }))),
-  /** Places assets of the book (`photo:…`, `markdown:…`) into the open sheet's empty boxes. */
-  placeSources: asks({ keys: z.array(string) }, done),
   /** The page's backups of typed text, as the JSON it keeps (src/inline-draft.ts); null when it has none. */
   readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
   /** Adds the app's own backups to the page's. */

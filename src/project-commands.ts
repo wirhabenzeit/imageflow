@@ -18,7 +18,7 @@ import { coverLayoutsFor } from './cover';
 import { coverTemplate } from './cover-sheet';
 import { storedCover, withDefaultCover } from './default-cover';
 import type { LayoutState, PageSide, ProjectFiles, SpreadState, Values } from './project';
-import { maxZoom, orientationOf, reorient, setPlacement } from './spread';
+import { maxZoom, orientationOf, reorient, setPlacement, turn } from './spread';
 import { insertionProblem, spreadOrder } from './spread-order';
 
 const id = identifier.refine((value) => value.length <= 256, 'Identifiers must be at most 256 characters.');
@@ -168,6 +168,10 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement, ...orientation })
     .refine(validAddress, addressMessage)
     .describe('Set the crop of the photo in a box for the spread\'s current layout, measured on the photo as turned. A turn applies in every layout.'),
+  z.strictObject({ op: z.literal('turn_photo'), ...boxTarget.shape,
+    by: z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']).describe('A quarter turn, or a flip.') })
+    .refine(validAddress, addressMessage)
+    .describe('Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture.'),
   z.strictObject({ op: z.literal('add_set_items'), ...setTarget,
     sources: z.array(id).min(1).max(100).describe('Photo IDs, each a new item.'),
     before: setItem.optional().describe('Insert before this item; omitted appends.') })
@@ -883,6 +887,17 @@ export function applyProjectCommands(
         }
         setPlacement(box, state.definition!, { centerX: operation.centerX, centerY: operation.centerY, zoom: operation.zoom });
         if (before !== JSON.stringify(box)) changed('Updated crop of ' + operation.box, [spread.id]);
+        break;
+      }
+      case 'turn_photo': {
+        const { sheet: spread, state } = commandState(operation);
+        requireBoxKind(state, operation.box, 'photo');
+        const box = own(state.boxes, operation.box);
+        if (!box?.photo) fail('EMPTY_BOX', 'Assign a photo before turning it.');
+        requireSource('photo', box.photo);
+        turn(box, operation.by);
+        const how = { left: ['Turned', 'left'], right: ['Turned', 'right'], 'flip-horizontal': ['Flipped', 'horizontally'], 'flip-vertical': ['Flipped', 'vertically'] }[operation.by];
+        changed(how[0] + ' photo of ' + operation.box + ' ' + how[1], [spread.id]);
         break;
       }
       // Item operations on a photo set, as the list item operations are on a list: the set takes no more than its

@@ -47,6 +47,20 @@ struct PhotoOrientation: Equatable {
         box["mirror"] = isMirrored ? .bool(true) : nil
     }
 
+    /// One step from how the photo of a box stands now (`turn`): a quarter turn, or a flip.
+    enum Turn: String, CaseIterable { case left, right, flipHorizontal = "flip-horizontal", flipVertical = "flip-vertical" }
+    static func turn(_ box: JObject, _ by: Turn) {
+        let now = PhotoOrientation(of: box), rotation: Int, isMirrored: Bool
+        switch by {
+        case .right: (rotation, isMirrored) = ((now.rotation + 90) % 360, now.isMirrored); moveCentres(of: box) { x, y in (1 - y, x) }
+        case .left: (rotation, isMirrored) = ((now.rotation + 270) % 360, now.isMirrored); moveCentres(of: box) { x, y in (y, 1 - x) }
+        case .flipHorizontal: (rotation, isMirrored) = ((360 - now.rotation) % 360, !now.isMirrored); moveCentres(of: box) { x, y in (1 - x, y) }
+        case .flipVertical: (rotation, isMirrored) = ((540 - now.rotation) % 360, !now.isMirrored); moveCentres(of: box) { x, y in (x, 1 - y) }
+        }
+        box["rotation"] = rotation == 0 ? nil : .number(Double(rotation))
+        box["mirror"] = isMirrored ? .bool(true) : nil
+    }
+
     /// Each step rounds, so the steps cannot be made at once.
     private static func moveCentres(of box: JObject, _ move: (Double, Double) -> (Double, Double)) {
         func moved(_ value: JSON) -> JSON {
