@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowLibrary
+import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
 import UniformTypeIdentifiers
@@ -98,7 +99,7 @@ final class BookDocumentController: NSDocumentController {
         if let open = document(for: folder) as? BookDocument { return open.retitle(title) }
         guard retitling[folder] == nil, !opens.folders.contains(folder) else { throw BookError.busy }
         let work = Task {
-            let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup, false) }
+            let (session, parts, opening) = try await read(folder, setup, false)
             let editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: nil, facts: nil)
             var problem: (any Error)?
             if await editing.retitle(title) { do { _ = try await session.save(within: setup.patience) } catch { problem = error } } else { problem = EditorError(editing.refusals.words) }
@@ -136,7 +137,7 @@ final class BookDocumentController: NSDocumentController {
     }
 
     private func open(_ folder: URL, _ setup: DocumentSetup, finishingSyncHere: Bool = false) async throws -> BookDocument {
-        let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup, finishingSyncHere) }
+        let (session, parts, opening) = try await read(folder, setup, finishingSyncHere)
         // The same folder by another way (a second mount of its disk, say).
         if let open = books.first(where: { $0.session === session }) {
             await setup.sync.scheduler.failedToOpen(opening, CancellationError())
@@ -150,6 +151,12 @@ final class BookDocumentController: NSDocumentController {
         document.note(isOpening: true)
         noteNewRecentDocumentURL(folder)
         return document
+    }
+
+    /// The session of a book, while nothing else here has it open. In a function without a local `session`: Swift 6.3, which builds the releases, takes that for the method in the closure.
+    private func read(_ folder: URL, _ setup: DocumentSetup, _ finishingSyncHere: Bool) async throws -> (session: BookSession, parts: BookParts, opening: SyncScheduler.Opening) {
+        let (book, opening): ((BookSession, BookParts), SyncScheduler.Opening) = try await setup.sync.opening(folder) { try await self.session(folder, setup, finishingSyncHere) }
+        return (book.0, book.1, opening)
     }
 
     private func session(_ folder: URL, _ setup: DocumentSetup, _ finishingSyncHere: Bool) async throws -> (BookSession, BookParts) {
