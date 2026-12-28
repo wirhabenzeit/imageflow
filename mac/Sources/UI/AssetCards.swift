@@ -142,7 +142,7 @@ public struct AssetTextCard: View {
             let room = height - 2 * inset - 17 - (namesFile ? 14 : 0) - 14 - 4
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
-                    if let source = words.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 14, height: 14).part("source", of: model.parts) }
+                    if let source = words.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 14, height: 14).help(source.title).part("source", of: model.parts) }
                     Text(words.title).font(.system(size: 12, weight: .semibold).monospacedDigit()).lineLimit(1)
                         .part("title", of: model.parts)
                     Spacer(minLength: 0)
@@ -197,7 +197,7 @@ public struct AssetFileCard: View {
             .frame(width: card.size.width, height: card.size.height)
             .overlay(alignment: .topTrailing) {
                 if let source = words.source {
-                    AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16)
+                    AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16).help(source.title)
                         .part("source", of: model.parts).padding(EdgeInsets(top: inset, leading: 0, bottom: 0, trailing: 8))
                 }
             }

@@ -241,6 +241,8 @@ try {
       assert.equal((await assets('state')).scrolledBy, there, where + ': up and down does nothing');
       assert.equal(await turns(), before, where + ': the canvas got it');
       await tell({ cmd: 'wheel', x, y, dx: 1000 });
+      // The turns of one frame are added up: the next one would be lost in this.
+      await until('the beginning of the tiles', async () => (await assets('state')).scrolledBy === 0, 3);
     }
     await tell({ cmd: 'wheel', x: around[0] + around[2] / 2, y: around[1] + around[3] / 2, dy: -60 });
     assert.equal(await turns(), before + 1, 'over the canvas it is the canvas’s');

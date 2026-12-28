@@ -92,12 +92,6 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     // MARK: Access
 
-    // macOS 15.2: archival cloud identifiers, which name a photo for good and on every Mac of the library.
-    private var supportedSystem: Bool {
-        if #available(macOS 15.2, *) { return true }
-        return false
-    }
-
     private var describesUsage: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryUsageDescription") as? String)?.isEmpty == false
     }
@@ -113,7 +107,6 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     }
 
     var status: String {
-        guard supportedSystem else { return "unsupported-system" }
         guard describesUsage else { return "unsupported-build" }
         return Self.name(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
@@ -142,7 +135,6 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     /// The archival cloud identifier of each, or nil.
     func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
         guard authorized else { throw AppFailure.photosNoAccess }
-        guard #available(macOS 15.2, *) else { return locals.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
             return locals.map { local -> String? in
@@ -155,7 +147,6 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     /// This library's local identifier of each archival cloud identifier, or nil.
     func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
         guard authorized else { throw AppFailure.photosNoAccess }
-        guard #available(macOS 15.2, *) else { return clouds.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let identifiers = clouds.map { PHCloudIdentifier(archivalString: $0) }
             let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: identifiers.compactMap { $0 })

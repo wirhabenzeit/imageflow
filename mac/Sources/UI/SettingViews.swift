@@ -70,7 +70,7 @@ public struct LabeledRow<Control: View>: View {
 public extension View {
     /// A menu as wide as the room it has, where the system offers that.
     @ViewBuilder func fillsRow() -> some View {
-        if #available(macOS 26, iOS 26, *) { buttonSizing(.flexible) } else { self }
+        if #available(iOS 26, *) { buttonSizing(.flexible) } else { self }
     }
 
     @ViewBuilder func borderlessMenuChrome() -> some View {

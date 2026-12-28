@@ -105,12 +105,12 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 
 ## The macOS cut-off
 
-The native app needs macOS 15. **Released Electron apps cannot be kept from it by anything in their feed:** they compare versions only (`selectUpdate`), and drop fields they do not know (`parseUpdateRelease`). So native builds have names and a feed of their own, which those apps do not read. `updates/{stable,beta}/…` never names one.
+The native app needs macOS 26. **Released Electron apps cannot be kept from it by anything in their feed:** they compare versions only (`selectUpdate`), and drop fields they do not know (`parseUpdateRelease`). So native builds have names and a feed of their own, which those apps do not read. `updates/{stable,beta}/…` never names one.
 
-The last Electron releases are the bridge. They look in the native feed first, on Apple silicon with macOS 15 or later:
+The last Electron releases are the bridge. They look in the native feed first, on Apple silicon with macOS 26 or later:
 
 - There they find the native app, and Squirrel installs it.
-- On macOS 13 and 14 they stay what they are, and are the last ones there.
+- On macOS 13 to 15 they stay what they are, and are the last ones there.
 - A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the bridge has to stay the newest release of the old feed**, in both channels.
 
 The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
@@ -120,11 +120,11 @@ In the code, `checkUpdateFeed` in `desktop/update-feed.ts` is what each check of
 1. It reads the old feed, `native/<channel>/darwin-arm64/HANDOVER.json`, and the `update.json` of the release in it, which has to agree with it. A native release has to be later than the running app, and to run on this macOS. The stable channel takes no beta.
 2. If the old feed has an Electron release between the running app and the native one, that comes first. So **a bridge that cannot hand over is repaired by another Electron release**, such as `1.1.1`. Squirrel's failures arrive long after the check, and the app keeps no record of them.
 3. Otherwise Squirrel gets the address of the native `update.json`. It has what Squirrel's server mode reads (`url`, `name`, `notes`, `pub_date`), and Squirrel ignores the rest.
-4. With no native release to take, or any trouble with its feed, only the old feed counts, as before the bridge. Trouble with the old feed does not stop a hand-over. What is read before a hand-over may take 10 seconds in all. macOS 13 and 14 and Intel do not ask for the native feed.
+4. With no native release to take, or any trouble with its feed, only the old feed counts, as before the bridge. Trouble with the old feed does not stop a hand-over. What is read before a hand-over may take 10 seconds in all. macOS 13 to 15 and Intel do not ask for the native feed.
 
 If the download fails or Squirrel refuses the native app, Settings says that the new version could not be installed, with a button to the releases on GitHub, and the next check tries again. `tests/handover.test.ts` has the cases, and `mac/checks/handover.mjs` does the whole hand-over with a Developer ID.
 
-`HANDOVER.json` has the shape of `RELEASES.json`, but names the newest native release of the channel that macOS 15.0 runs (`buildHandoverFeed`). A later one for a later macOS therefore does not hide it from a Mac that kept the bridge. Only the bridge reads it: **with `release: null` in it, no Electron app hands over any more, while native apps go on updating.** The file is made anew with every publication of the website, so to empty it, let `buildHandoverFeed` return no release and publish the website.
+`HANDOVER.json` has the shape of `RELEASES.json`, but names the newest native release of the channel that macOS 26.0 runs (`buildHandoverFeed`). A later one for a later macOS therefore does not hide it from a Mac that kept the bridge. Only the bridge reads it: **with `release: null` in it, no Electron app hands over any more, while native apps go on updating.** The file is made anew with every publication of the website, so to empty it, let `buildHandoverFeed` return no release and publish the website.
 
 **No Electron release may be numbered like the first native one or above: only 1.1.x.** As long as the native feed answers, the app does not take such a release. But if that feed fails for one check, it does, and then no native release below it is an update: that Mac stays with the Electron app.
 
@@ -138,18 +138,18 @@ If the download fails or Squirrel refuses the native app, Settings says that the
 1. Set the key of the updates, push the change of the workflows ([below](#the-workflow)), and rehearse the native release with a `1.2.0-test.N` tag, which stays a draft. The version alone makes it native; a `1.1.0-test.N` tag rehearses the Electron release. `package.json` on `main` has to have the version of each tag, so it goes back to 1.1 for the next step.
 2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
 3. Release the bridge: `1.1.0-beta.8`, then `1.1.0`. Macs on the stable channel only take the final one. Its version makes the workflow build the Electron app.
-4. Remove `refusePublished` from `mac/credentials.mjs` and its test from `tests/native-release.test.ts`, and publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
-5. Publish `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 and 14, and only as 1.1.x: the workflow builds the native app from 1.2 on.
+4. Remove `refusePublished` from `mac/credentials.mjs` and its test from `tests/native-release.test.ts`, and publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 26.
+5. Publish `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 to 15, and only as 1.1.x: the workflow builds the native app from 1.2 on.
 
-### A later 1.1.x for macOS 13 and 14
+### A later 1.1.x for macOS 13 to 15
 
 The version in `package.json` on `main` decides, and a tag has to be on `main`. So set it back to `1.1.1` in a pull request, wait for **Packaged app**, which then tests the Electron app, tag that commit, and set it forward again in the next pull request. Nothing else has to change:
 
 - The old feed names it, and never a native release; the native feed names no Electron release. `scripts/generate-update-feeds.mjs` goes by the version as well as by the names of the files.
-- A Mac with macOS 15 that still has the Electron app looks in the native feed first only if the fix has the bridge too, and the fix is now the newest release of the old feed. So release it from a commit that has the bridge.
+- A Mac with macOS 26 that still has the Electron app looks in the native feed first only if the fix has the bridge too, and the fix is now the newest release of the old feed. So release it from a commit that has the bridge.
 - It does not become GitHub's *Latest* release while a later final version is published.
 
-Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
+Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 to 15.
 
 ## What only a signed build proves
 

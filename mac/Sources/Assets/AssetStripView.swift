@@ -1,25 +1,7 @@
 import AppKit
 import ImageFlowUI
-import ObjectiveC
 import QuickLookUI
 import SwiftUI
-
-// MARK: - Constants and small helpers
-
-private let assetPhotoItemID = NSUserInterfaceItemIdentifier("AssetStripView.PhotoItem")
-private let assetTextItemID = NSUserInterfaceItemIdentifier("AssetStripView.TextItem")
-private let assetFileItemID = NSUserInterfaceItemIdentifier("AssetStripView.FileItem")
-
-/// A pixel snapshot of a tile, used as the drag image when no decoded thumbnail exists.
-private func assetSnapshot(of view: NSView) -> NSImage? {
-    let bounds = view.bounds
-    guard bounds.width > 1, bounds.height > 1,
-          let representation = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
-    view.cacheDisplay(in: bounds, to: representation)
-    let image = NSImage(size: bounds.size)
-    image.addRepresentation(representation)
-    return image
-}
 
 /// A menu item that runs a closure: the strip's menus are rebuilt from state on every open, so their actions
 /// capture what they change instead of routing through tags.
@@ -42,29 +24,6 @@ public final class AssetMenuItem: NSMenuItem {
     @objc public func fire() { handler() }
 }
 
-/// A button action that runs a closure.
-@MainActor
-private final class AssetButtonRunner: NSObject {
-    let handler: () -> Void
-    init(_ handler: @escaping () -> Void) { self.handler = handler }
-    @objc func run() { handler() }
-}
-
-@MainActor
-extension NSButton {
-    func onAction(_ handler: @escaping () -> Void) {
-        let runner = AssetButtonRunner(handler)
-        target = runner
-        action = #selector(AssetButtonRunner.run)
-        // The runner lives as long as the button does.
-        objc_setAssociatedObject(self, &AssetButtonRunnerAssociation.key, runner, .OBJC_ASSOCIATION_RETAIN)
-    }
-}
-
-enum AssetButtonRunnerAssociation {
-    nonisolated(unsafe) static var key: UInt8 = 0
-}
-
 /// A non-selectable heading inside a menu.
 @MainActor
 private func assetMenuHeader(_ title: String) -> NSMenuItem {
@@ -73,22 +32,19 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 
 // MARK: - Asset strip
 
-/// The native asset strip: a horizontal film strip of the book's photos and text clips, with a control bar
-/// (tabs, search, Filter and View pull-downs, Import…), a context menu on tiles, spacebar
-/// Quick Look, drags that bridge into the embedded editor, and a destination for files dropped from Finder or
-/// Photos.app. It is the AppKit counterpart of the Electron Sources strip (src/Sources.tsx, PhotoFilter.tsx,
-/// PhotoViewMenu.tsx, asset-menu.ts). What it lists is `AssetStripModel`'s: its tab, filters, search, View settings and sections.
+/// The asset strip in the window of a book. Its header and its tiles are SwiftUI (`AssetHeaderContentView`, `AssetTilesView`); what it lists is `AssetStripModel`'s, and what is
+/// selected and in sight `AssetTilesModel`'s. This view has what only AppKit does: the files dropped on it, with Option for the other way to import them, the wheel beside the tiles,
+/// the context menu and Quick Look.
 ///
-/// The view owns the tiles and what is selected of them. `BookWindowController` pushes fresh snapshots through `apply` (which preserves
+/// `BookWindowController` pushes fresh snapshots through `apply` (which preserves
 /// the selection, the scroll position and the on-screen tiles), tells of drags through
 /// `onDragging`, acts on the context menu's book commands through `onPlace` and `onGoTo`,
 /// and hands imports over through `onImport` (the panel) and `onImportFiles` (a drop) and the repair
 /// callbacks (`onLocate`, `onLocateFolder`, `onRetry`, `onShowInLightroom`, `onLaunchLightroom`).
 @MainActor
-public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
-    @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate, NSDraggingSource {
+public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate {
     /// A tile is being dragged, or not any more. The canvas takes the drag itself (CanvasDrops.swift).
-    public var onDragging: ((Bool) -> Void)?
+    public var onDragging: ((Bool) -> Void)? { get { tiles.onDragging } set { tiles.onDragging = newValue } }
     /// Place on Current Spread, for the chosen assets of one kind; nil leaves the menu item out.
     public var onPlace: ((AssetKind, [String]) -> Void)?
     /// Whether the live editor can take a placement now; the menu item is disabled otherwise.
@@ -157,7 +113,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// The edge is dragged: the tiles follow. `isOver` keeps the height for the book.
     public func setPanelHeight(_ height: CGFloat, isOver: Bool) {
         let wanted = Double(Self.bounded(height))
-        if model.viewOptions.height != wanted { holdCentre() }
+        if model.viewOptions.height != wanted { tiles.holdCentre() }
         model.setHeight(wanted, isOver: isOver)
         tellHeight()
     }
@@ -168,20 +124,9 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         get { model.isCompact }
         set {
             guard newValue != compact else { return }
-            // While the tiles still lie as they did: the compact row has others, without groups.
-            holdCentre()
             barView.isHidden = newValue
             barHeightConstraint.constant = newValue ? 0 : Metrics.barHeight
-            scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: newValue ? 0 : Metrics.scrollerInset, right: 0)
-            // Content insets move the scroller too; push it back down into the band kept free for it below the tiles.
-            scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: newValue ? 0 : -Metrics.scrollerInset, right: 0)
-            // The assets are the same, so what is in the middle stays there, although the list is another one.
-            let kept = held
-            isPlacing = true
-            model.isCompact = newValue
-            held = kept
-            placeCentre()
-            isPlacing = false
+            tiles.setCompact(newValue)
         }
     }
 
@@ -189,32 +134,10 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         /// The small controls of the header with as much room above as below them.
         static let barHeight: CGFloat = 36
         static let barInset: CGFloat = 12
-        /// Room for the horizontal overlay scroller below the tiles, so it never covers them.
-        static let scrollerInset: CGFloat = 13
-        static let compactInset: CGFloat = 4
-        /// The band above the tiles a grouped strip's headings draw in (C-10).
-        static let headingBand: CGFloat = 18
-        /// The narrowest a photo tile gets, as a fraction of its height.
-        static let photoAspect: CGFloat = 0.8
-        /// A text card is as wide at every height, as Electron's: a taller one shows more of the text.
-        static let textWidth: CGFloat = 220
-        static let fileWidth: CGFloat = 148
-        /// The tiles begin where the header's first control does.
-        static let sideInset: CGFloat = barInset
-        static let tileSpacing: CGFloat = 10
-        /// What separates one group's tiles from the next, as Electron's grouped strip gaps them.
-        static let groupSpacing: CGFloat = 24
-    }
-
-    private struct PendingDrag {
-        let kind: AssetKind
-        let id: String
-        /// What the pasteboard writer wrote: identifies this drag in the session.
-        let token: String
     }
 
     public let model = AssetStripModel()
-    private var sections: [AssetStripModel.Section] { model.sections }
+    public private(set) lazy var tiles = AssetTilesModel(model)
     /// The height that the host was told last, of the strip that is not compact.
     private var toldHeight = AssetStripView.stripHeight
 
@@ -224,37 +147,12 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     public private(set) lazy var headerState = AssetHeaderState(model)
     public var isReadOnly: Bool { get { headerState.isReadOnly } set { headerState.isReadOnly = newValue } }
     private lazy var barHost = NSHostingView(rootView: AssetHeaderContentView(state: headerState))
-    private lazy var emptyHost = NSHostingView(rootView: AssetEmptyStateView(model: model))
-    private let scrollView = NSScrollView()
-    private let collectionView = AssetCollectionView()
-    /// The headings above a grouped strip's runs of photos (C-10), scrolling with the tiles.
-    private let headingOverlay = AssetHeadingOverlay()
+    private lazy var tilesHost = AssetTilesHost(tiles)
     /// What a file drag over the strip will do, as the guide's label at the window's bottom does: "Copy into
     /// the book" or "Link to the originals", changing while Option is held.
     private let dropHint = NSTextField(labelWithString: "")
     private let drops = DropReader<DroppedFiles>()
     private var barHeightConstraint: NSLayoutConstraint!
-    /// The height the tile sizes were computed for; a change invalidates the layout.
-    private var laidOutHeight: CGFloat = 0
-    /// The strip's own size at its last layout, and the width of the tiles' view.
-    private var laidOutSize: NSSize = .zero
-    private var laidOutWidth: CGFloat = 0
-    /// What stays in the middle while the strip changes its size or form. It is kept until the user scrolls or the list changes, not
-    /// read anew with every step: a drag there and back ends where it began, also past an end of the list.
-    private var held: Held?
-    private enum Held {
-        /// The whole list was in view, with nothing in its middle that the user could mean: it stays at its beginning, also when it grows past the strip.
-        case start
-        case centre(AssetStripCentre)
-    }
-    private var seenOffset: CGFloat = 0
-    /// The strip scrolls itself.
-    private var isPlacing = false
-    /// The strip was scrolled, or its size changed by hand. Until then its list stays at the beginning, whatever size it gets as its book opens.
-    private var isMoved = false
-
-    private var pendingDrag: PendingDrag?
-    private var activeDrag: PendingDrag?
     /// The Quick Look panel while this strip is its controller.
     private var previewPanel: QLPreviewPanel?
 
@@ -277,6 +175,8 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
 
         topBorder.translatesAutoresizingMaskIntoConstraints = false
         topBorder.boxType = .separator
+        // A separator is not sure which way it goes, and would like to be a point wide.
+        topBorder.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
         addSubview(topBorder)
 
         barView.translatesAutoresizingMaskIntoConstraints = false
@@ -298,14 +198,17 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         barHost.translatesAutoresizingMaskIntoConstraints = false
         barView.addSubview(barHost)
 
-        configureCollection()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scrollView)
-
-        emptyHost.sizingOptions = [.intrinsicContentSize]
-        emptyHost.translatesAutoresizingMaskIntoConstraints = false
-        emptyHost.isHidden = true
-        addSubview(emptyHost)
+        tiles.onChoose = { [weak self] in self?.chose() }
+        tiles.onOpen = { [weak self] in self?.showQuickLook() }
+        tiles.onClick = { [weak self] in self.map { _ = $0.window?.makeFirstResponder($0.tilesHost) } }
+        tiles.editor = { [weak self] in self?.editHandler(for: $0) }
+        tiles.sourceIcon = { AssetAppIcons.images[$0] }
+        tiles.fileIcon = AssetAppIcons.icon
+        tilesHost.menuAt = { [weak self] in self?.contextMenu(at: $0) }
+        tilesHost.onKey = { [weak self] in self?.handleKeyDown($0) ?? false }
+        tilesHost.sizingOptions = []
+        tilesHost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tilesHost)
 
         dropHint.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         dropHint.textColor = .labelColor
@@ -335,172 +238,44 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
             barHost.leadingAnchor.constraint(equalTo: barView.leadingAnchor),
             barHost.trailingAnchor.constraint(equalTo: barView.trailingAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: barView.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            tilesHost.topAnchor.constraint(equalTo: barView.bottomAnchor),
+            tilesHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tilesHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tilesHost.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            emptyHost.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyHost.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            emptyHost.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
-            emptyHost.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16),
-
-            dropHint.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: Metrics.sideInset),
+            dropHint.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.barInset),
             dropHint.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5)
         ])
         setAccessibilityLabel("Asset strip")
         // Files from Finder or Photos.app land here: the strip is the drop destination. Its own tiles drag out
         // with string tokens, which never match the file type, so an internal drag passes through untouched.
         registerForDraggedTypes(DroppedFiles.types)
-        emptyHost.isHidden = model.emptyMessage.isEmpty
+        NotificationCenter.default.addObserver(self, selector: #selector(scrollersChanged), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     }
 
-    private func configureCollection() {
-        let flowLayout = NSCollectionViewFlowLayout()
-        flowLayout.scrollDirection = .horizontal
-        flowLayout.minimumInteritemSpacing = Metrics.tileSpacing
-        collectionView.collectionViewLayout = flowLayout
-        collectionView.strip = self
-        // The header and the tiles are one surface.
-        collectionView.backgroundColors = [.clear]
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.isSelectable = true
-        collectionView.allowsEmptySelection = true
-        collectionView.allowsMultipleSelection = true
-        collectionView.focusRingType = .none
-        collectionView.setDraggingSourceOperationMask(.copy, forLocal: true)
-        collectionView.setDraggingSourceOperationMask(.copy, forLocal: false)
-        collectionView.register(AssetPhotoItem.self, forItemWithIdentifier: assetPhotoItemID)
-        collectionView.register(AssetTextItem.self, forItemWithIdentifier: assetTextItemID)
-        collectionView.register(AssetFileItem.self, forItemWithIdentifier: assetFileItemID)
-        collectionView.setAccessibilityLabel("Assets")
-        collectionView.setAccessibilityHelp("Use arrow keys to select an asset. Space previews the selected assets. "
-            + "Drag an asset onto a page to place it.")
+    @objc private func scrollersChanged() { needsLayout = true }
 
-        // The headings above a grouped strip's runs (C-10) draw over the tiles' top band and scroll with
-        // them; a click on one selects its group's photos, as Electron's heading button does.
-        headingOverlay.collection = collectionView
-        headingOverlay.onSelectSection = { [weak self] section in self?.selectSection(section) }
-        collectionView.addSubview(headingOverlay)
-        headingOverlay.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            headingOverlay.topAnchor.constraint(equalTo: collectionView.topAnchor),
-            headingOverlay.leadingAnchor.constraint(equalTo: collectionView.leadingAnchor),
-            headingOverlay.trailingAnchor.constraint(equalTo: collectionView.trailingAnchor),
-            headingOverlay.bottomAnchor.constraint(equalTo: collectionView.bottomAnchor)
-        ])
-
-        scrollView.hasHorizontalScroller = true
-        scrollView.hasVerticalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
-        scrollView.drawsBackground = false
-        scrollView.contentView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: Metrics.scrollerInset, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -Metrics.scrollerInset, right: 0)
-        scrollView.verticalScrollElasticity = .none
-        scrollView.documentView = collectionView
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(tilesScrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
-    }
-
-    @objc private func tilesScrolled() {
-        let isElsewhere = abs(scrolledBy - seenOffset) > 0.5
-        seenOffset = scrolledBy
-        guard !isPlacing, isElsewhere else { return }
-        isMoved = true
-        releaseCentre()
-    }
-
-    public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil {
-            pendingDrag = nil
-            activeDrag = nil
-        }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    private var isPassingScroll = false
-
-    /// A scroll the tiles did not take (up and down, or over the header and the gaps) ends here: sideways it scrolls the tiles,
-    /// anything else does nothing. It never goes on to what is behind the panel.
+    /// A turn of the wheel that the tiles did not take (up and down, or over the header) ends here: sideways it scrolls the tiles, anything else does nothing. It never goes on to
+    /// what is behind the panel.
     public override func scrollWheel(with event: NSEvent) {
-        guard !isPassingScroll, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) || event.phase == .mayBegin,
-              !scrollView.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
-        isPassingScroll = true
-        defer { isPassingScroll = false }
-        scrollView.scrollWheel(with: event)
+        guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), !tilesHost.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
+        // A wheel that counts lines.
+        tiles.scroll(by: -event.scrollingDeltaX * (event.hasPreciseScrollingDeltas ? 1 : 10))
     }
 
     /// How far the tiles are scrolled, for checks.
-    public var scrolledBy: CGFloat { scrollView.contentView.bounds.minX }
+    public var scrolledBy: CGFloat { tiles.offset }
 
-    /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with what is in the middle staying there, and the
-    /// grouped strip's headings draw where the tiles now sit.
+    /// The tiles follow the strip's height, with what is in the middle staying there. They are told before they are drawn at the new size, so that both come at once.
     public override func layout() {
         headerState.barWidth = bounds.width
-        let isPlacingAlready = isPlacing
-        isPlacing = true
-        // Before the tiles get their new place.
-        if isMoved, held == nil, bounds.size != laidOutSize { held = whatToHold() }
-        laidOutSize = bounds.size
+        tiles.resize(to: CGSize(width: bounds.width, height: bounds.height - 1 - (compact ? 0 : Metrics.barHeight)),
+                     scroller: NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
         super.layout()
-        let size = scrollView.bounds.size, isTall = abs(size.height - laidOutHeight) > 0.5
-        if isTall {
-            laidOutHeight = size.height
-            collectionView.collectionViewLayout?.invalidateLayout()
-            reconfigureVisibleItems()
-        }
-        if isTall || abs(size.width - laidOutWidth) > 0.5 {
-            laidOutWidth = size.width
-            placeCentre()
-        }
-        isPlacing = isPlacingAlready
-        headingOverlay.needsDisplay = true
-    }
-
-    // MARK: - What stays in the middle
-
-    /// The user changes the strip's size or form: what is in the middle now is to stay there.
-    private func holdCentre() {
-        guard !allIndexPaths.isEmpty else { return }
-        isMoved = true
-        if held == nil { held = whatToHold() }
-    }
-
-    /// The user scrolled, or the list is another one.
-    private func releaseCentre() { held = nil }
-
-    private func whatToHold() -> Held? {
-        guard let content = collectionView.collectionViewLayout?.collectionViewContentSize.width else { return nil }
-        return content <= scrollView.contentView.bounds.width + 0.5 ? .start : currentCentre().map(Held.centre)
-    }
-
-    private func currentCentre() -> AssetStripCentre? {
-        let shown = scrollView.contentView.bounds
-        let tiles = (collectionView.collectionViewLayout?.layoutAttributesForElements(in: NSRect(x: shown.minX, y: 0, width: shown.width, height: collectionView.bounds.height)) ?? [])
-            .compactMap { tile in tile.indexPath.flatMap { asset(at: $0) }.map { (id: $0.id, span: tile.frame.minX...tile.frame.maxX) } }
-        return AssetStripCentre(at: shown.midX, of: tiles)
-    }
-
-    /// Scrolls what is held back into the middle, once the tiles lie as they now do.
-    private func placeCentre() {
-        guard case .centre(let centre) = held, let path = indexPath(ofID: centre.id) else { return }
-        let wasPlacing = isPlacing
-        isPlacing = true
-        defer { isPlacing = wasPlacing }
-        collectionView.layoutSubtreeIfNeeded()
-        guard let layout = collectionView.collectionViewLayout, let frame = layout.layoutAttributesForItem(at: path)?.frame else { return }
-        let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: centre.offset(tile: frame.minX...frame.maxX, viewport: clip.bounds.width, content: layout.collectionViewContentSize.width), y: clip.bounds.minY))
-        scrollView.reflectScrolledClipView(clip)
     }
 
     /// The asset in the middle of what is shown, for checks.
-    public var centreID: String? { currentCentre()?.id }
+    public var centreID: String? { tiles.centreID }
 
     // MARK: - The bar in a narrow window
 
@@ -535,19 +310,9 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
 
     // MARK: - Public API
 
-    /// Shows what the model lists now. When the list keeps its assets, the tiles are reconfigured in place —
-    /// no reload, so nothing flashes and the scroll position is left alone; otherwise the list reloads with
-    /// the previous selection (kept by ID) and the previous scroll offset restored.
     private func changed(_ change: AssetStripModel.Change, before: [AssetStripModel.Section]) {
-        updateHeadings()
-        switch change {
-        case .looks: reconfigureVisibleItems()
-        case .list: reloadPreservingScroll(restoring: selectedPaths.compactMap { Self.asset(at: $0, in: before)?.id })
-        // IDs are per kind, so a tab change cannot carry a selection over.
-        case .tab: reloadPreservingScroll(restoring: [])
-        }
-        emptyHost.isHidden = model.emptyMessage.isEmpty
-        needsLayout = true
+        tiles.changed(change)
+        if change != .looks { reloadQuickLookIfOpen() }
         tellHeight()
         if change == .tab { onChoose?() }
     }
@@ -560,24 +325,19 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     }
 
     /// The selected asset shown first in the strip.
-    public var selectedID: String? {
-        selectedAssets().first?.id
-    }
-
-    public var selectedIDs: [String] {
-        selectedAssets().map(\.id)
-    }
-
+    public var selectedID: String? { tiles.selected.first?.id }
+    public var selectedIDs: [String] { tiles.selected.map(\.id) }
     /// The shown assets' IDs in strip order, for checks.
-    public var displayedIDs: [String] {
-        sections.flatMap { $0.assets.map(\.id) }
-    }
+    public var displayedIDs: [String] { model.sections.flatMap { $0.assets.map(\.id) } }
 
-    /// The tiles' frames in strip coordinates, in list order, for the one-row and sizing checks (C-14).
+    /// The tiles in sight in strip coordinates, in list order, for the one-row and sizing checks (C-14).
     public var tileFrames: [NSRect] {
         layoutSubtreeIfNeeded()
-        return collectionView.visibleItems().map { collectionView.convert($0.view.frame, to: self) }
-            .sorted { $0.minX < $1.minX }
+        return tiles.inSight.map { stripRect(ofTile: $0.place) }
+    }
+    private func stripRect(ofTile place: AssetTileLayout.Tile) -> NSRect {
+        let frame = tiles.frame(of: place)
+        return NSRect(x: frame.minX, y: tilesHost.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
 
     /// The control bar's frame in strip coordinates (zero while compact), for the bar check (C-5).
@@ -586,50 +346,32 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// The badge strings of the visible tiles by asset ID ("3×", capture time), for checks (C-1, C-11).
     public var tileBadgeTexts: [String: [String]] {
         var texts: [String: [String]] = [:]
-        for item in collectionView.visibleItems() {
-            guard let id = item.view.identifier?.rawValue else { continue }
-            guard let badges = (item as? AssetPhotoItem)?.model.badges else {
-                texts[id] = ((item as? AssetTextItem)?.model.words.source ?? (item as? AssetFileItem)?.model.words.source) == nil ? [] : ["source"]
-                continue
+        for tile in tiles.inSight {
+            switch tile.content {
+            case .photo(let model):
+                let badges = model.badges
+                texts[tile.id.id] = [badges.count.map { "count:" + $0 }, badges.source.map { _ in "source" }, badges.time.map { "time:" + $0 }, badges.state.map { "state:" + $0 }].compactMap { $0 }
+            case .text(let model): texts[tile.id.id] = model.words.source == nil ? [] : ["source"]
+            case .file(let model): texts[tile.id.id] = model.words.source == nil ? [] : ["source"]
             }
-            texts[id] = [badges.count.map { "count:" + $0 }, badges.source.map { _ in "source" }, badges.time.map { "time:" + $0 }, badges.state.map { "state:" + $0 }].compactMap { $0 }
         }
         return texts
     }
 
     /// What each visible photo tile shows of its picture ("loaded", "loading" or "failed"), by asset ID, for checks.
     public var tileThumbnailStates: [String: String] {
-        var states: [String: String] = [:]
-        for case let item as AssetPhotoItem in collectionView.visibleItems() {
-            guard let id = item.view.identifier?.rawValue else { continue }
-            states[id] = item.model.loadState.rawValue
-        }
-        return states
+        tiles.inSight.reduce(into: [:]) { states, tile in if case .photo(let model) = tile.content { states[tile.id.id] = model.loadState.rawValue } }
     }
 
     private func chose() {
         reloadQuickLookIfOpen()
         onChoose?()
     }
-    public func shows(_ id: String) -> Bool { allIndexPaths.contains { asset(at: $0)?.id == id } }
+    public func shows(_ id: String) -> Bool { tiles.shows(id) }
     /// Selects the shown assets with these IDs. `chooses`: as clicks would.
     public func select(ids: [String], chooses: Bool = false) {
-        let wanted = Set(ids)
-        collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
-        refreshSelectionVisuals()
-        if let first = collectionView.selectionIndexPaths.min() {
-            collectionView.scrollToItems(at: [first], scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge])
-        }
+        tiles.select(Set(ids))
         if chooses { chose() }
-    }
-
-    /// Selects one section's assets, as a click on its heading does (C-10).
-    public func selectSection(_ section: Int) {
-        guard sections.indices.contains(section) else { return }
-        let paths = sections[section].assets.indices.map { IndexPath(item: $0, section: section) }
-        collectionView.selectionIndexPaths = Set(paths)
-        refreshSelectionVisuals()
-        chose()
     }
 
     /// Where a menu opens, in the strip's coordinates: the Filter or View button, or the first selected
@@ -643,106 +385,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
             let rect = stripRect(fromBar: headerState.geometry.view)
             return rect == .zero ? nil : rect
         default:
-            guard let first = collectionView.selectionIndexPaths.min(), let item = collectionView.item(at: first) else { return nil }
-            return convert(item.view.bounds, from: item.view)
-        }
-    }
-
-    // MARK: - State
-
-    /// The headings the overlay draws: one per section that has a label, sticky over its tiles (C-10).
-    private func updateHeadings() {
-        let grouped = model.isGrouped
-        headingOverlay.bandHeight = grouped ? Metrics.headingBand : 0
-        headingOverlay.headings = grouped ? sections.enumerated().compactMap { index, section in
-            guard let label = section.label else { return nil }
-            return AssetHeadingOverlay.Heading(label: label, count: section.count ?? "", section: index)
-        } : []
-        headingOverlay.needsDisplay = true
-    }
-
-    private static func asset(at path: IndexPath, in sections: [AssetStripModel.Section]) -> AssetStripModel.Asset? { sections[safe: path.section]?.assets[safe: path.item] }
-    private func asset(at path: IndexPath) -> AssetStripModel.Asset? { Self.asset(at: path, in: sections) }
-    private var selectedPaths: [IndexPath] { collectionView.selectionIndexPaths.sorted() }
-
-    private var allIndexPaths: [IndexPath] {
-        sections.indices.flatMap { section in sections[section].assets.indices.map { IndexPath(item: $0, section: section) } }
-    }
-
-    private func indexPath(ofID id: String) -> IndexPath? { allIndexPaths.first { asset(at: $0)?.id == id } }
-    private func selectedAssets() -> [AssetStripModel.Asset] { selectedPaths.compactMap(asset(at:)) }
-
-    // MARK: - Tile geometry
-
-    /// The tile height: always one row (C-14) — compact fills its row; otherwise what the panel's height leaves, with
-    /// the grouped strip's heading band above the tiles.
-    private var tileHeight: CGFloat {
-        let band = model.isGrouped ? Metrics.headingBand : 0
-        let available = max(36, scrollView.bounds.height
-            - (compact ? 2 * Metrics.compactInset : Metrics.scrollerInset) - band)
-        return available.rounded(.down)
-    }
-
-    /// What a photo tile shows besides its picture: the badges View settings and the book's own sources
-    /// decide; the capture text is the photo's own, the time alone while grouped by day (C-11).
-    private var tileDetail: AssetTileDetail {
-        let options = model.viewOptions
-        return AssetTileDetail(showSourceBadge: options.showSourceIndicators && model.hasMultipleSources,
-                               showCaptureTime: options.showCaptureTime,
-                               timeOnly: options.grouping == .day, isLarge: tileHeight > 150, hiddenMarks: options.hiddenMarks)
-    }
-
-    // MARK: - Reload and reconfigure
-
-    private func reloadPreservingScroll(restoring previousSelection: [String]) {
-        let clipView = scrollView.contentView
-        let origin = clipView.bounds.origin
-        let wasPlacing = isPlacing
-        isPlacing = true
-        defer { isPlacing = wasPlacing }
-        releaseCentre()
-        collectionView.reloadData()
-        let wanted = Set(previousSelection)
-        collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
-        collectionView.layoutSubtreeIfNeeded()
-        // Keep the same content under the viewport's left edge, clamped when the list shrank.
-        let maxX = max(0, collectionView.frame.width - clipView.bounds.width)
-        clipView.scroll(to: NSPoint(x: min(max(0, origin.x), maxX), y: 0))
-        scrollView.reflectScrolledClipView(clipView)
-        refreshSelectionVisuals()
-        reloadQuickLookIfOpen()
-    }
-
-    /// Refreshes the visible tiles in place: same IDs means no reload, so nothing flashes and the scroll
-    /// position is not touched.
-    private func reconfigureVisibleItems() {
-        for item in collectionView.visibleItems() {
-            guard let indexPath = collectionView.indexPath(for: item) else { continue }
-            configure(item: item, at: indexPath)
-        }
-    }
-
-    private func refreshSelectionVisuals() {
-        for item in collectionView.visibleItems() {
-            guard let indexPath = collectionView.indexPath(for: item) else { continue }
-            (item as? AssetTile)?.setCardSelected(collectionView.selectionIndexPaths.contains(indexPath))
-        }
-    }
-
-    private func configure(item: NSCollectionViewItem, at indexPath: IndexPath) {
-        guard let asset = asset(at: indexPath) else { return }
-        let selected = collectionView.selectionIndexPaths.contains(indexPath)
-        let index = flatIndex(of: indexPath)
-        let detail = tileDetail
-        switch (asset, item) {
-        case (.photo(let photo), let photoItem as AssetPhotoItem):
-            photoItem.configure(photo: photo, at: index, selected: selected, detail: detail)
-        case (.text(let text), let textItem as AssetTextItem):
-            textItem.configure(text: text, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, onEdit: editHandler(for: text))
-        case (.file(let file), let fileItem as AssetFileItem):
-            fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge)
-        default:
-            break
+            return tiles.shown.first { tiles.selection.contains($0.id.id) }.map { stripRect(ofTile: $0.place) }
         }
     }
 
@@ -753,107 +396,19 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     }
     private func canEdit(_ text: TextAsset) -> Bool { !isReadOnly && (text.originalPath != nil || text.provider == "linked") }
 
-    /// An item's position in the whole list, for its accessibility identifier.
-    private func flatIndex(of indexPath: IndexPath) -> Int {
-        sections.prefix(indexPath.section).reduce(0) { $0 + $1.assets.count } + indexPath.item
-    }
-
-    // MARK: - Collection data source
-
-    public func numberOfSections(in collectionView: NSCollectionView) -> Int {
-        sections.count
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
-        sections.indices.contains(section) ? sections[section].assets.count : 0
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        guard let asset = asset(at: indexPath) else {
-            return NSCollectionViewItem()
-        }
-        let item: NSCollectionViewItem
-        switch asset {
-        case .photo:
-            item = (collectionView.makeItem(withIdentifier: assetPhotoItemID, for: indexPath) as? AssetPhotoItem)
-                ?? AssetPhotoItem()
-        case .text:
-            item = (collectionView.makeItem(withIdentifier: assetTextItemID, for: indexPath) as? AssetTextItem)
-                ?? AssetTextItem()
-        case .file:
-            item = (collectionView.makeItem(withIdentifier: assetFileItemID, for: indexPath) as? AssetFileItem)
-                ?? AssetFileItem()
-        }
-        configure(item: item, at: indexPath)
-        return item
-    }
-
-    // MARK: - Collection delegate and flow layout
-
-    public func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        for indexPath in indexPaths {
-            (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(true)
-        }
-        chose()
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
-        for indexPath in indexPaths {
-            (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(false)
-        }
-        chose()
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
-                        sizeForItemAt indexPath: IndexPath) -> NSSize {
-        let height = tileHeight
-        switch asset(at: indexPath) {
-        case .file:
-            return NSSize(width: Metrics.fileWidth, height: height)
-        case .text, nil:
-            return NSSize(width: Metrics.textWidth, height: height)
-        case .photo(let photo)?:
-            // A photo tile takes its picture's shape and fills it edge to edge (C-1), within sane bounds.
-            let aspect = CGFloat(min(2.2, max(0.6, photo.aspectRatio ?? 1.4)))
-            return NSSize(width: max(height * Metrics.photoAspect, (height * aspect).rounded()), height: height)
-        }
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
-                        insetForSectionAt section: Int) -> NSEdgeInsets {
-        let band = !compact && sections[safe: section]?.label != nil ? Metrics.headingBand : 0
-        let vertical = compact ? Metrics.compactInset : 0
-        // Grouped runs sit apart, as Electron's grouped strip gaps them; the edges keep the strip's inset.
-        let leading = sections[safe: section]?.label == nil || section == 0 ? Metrics.sideInset : Metrics.groupSpacing
-        let trailing = section == sections.count - 1 ? Metrics.sideInset : 8
-        return NSEdgeInsets(top: band + vertical, left: leading, bottom: vertical, right: trailing)
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
-                        minimumLineSpacingForSectionAt section: Int) -> CGFloat {
-        Metrics.tileSpacing
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
-                        minimumInteritemSpacingForSectionAt section: Int) -> CGFloat {
-        Metrics.tileSpacing
-    }
-
     /// The parts of the text and file cards in sight, by asset, in their card's coordinates; for checks.
     public var cardParts: [String: [(name: String, text: String, frame: NSRect)]] {
         layoutSubtreeIfNeeded()
         var cards: [String: [(name: String, text: String, frame: NSRect)]] = [:]
-        for item in collectionView.visibleItems() {
-            guard let id = item.view.identifier?.rawValue else { continue }
-            item.view.layoutSubtreeIfNeeded()
+        for tile in tiles.inSight {
             let frames: [String: CGRect], texts: [String: String]
-            if let model = (item as? AssetTextItem)?.model {
-                (frames, texts) = (model.parts.frames, ["title": model.words.title, "file": model.words.fileName, "excerpt": model.words.excerpt, "line": Self.line(model.words.state, model.words.line)])
-            } else if let model = (item as? AssetFileItem)?.model {
-                (frames, texts) = (model.parts.frames, ["title": model.words.title, "line": Self.line(model.words.state, model.words.line)])
-            } else { continue }
-            let height = item.view.bounds.height
-            cards[id] = frames.sorted { $0.key < $1.key }.map { ($0.key, texts[$0.key] ?? "", NSRect(x: $0.value.minX, y: height - $0.value.maxY, width: $0.value.width, height: $0.value.height)) }
+            switch tile.content {
+            case .photo: continue
+            case .text(let model): (frames, texts) = (model.parts.frames, ["title": model.words.title, "file": model.words.fileName, "excerpt": model.words.excerpt, "line": Self.line(model.words.state, model.words.line)])
+            case .file(let model): (frames, texts) = (model.parts.frames, ["title": model.words.title, "line": Self.line(model.words.state, model.words.line)])
+            }
+            let height = tiles.layout.tileHeight
+            cards[tile.id.id] = frames.sorted { $0.key < $1.key }.map { ($0.key, texts[$0.key] ?? "", NSRect(x: $0.value.minX, y: height - $0.value.maxY, width: $0.value.width, height: $0.value.height)) }
         }
         return cards
     }
@@ -862,7 +417,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
 
     // MARK: - Keyboard
 
-    fileprivate func handleKeyDown(_ event: NSEvent) -> Bool {
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let characters = event.charactersIgnoringModifiers ?? ""
         if modifiers == .command || modifiers == [.command, .shift] {
@@ -878,152 +433,25 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         }
         let extends = modifiers == .shift
         switch event.keyCode {
-        case 123: moveSelection(.by(-1), extending: extends) // Left
-        case 124: moveSelection(.by(1), extending: extends) // Right
-        case 115: moveSelection(.first, extending: extends) // Home
-        case 119: moveSelection(.last, extending: extends) // End
+        case 123: tiles.move(.by(-1), extending: extends) // Left
+        case 124: tiles.move(.by(1), extending: extends) // Right
+        case 115: tiles.move(.first, extending: extends) // Home
+        case 119: tiles.move(.last, extending: extends) // End
         default: return false
         }
         return true
     }
 
-    /// The tile that ⇧ keeps while the selection grows and shrinks from it, and the one it reaches to.
-    private var reach: (from: IndexPath, to: IndexPath)?
-
-    private func moveSelection(_ move: AssetListing.Move, extending: Bool) {
-        let paths = allIndexPaths, current = collectionView.selectionIndexPaths.sorted()
-        // Whatever else was chosen since begins anew.
-        let known = reach.flatMap { one in
-            paths.firstIndex(of: one.from).flatMap { from in paths.firstIndex(of: one.to).map { (from: from, to: $0) } }
-        }.flatMap { one in Set(paths[min(one.from, one.to)...max(one.from, one.to)]) == collectionView.selectionIndexPaths ? one : nil }
-        guard let next = AssetListing.moved(move, extending: extending, in: paths.count, selected: current.compactMap { paths.firstIndex(of: $0) }, reach: known) else { return }
-        let wanted = Set(paths[min(next.from, next.to)...max(next.from, next.to)])
-        reach = (paths[next.from], paths[next.to])
-        guard wanted != collectionView.selectionIndexPaths else { return }
-        collectionView.selectionIndexPaths = wanted
-        refreshSelectionVisuals()
-        collectionView.scrollToItems(at: [paths[next.to]], scrollPosition: [.centeredHorizontally])
-        chose()
-    }
-
     // MARK: - Drag source
-
-    public func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        // A tile of the selection takes all of it along, any other goes alone, as in the Finder.
-        guard self.collectionView.drags(indexPath), let asset = asset(at: indexPath) else { return nil }
-        let token = asset.kind.pasteboardText(asset.id)
-        pendingDrag = PendingDrag(kind: asset.kind, id: asset.id, token: token)
-        let pasteboardItem = NSPasteboardItem()
-        pasteboardItem.setString(token, forType: AssetKind.pasteboardType)
-        return pasteboardItem
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
-                        willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
-        beginDrag(session)
-    }
-
-    public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
-                        endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
-        endDrag()
-    }
-
-    /// The collection view owns the session, so the delegate methods above are the live path; the
-    /// `NSDraggingSource` methods below mirror them in case a session is ever begun with this view as its
-    /// source. `pendingDrag` makes the shared handlers single-shot per session either way.
-    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
-    }
-
-    public func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems dragItems: [NSDraggingItem]) {
-        beginDrag(session)
-    }
-
-    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        endDrag()
-    }
-
-    private func beginDrag(_ session: NSDraggingSession) {
-        guard let pending = pendingDrag,
-              session.draggingPasteboard.pasteboardItems?.contains(where: { $0.string(forType: AssetKind.pasteboardType) == pending.token }) == true,
-              model.asset(pending.kind, pending.id) != nil else {
-            pendingDrag = nil
-            return
-        }
-        pendingDrag = nil
-        activeDrag = pending
-        session.draggingFormation = .stack
-        installDragImages(session)
-        // Pressing the tile selected it, which a drag is not meant to.
-        if let before = collectionView.selectionBeforeDrag, before != collectionView.selectionIndexPaths {
-            collectionView.selectionIndexPaths = before
-            refreshSelectionVisuals()
-        }
-        onDragging?(true)
-    }
-
-    private func endDrag() {
-        guard activeDrag != nil else { return }
-        activeDrag = nil
-        onDragging?(false)
-    }
 
     /// For checks: what is dragged when this tile is pressed and moved, with the selection as it is.
     public func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
-        for section in 0..<collectionView.numberOfSections {
-            for item in 0..<collectionView.numberOfItems(inSection: section) {
-                let path = IndexPath(item: item, section: section)
-                guard let one = asset(at: path), one.kind == kind, one.id == id else { continue }
-                collectionView.press(path)
-                return (collectionView.selectionIndexPaths.union([path])).sorted().compactMap { collectionView(collectionView, pasteboardWriterForItemAt: $0) }
-            }
+        guard model.activeTab == kind, tiles.shows(id) else { return [] }
+        return tiles.dragged(with: .init(kind, id)).map {
+            let item = NSPasteboardItem()
+            item.setString(AssetDragItem($0).text, forType: AssetKind.pasteboardType)
+            return item
         }
-        return []
-    }
-
-    /// A clean drag image: the decoded thumbnail, aspect-fitted over the artwork box the user grabbed, or a
-    /// snapshot of the whole tile for text clips and not-yet-decoded photos.
-    private func installDragImages(_ session: NSDraggingSession) {
-        session.enumerateDraggingItems(options: [], for: collectionView, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
-            MainActor.assumeIsolated {
-                guard let token = (item.item as? NSPasteboardItem)?.string(forType: AssetKind.pasteboardType),
-                      let asset = self.allIndexPaths.lazy.compactMap({ self.asset(at: $0) }).first(where: { $0.kind.pasteboardText($0.id) == token }),
-                      let (frame, contents) = self.dragImage(asset), frame.width > 1, frame.height > 1 else { return }
-                item.setDraggingFrame(frame, contents: contents)
-            }
-        }
-    }
-    private func dragImage(_ asset: AssetStripModel.Asset) -> (NSRect, NSImage)? {
-        let frame: NSRect
-        let contents: NSImage
-        switch asset {
-        case .photo(let photo):
-            let item = visibleItem(withID: photo.id)
-            let box = item.map { collectionView.convert($0.view.bounds, from: $0.view) } ?? .zero
-            if let path = photo.thumbnailPath ?? photo.originalPath,
-               let image = AssetThumbnailCache.shared.cachedImage(for: path) {
-                frame = assetAspectFitRect(for: NSSize(width: image.width, height: image.height), in: box)
-                contents = NSImage(cgImage: image, size: frame.size)
-            } else if let item, let snapshot = assetSnapshot(of: item.view) {
-                frame = collectionView.convert(item.view.bounds, from: item.view)
-                contents = snapshot
-            } else {
-                return nil
-            }
-        case .text(let text):
-            guard let item = visibleItem(withID: text.id), let snapshot = assetSnapshot(of: item.view) else { return nil }
-            frame = collectionView.convert(item.view.bounds, from: item.view)
-            contents = snapshot
-        case .file(let file):
-            guard let item = visibleItem(withID: file.id), let snapshot = assetSnapshot(of: item.view) else { return nil }
-            frame = collectionView.convert(item.view.bounds, from: item.view)
-            contents = snapshot
-        }
-        return (frame, contents)
-    }
-
-    private func visibleItem(withID id: String) -> NSCollectionViewItem? {
-        collectionView.visibleItems().first { $0.view.identifier?.rawValue == id }
     }
 
     // MARK: - The menus of the header
@@ -1083,7 +511,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// offers anything better, Locate… / Locate Folder… where one does) — and Remove from Book last (C-12,
     /// C-13), which the host confirms for what is placed and runs undoable.
     public func contextMenu() -> NSMenu? {
-        let chosen = selectedAssets()
+        let chosen = tiles.selected
         guard let first = chosen.first else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1200,21 +628,17 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         return menu
     }
 
-    /// The menu for a right-click at a point in the collection view.
-    fileprivate func contextMenu(at point: NSPoint) -> NSMenu? {
-        guard let indexPath = collectionView.indexPathForItem(at: point) else { return nil }
-        if !collectionView.selectionIndexPaths.contains(indexPath) {
-            collectionView.selectionIndexPaths = [indexPath]
-            refreshSelectionVisuals()
-            chose()
-        }
+    /// The menu for a right-click at a point of the tiles, from their upper left corner.
+    private func contextMenu(at point: CGPoint) -> NSMenu? {
+        guard let asset = tiles.asset(at: point) else { return nil }
+        if !tiles.selection.contains(asset.id) { tiles.click(asset.id) }
         return contextMenu()
     }
 
     // MARK: - Quick Look
 
     private var previewAssets: [AssetStripModel.Asset] {
-        selectedAssets().filter { $0.path != nil }
+        tiles.selected.filter { $0.path != nil }
     }
 
     private func toggleQuickLook() {
@@ -1224,11 +648,6 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         } else {
             panel.makeKeyAndOrderFront(nil)
         }
-    }
-
-    /// A tile that is chosen was pressed, which the collection view tells of only when it was not chosen before.
-    fileprivate func pressed(twice: Bool) {
-        if twice { showQuickLook() } else { onChoose?() }
     }
 
     private func showQuickLook() {
@@ -1241,7 +660,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     public func quickLook(id: String) -> Bool {
         select(ids: [id])
         guard previewAssets.contains(where: { $0.id == id }) else { return false }
-        window?.makeFirstResponder(collectionView)
+        window?.makeFirstResponder(tilesHost)
         showQuickLook()
         return true
     }
@@ -1331,43 +750,6 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         dropHint.isHidden = true
         onImportFiles?(files, dropMode())
         return true
-    }
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
-}
-
-// MARK: - Native collection view
-
-@MainActor
-private final class AssetCollectionView: NSCollectionView {
-    weak var strip: AssetStripView?
-    /// The tile a mouse-down landed on, and what was selected then.
-    private var pressed: (tile: IndexPath, selection: Set<IndexPath>)?
-    /// What the selection was, if a tile outside it was pressed.
-    var selectionBeforeDrag: Set<IndexPath>? { pressed.flatMap { $0.selection.contains($0.tile) ? nil : $0.selection } }
-
-    func press(_ tile: IndexPath?) { pressed = tile.map { ($0, selectionIndexPaths) } }
-    /// Whether a drag of the tile that was pressed takes this one along.
-    func drags(_ tile: IndexPath) -> Bool { pressed.map { $0.tile == tile || $0.selection.contains($0.tile) } ?? true }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        let tile = indexPathForItem(at: convert(event.locationInWindow, from: nil))
-        press(tile)
-        super.mouseDown(with: event)
-        if let tile, selectionIndexPaths.contains(tile) { strip?.pressed(twice: event.clickCount == 2) }
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        strip?.contextMenu(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if strip?.handleKeyDown(event) == true { return }
-        super.keyDown(with: event)
     }
 }
 

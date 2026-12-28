@@ -54,7 +54,7 @@ async function inspect(app) {
   assert.deepEqual(plist('mac/entitlements/app.icloud.plist'), electron);
   const info = plist(join(app, 'Contents/Info.plist'));
   assert.deepEqual([info.CFBundleIdentifier, info.CFBundleShortVersionString, info.CFBundleVersion, info.NSHumanReadableCopyright, info.LSApplicationCategoryType, info.LSMinimumSystemVersion],
-    [bundleId, version, buildNumber(version), copyright, 'public.app-category.photography', '15.0']);
+    [bundleId, version, buildNumber(version), copyright, 'public.app-category.photography', '26.0']);
   assert.deepEqual(info.CFBundleDocumentTypes.map((type) => [type.LSItemContentTypes[0], type.LSHandlerRank, type.CFBundleTypeIconFile]),
     [[bundleId + '.book', 'Owner', 'ImageFlowBook.icns'], [bundleId + '.template', 'Owner', 'ImageFlowTemplate.icns']]);
   assert.deepEqual(info.UTExportedTypeDeclarations.map((type) => type.UTTypeIdentifier), [bundleId + '.book', bundleId + '.template']);

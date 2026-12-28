@@ -153,7 +153,7 @@ public struct AssetPhotoTile: View {
             .clipShape(AssetTileRing.shape)
             .overlay { AssetTileRing(isSelected: model.isSelected) }
             .overlay(alignment: .topLeading) {
-                if let source = badges.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16).padding(AssetTileRing.badgeInset) }
+                if let source = badges.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16).help(source.title).padding(AssetTileRing.badgeInset) }
             }
             .overlay(alignment: .topTrailing) {
                 if let count = badges.count { AssetCountMark(text: count).padding(AssetTileRing.badgeInset) }

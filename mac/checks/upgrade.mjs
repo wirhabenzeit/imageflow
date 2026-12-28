@@ -80,7 +80,7 @@ try {
   } });
   ok(`two apps with the ID ${id}, and an archive of ${Math.round(archive.length / 1e6)} MB`);
   const release = (more = {}) => { const version = more.version ?? to; return { version, url: base + '/update.zip', name: version, notes: '', pub_date: '2026-12-14T00:00:00Z', sha256: createHash('sha256').update(archive).digest('hex'), size: archive.length,
-    build: buildNumber(version), minimumSystemVersion: '15.0', edSignature: signed(archive, key), ...more }; };
+    build: buildNumber(version), minimumSystemVersion: '26.0', edSignature: signed(archive, key), ...more }; };
   const updates = (more = {}) => app.ask({ cmd: 'updates', ...more });
   await app.opened();
   // The first look is the app's own, after the start.

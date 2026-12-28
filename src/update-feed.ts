@@ -111,8 +111,8 @@ export function selectNativeUpdate(value: unknown, channel: UpdateChannel, platf
 }
 
 /** The oldest macOS of the first native releases. The released Electron apps have it built in. */
-const handoverSystem = '15.0';
-/** Whether the native app runs on such a Mac at all: macOS 15 on Apple silicon. No other one asks for its feed. */
+const handoverSystem = '26.0';
+/** Whether the native app runs on such a Mac at all: macOS 26 on Apple silicon. No other one asks for its feed. */
 export const runsNativeApp = (platform: string, system: string) => platform === 'darwin-arm64' && systemIsAtLeast(system, handoverSystem);
 /**
  * The native release that the Electron app `installed` hands over to, by the HANDOVER.json of its channel. None for a feed that is empty, malformed or of another channel, for a
