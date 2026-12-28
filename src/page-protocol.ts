@@ -102,6 +102,19 @@ const sheetPlaces = named('SheetPlaces', z.object({ spread: string, places: z.ar
 type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
 const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
+/** What an edit of the page is meant for (`EditRequest.Expectation` of mac/Sources/Editing): the layout of a sheet, or of one of
+ * its pages, and what the user saw there. The app carries the edit out if that is still so in the book as it is by then, and
+ * refuses it otherwise. */
+const pageEditBasis = named('PageEditBasis', z.object({
+  /** The spread's ID, or `cover`. */
+  sheet: string, page: page.optional(), layout: string,
+  /** One of its boxes, with the photo or text in it: no `source` for an empty one. */
+  box: named('PageEditBasisBox', z.object({ id: string, kind: z.enum(['photo', 'text']), source: string.optional() })).optional(),
+  /** Values the edit replaces. `parameter` is a parameter as the template marks it (`resolveEditPath` of src/editing.ts);
+   * `photo` with `field` is one of the texts the book saves for a photo. `value` is JSON; without it there is none. */
+  values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: string.optional() }))).optional(),
+}));
+
 /** What the page asks of the app. */
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
@@ -109,11 +122,12 @@ export const appAsks = {
   /** An edit of a book the app edits itself (docs/decisions/0018, decision 2), or a step of its history. `operations` is
    * the JSON of a list of operations of src/project-commands.ts; without it and `history` the page has no words for the
    * edit yet, and the app says so to the user. `basedOn` is the revision the edit was made against: a session that has
-   * moved past it refuses. The same `operationId` is never carried out twice.
+   * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
+   * that holds there. The same `operationId` is never carried out twice.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional() },
+  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional(), expects: pageEditBasis.optional() },
     named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */

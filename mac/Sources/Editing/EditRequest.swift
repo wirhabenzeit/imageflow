@@ -64,8 +64,16 @@ public struct EditRequest: Equatable, Sendable {
             public init(_ id: ExactString, photo: ExactString?) { (self.id, kind, source) = (id, "photo", photo) }
             public init(_ id: ExactString, text: ExactString?) { (self.id, kind, source) = (id, "text", text) }
         }
-        public init(sheet: ExactString, page: PageSide? = nil, layout: ExactString, box: Box? = nil) {
-            (self.sheet, self.page, self.layout, self.box) = (sheet, page, layout, box)
+        /// Values the edit replaces: one who typed over a value means the one that was shown.
+        public let values: [Held]
+        public enum Held: Equatable, Sendable {
+            /// A parameter of this sheet and page, or of the document, as the template marks it (`ParameterAddress.init(path:)`), and its value if it has one.
+            case parameter(String, Value?)
+            /// One of the texts the book saves for a photo (`set_photo_metadata`).
+            case photo(ExactString, field: ExactString, Value?)
+        }
+        public init(sheet: ExactString, page: PageSide? = nil, layout: ExactString, box: Box? = nil, values: [Held] = []) {
+            (self.sheet, self.page, self.layout, self.box, self.values) = (sheet, page, layout, box, values)
         }
         /// That the box is as the list of what is set aside showed it.
         public init(_ target: KeptContent.Target, of sheet: ExactString) {
@@ -73,8 +81,15 @@ public struct EditRequest: Equatable, Sendable {
         }
         func isMet(in book: LiveBook) -> Bool {
             guard let sheet = book.sheet(sheet), sheet.isSplit == (page != nil), let state = sheet.state(page), state["definition"]?.text == layout else { return false }
-            guard let box else { return true }
-            return state["boxes"]?.record?[box.id]?.record?[box.kind]?.text == box.source
+            if let box, state["boxes"]?.record?[box.id]?.record?[box.kind]?.text != box.source { return false }
+            return values.allSatisfy { held in
+                switch held {
+                case .parameter(let path, let value):
+                    guard let address = ParameterAddress(path: path, sheet: self.sheet, page: page) else { return false }
+                    return book.value(at: address) == value
+                case .photo(let id, let field, let value): return book.photos[id].map { $0[field] == value } ?? false
+                }
+            }
         }
     }
 

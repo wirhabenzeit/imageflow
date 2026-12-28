@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ProjectSummary } from '../src/desktop';
 import { createHostEdits, patchProject } from '../src/host-edits';
+import { appAsks } from '../src/page-protocol';
 import type { Project } from '../src/project';
 
 const spread = (id: string, title = '') => ({ id, definition: 'one', params: { title }, boxes: {}, elements: {} });
@@ -108,4 +109,22 @@ test('an edit says the book it was made on, and a refusal has its words and its 
   assert.deepEqual([asked[0][1].basedOn, asked[0][1].operations, asked[0][1].label], ['r2', '[{"op":"clear_box"}]', 'Cleared']);
   refuse({ outcome: 'refused', code: 'SET_FULL', message: 'Full' });
   await assert.rejects(host.edits.request({ label: 'More' }), { message: 'Full', code: 'SET_FULL' });
+});
+
+test('an edit says what it is meant for, and whether it changed the book', async () => {
+  const { host, asked, refuse } = connected();
+  host.edits.adopted(summary('render', 1, project(spread('a')), 'r1'));
+  assert.deepEqual(await host.edits.request({ operations: [{ op: 'turn_photo', spread: 'a', box: 'hero', by: 'left' }], label: 'Turn',
+    expects: { sheet: 'a', page: 'left', layout: 'photo', box: { id: 'hero', kind: 'photo', source: 'segla' },
+      values: [{ parameter: 'boxes.hero.ratio', value: 0.5 }, { parameter: 'document.accent' }, { photo: 'segla', field: 'caption', value: 'A peak' }] } }), { applied: true });
+  const [kind, sent] = asked[0];
+  assert.equal(kind, 'requestEdit');
+  assert.equal(sent.basedOn, 'r1');
+  assert.deepEqual(sent.expects, { sheet: 'a', page: 'left', layout: 'photo', box: { id: 'hero', kind: 'photo', source: 'segla' },
+    values: [{ parameter: 'boxes.hero.ratio', value: '0.5' }, { parameter: 'document.accent' }, { photo: 'segla', field: 'caption', value: '"A peak"' }] });
+  assert.equal(appAsks.requestEdit.params.safeParse(sent).success, true);
+
+  refuse({ outcome: 'unchanged' });
+  assert.deepEqual(await host.edits.request({ operations: [] }), { applied: false });
+  assert.equal('expects' in asked[1][1], false);
 });

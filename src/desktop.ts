@@ -733,10 +733,21 @@ export type EditOperation = { op: string } & Record<string, unknown>;
  * a moment ago, which an edit before this one may have changed. */
 export type EditOperations = EditOperation[] | ((files: { project: import('./project').Project }) => EditOperation[] | undefined);
 
+/** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what
+ * is in it, and values the edit replaces. `requestEdit` of src/page-protocol.ts. */
+export type EditBasis = {
+  sheet: string; page?: PageSide; layout: string;
+  box?: { id: string; kind: 'photo' | 'text'; source?: string };
+  /** A parameter by its edit path, or a text of a photo (`title`, `caption`, `credit`, `altText`); no `value` where there is none. */
+  values?: ({ parameter: string; value?: unknown } | { photo: string; field: string; value?: unknown })[];
+};
+
 /** What the editor needs of a host that edits the book itself. */
 export type HostEdits = {
-  /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
-  request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
+  /** The page shows what the edit changed when this resolves; `applied` is false for one that left the book as it was. A
+   * refused edit rejects with the app's words and `code`. Without `expects` the edit is refused if its sheet has changed since
+   * the page's book; with it, if what it names is no longer so. */
+  request(edit: { operations?: EditOperation[]; label?: string; expects?: EditBasis }): Promise<{ applied: boolean; label?: string }>;
   history(direction: 'undo' | 'redo'): Promise<void>;
   /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;

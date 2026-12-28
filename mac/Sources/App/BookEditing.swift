@@ -281,9 +281,11 @@ final class BookEditing: DocumentHistory {
             guard case .array(let list)? = try? JSONParser.parse(text) else { return refuse("INVALID_OPERATION", Self.unsupported) }
             edit = .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })
         }
-        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere.
+        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere,
+        // or the page says what it means.
+        guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
         let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: edit,
-                                                      label: request.label, ifStale: request.history == nil ? .applyBeside : .apply))
+                                                      label: request.label, ifStale: rule))
         switch outcome {
         case .applied(let applied):
             await pageHas(applied.follower.number)

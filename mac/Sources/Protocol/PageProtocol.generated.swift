@@ -234,6 +234,45 @@ public struct SheetPlaces: Codable, Equatable {
     }
 }
 
+public struct PageEditBasisBox: Codable, Equatable {
+    public let id: String
+    public let kind: String
+    public var source: String? = nil
+    public init(id: String, kind: String, source: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.source = source
+    }
+}
+
+public struct PageEditBasisValue: Codable, Equatable {
+    public var parameter: String? = nil
+    public var photo: String? = nil
+    public var field: String? = nil
+    public var value: String? = nil
+    public init(parameter: String? = nil, photo: String? = nil, field: String? = nil, value: String? = nil) {
+        self.parameter = parameter
+        self.photo = photo
+        self.field = field
+        self.value = value
+    }
+}
+
+public struct PageEditBasis: Codable, Equatable {
+    public let sheet: String
+    public var page: String? = nil
+    public let layout: String
+    public var box: PageEditBasisBox? = nil
+    public var values: [PageEditBasisValue]? = nil
+    public init(sheet: String, page: String? = nil, layout: String, box: PageEditBasisBox? = nil, values: [PageEditBasisValue]? = nil) {
+        self.sheet = sheet
+        self.page = page
+        self.layout = layout
+        self.box = box
+        self.values = values
+    }
+}
+
 public struct PageEditAnswer: Codable, Equatable {
     public let outcome: String
     public var label: String? = nil
@@ -445,12 +484,14 @@ public struct AppAsksRequestEdit: AppAsk {
     public var operations: String? = nil
     public var history: String? = nil
     public var label: String? = nil
-    public init(operationId: String, basedOn: String, operations: String? = nil, history: String? = nil, label: String? = nil) {
+    public var expects: PageEditBasis? = nil
+    public init(operationId: String, basedOn: String, operations: String? = nil, history: String? = nil, label: String? = nil, expects: PageEditBasis? = nil) {
         self.operationId = operationId
         self.basedOn = basedOn
         self.operations = operations
         self.history = history
         self.label = label
+        self.expects = expects
     }
 }
 

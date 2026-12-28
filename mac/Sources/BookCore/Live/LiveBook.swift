@@ -94,6 +94,11 @@ public struct LiveBook: Sendable {
     public func position(of id: ExactString) -> Int? { spreads.firstIndex { $0.id == id } }
     /// A spread, or the cover as the editor shows it.
     public func sheet(_ id: ExactString) -> Sheet? { id == coverID ? context.completed(cover) : position(of: id).map { spreads[$0] } }
+    /// The value the book stores for a parameter, of a sheet or of the document; nil where it stores none, as for one that has its default.
+    public func value(at address: ParameterAddress) -> Value? {
+        guard let id = address.sheet else { return parameters[address.key] }
+        return sheet(id)?.record.value(at: address.path)
+    }
 
     /// Whether project.json would be the same.
     func hasSameProject(as other: LiveBook) -> Bool {

@@ -5,7 +5,7 @@
 // Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
-import type { HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
+import type { EditBasis, HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
 import type { PageChannel } from './page-channel';
 import type { Project, RenderProject, SpreadState } from './project';
 
@@ -21,6 +21,10 @@ type Change = {
   fields?: Record<string, unknown>;
   sources?: object;
 };
+
+/** An edit's basis as `requestEdit` carries it: values as JSON. */
+type SentValue = { parameter?: string; photo?: string; field?: string; value?: string };
+type Sent = Omit<EditBasis, 'values'> & { values?: SentValue[] };
 
 /** The code of an edit that the page cannot say in operations yet. */
 export const unsupportedEdit = 'UNSUPPORTED_EDIT';
@@ -110,16 +114,21 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
     return { taken: true };
   });
 
-  async function ask(edit: { operations?: string; history?: 'undo' | 'redo'; label?: string }) {
+  async function ask(edit: { operations?: string; history?: 'undo' | 'redo'; label?: string; expects?: Sent }) {
     if (revision === undefined) throw new Error('The editor has no open book.');
     // The app may wait for the template to be read, up to 20 s, before it answers.
     const answer = await channel.request('requestEdit', { operationId: crypto.randomUUID(), basedOn: revision, ...edit }, { timeoutMs: 30_000 });
     if (answer.outcome === 'refused') throw Object.assign(new Error(answer.message ?? 'The change was not made.'), { code: answer.code });
-    return { applied: true, ...(answer.label ? { label: answer.label } : {}) };
+    return { applied: answer.outcome === 'applied', ...(answer.label ? { label: answer.label } : {}) };
   }
 
   const edits: HostEdits = {
-    request: ({ operations, label }) => ask({ ...(operations ? { operations: JSON.stringify(operations) } : {}), ...(label ? { label } : {}) }),
+    request: ({ operations, label, expects }) => {
+      const { values, ...place } = expects ?? {};
+      const sent = expects && { ...place as Omit<EditBasis, 'values'>,
+        ...(values ? { values: values.map(({ value, ...of }): SentValue => ({ ...of, ...(value === undefined ? {} : { value: JSON.stringify(value) }) })) } : {}) };
+      return ask({ ...(operations ? { operations: JSON.stringify(operations) } : {}), ...(label ? { label } : {}), ...(sent ? { expects: sent } : {}) });
+    },
     history: async (direction) => { await ask({ history: direction }); },
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },
     adopted(summary) {

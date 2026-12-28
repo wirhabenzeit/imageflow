@@ -190,6 +190,35 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// Who types over a value means the one that was shown.
+    func testAnEditThatIsMeantForTheValueItReplaces() async throws {
+        typealias Expectation = EditRequest.Expectation
+        let book = try await open(EditGolden("everything")), start = await book.revision
+        let address = ParameterAddress(sheet: "every", owner: .box("hero"), key: "ratio")
+        func ratio(_ value: Double, over held: Expectation.Held...) async -> EditOutcome {
+            await book.queue.request(EditRequest(basedOn: start, edit: .operations([.setParameter(address, to: .number(value))]),
+                                                 ifStale: .applyIf(Expectation(sheet: "every", layout: "everything", values: held))))
+        }
+        let seen = Expectation.Held.photo("segla", field: "caption", .text("The ridge in low sun, Senja"))
+        let first = await ratio(0.5, over: .parameter(address.editPath, .number(1)))
+        XCTAssertNotNil(first.edit, "\(first)")
+        let stale = await ratio(0.25, over: .parameter(address.editPath, .number(1)))
+        XCTAssertEqual(stale.refusal?.code, EditRefusal.changed, "the value is another one by now: \(stale)")
+        let next = await ratio(0.25, over: .parameter(address.editPath, .number(0.5)), .parameter("document.none", nil), .photo("segla", field: "credit", nil), seen)
+        XCTAssertNotNil(next.edit, "\(next)")
+
+        let caption = await book.ask(try operation(#"{"op":"set_photo_metadata","photo":"segla","values":{"caption":"A peak"}}"#))
+        XCTAssertNotNil(caption.edit, "\(caption)")
+        for (what, held) in [("a caption there is no more", seen), ("no caption", .photo("segla", field: "caption", nil)), ("a photo the book does not list", .photo("gone", field: "caption", nil)),
+                             ("a value where there is none", .parameter("document.none", .number(1))), ("no parameter", .parameter("a.b", nil))] {
+            let outcome = await ratio(0.75, over: held)
+            XCTAssertEqual(outcome.refusal?.code, EditRefusal.changed, "\(what): \(outcome)")
+        }
+        let shown = await ratio(0.75, over: .photo("segla", field: "caption", .text("A peak")))
+        XCTAssertNotNil(shown.edit, "\(shown)")
+        await book.session.abandon()
+    }
+
     /// The undo waits in the session behind another writer's edit, which it was not meant for.
     func testAnUndoThatWaitsBehindAnotherEdit() async throws {
         for edit in [EditRequest.Edit.undo, .redo] {
