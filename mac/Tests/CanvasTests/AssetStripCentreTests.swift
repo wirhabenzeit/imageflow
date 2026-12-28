@@ -1,5 +1,5 @@
 import AppKit
-@testable import ImageFlowCanvas
+@testable import ImageFlowMacViews
 @testable import ImageFlowUI
 import XCTest
 
