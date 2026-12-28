@@ -87,7 +87,7 @@ export type NativeUpdateFeed = Omit<UpdateFeed, 'release'> & { release: NativeUp
 /** What mac/sign-update.mjs says of the ZIP: the asset beside it, named by `nativeAppAssets`. */
 export type NativeUpdateAsset = Pick<NativeUpdateRelease, 'version' | 'build' | 'minimumSystemVersion' | 'edSignature' | 'size' | 'sha256'>;
 /** Other names than the Electron app's, by which `buildUpdateFeeds` takes no native build. */
-export const nativeAppAssets = (version: string) => ({ zip: `ImageFlow-${version}-native-mac-arm64.zip`, update: `ImageFlow-${version}-native-mac-arm64.json`, dmg: `ImageFlow-${version}-native-arm64.dmg` });
+export const nativeAppAssets = (version: string) => ({ zip: `ImageFlow-${version}-native-mac-arm64.zip`, update: `ImageFlow-${version}-native-mac-arm64.json`, dmg: `ImageFlow-${version}-native-arm64.dmg`, symbols: `ImageFlow-${version}-native-mac-arm64.dSYM.zip` });
 
 export function parseNativeUpdate(value: unknown): NativeUpdateRelease {
   const release = parseUpdateRelease(value), { build, minimumSystemVersion, edSignature } = value as NativeUpdateRelease;

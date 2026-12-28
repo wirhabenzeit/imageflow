@@ -29,6 +29,7 @@ test('a book whose native writer lock is held is not opened', { skip: process.pl
       const until = Date.now() + 5000;
       while (!await nativeAppHolds(books, key)) { assert.ok(Date.now() < until, 'the lock was not seen'); await new Promise((done) => setTimeout(done, 50)); }
       assert.equal(await nativeAppHolds(books, key.replace(/\d$/, (digit) => String((Number(digit) + 1) % 10))), false, 'another folder');
+      assert.equal(await nativeAppHolds(books, key.replace(/^volume-.{36}/, '16777233')), true, 'a volume this app found no UUID of');
       configurePersistence(join(root, 'user/persistence'));
       await assert.rejects(acquireProjectLock(book), /newer ImageFlow app/);
     } finally {

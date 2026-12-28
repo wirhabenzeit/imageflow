@@ -907,13 +907,15 @@ async function sweepAcquisitionLeftovers(internal: string, directoryIdentity: { 
   }
 }
 
+const nativeMessage = 'This book is open for editing in the newer ImageFlow app. Close it there first.';
+
 export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   const location = await realpath(folder);
   const rootInfo = await stat(location, { bigint: true });
   const directoryIdentity = { device: String(rootInfo.dev), inode: String(rootInfo.ino) };
   const identity = await sourceBookKey(location);
   // The native app would not know of this app's edits while it has the book, and both would save it.
-  if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) throw new Error('This book is open for editing in the newer ImageFlow app. Close it there first.');
+  if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) throw new Error(nativeMessage);
   // A writer from a release before ADR 0010 recorded its lock in the package. Honor a live one, but never write there.
   const legacy = await legacyFolder(location);
   const legacyOwner = legacy && await readOwner(join(legacy, 'writer.lock')).catch((error: unknown) => {
@@ -1024,6 +1026,12 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       await proof!.close();
     }
   };
+  // Again, now that this lock is there for the native app to see: it looks for it after taking its own, so of two
+  // opens at once at least one is refused.
+  if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) {
+    await release();
+    throw new Error(nativeMessage);
+  }
   let current = location;
   return Object.assign(release, {
     // The lock is keyed by the book's identity, not its path, so a same-volume move leaves it where it is. Only confirm

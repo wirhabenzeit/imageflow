@@ -61,6 +61,8 @@ final class PictureOriginalStore: @unchecked Sendable {
         let name = Self.name(locator, revisions), file = folder.appendingPathComponent(name + (type == .jpeg ? ".jpg" : ".png"))
         lock.withLock { _ = inUse.insert(name) }
         // By way of a file beside it: the staging folder may be on another disk.
+        // The system may clear a folder of caches while the app runs.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let staging = folder.appendingPathComponent(".original-" + UUID().uuidString.lowercased() + ".tmp")
         do {
             try FileManager.default.moveItem(at: made, to: staging)

@@ -66,8 +66,8 @@ jobs:
     if: needs.changes.outputs.swift == 'true' && (github.event.repository.private == false || github.event_name == 'push')
     runs-on: macos-latest
     # The last step compiles the app, which the package does not. About 12 minutes with a cached build for the tests. Without one the tests alone took over 12, and a run that is cancelled leaves
-    # no cache for the next, so the limit has room for a whole build.
-    timeout-minutes: 30
+    # no cache for the next, so the limit has room for a whole build of both.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -102,6 +102,7 @@ jobs:
             .build/cef.tar.bz2
             .build/sparkle-*.tar.xz
             .build/mac-modules
+            .build/mac-agent-helper
           key: ${{ runner.os }}-${{ runner.arch }}-app-${{ hashFiles('mac/bundle.sh') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-app-${{ hashFiles('mac/bundle.sh') }}-

@@ -7,13 +7,13 @@ import { join } from 'node:path';
 // the book open for editing (mac/Sources/Book/BookState.swift, `FileLock`). It knows this app's lock and refuses a book this app
 // has open; this is the other direction, for a copy of this app that is started while the native one runs.
 
-/** The key of the folder a `home.json` names, as `sourceBookKey` writes it; undefined for one without a volume's UUID. The birth
- * time has more digits than a number holds, so the text is read. */
-function homeKey(text: string) {
+/** How the key of the folder a `home.json` names ends, as `sourceBookKey` writes it: inode and birth time. The volume is left
+ * out, since each app finds it in its own way and some volumes have no UUID; a nanosecond of birth tells folders apart. The
+ * birth time has more digits than a number holds, so the text is read. */
+function homeKeyEnd(text: string) {
   const folder = /"folder"\s*:\s*\{([^{}]*)\}/.exec(text)?.[1];
-  const volume = folder && /"volume"\s*:\s*"([0-9A-Fa-f-]{36})"/.exec(folder)?.[1];
   const inode = folder && /"inode"\s*:\s*(\d+)/.exec(folder)?.[1], birth = folder && /"birth"\s*:\s*(-?\d+)/.exec(folder)?.[1];
-  return volume && inode && birth ? `volume-${volume}-${inode}-${birth}`.toLowerCase() : undefined;
+  return inode && birth ? `-${inode}-${birth}` : undefined;
 }
 
 /** Whether another process holds the lock on this file. `lockf` takes it as the native app does (flock), for the time of `true`;
@@ -27,7 +27,8 @@ export async function nativeAppHolds(books: string, key: string): Promise<boolea
   const names = await readdir(books).catch(() => [] as string[]);
   for (const name of names) {
     const home = await readFile(join(books, name, 'home.json'), 'utf8').catch(() => undefined);
-    if (home && homeKey(home) === key.toLowerCase() && await held(join(books, name, 'writer.lock'))) return true;
+    const end = home && homeKeyEnd(home);
+    if (end && key.endsWith(end) && await held(join(books, name, 'writer.lock'))) return true;
   }
   return false;
 }

@@ -24,10 +24,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
 /** The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. */
-async function keepSymbols(zip) {
-  const symbols = releaseApp + '.dSYM';
-  await access(symbols);
-  await run('ditto', ['-c', '-k', '--keepParent', symbols, zip.replace(/\.zip$/, '.dSYM.zip')]);
+async function keepSymbols(to) {
+  const folder = releaseApp + '.dSYM';
+  await access(folder);
+  await run('ditto', ['-c', '-k', '--keepParent', folder, to]);
 }
 /** Only this process gets the key. */
 function signForUpdates(folder) {
@@ -37,12 +37,12 @@ function signForUpdates(folder) {
 if (values.rehearsal) {
   await verifyMacVersion(releaseApp, version);
   await verifyApp(releaseApp);
-  const place = join(root, '.build/mac-release/rehearsal'), { zip, dmg } = nativeMacArtifactPaths(place, version);
+  const place = join(root, '.build/mac-release/rehearsal'), { zip, dmg, symbols } = nativeMacArtifactPaths(place, version);
   await rm(place, { recursive: true, force: true });
   await mkdir(join(place, 'out'), { recursive: true });
   const work = await mkdtemp(join(place, 'dmg-'));
   try { await Promise.all([createMacZip(releaseApp, zip), createMacDmg(releaseApp, dmg, work)]); } finally { await rm(work, { recursive: true, force: true }); }
-  await keepSymbols(zip);
+  await keepSymbols(symbols);
   signForUpdates(join(place, 'out'));
   console.log('Not notarized, for trying only:\n' + zip + '\n' + dmg);
 } else {
@@ -52,6 +52,6 @@ if (values.rehearsal) {
   if (key.SPARKLE_ED_PRIVATE_KEY && publicKeyOf(updatePrivateKey(key)) !== publicKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');
   const paths = nativeMacArtifactPaths(root, version);
   await notarizeMacRelease({ root, version, app: releaseApp, ...options, paths, verify: async (app, identity) => printReport(app, await verifyApp(app, { identity })) });
-  await keepSymbols(paths.zip);
+  await keepSymbols(paths.symbols);
   signForUpdates(join(root, 'out'));
 }
