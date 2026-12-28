@@ -11,19 +11,19 @@ const { release: template } = JSON.parse(await readFile('mac/Tests/UpdatesTests/
 const native = (version: string, more = {}) => ({ ...template, version, ...more });
 const electron = (version: string) => ({ version, url: `https://example.invalid/${version}.zip`, name: version, notes: '', pub_date: '2026-12-14T00:00:00Z', sha256: 'a'.repeat(64), size: 1000 });
 const feed = (channel: UpdateChannel, release: object | null) => ({ schemaVersion: 1, channel, platform: 'darwin-arm64', release });
-const chosen = (value: unknown, { channel = 'stable' as UpdateChannel, platform = 'darwin-arm64', installed = '1.1.0', system = '26.0' } = {}) =>
+const chosen = (value: unknown, { channel = 'stable' as UpdateChannel, platform = 'darwin-arm64', installed = '1.1.0', system = '15.0' } = {}) =>
   selectHandover(value, channel, platform, installed, system)?.version;
 
-test('the bridge hands over on Apple silicon with macOS 26 or later, and nowhere else', () => {
+test('the bridge hands over on Apple silicon with macOS 15 or later, and nowhere else', () => {
   const value = feed('stable', native('1.2.0'));
-  for (const system of ['26.0', '26.0.0', '26.2.1', '27.0']) assert.equal(chosen(value, { system }), '1.2.0', system);
-  for (const system of ['13.7.8', '14.8.3', '15.0', '15.6.1', '']) assert.equal(chosen(value, { system }), undefined, system);
+  for (const system of ['15.0', '15.0.0', '15.6.1', '26.0', '26.2.1']) assert.equal(chosen(value, { system }), '1.2.0', system);
+  for (const system of ['13.7.8', '14.0', '14.8.3', '']) assert.equal(chosen(value, { system }), undefined, system);
   // Not even for a release that claims to run there.
   assert.equal(chosen(feed('stable', native('1.2.0', { minimumSystemVersion: '14.0' })), { system: '14.8.3' }), undefined);
   assert.equal(chosen(value, { platform: 'darwin-x64' }), undefined);
   assert.equal(chosen({ ...value, platform: 'darwin-x64' }, { platform: 'darwin-x64' }), undefined);
-  assert.equal(chosen(feed('stable', native('1.3.0', { minimumSystemVersion: '27.0' })), { system: '26.2' }), undefined);
-  assert.equal(chosen(feed('stable', native('1.3.0', { minimumSystemVersion: '27.0' })), { system: '27.0' }), '1.3.0');
+  assert.equal(chosen(feed('stable', native('1.3.0', { minimumSystemVersion: '26.0' })), { system: '15.6' }), undefined);
+  assert.equal(chosen(feed('stable', native('1.3.0', { minimumSystemVersion: '26.0' })), { system: '26.0' }), '1.3.0');
 });
 
 test('the bridge takes only a later native release, and a native beta only in the beta channel', () => {
@@ -54,7 +54,7 @@ const given = (version: string, folder = '') => [`default ${base}${folder}/relea
 /** One check of a 1.1.0: what was asked for, what Squirrel was given, and which trouble was logged. */
 async function check(answers: Record<string, Answer>, options: { platform?: string; system?: string; refuse?: boolean } = {}) {
   const asked: string[] = [], calls: string[] = [], logged: string[] = [];
-  await checkUpdateFeed({ baseURL: base, channel: 'stable', platform: options.platform ?? 'darwin-arm64', system: options.system ?? '26.0', installed: '1.1.0', patience: 200,
+  await checkUpdateFeed({ baseURL: base, channel: 'stable', platform: options.platform ?? 'darwin-arm64', system: options.system ?? '15.0', installed: '1.1.0', patience: 200,
     request: (async (url: string) => { asked.push(url); return (answers[url] ?? http(404))(); }) as typeof fetch,
     current: () => { calls.push('current'); }, handingOver: () => { calls.push('handing over'); }, log: (text) => { logged.push(text); },
     native: { setFeedURL: ({ url, serverType }) => { if (options.refuse) throw new Error('refused'); calls.push(serverType + ' ' + url); }, checkForUpdates: () => { calls.push('check'); } } });
@@ -86,7 +86,7 @@ test('with no native release for this Mac, or any trouble with its feed, the che
   const quiet: Record<string, Record<string, Answer>> = {
     'an empty one': { [nativeHead]: json(feed('stable', null)) },
     'a malformed release': { [nativeHead]: json(feed('stable', { version: '1.2.0' })) },
-    'a later macOS needed': { [nativeHead]: json(feed('stable', native('1.2.0', { minimumSystemVersion: '27.0' }))) },
+    'a later macOS needed': { [nativeHead]: json(feed('stable', native('1.2.0', { minimumSystemVersion: '26.0' }))) },
     'one that is not later': { [nativeHead]: json(feed('stable', native('1.1.0'))) },
   };
   const trouble: Record<string, Record<string, Answer>> = {
@@ -108,15 +108,15 @@ test('with no native release for this Mac, or any trouble with its feed, the che
   })));
 });
 
-test('macOS 15 and Intel ask only for the old feed', async () => {
-  assert.deepEqual(await check({ ...old('1.1.1'), ...handover }, { system: '15.6.1' }), { asked: [oldHead, oldRelease].sort(), calls: given('1.1.1'), logged: [] });
+test('macOS 14 and Intel ask only for the old feed', async () => {
+  assert.deepEqual(await check({ ...old('1.1.1'), ...handover }, { system: '14.8.3' }), { asked: [oldHead, oldRelease].sort(), calls: given('1.1.1'), logged: [] });
   const intel = base + '/stable/darwin-x64/RELEASES.json';
   assert.deepEqual(await check({ ...handover, [intel]: json({ ...feed('stable', null), platform: 'darwin-x64' }) }, { platform: 'darwin-x64' }), { asked: [intel], calls: ['current'], logged: [] });
 });
 
 test('trouble with the old feed is reported when there is nothing to hand over to', async () => {
   await assert.rejects(check({ [oldHead]: http(503) }), /HTTP 503/);
-  await assert.rejects(check({ [oldHead]: http(503), ...handover }, { system: '15.6.1' }), /HTTP 503/);
+  await assert.rejects(check({ [oldHead]: http(503), ...handover }, { system: '14.8.3' }), /HTTP 503/);
 });
 
 // Real failures (a signature, a download) come later, as an event: the next test.
@@ -126,7 +126,7 @@ test('an address that Squirrel refuses at once ends the check', async () => {
 
 test('after a hand-over that failed, a repaired bridge is taken; without one the native app is tried again, with a message of its own', async (t) => {
   let answers: Record<string, Answer> = { ...none, ...handover }, calls: string[] = [];
-  const checkFeed = () => checkUpdateFeed({ baseURL: base, channel: 'stable', platform: 'darwin-arm64', system: '26.0', installed: '1.1.0', patience: 200,
+  const checkFeed = () => checkUpdateFeed({ baseURL: base, channel: 'stable', platform: 'darwin-arm64', system: '15.0', installed: '1.1.0', patience: 200,
     request: (async (url: string) => (answers[url] ?? http(404))()) as typeof fetch, current: () => updater.current(), handingOver: () => updater.handingOver(),
     native: { setFeedURL: ({ url }) => { calls.push(url); }, checkForUpdates: () => {
       // As Squirrel: what goes wrong is an event, long after the call.

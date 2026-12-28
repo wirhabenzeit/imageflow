@@ -168,6 +168,7 @@ public struct AssetTextCard: View {
         .modifier(AssetCardGround(isSelected: model.isSelected))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words.label)
+        .accessibilityAddTraits(model.isSelected ? .isSelected : [])
     }
 }
 
@@ -206,6 +207,7 @@ public struct AssetFileCard: View {
         .modifier(AssetCardGround(isSelected: model.isSelected))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words.label)
+        .accessibilityAddTraits(model.isSelected ? .isSelected : [])
     }
 }
 

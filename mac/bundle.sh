@@ -11,7 +11,7 @@ version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
 sparkle="$PWD/.build/sparkle"
 sparkle_version=2.11.1
-flags=(-O2 -mmacosx-version-min=26.0 -std=c++20 -fobjc-arc -I"$sdk")
+flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
 
 # Something is not installed or built: a development build goes without it, a release build fails.
 lacks() {
@@ -126,7 +126,7 @@ agent_helper() {
 app_plist() {
   # $1 Contents folder
   sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; ' \
-    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/26.0/' mac/Info.plist > "$1/Info.plist"
+    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' mac/Info.plist > "$1/Info.plist"
 }
 # Chromium runs its processes in five apps of its own, all with one program.
 helpers() {
@@ -146,7 +146,7 @@ helpers() {
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>$helper</string>
 <key>CFBundleName</key><string>$helper</string>
-<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>

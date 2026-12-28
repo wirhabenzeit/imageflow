@@ -5,8 +5,8 @@ import PackageDescription
 
 let package = Package(
     name: "ImageFlowMac",
-    // A string: `.v26` needs a later tools version.
-    platforms: [.macOS("26.0"), .iOS("18.0")],
+    // A string: `.v15` / `.v18` need tools version 6.
+    platforms: [.macOS("15.0"), .iOS("18.0")],
     products: [
         // For mac/AgentHelper, the program agents start.
         .library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"]),

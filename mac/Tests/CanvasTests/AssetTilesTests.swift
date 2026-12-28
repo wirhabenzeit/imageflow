@@ -24,7 +24,8 @@ final class AssetTilesTests: XCTestCase {
         strip.model.apply(AssetState(photos: (0..<count).map { n in
             PhotoAsset(id: "p\(n)", title: "p\(n)", fileName: "p\(n).jpg", thumbnailPath: nil, originalPath: "/nowhere/p\(n).jpg", rating: nil, flag: nil, usage: "", unused: true, aspectRatio: [1.5, 0.67, 1.78, 1][n % 4],
                        captured: String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60))
-        }, texts: (0..<3).map { TextAsset(id: "t\($0)", title: "A text", fileName: "t\($0).md", excerpt: "It begins", words: 12, originalPath: "/nowhere/t\($0).md", usage: "", unused: true) }))
+        }, texts: (0..<3).map { TextAsset(id: "t\($0)", title: "A text", fileName: "t\($0).md", excerpt: "It begins", words: 12, originalPath: "/nowhere/t\($0).md", usage: "", unused: true) },
+            files: (0..<3).map { FileAsset(id: "f\($0)", fileName: "f\($0).gpx", originalPath: nil, usage: "", unused: true) }))
         strip.model.updateView { $0.grouping = grouping }
         settle()
     }
@@ -71,14 +72,47 @@ final class AssetTilesTests: XCTestCase {
         XCTAssertEqual(strip.selectedIDs, ["p1", "p2", "p3"])
         click(middle(2), .command)
         XCTAssertEqual(strip.selectedIDs, ["p1", "p3"])
+        var opened = 0
+        strip.tiles.onOpen = { opened += 1 }
+        click(middle(0))
+        // SwiftUI counts by the time between them, whatever the events say: sooner, these are the two clicks that open a tile, and it is not said whether the second counts alone as well.
+        settle(NSEvent.doubleClickInterval + 0.1)
         let before = chosen
         click(middle(0))
-        click(middle(0))
         XCTAssertEqual(strip.selectedIDs, ["p0"])
-        XCTAssertEqual(chosen, before + 2, "a click on what is selected is told, too")
+        XCTAssertEqual([chosen, opened], [before + 1, 0], "a click on what is selected is told, too")
         let beside = strip.tileFrames[0]
         click(NSPoint(x: beside.minX - 6, y: beside.midY))
         XCTAssertEqual(strip.selectedIDs, [])
+    }
+
+    func testAClickBesideOrBelowAShortListClearsTheSelection() throws {
+        fill(2)
+        let tile = try XCTUnwrap(strip.tileFrames.last)
+        XCTAssertLessThan(tile.maxX, 700)
+        for place in [NSPoint(x: 800, y: tile.midY), NSPoint(x: 800, y: 3), NSPoint(x: tile.midX, y: 3)] {
+            strip.select(ids: ["p0"])
+            click(place)
+            XCTAssertEqual(strip.selectedIDs, [], "at \(place)")
+        }
+        XCTAssertEqual(scroll.documentView?.frame.width, 900, "it does not scroll")
+    }
+
+    /// As the menu sends it.
+    func testSelectAllTakesTheTabWhileTheStripHasTheKeys() {
+        fill(40)
+        let all = #selector(NSResponder.selectAll(_:))
+        window.makeFirstResponder(nil)
+        XCTAssertNotEqual(window.firstResponder?.tryToPerform(all, with: nil), true, "the strip has no keys yet")
+        click(middle(1))
+        var chosen = 0
+        strip.onChoose = { chosen += 1 }
+        XCTAssertEqual(window.firstResponder?.tryToPerform(all, with: nil), true)
+        XCTAssertEqual(strip.selectedIDs.count, 40)
+        XCTAssertEqual(chosen, 1)
+        strip.model.setTab(.text)
+        XCTAssertEqual(window.firstResponder?.tryToPerform(all, with: nil), true)
+        XCTAssertEqual(strip.selectedIDs, ["t0", "t1", "t2"])
     }
 
     func testKeysMoveTheSelectionOfTheClickedTile() {
@@ -210,13 +244,18 @@ final class AssetTilesTests: XCTestCase {
     /// What is dragged is read as the canvas reads it.
     func testADragOfASelectedTileTakesTheSelection() throws { try drag(tile: 2, takes: ["p1", "p2", "p3"]) }
     func testADragOfAnotherTileTakesItAlone() throws { try drag(tile: 0, takes: ["p0"]) }
-    private func drag(tile: Int, takes wanted: [String]) throws {
+    func testADragOfTextsAndFiles() throws {
+        try drag(.text, tile: 1, selected: ["t0", "t1"], takes: ["t0", "t1"])
+        try drag(.file, tile: 2, selected: ["f0", "f1"], takes: ["f2"])
+    }
+    private func drag(_ kind: AssetKind = .photo, tile: Int, selected: [String] = ["p1", "p2", "p3"], takes wanted: [String]) throws {
         fill(40)
-        let begin = NSSelectorFromString("beginDraggingSessionWithItems:gesture:source:")
-        let own = try XCTUnwrap(class_getInstanceMethod(NSView.self, begin)), spy = try XCTUnwrap(class_getInstanceMethod(NSView.self, #selector(NSView.beganDrag(_:gesture:source:))))
+        strip.model.setTab(kind)
+        let begin = NSSelectorFromString("beginDraggingSessionWithItems:event:source:")
+        let own = try XCTUnwrap(class_getInstanceMethod(NSView.self, begin)), spy = try XCTUnwrap(class_getInstanceMethod(NSView.self, #selector(NSView.beganDrag(_:event:source:))))
         method_exchangeImplementations(own, spy)
         defer { method_exchangeImplementations(own, spy) }
-        strip.select(ids: ["p1", "p2", "p3"])
+        strip.select(ids: selected)
         settle()
         NSView.dragged = nil
         let place = middle(tile)
@@ -228,8 +267,12 @@ final class AssetTilesTests: XCTestCase {
         let items = try XCTUnwrap(NSView.dragged, "a drag began"), pasteboard = NSPasteboard(name: .init("tiles-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         XCTAssertTrue(pasteboard.writeObjects(items.compactMap { $0.item as? NSPasteboardWriting }))
-        XCTAssertEqual(DraggedAsset.all(pasteboard), wanted.map { DraggedAsset(kind: .photo, id: $0) })
-        XCTAssertEqual(strip.selectedIDs, ["p1", "p2", "p3"], "a drag selects nothing")
+        XCTAssertEqual(DraggedAsset.all(pasteboard), wanted.map { DraggedAsset(kind: kind, id: $0) })
+        XCTAssertEqual(strip.selectedIDs, selected, "a drag selects nothing")
+        for item in items { XCTAssertNotNil(item.imageComponents?.first?.contents, "it has a picture") }
+        // The release of the button went to the drag, and the strip never hears of it.
+        click(middle(0))
+        XCTAssertEqual(strip.selectedIDs.count, 1, "the next click counts")
     }
 
     func testTheRingOfASelectedTile() throws {
@@ -260,8 +303,8 @@ final class AssetTilesTests: XCTestCase {
 
 private extension NSView {
     static var dragged: [NSDraggingItem]?
-    @objc func beganDrag(_ items: [NSDraggingItem], gesture: NSGestureRecognizer, source: any NSDraggingSource) -> NSDraggingSession? {
+    @objc func beganDrag(_ items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
         Self.dragged = items
-        return nil
+        return NSDraggingSession()
     }
 }

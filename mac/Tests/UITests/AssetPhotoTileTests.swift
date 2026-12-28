@@ -1,6 +1,7 @@
 import CoreGraphics
 import ImageIO
 @testable import ImageFlowUI
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 
@@ -53,6 +54,19 @@ final class AssetPhotoTileTests: XCTestCase {
         XCTAssertNil(AssetPhotoBadges(one, detail: AssetTileDetail(hiddenMarks: [.flag, .heart, .stars])).mark)
         XCTAssertNil(AssetPhotoBadges(one, detail: AssetTileDetail(hiddenMarks: [.color])).color)
         XCTAssertEqual(AssetPhotoBadges(photo("five", rating: 5), detail: AssetTileDetail()).mark, "star.fill")
+    }
+
+    /// A mark in one colour with what it lies on is a blank dot: then these look alike.
+    func testEveryMarkLooksDifferent() throws {
+        var seen: [String: Data] = [:]
+        let photos = (1...5).map { photo("\($0)", rating: $0) } + [photo("pick", flag: "pick"), photo("reject", flag: "reject")]
+        for photo in photos {
+            let renderer = ImageRenderer(content: AssetMarkChip(symbol: try XCTUnwrap(AssetPhotoBadges(photo, detail: AssetTileDetail()).mark), color: nil).frame(width: 30, height: 20))
+            renderer.scale = 2
+            let pixels = try XCTUnwrap(renderer.cgImage?.dataProvider?.data as Data?)
+            for (other, theirs) in seen { XCTAssertNotEqual(pixels, theirs, "\(photo.id) and \(other)") }
+            seen[photo.id] = pixels
+        }
     }
 
     func testARejectedPhotoIsDimmedWhileItsFlagShows() {

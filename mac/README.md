@@ -25,7 +25,7 @@ npm run test:mac:headless  # the same with nothing left out; also nightly in CI
 `node mac/test.mjs` runs the test targets in four processes at once. It replays the golden cases of each kind once, skips disk images and long timeouts, and does not wait for the disk after each file that is saved (`DiskFlush`), like `swift test --package-path mac`, which each pull request runs.
 `IMAGEFLOW_FULL_TESTS=1` runs everything, as `test:mac:headless` does each night. Set it after a change of the rules, their fixtures or how a book is saved.
 
-The app needs macOS 26. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
+The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
 
 GitHub's hosted Macs, which build the releases, have an older compiler than Xcode 27: Swift 6.3.3, of Xcode 26.6. CI's `swift` job compiles the modules and tests with it, but not the app itself. To build the app with it on a Mac
 that has both, without `xcode-select` and in a worktree of its own, so that the two builds do not mix, after `npm ci && npm run build` (`SDKROOT`, since without it `clang++` can take the SDK of the Command Line Tools):
@@ -38,7 +38,7 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
 ### Checks
 
 `node mac/checks/run.mjs` runs the checks in `mac/checks` with the built app, up to four at a time, and `node mac/checks/run.mjs zoom sync` these two. The app stays in the background meanwhile:
-it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance.
+it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps is one: no view then scrolls by the wheel (`caffeinate -du` wakes it and keeps it awake).
 
 A check that fails is run once more by itself. One that then passes is listed as `UNSTEADY`: the check needs work, or is to go. No check may take longer than five minutes.
 
@@ -543,7 +543,7 @@ labels, favorites); a rejected photo is dimmed while its flag shows.
 window: menu bar and Undo stay those of the book.
 
 **The tiles** are SwiftUI, in a row whose places are known before anything is drawn (`AssetTileLayout`): a photo's width follows from its shape and the height of the strip. So only the tiles in sight and a few on either side are made, a resize scrolls to the right place in
-the same step, and clicks, drags and scrolls need no collection view. `AssetStripView` around them keeps what only AppKit has: the files dropped on the strip, the wheel over its header, the keys, the context menu and Quick Look. A drag of a selected tile takes the whole selection along,
+the same step, and clicks and scrolls need no collection view. `AssetStripView` around them keeps what only AppKit has: the files dropped on the strip, the wheel over its header, the keys, the context menu, Quick Look and the drag of tiles (`AssetTilesHost`: SwiftUI drags several only from macOS 26 on). A drag of a selected tile takes the whole selection along,
 one of any other tile that tile alone. There is no selecting with a box: ⇧ and ⌘ extend the selection, and a click on a heading takes its group.
 
 The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files a larger icon. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle

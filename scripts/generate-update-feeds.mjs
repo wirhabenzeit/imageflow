@@ -43,7 +43,7 @@ export async function nativeUpdateAssets(releases, repo, request = fetch) {
 }
 export async function generateUpdateFeeds(releases, destination, repo = 'wirhabenzeit/imageflow', nativeAssets = new Map()) {
   // Validate every platform before writing any files or replacing a published site.
-  // By its version, not only by the names of its files, a release is in the feed of one app: macOS 13 to 15 keep the newest 1.1.
+  // By its version, not only by the names of its files, a release is in the feed of one app: macOS 13 and 14 keep the newest 1.1.
   const of = (app) => releases.filter(({ tag_name: tag }) => appOfTag(tag) === app);
   const platforms = ['darwin-arm64', 'darwin-x64'].map((platform) => ({ platform, ...buildUpdateFeeds(of('electron'), platform, repo) }));
   const native = buildNativeUpdateFeeds(of('native'), nativeAssets, repo);

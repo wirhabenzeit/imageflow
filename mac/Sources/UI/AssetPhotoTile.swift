@@ -227,7 +227,7 @@ private struct AssetTextChip: View {
 }
 
 /// The marks a person curates by: a symbol in white, and the colour label's dot beside it.
-private struct AssetMarkChip: View {
+struct AssetMarkChip: View {
     let symbol: String?
     let color: AssetColorLabel?
 

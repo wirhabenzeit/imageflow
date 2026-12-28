@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "AgentHelper",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v15)],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk", exact: "1.0.0"),
         .package(path: ".."),

@@ -33,6 +33,11 @@ public final class AssetTilesModel {
         public let index: Int
         public let place: AssetTileLayout.Tile
         public let content: Content
+
+        /// Whether the pencil of a text is there, from the upper left corner of the tile.
+        @MainActor public func isPencil(at point: CGPoint) -> Bool {
+            if case .text(let card) = content { card.parts.frames["edit"]?.contains(point) == true } else { false }
+        }
     }
     /// What a click does to the selection.
     public enum Click { case only, toggles, extends }
@@ -41,6 +46,8 @@ public final class AssetTilesModel {
     public private(set) var layout = AssetTileLayout()
     /// The tiles in sight and those a little beyond.
     public private(set) var shown: [Shown] = []
+    /// The groups with a part there, whose headings are made.
+    public private(set) var shownRuns: [AssetTileLayout.Run] = []
     public private(set) var selection: Set<String> = []
     var position = ScrollPosition()
 
@@ -50,7 +57,6 @@ public final class AssetTilesModel {
     @ObservationIgnored public var onOpen: (() -> Void)?
     /// Any click, also beside the tiles.
     @ObservationIgnored public var onClick: (() -> Void)?
-    @ObservationIgnored public var onDragging: ((Bool) -> Void)?
     /// What the pencil of a text does; nil for one that cannot be edited.
     @ObservationIgnored public var editor: ((TextAsset) -> (() -> Void)?)?
     @ObservationIgnored public var sourceIcon: ((AssetSource) -> CGImage?)?
@@ -133,7 +139,9 @@ public final class AssetTilesModel {
         madeAt = Int((offset / Self.step).rounded(.down))
         let from = CGFloat(madeAt - 1) * Self.step, detail = self.detail
         let made = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, $0.content) })
-        shown = layout.tiles(in: from...(from + viewport.width + 3 * Self.step)).map { index in
+        let span = from...(from + viewport.width + 3 * Self.step), runs = layout.runs.filter { $0.x < span.upperBound && $0.x + $0.width > span.lowerBound }
+        if runs != shownRuns { shownRuns = runs }
+        shown = layout.tiles(in: span).map { index in
             let asset = assets[index], key = Key(asset.kind, asset.id), isSelected = selection.contains(asset.id)
             return Shown(id: key, index: index, place: layout.tiles[index], content: content(of: asset, made[key], isSelected, detail))
         }
@@ -251,6 +259,12 @@ public final class AssetTilesModel {
         guard ids != selection else { return }
         selection = ids
         for tile in shown { tile.content.isSelected = ids.contains(tile.id.id) }
+    }
+
+    public func selectAll() {
+        guard !assets.isEmpty else { return }
+        mark(Set(assets.map(\.id)))
+        onChoose?()
     }
 
     /// As a click on the heading of a group does.

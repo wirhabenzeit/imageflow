@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The tiles of the asset strip in one row that scrolls sideways, with the headings of their groups. Only the tiles in sight are made (`AssetTilesModel`), each at the place that
-/// `AssetTileLayout` has for it.
+/// `AssetTileLayout` has for it. On the Mac the view that hosts it drags them.
 public struct AssetTilesView: View {
     @Bindable var model: AssetTilesModel
 
@@ -11,7 +11,8 @@ public struct AssetTilesView: View {
         let layout = model.layout
         ScrollView(.horizontal) {
             ZStack(alignment: .topLeading) {
-                Color.clear.contentShape(.rect).frame(width: layout.width).frame(maxHeight: .infinity)
+                // Also beside a list that is shorter than the strip.
+                Color.clear.contentShape(.rect).containerRelativeFrame(.horizontal) { width, _ in max(width, layout.width) }.frame(maxHeight: .infinity)
                     .onTapGesture { model.clickBeside() }
                     .accessibilityHidden(true)
                 ForEach(model.shown) { tile in
@@ -19,7 +20,7 @@ public struct AssetTilesView: View {
                         .frame(width: tile.place.width, height: layout.tileHeight)
                         .offset(x: tile.place.x, y: layout.top)
                 }
-                ForEach(layout.runs, id: \.section) { run in
+                ForEach(model.shownRuns, id: \.section) { run in
                     AssetRunHeading(run: run) { model.selectSection(run.section) }.offset(x: run.x)
                 }
             }
@@ -28,7 +29,6 @@ public struct AssetTilesView: View {
         .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { model.scrolled(to: $1) }
         .onChange(of: model.position.isPositionedByUser) { if $1 { model.isScrolled() } }
-        .modifier(AssetTileDrags(model: model))
         .overlay { AssetEmptyStateView(model: model.list) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Assets")
@@ -45,8 +45,10 @@ private struct AssetTileButton: View {
         AssetTileFace(content: tile.content, sourceIcon: model.sourceIcon)
             .contentShape(.rect)
             .gesture(clicks)
-            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { if !isPencil($0.location) { model.onOpen?() } })
-            .modifier(AssetTileDrag(id: tile.id))
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { if !tile.isPencil(at: $0.location) { model.onOpen?() } })
+            #if !os(macOS)
+            .draggable(AssetDragItem(tile.id))
+            #endif
             .accessibilityIdentifier("assets.\(tile.id.kind.rawValue).\(tile.index)")
             .accessibilityAction { model.click(tile.id.id) }
     }
@@ -60,10 +62,6 @@ private struct AssetTileButton: View {
         #else
         return click
         #endif
-    }
-
-    private func isPencil(_ place: CGPoint) -> Bool {
-        if case .text(let card) = tile.content { card.parts.frames["edit"]?.contains(place) == true } else { false }
     }
 }
 
@@ -97,40 +95,5 @@ private struct AssetRunHeading: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// A tile of the selection takes all of it along, any other goes alone and leaves the selection as it is.
-private struct AssetTileDrag: ViewModifier {
-    let id: AssetTilesModel.Key
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.draggable(containerItemID: id)
-        #else
-        content.draggable(AssetDragItem(id))
-        #endif
-    }
-}
-
-private struct AssetTileDrags: ViewModifier {
-    let model: AssetTilesModel
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .dragContainer(for: AssetDragItem.self) { ids in ids.map(AssetDragItem.init) }
-            .dragContainerSelection(model.selectedKeys)
-            .dragConfiguration(DragConfiguration(allowMove: false))
-            .dragPreviewsFormation(.stack)
-            .onDragSessionUpdated { session in
-                switch session.phase {
-                case .initial, .active: model.onDragging?(true)
-                default: model.onDragging?(false)
-                }
-            }
-        #else
-        content
-        #endif
     }
 }

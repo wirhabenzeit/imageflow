@@ -34,7 +34,7 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 
 /// The asset strip in the window of a book. Its header and its tiles are SwiftUI (`AssetHeaderContentView`, `AssetTilesView`); what it lists is `AssetStripModel`'s, and what is
 /// selected and in sight `AssetTilesModel`'s. This view has what only AppKit does: the files dropped on it, with Option for the other way to import them, the wheel beside the tiles,
-/// the context menu and Quick Look.
+/// the context menu and Quick Look; the drag of tiles is `AssetTilesHost`'s.
 ///
 /// `BookWindowController` pushes fresh snapshots through `apply` (which preserves
 /// the selection, the scroll position and the on-screen tiles), tells of drags through
@@ -44,7 +44,7 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 @MainActor
 public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate {
     /// A tile is being dragged, or not any more. The canvas takes the drag itself (CanvasDrops.swift).
-    public var onDragging: ((Bool) -> Void)? { get { tiles.onDragging } set { tiles.onDragging = newValue } }
+    public var onDragging: ((Bool) -> Void)? { get { tilesHost.onDragging } set { tilesHost.onDragging = newValue } }
     /// Place on Current Spread, for the chosen assets of one kind; nil leaves the menu item out.
     public var onPlace: ((AssetKind, [String]) -> Void)?
     /// Whether the live editor can take a placement now; the menu item is disabled otherwise.
@@ -447,11 +447,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// For checks: what is dragged when this tile is pressed and moved, with the selection as it is.
     public func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
         guard model.activeTab == kind, tiles.shows(id) else { return [] }
-        return tiles.dragged(with: .init(kind, id)).map {
-            let item = NSPasteboardItem()
-            item.setString(AssetDragItem($0).text, forType: AssetKind.pasteboardType)
-            return item
-        }
+        return tiles.dragged(with: .init(kind, id)).map { AssetDragItem($0).pasteboardItem }
     }
 
     // MARK: - The menus of the header

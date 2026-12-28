@@ -105,7 +105,7 @@ try {
     const bytes = await readFile(zip);
     offered = { version: to, url: new URL('/native.zip', plan.baseURL).href, name: to, notes: '', pub_date: new Date().toISOString(), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
       // Squirrel does not read these; the signature only has to look like one.
-      build: buildNumber(to), minimumSystemVersion: '26.0', edSignature: Buffer.alloc(64, 7).toString('base64') };
+      build: buildNumber(to), minimumSystemVersion: '15.0', edSignature: Buffer.alloc(64, 7).toString('base64') };
     assert.equal(await teamOf(next), await teamOf(installed), 'Both apps are of one team');
     await fixtures('trust');
     await serve();

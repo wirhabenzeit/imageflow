@@ -680,6 +680,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// access; naming the photos (their archival cloud identifiers) does.
     @objc func importFromPhotos() {
         guard acceptsEdits else { return }
+        guard #available(macOS 15.2, *) else {
+            alertSheet("Photos from Apple Photos need macOS 15.2 or later.",
+                       detail: "To use these photos anyway, export them from Photos (File → Export) and import the files.")
+            return
+        }
         // Through the app's Photos library, so that an answer to the system prompt is its status: the pictures imported here do not show as unreadable.
         let library = photosLibrary
         switch library?.status ?? "unsupported-build" {
@@ -697,6 +702,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
+    @available(macOS 15.2, *)
     private func showPhotosPicker() {
         var configuration = PHPickerConfiguration(photoLibrary: PHPhotoLibrary.shared())
         configuration.selectionLimit = 0

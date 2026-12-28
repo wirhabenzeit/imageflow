@@ -48,6 +48,19 @@ final class AssetTilesModelTests: XCTestCase {
         XCTAssertEqual(layout.tiles.count, 3)
     }
 
+    func testOnlyTheHeadingsInSightAreMade() {
+        let tiles = model((0..<900).map { n in
+            PhotoAsset(id: "p\(n)", title: "", fileName: "", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: 1, captured: String(format: "%04d-01-01T10:00:00", 1000 + n / 3))
+        }, grouping: .day)
+        XCTAssertEqual(tiles.layout.runs.count, 300)
+        for distance in [CGFloat(0), 20000, 1e6] {
+            tiles.scroll(by: distance)
+            let sight = tiles.offset...(tiles.offset + 300), wanted = tiles.layout.runs.filter { $0.x < sight.upperBound && $0.x + $0.width > sight.lowerBound }.map(\.section)
+            XCTAssertTrue(Set(wanted).isSubset(of: tiles.shownRuns.map(\.section)), "at \(distance)")
+            XCTAssertLessThan(tiles.shownRuns.count, 9)
+        }
+    }
+
     func testAScrollerThatIsAlwaysShownHasItsRoom() {
         let tiles = model([photo("a")])
         tiles.resize(to: CGSize(width: 300, height: 113), scroller: 17)
