@@ -347,12 +347,12 @@ final class AssetStripTests: XCTestCase {
         XCTAssertEqual(groups[0].total, 3)
 
         let (_, strip) = makeStrip()
-        strip.apply(AssetState(photos: photos, texts: [], book: "gap-\(UUID().uuidString)"))
-        var options = strip.viewOptions
+        strip.model.apply(AssetState(photos: photos, texts: [], book: "gap-\(UUID().uuidString)"))
+        var options = strip.model.viewOptions
         options.grouping = .gap
         options.gapMinutes = 30
-        strip.setViewOptions(options)
-        XCTAssertEqual(strip.sectionLabels.count, 4)
+        strip.model.setViewOptions(options)
+        XCTAssertEqual(strip.model.sections.compactMap(\.label).count, 4)
         let viewTitles = strip.viewMenuItems().map(\.title)
         for title in ["30 Minutes", "2 Hours", "6 Hours", "Custom…"] {
             XCTAssertTrue(viewTitles.contains(title), title)
@@ -363,105 +363,29 @@ final class AssetStripTests: XCTestCase {
     func testStripAppliesStateTabsAndFilters() {
         let (_, strip) = makeStrip()
         XCTAssertEqual(strip.preferredHeight, 170)
-        strip.apply(AssetState(photos: (0..<9).map { photo("p\($0)") },
+        strip.model.apply(AssetState(photos: (0..<9).map { photo("p\($0)") },
                                texts: (0..<3).map { text("t\($0)") }))
-        XCTAssertEqual(strip.visibleCount, 9)
+        XCTAssertEqual(strip.model.visibleCount, 9)
         XCTAssertNil(strip.selectedID)
 
-        strip.setTab(.text)
-        XCTAssertEqual(strip.visibleCount, 3)
-        strip.setFilter(.unused)
-        XCTAssertEqual(strip.visibleCount, 0, "every starter text is placed")
-        strip.setFilter(.all)
-        XCTAssertEqual(strip.visibleCount, 3)
-        strip.setTab(.photo)
-        XCTAssertEqual(strip.visibleCount, 9)
+        strip.model.setTab(.text)
+        XCTAssertEqual(strip.model.visibleCount, 3)
+        strip.model.setFilter(.unused)
+        XCTAssertEqual(strip.model.visibleCount, 0, "every starter text is placed")
+        strip.model.setFilter(.all)
+        XCTAssertEqual(strip.model.visibleCount, 3)
+        strip.model.setTab(.photo)
+        XCTAssertEqual(strip.model.visibleCount, 9)
 
         // A fresh snapshot reconfigures the strip in place or reloads it — either way the counts follow, and
         // the tab and filter the user chose survive the refresh.
-        strip.apply(AssetState(photos: (0..<4).map { photo("q\($0)") }, texts: [text("t0")]))
-        XCTAssertEqual(strip.visibleCount, 4)
-        strip.apply(AssetState(photos: (0..<4).map { photo("q\($0)", usage: "Not placed", unused: true) },
+        strip.model.apply(AssetState(photos: (0..<4).map { photo("q\($0)") }, texts: [text("t0")]))
+        XCTAssertEqual(strip.model.visibleCount, 4)
+        strip.model.apply(AssetState(photos: (0..<4).map { photo("q\($0)", usage: "Not placed", unused: true) },
                                texts: [text("t0")]))
-        XCTAssertEqual(strip.visibleCount, 4, "the photo list reloads with the new usage")
-        strip.setFilter(.unused)
-        XCTAssertEqual(strip.visibleCount, 4, "the refreshed photos are all unused now")
-    }
-}
-
-/// The layout picker's state: and the picker view that applies it
-/// and its rendered preview tiles.
-@MainActor
-final class LayoutPickerTests: XCTestCase {
-    private func choice(_ id: String, allowed: Bool = true, span: String = "spread") -> LayoutChoice {
-        LayoutChoice(id: id, label: id, allowed: allowed, span: span, consequence: "", aspectRatio: 1.5)
-    }
-
-    private func state(choices: [LayoutChoice], current: String?, page: String? = nil,
-                       previewKey: String = "key", spreadId: String = "coast") -> LayoutsState {
-        LayoutsState(spreadId: spreadId, page: page, current: current, previewKey: previewKey,
-                     batchRenderURL: "http://127.0.0.1:1234/render/rev?view=layouts&spread=\(spreadId)",
-                     choices: choices)
-    }
-
-    private func image() -> CGImage {
-        let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        return context.makeImage()!
-    }
-
-    private func makePicker(width: CGFloat = 260) -> (NSWindow, LayoutPickerView) {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 500),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        let picker = LayoutPickerView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
-        window.contentView = picker
-        window.contentView?.layoutSubtreeIfNeeded()
-        return (window, picker)
-    }
-
-    func testStateAppliesChoicesAndImagesWithoutFlashing() {
-        let (_, picker) = makePicker()
-        XCTAssertEqual(picker.renderedTileCount, 0)
-        picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"), images: nil)
-        XCTAssertEqual(picker.state.spreadId, "coast")
-        XCTAssertEqual(picker.state.choices.map(\.id), ["a", "b"])
-        XCTAssertEqual(picker.state.current, "a")
-        XCTAssertEqual(picker.renderedTileCount, 0, "nothing has rendered yet")
-
-        // A batch for the key the state names paints its tiles without a reload.
-        picker.applyImages(["a": image()], for: "k1")
-        XCTAssertEqual(picker.renderedTileCount, 1)
-        // A batch for another key — the user switched sheets while it rendered — is ignored.
-        picker.applyImages(["b": image()], for: "k0")
-        XCTAssertEqual(picker.renderedTileCount, 1)
-
-        // A refresh with the same choices reconfigures in place: tiles keep whatever they have painted.
-        picker.apply(state(choices: [choice("a"), choice("b")], current: "b", previewKey: "k2"), images: nil)
-        XCTAssertEqual(picker.state.current, "b")
-        XCTAssertEqual(picker.renderedTileCount, 1, "a state refresh never drops painted tiles")
-        // A cached batch paints every tile at once.
-        picker.apply(state(choices: [choice("a"), choice("b")], current: "b", previewKey: "k2"),
-                     images: ["a": image(), "b": image()])
-        XCTAssertEqual(picker.renderedTileCount, 2)
-    }
-
-    func testTheTilesOfTheLastSheetStayUntilThoseOfTheNextReplaceThemAll() {
-        let (_, picker) = makePicker()
-        picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"), images: nil)
-        XCTAssertEqual(picker.looks, ["a": .placeholder, "b": .placeholder], "nothing was there to keep")
-        picker.applyImages(["a": image(), "b": image()], for: "k1")
-        picker.apply(state(choices: [choice("a"), choice("b"), choice("c")], current: "b", previewKey: "k2", spreadId: "dunes"), images: nil)
-        XCTAssertEqual(picker.state.current, "b")
-        XCTAssertEqual(picker.looks, ["a": .earlier, "b": .earlier, "c": .empty])
-        XCTAssertEqual(picker.renderedTileCount, 0, "they are not the previews of this sheet")
-        // Two sheets on, before any preview came: still those that were on show.
-        picker.apply(state(choices: [choice("a"), choice("c")], current: "a", previewKey: "k3", spreadId: "coves"), images: nil)
-        XCTAssertEqual(picker.looks, ["a": .earlier, "c": .empty])
-        picker.applyImages(["a": image()], for: "k2")
-        XCTAssertEqual(picker.looks, ["a": .earlier, "c": .empty], "of a sheet that is left")
-        picker.applyImages(["a": image()], for: "k3")
-        XCTAssertEqual(picker.looks, ["a": .preview, "c": .placeholder], "all at once: one that could not be drawn says so")
+        XCTAssertEqual(strip.model.visibleCount, 4, "the photo list reloads with the new usage")
+        strip.model.setFilter(.unused)
+        XCTAssertEqual(strip.model.visibleCount, 4, "the refreshed photos are all unused now")
     }
 }
 

@@ -165,7 +165,7 @@ extension BookWindowController {
         if BookJobs.automated { filesOpened.append(ask.action + " " + (path as NSString).lastPathComponent) }
         switch ask.action {
         case "quick-look":
-            if assetStrip.activeTab != (isPhoto ? .photo : .text) { assetStrip.setTab(isPhoto ? .photo : .text) }
+            if assetStrip.model.activeTab != (isPhoto ? .photo : .text) { assetStrip.model.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
         case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
         case "open-app": return assets?.texts.first { $0.id == ask.id }.flatMap(openText)
@@ -178,10 +178,10 @@ extension BookWindowController {
     /// The asset panel with this one selected and in view: what of its filter and search hides it goes.
     func showInAssets(_ kind: AssetKind, _ id: String) -> Bool {
         if assetsMode != .expanded { setAssetsMode(.expanded) }
-        assetStrip.setTab(kind)
+        assetStrip.model.setTab(kind)
         if !assetStrip.shows(id) {
-            assetStrip.setSearch("")
-            if !assetStrip.shows(id) { assetStrip.setFilter(.all) }
+            assetStrip.model.setSearch("")
+            if !assetStrip.shows(id) { assetStrip.model.setFilter(.all) }
         }
         assetStrip.select(ids: [id], chooses: true)
         return assetStrip.selectedIDs == [id]

@@ -140,7 +140,8 @@ rules are a PAC script, which knows hosts but neither ports nor schemes, and Chr
 #### What Chromium asks for itself
 
 Chromium also contacts Google of its own accord: for updates of its components, the time, what a form's fields mean (it sends hashes of them) and whether its AI features may be shown.
-None of that passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
+It also starts its notification services on every launch, so that macOS asks the user to allow notifications of the app and of its Alerts helper; the app shows none, and `SystemNotifications` is off for that.
+None of what it asks for passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
 
 - **At its source**: each such feature is switched off, by a command line switch, a feature name or a default preference.
 - **At the network**: the global request context goes through the proxy that is not there, so what a later Chromium adds goes nowhere either. Chromium asks for the time before CEF lets
@@ -338,13 +339,13 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | Path | What it is |
 | --- | --- |
 | `Sources/SyncConnection` | `ImageFlowSyncConnection`: the one place that chooses iCloud and opens its store. The settings (`ImageFlowSyncSetup`), their views and the agents' tools are without CloudKit. |
-| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.mjs`). |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetStripModel` (what the asset strip lists: tab, search, filters, sort, sections), `AssetHeaderState`/`AssetHeaderContentView`, `AssetFilterState`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `LayoutPickerModel`/`LayoutPickerView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.mjs`). |
 | `Sources/Canvas` | Part of `ImageFlowMacViews` (which also holds `Sidebar`, `Assets` and `Inspector`): `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
-| `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
+| `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
 | `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). |
-| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing` puts an open book together with the panels and the strip of its window; `PreviewCache` keeps previews between launches. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing` puts an open book together with the panels and the strip of its window; `PreviewCache` keeps previews between launches. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, and `CEF`, the one there is: Chromium, like the Electron app's artwork and print path. |
 | `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`bash mac/check-ios.mjs`). |
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
@@ -560,8 +561,9 @@ labels, favorites); a rejected photo is dimmed while its flag shows.
 **Manage Assets** (Assets menu, `ManageAssetsWindow` around `ManageAssetsView`) lists all assets of a book in a table, with filters by kind and by what needs attention. Its commands are those of the strip, for all that is selected, and its questions appear in it. It never becomes the main
 window: menu bar and Undo stay those of the book.
 
-The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
-is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetStripView.fitBar`). `checks/asset-panel.mjs` holds all of this.
+The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
+of the tiles stays there (`AssetStripCentre`): held by the asset, not by a distance, until the user scrolls. A list that is all in view stays at its beginning. The height
+is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`). `checks/asset-panel.mjs` holds all of this.
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
@@ -1015,7 +1017,7 @@ Both are worked out in the app (`Sources/App/SwiftPanels.swift`) from the newest
 - **The pictures of the layout tiles** are drawn in a hidden page, a batch at a time. Until they are there the tiles keep
   the pictures they have, also when another sheet is chosen: its choices, their labels and what a click does are there at once, a layout the last sheet had too keeps that sheet's
   picture, and one it had not is an empty card. The new pictures replace them all in one step. Grey tiles with a symbol show only where there was nothing before, or after 2 s without
-  new pictures (`LayoutPickerView.patience`). The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
+  new pictures (`LayoutPickerModel.patience`). The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
 - **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
 - **Reset to Template Defaults** is in the context menu of the settings (`reset_parameter`). It leaves what is edited on the page.
 
@@ -2376,12 +2378,13 @@ placeholder.
 
 ## Interaction notes
 
+- A selected tile of the assets has a ring of 3 pt in the accent colour, grey while its window is not in use (`AssetSelectionRing`).
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
   ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
   long press of its button in the toolbar, never by dragging. The sidebar's button is over the sidebar while that is
   expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
-  three buttons. The Inspector's is at the trailing end.
+  three buttons. The Inspector's is at the trailing end, after the other buttons: the toolbar goes across the Inspector, which begins below it.
 - A scroll of the canvas never selects a sheet: a click, the list and the keys do. The live editor stays on the selected sheet, also out of view; its edit bar
   is hidden until the sheet is back, unless one of its fields has the keyboard. Nothing changes a sheet that the user cannot see: whatever acts on the
   selected one first brings it into view (`BookWindowController.revealSelection`, which says what counts as in view). Delete, and any key for an open photo or element, only does that the first time;

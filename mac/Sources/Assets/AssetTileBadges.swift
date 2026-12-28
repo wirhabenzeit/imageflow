@@ -30,12 +30,78 @@ protocol AssetTile: NSCollectionViewItem {
     func setCardSelected(_ selected: Bool)
 }
 
-/// A tile's own background and selection ring: the rounded shape behind the picture, with a 2 pt accent
-/// ring while selected and a hairline otherwise. Nothing else — the photo fills it edge to edge.
+/// The ring of a selected tile, as Photos has it: 3 pt in the accent colour along the tile's edge, grey in a window that is not in
+/// use, and a line of the panel's own colour inside it, which parts it from a picture of the same colour. It lies over the picture,
+/// which fills the tile, and under the badges.
+@MainActor
+final class AssetSelectionRing: NSView {
+    static let width: CGFloat = 3, gap: CGFloat = 1
+    /// Whether the window is the one in use.
+    private(set) var isEmphasized = false
+    private var watched: [any NSObjectProtocol] = []
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        watched.forEach(NotificationCenter.default.removeObserver)
+        watched = window.map { window in
+            [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                }
+            }
+        } ?? []
+        refresh()
+    }
+
+    private func refresh() {
+        isEmphasized = window?.isMainWindow == true
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        func stroke(_ color: NSColor, _ width: CGFloat, from edge: CGFloat) {
+            let inset = edge + width / 2, radius = max(0, AssetTileShape.cornerRadius - inset)
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: radius, yRadius: radius)
+            color.setStroke()
+            path.lineWidth = width
+            path.stroke()
+        }
+        guard bounds.width > 12, bounds.height > 12 else { return }
+        stroke(.windowBackgroundColor, Self.gap, from: Self.width)
+        stroke(isEmphasized ? .controlAccentColor : .systemGray, Self.width, from: 0)
+    }
+}
+
+/// A tile's own background: the rounded shape behind the picture with a hairline, and the ring while it is selected.
+/// Nothing else — the photo fills it edge to edge.
 @MainActor
 final class AssetTileView: NSView {
     var isSelected = false {
-        didSet { if oldValue != isSelected { needsDisplay = true } }
+        didSet {
+            guard oldValue != isSelected else { return }
+            ring.isHidden = !isSelected
+            needsDisplay = true
+        }
+    }
+    let ring = AssetSelectionRing(frame: .zero)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ring.isHidden = true
+        ring.frame = bounds
+        ring.autoresizingMask = [.width, .height]
+        addSubview(ring)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
     /// Places what is on the tile, for one whose content depends on its height.
@@ -60,13 +126,11 @@ final class AssetTileView: NSView {
         if isSelected {
             NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
             path.fill()
-            NSColor.controlAccentColor.setStroke()
-            path.lineWidth = 2
         } else {
             NSColor.labelColor.withAlphaComponent(0.14).setStroke()
             path.lineWidth = 1
+            path.stroke()
         }
-        path.stroke()
     }
 }
 
@@ -534,6 +598,8 @@ func assetAspectFillRect(for size: NSSize, in rect: NSRect) -> NSRect {
 /// top left (C-2), the capture time bottom left (C-11) and the curation marks bottom right.
 @MainActor
 final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
+    /// The badges stay clear of the selection ring.
+    private static let badgeInset: CGFloat = 6
     let thumbnailView = AssetThumbnailView(frame: .zero)
     private let countBadge = AssetCountBadge(frame: .zero)
     private let sourceBadge = AssetSourceBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
@@ -554,7 +620,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
 
         for subview in [thumbnailView, countBadge, sourceBadge, timeChip, markChip, stateChip] as [NSView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
-            tile.addSubview(subview)
+            tile.addSubview(subview, positioned: subview === thumbnailView ? .below : .above, relativeTo: subview === thumbnailView ? tile.ring : nil)
         }
         stateChip.name = "state"
         stateBottom = stateChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor)
@@ -565,19 +631,19 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             thumbnailView.trailingAnchor.constraint(equalTo: tile.trailingAnchor),
             thumbnailView.bottomAnchor.constraint(equalTo: tile.bottomAnchor),
 
-            countBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: 4),
-            countBadge.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -4),
-            sourceBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: 4),
-            sourceBadge.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
+            countBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: Self.badgeInset),
+            countBadge.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -Self.badgeInset),
+            sourceBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: Self.badgeInset),
+            sourceBadge.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: Self.badgeInset),
             sourceBadge.widthAnchor.constraint(equalToConstant: 16),
             sourceBadge.heightAnchor.constraint(equalToConstant: 16),
 
-            timeChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
-            timeChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4),
-            stateChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
+            timeChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: Self.badgeInset),
+            timeChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -Self.badgeInset),
+            stateChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: Self.badgeInset),
             stateBottom,
-            markChip.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -4),
-            markChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4)
+            markChip.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -Self.badgeInset),
+            markChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -Self.badgeInset)
         ])
     }
 
@@ -599,7 +665,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
         configureMarks(for: photo, hidden: detail.hiddenMarks)
         let state = assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true)
         stateChip.configure(text: state, maxWidth: 96)
-        stateBottom.constant = capture == nil ? -4 : -21
+        stateBottom.constant = -Self.badgeInset - (capture == nil ? 0 : 17)
 
         let (usageText, placed) = assetUsageText(usage: photo.usage, unused: photo.unused)
         let label = (placed ? "\(photo.title), \(usageText)" : "\(photo.title), not placed") + (state.map { ", " + $0 } ?? "")

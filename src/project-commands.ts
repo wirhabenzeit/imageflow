@@ -168,10 +168,6 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement, ...orientation })
     .refine(validAddress, addressMessage)
     .describe('Set the crop of the photo in a box for the spread\'s current layout, measured on the photo as turned. A turn applies in every layout.'),
-  z.strictObject({ op: z.literal('turn_photo'), ...boxTarget.shape,
-    by: z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']).describe('A quarter turn, or a flip.') })
-    .refine(validAddress, addressMessage)
-    .describe('Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture.'),
   z.strictObject({ op: z.literal('add_set_items'), ...setTarget,
     sources: z.array(id).min(1).max(100).describe('Photo IDs, each a new item.'),
     before: setItem.optional().describe('Insert before this item; omitted appends.') })
@@ -188,6 +184,11 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
     altText: z.string().nullable().optional().describe('Description of the photo for accessibility.'),
   }).describe('Fields to change; null clears a field or reverts it to its source, omitted fields stay.') })
     .describe('Change the title, caption, credit or alt text saved with a photo.'),
+  // New operations go last: the surface check compares the list by position.
+  z.strictObject({ op: z.literal('turn_photo'), ...boxTarget.shape,
+    by: z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']).describe('A quarter turn, or a flip.') })
+    .refine(validAddress, addressMessage)
+    .describe('Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture.'),
 ]);
 export const projectOperationsSchema = z.array(projectOperationSchema).min(1).max(100)
   .describe('Up to 100 operations, applied in order as one atomic step: either all succeed or none is saved.');

@@ -38,10 +38,11 @@ extension SwiftPages: PreviewSource {
 /// What a check changes of the pages of a book (mac/checks/template-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
 /// for their workers, so that only the app's own filter is left to refuse something.
 public enum TestPages {
-    private static let probe: String? = {
+    /// Read once, as the app starts.
+    public static let probe: String? = {
         CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_TEST_PROBE"] : nil
     }()
-    public static func changed(_ url: String, _ response: HiddenPageResponse?) -> HiddenPageResponse? {
+    public static func changed(_ url: String, _ response: HiddenPageResponse?, probe: String? = probe) -> HiddenPageResponse? {
         guard let probe else { return response }
         if url.contains("/template/probe.js?") { return HiddenPageResponse(status: 200, headers: ["content-type": "text/javascript"], file: probe) }
         guard let response else { return nil }

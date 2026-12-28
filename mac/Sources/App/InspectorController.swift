@@ -13,7 +13,7 @@ import ImageFlowUI
 final class InspectorController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
     let sections = InspectorSections()
-    let layoutPicker = LayoutPickerView(frame: .zero)
+    var layoutPicker: LayoutPickerModel { sections.layoutPicker }
     /// What the split view holds.
     let pane: InspectorPane
     let kept: InspectorKept
@@ -55,10 +55,10 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         self.book = book
         kept = InspectorKept(book, sections)
         asset = InspectorAsset(book, sections)
-        pane = InspectorPane(sections, picker: layoutPicker)
+        pane = InspectorPane(sections)
         super.init()
         for fold in [sections.layouts, sections.contents.fold] { fold.onChange = { [weak self] in self?.tilesMayBeDue() } }
-        layoutPicker.onChooseLayout = { [weak self] definition in self?.perform(definition) }
+        layoutPicker.onChoose = { [weak self] definition in self?.perform(definition) }
         // A content row selects its element on the canvas: the live editor opens the editor a click on the
         // box itself would (`selectOwner` of src/page-protocol.ts).
         sections.contents.onSelect = { [weak self] item in self?.selectContent(item) }
@@ -124,7 +124,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         side.onMode = { [weak self] next in
             guard let self else { return }
-            self.layoutPicker.compact = next == .compact
             self.sections.isCompact = next == .compact
             self.book.editBar.settings.showsPhotoSettings = next != .expanded
             self.book.refreshChrome()

@@ -27,7 +27,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?) {
         state = AppSettingsState(updates: updates)
         (self.access, self.sync, self.userData, self.pictures) = (access, sync, userData, pictures)
-        super.init(window: NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true))
+        super.init(window: NSWindow([.titled, .closable]))
         wire()
         state.version = Self.version
         access.onChange { [weak self] in self?.refresh() }
@@ -36,10 +36,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         for pane in SettingsPane.allCases { tabs.add(pane, state) }
         tabs.onShow = { [weak self] pane in self?.shown(pane) }
         guard let window else { return }
-        QuietChecks.keepBack(window)
+        setUpWindow()
         window.contentViewController = tabs
         window.toolbarStyle = .preference
-        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.delegate) = (false, false, true, self)
         select(BookJobs.automated ? .general : UserDefaults.standard.string(forKey: Self.lastPane).flatMap(SettingsPane.init) ?? .general)
         window.center()
         plugin = pictures?.watchPlugin { [weak self] in Task { @MainActor in self?.lookAtLightroom() } }

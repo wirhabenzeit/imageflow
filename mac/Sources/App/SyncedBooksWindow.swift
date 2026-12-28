@@ -13,21 +13,13 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
 
     init(_ books: SyncedBooks) {
         self.books = books
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 460), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        let window = NSWindow([.titled, .closable, .miniaturizable, .resizable])
         super.init(window: window)
         window.title = "Synced Books"
-        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize) = (false, false, true, NSSize(width: 620, height: 280))
-        window.delegate = self
-        QuietChecks.keepBack(window)
         state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         state.onCleanUp = { [weak self] in self?.clean() }
         state.onPerform = { [weak self] action, id in _ = self?.perform(action, id) }
-        let host = NSHostingController(rootView: SyncedBooksContentView(state: state))
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 760, height: 460))
-        window.center()
-        if !BookJobs.automated { windowFrameAutosaveName = "SyncedBooksWindow" }
+        fillWindow(with: SyncedBooksContentView(state: state), size: NSSize(width: 760, height: 460), minSize: NSSize(width: 620, height: 280), savedAs: "SyncedBooksWindow")
         books.onChange { [weak self] in self?.show() }
         books.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.books.refresh() } }
     }

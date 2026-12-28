@@ -196,25 +196,17 @@ extension BookEditing {
 /// Says that something is being done, on a sheet; not for what is over at once.
 @MainActor
 final class WorkSheet {
-    private var sheet: NSWindow?
-    private weak var parent: NSWindow?
+    private let sheet: SheetHost<Void>
     private var isOver = false
     init(_ state: WorkState, on window: NSWindow) {
-        parent = window
-        Task {
+        sheet = SheetHost(WorkSheetView(state: state), state: state, dismissed: ())
+        Task { [weak window] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard !isOver, let parent else { return }
-            let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true), host = NSHostingView(rootView: WorkSheetView(state: state))
-            sheet.isReleasedWhenClosed = false
-            sheet.contentView = host
-            sheet.setContentSize(host.fittingSize)
-            self.sheet = sheet
-            parent.beginSheet(sheet, completionHandler: nil)
+            if !isOver, let window { await sheet.ask(on: window) }
         }
     }
     func end() {
         isOver = true
-        if let sheet { parent?.endSheet(sheet) }
-        sheet = nil
+        sheet.dismiss()
     }
 }

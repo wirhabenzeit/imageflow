@@ -2,50 +2,42 @@ import CoreGraphics
 import Observation
 import SwiftUI
 
-/// Observable state for the Asset panel's Filter popover, shared between macOS and iPadOS.
+/// The Asset panel's Filter popover: the filter of the tab on show, and which of its parts there are.
 @MainActor @Observable
 public final class AssetFilterState {
-    public var kind: AssetKind = .photo
-    public var filter: AssetFilter = .all
-    public var sources: [String] = []
-    public var showsRating = false
-    public var showsFlag = false
-    public var showsColors = false
-    public var showsFavorites = false
+    private let list: AssetStripModel
+    public var kind: AssetKind { list.activeTab }
+    public var filter: AssetFilter { list.activeFilter }
+    // As they were when it was opened: a button does not go away because it was clicked.
+    public private(set) var sources: [String] = []
+    public private(set) var showsRating = false
+    public private(set) var showsFlag = false
+    public private(set) var showsColors = false
+    public private(set) var showsFavorites = false
 
-    @ObservationIgnored public var onFilter: ((AssetFilter) -> Void)?
-    /// Optional platform-provided icon for a source pill (e.g. app icon on macOS).
+    /// The icon of a source, if the platform has one, as that of the app on the Mac.
     @ObservationIgnored public var sourceIcon: ((String) -> CGImage?)?
 
-    public init() {}
+    init(_ list: AssetStripModel) { self.list = list }
 
     public var showsSources: Bool { sources.count > 1 }
 
-    public func configure(kind: AssetKind, filter: AssetFilter, sources: [String], declared: (String) -> Bool) {
-        self.kind = kind
-        self.filter = filter
-        self.sources = sources
-        showsRating = kind == .photo && (declared("stars") || filter.minRating > 0)
-        showsFlag = kind == .photo && (declared("flag") || filter.flag != .any)
-        showsColors = kind == .photo && (declared("color") || !filter.colors.isEmpty)
-        showsFavorites = kind == .photo && (declared("heart") || filter.favoritesOnly)
-    }
-
-    public func refresh(_ filter: AssetFilter) {
-        if self.filter != filter { self.filter = filter }
+    func prepare() {
+        let filter = filter, hasMarks = kind == .photo, declared = list.declaredMarks
+        sources = list.sources
+        showsRating = hasMarks && (declared.contains(.stars) || filter.minRating > 0)
+        showsFlag = hasMarks && (declared.contains(.flag) || filter.flag != .any)
+        showsColors = hasMarks && (declared.contains(.color) || !filter.colors.isEmpty)
+        showsFavorites = hasMarks && (declared.contains(.heart) || filter.favoritesOnly)
     }
 
     public func apply(_ change: (inout AssetFilter) -> Void) {
         var next = filter
         change(&next)
-        filter = next
-        onFilter?(next)
+        list.setFilter(next)
     }
 
-    public func clear() {
-        filter = .all
-        onFilter?(.all)
-    }
+    public func clear() { list.setFilter(.all) }
 
     /// Every control's title in popover order, a state-checked one with a leading "✓ ", a disabled one in
     /// brackets — what a check reads back, and what `choose(titled:)` runs.

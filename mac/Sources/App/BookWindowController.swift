@@ -518,7 +518,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func connectAssetStrip() {
         canvas.dropTarget = self
         canvas.onContentDragEnded = { [weak self] in self?.isDraggingInList = false }
-        assetStrip.viewOptionsBefore = { [weak self] in self?.shownByElectron { $0.photoView($1) } }
+        assetStrip.model.viewOptionsBefore = { [weak self] in self?.shownByElectron { $0.photoView($1) } }
         assetStrip.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         assetStrip.onPlace = { [weak self] kind, ids in self?.placeAssets(kind: kind, ids: ids) }
         assetStrip.canPlace = { [weak self] in self?.editorShowsSheet ?? false }
@@ -531,7 +531,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         assetStrip.programOf = { [weak self] in self?.program(of: $0) }
         assetStrip.onChoose = { [weak self] in
             guard let self else { return }
-            inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.activeTab)
+            inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.model.activeTab)
         }
         assetStrip.onManage = { [weak self] in self?.manageAssets() }
         assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
@@ -1275,7 +1275,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func apply(assets next: AssetState) {
         assets = next
-        assetStrip.apply(next)
+        assetStrip.model.apply(next)
         assetManager?.refresh()
         showImported()
         askForPhotosAccessIfNeeded(next)
@@ -1582,7 +1582,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// when the strip is expanded again.
     private func assetStripDragged(to extent: CGFloat, ended: Bool) {
         let (mode, height) = PanelMode.dragged(extent: extent, minimum: AssetStripView.minimumHeight, compact: AssetStripView.compactHeight)
-        let before = assetStripBeforeDrag ?? assetStrip.viewOptions.height.map { CGFloat($0) } ?? AssetStripView.stripHeight
+        let before = assetStripBeforeDrag ?? assetStrip.model.viewOptions.height.map { CGFloat($0) } ?? AssetStripView.stripHeight
         assetStripBeforeDrag = before
         defer { if ended { assetStripBeforeDrag = nil } }
         if mode == .expanded { assetStrip.setPanelHeight(min(height, canvasColumn.bounds.height / 2), isOver: ended) }

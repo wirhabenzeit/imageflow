@@ -106,7 +106,7 @@ final class DocumentTestControl {
         return ["open": true, "shown": model.shown.map(\.id), "summary": model.summary, "buttons": model.buttons.filter(\.isEnabled).map(\.title), "menu": menu.filter(\.isEnabled).map(\.title),
                 "states": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.stateLabel ?? "") }), "sources": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.provider ?? "") }),
                 "unused": model.unusedFiles.map(\.id), "unusedTitle": model.unusedTitle, "progress": model.progress ?? NSNull(), "notice": model.notice ?? NSNull(), "isEnabled": model.isEnabled,
-                "sheet": window.window?.attachedSheet.map { UnreachableCopiesSheet.of($0)?.state.texts ?? Self.texts($0.contentView) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false, "place": window.window.map { [$0.frame.minX, $0.frame.maxY] } ?? []]
+                "sheet": window.window?.attachedSheet.map { $0.sheetState(UnreachableCopiesState.self)?.texts ?? Self.texts($0.contentView) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false, "place": window.window.map { [$0.frame.minX, $0.frame.maxY] } ?? []]
     }
 
     init?(_ controller: BookDocumentController) {
@@ -201,11 +201,9 @@ final class DocumentTestControl {
             // An alert that belongs to no window stands before all of them.
             let alerts = NSApp.modalWindow.map { [$0] } ?? sheets
             let wanted = text("title")
-            if let sheet = alerts.compactMap(ConflictSheet.of).first(where: { $0.state.press(title: wanted) }) {
-                _ = sheet
-            } else if let trust = alerts.compactMap(BookTrustQuestion.of).first(where: { $0.state?.press(title: wanted) == true }) {
-                _ = trust
-            } else if alerts.compactMap(UnreachableCopiesSheet.of).contains(where: { $0.state.press(title: wanted) }) {
+            if alerts.contains(where: { $0.sheetState(ConflictSheetState.self)?.press(title: wanted) == true || $0.sheetState(BookTrustState.self)?.press(title: wanted) == true }) {
+                break
+            } else if alerts.contains(where: { $0.sheetState(UnreachableCopiesState.self)?.press(title: wanted) == true }) {
                 return ["list": UnreachableCopiesSheet.copiedList ?? NSNull()]
             } else {
                 guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
@@ -215,10 +213,10 @@ final class DocumentTestControl {
             // The one on the book's window, drawn.
             guard let attached = try document(command).book?.bookWindow.attachedSheet, let content = attached.contentView else { throw EditorError("No sheet") }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
-            if let conflict = ConflictSheet.of(attached) {
-                return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles, "chosen": conflict.state.chosenTitles]
+            if let conflict = attached.sheetState(ConflictSheetState.self) {
+                return ["texts": conflict.texts, "buttons": conflict.buttonTitles, "chosen": conflict.chosenTitles]
             }
-            if let trust = BookTrustQuestion.of(attached)?.state {
+            if let trust = attached.sheetState(BookTrustState.self) {
                 return ["texts": trust.texts, "buttons": trust.buttonTitles, "chosen": []]
             }
             return ["texts": Self.texts(content), "buttons": Self.buttons(content).map(\.title), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title)]
@@ -511,13 +509,13 @@ final class DocumentTestControl {
                 "modified": document.fileModificationDate.map { $0.timeIntervalSince1970 * 1000 } ?? 0,
                 "restorable": window?.isRestorable ?? false, "visible": window?.isVisible ?? false, "page": document.book?.browser != nil,
                 "sheets": (window?.sheets ?? []).map { sheet -> [String: Any] in
-                    if let conflict = ConflictSheet.of(sheet) {
-                        return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles]
+                    if let conflict = sheet.sheetState(ConflictSheetState.self) {
+                        return ["texts": conflict.texts, "buttons": conflict.buttonTitles]
                     }
-                    if let trust = BookTrustQuestion.of(sheet)?.state {
+                    if let trust = sheet.sheetState(BookTrustState.self) {
                         return ["texts": trust.texts, "buttons": trust.buttonTitles]
                     }
-                    if let away = UnreachableCopiesSheet.of(sheet)?.state {
+                    if let away = sheet.sheetState(UnreachableCopiesState.self) {
                         return ["texts": away.texts, "buttons": away.buttonTitles]
                     }
                     return ["texts": Self.texts(sheet.contentView), "buttons": Self.buttons(sheet.contentView).map(\.title)]

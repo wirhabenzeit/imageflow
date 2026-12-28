@@ -1,3 +1,4 @@
+import ImageFlowUI
 import XCTest
 @testable import ImageFlowBookCore
 @testable import ImageFlowMacViews
