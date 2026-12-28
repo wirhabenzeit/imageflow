@@ -1,50 +1,169 @@
 {
-  "fill" : {
-    "linear-gradient" : [
-      "srgb:0.16863,0.19608,0.27059,1.00000",
-      "srgb:0.07059,0.08627,0.12941,1.00000"
-    ]
-  },
-  "groups" : [
+  "fill-specializations": [
     {
-      "layers" : [
-        {
-          "image-name" : "photo.svg",
-          "name" : "photo"
-        },
-        {
-          "image-name" : "page.svg",
-          "name" : "page"
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
+      "value": {
+        "linear-gradient": [
+          "srgb:0.22000,0.26500,0.38500,1.00000",
+          "srgb:0.06500,0.08200,0.13500,1.00000"
+        ]
       }
     },
     {
-      "layers" : [
-        {
-          "image-name" : "braces.svg",
-          "name" : "braces"
-        }
-      ],
-      "shadow" : {
-        "kind" : "layer-color",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.4
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.11500,0.13500,0.20000,1.00000",
+          "srgb:0.03000,0.03800,0.06500,1.00000"
+        ]
       }
     }
   ],
-  "supported-platforms" : {
-    "squares" : [
+  "groups": [
+    {
+      "name": "braces",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "braces.svg",
+          "name": "braces",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.6
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      },
+      "specular": true,
+      "lighting": "individual"
+    },
+    {
+      "name": "landscape",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "mountains-near.svg",
+          "name": "mountains-near",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.20000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "glass": true,
+          "image-name": "mountains-far.svg",
+          "name": "mountains-far",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.42000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "glass": true,
+          "image-name": "sun.svg",
+          "name": "sun",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      },
+      "specular": true,
+      "lighting": "individual"
+    },
+    {
+      "name": "print",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "sky.svg",
+          "name": "sky",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.70000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "text.svg",
+          "name": "text",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.50000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular": true,
+      "lighting": "individual"
+    },
+    {
+      "name": "page",
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "page.svg",
+          "name": "page"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.12
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
       "macOS"
     ]
   }
