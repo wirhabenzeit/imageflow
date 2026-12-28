@@ -178,7 +178,10 @@ extension SyncEngine {
                 for _ in running..<max(running, 6) { next() }
             }
         }
-        return (left + waiting, because)
+        left += waiting
+        // Cancelled while the last ones came to a good end: what was not begun is lacking all the same.
+        if because == nil, !left.isEmpty { because = CancellationError() }
+        return (left, because)
     }
     private static func isForAll(_ error: any Error) -> Bool {
         if let error = error as? SyncStoreError { return error.isAccess || error.kind == .full }

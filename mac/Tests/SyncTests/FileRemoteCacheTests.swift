@@ -201,8 +201,8 @@ final class FileRemoteCacheTests: EngineTestCase {
         (kept, lists) = (try await XCTUnwrapped(cache().keyIndex(remote: identity, book: book)), await remote.lists(new))
         XCTAssertNotNil(kept.entries[new.key])
     }
-    /// An index that lacks a commit, with a token that says nothing of it, as no store should make one: Clean Up lists the book itself.
-    func testCleanUpAndDeletionListTheStore() async throws {
+    /// An index that lacks a commit, with a token that says nothing of it, as no store should make one: the warning lists the book itself.
+    func testTheWarningBeforeADeletionListsTheStore() async throws {
         let (identity, commits) = try await launched(), good = try await XCTUnwrapped(cache().keyIndex(remote: identity, book: book))
         var wrong = good
         wrong.entries[try RemoteKey.commit(book, commits[1].commitID)] = nil
@@ -213,19 +213,63 @@ final class FileRemoteCacheTests: EngineTestCase {
         let warning = try await SyncEngine.deletionWarning(of: book, on: remote)
         XCTAssertTrue(warning.isIncomplete)
         XCTAssertEqual(warning.unread, [commits[1].commitID])
-        _ = watched.requests()
-        let plan = try await remote.planCleanUp(), requests = watched.requests()
-        XCTAssertEqual(plan.skipped, [book: .inUse])
-        XCTAssertFalse(requests.contains("changes"))
+    }
+    /// The same for Clean Up, in a book with real versions and something to delete.
+    func testCleanUpDoesNotGoByTheIndex() async throws {
+        let mac = try await first()
+        try await inSync(mac.engine.start())
+        try await mac.title("Another")
+        try await inSync(mac.engine.sync())
+        let orphan = try BlobKey.original(book, digest: SyncDigest.of(Data("orphan".utf8)), ext: ".jpg").key, commits = try await commits()
+        try await store.putIfAbsent(orphan, .bytes(Data("orphan".utf8)))
+        let before = SyncRemote(store, cache: cache()), identity = try await before.identity()
+        _ = try await before.commits(book)
+        var wrong = try await XCTUnwrapped(cache().keyIndex(remote: identity, book: book))
+        wrong.entries[try RemoteKey.commit(book, commits[0].commitID)] = nil
+        /// A launch that finds the wrong index.
+        func launch() async throws -> (SyncRemote, WatchedStore) {
+            await cache().keep(wrong, remote: identity, book: book)
+            let watched = WatchedStore(store), remote = SyncRemote(watched, cache: cache()), misled = try await remote.commits(book)
+            XCTAssertEqual(misled.count, 1, "the index is wrong")
+            watched.age = 8 * 24 * 60 * 60
+            _ = watched.requests()
+            return (remote, watched)
+        }
+        let (planner, asked) = try await launch(), plan = try await planner.planCleanUp()
+        XCTAssertEqual(plan.books.flatMap(\.objects).map(\.key), [orphan])
+        XCTAssertTrue(asked.requests().contains("all"))
+        let (cleaner, watched) = try await launch(), freed = try await cleaner.cleanUp(plan), requests = watched.requests()
+        XCTAssertEqual(freed.objects, 1)
+        XCTAssertTrue(requests.contains("all"), "\(requests)")
+        let left = try await store.head(orphan)
+        XCTAssertNil(left)
+    }
+    /// Forgotten while the first question of a launch is under way: what was kept does not come back with its answer.
+    func testAnIndexIsForgottenWhileTheStoreIsAsked() async throws {
+        let (identity, commits) = try await launched()
+        var wrong = try await XCTUnwrapped(cache().keyIndex(remote: identity, book: book))
+        wrong.entries[try RemoteKey.commit(book, commits[1].commitID)] = nil
         await cache().keep(wrong, remote: identity, book: book)
-        let another = WatchedStore(store), cleaner = SyncRemote(another, cache: cache())
-        _ = try await cleaner.commits(book)
-        another.age = 8 * 24 * 60 * 60
-        _ = another.requests()
-        _ = try await cleaner.cleanUp(plan)
-        _ = try await cleaner.planCleanUp()
-        XCTAssertTrue(another.requests().contains("all"))
-        let all = try await cleaner.commits(book)
-        XCTAssertEqual(all.count, 2)
+        let watched = WatchedStore(store), remote = SyncRemote(watched, cache: cache()), isDone = Locked(false), book = book
+        watched.step = { moment, request in
+            guard moment == .after, request == "changes", !isDone.change({ let was = $0; $0 = true; return was }) else { return }
+            await remote.forgetIndex(book, keepingCommits: true)
+        }
+        let found = try await remote.commits(book)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(watched.requests().prefix(3), ["get remote.json", "changes", "all"])
+    }
+    /// Nothing of a book that was deleted from sync stays, here or on a Mac that finds it gone. Commits have its titles.
+    func testNothingIsKeptOfADeletedBook() async throws {
+        let (identity, _) = try await launched(), place = folder.appendingPathComponent(identity), elsewhere = FileRemoteCache(work.appendingPathComponent("other"), account: "one")
+        let other = SyncRemote(store, cache: elsewhere)
+        _ = try await other.commits(book)
+        XCTAssertEqual(try files(in: place).count, 2)
+        let remote = SyncRemote(store, cache: cache())
+        _ = try await remote.commits(book)
+        try await remote.deleteBook(book)
+        XCTAssertEqual(try files(in: place), [])
+        _ = try await other.commits(book)
+        XCTAssertEqual(try files(in: work.appendingPathComponent("other/" + identity)), [])
     }
 }

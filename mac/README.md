@@ -1763,7 +1763,7 @@ Differences from TypeScript:
 - *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
 - *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
 
-- *Limits.* CloudKit takes 400 records in a request. A larger batch is `declined`, and `SyncRemote` halves it.
+- *Limits.* CloudKit takes 400 records in a request. A larger batch is `declined`, as is one that CloudKit itself finds too large (`limitExceeded`), and `SyncRemote` halves it.
 - *Writes to a zone go one after the other.* Each takes over half a second, whatever is in it and however many are sent at once. So what is small goes in batches of up to 50 objects and 1 MB, one batch at a time: the files of a book, and its
   previews (`SyncRemote.putPreviews`). Reads are not held up like that: previews, files and originals come down six at a time.
 - *Cancelling.* An upload that is cancelled at its very end may be there, whole, although the call says that it was cancelled.
@@ -1776,7 +1776,7 @@ Differences from TypeScript:
 asks iCloud only for what changed since the last one, and reads no commit twice. Only stores with a change feed have an index: a folder is listed each time, and nothing is kept of it.
 
 A file begins with the SHA-256 of the rest and names its format (`version`), remote, account and book. One that is missing or damaged, or of another format, remote, account or book, does not count: the book is listed in full, and the file made anew. The same
-goes for a token that iCloud no longer takes, which is also its answer when the zone was deleted and made again. When the zone is gone, so is the file, and the files of another remote go when this one is first written to. The folder can be deleted at any time. Older builds and the Electron app do not look at it.
+goes for a token that iCloud no longer takes, which is also its answer when the zone was deleted and made again. When the zone is gone, or the book was deleted from sync here, both files of the book go, and the files of another remote go when this one is first written to. The folder can be deleted at any time. Older builds and the Electron app do not look at it.
 
 An index that was kept is as old as the last launch. *Nothing is decided by it alone*:
 

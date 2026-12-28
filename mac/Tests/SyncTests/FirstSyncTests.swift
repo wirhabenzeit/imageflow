@@ -42,7 +42,8 @@ final class FirstSyncTests: EngineTestCase {
         _ = mac.store.requests()
         try await inSync(mac.engine.sync())
         let large = sent(mac.store.requests())
-        XCTAssertEqual(large.batches.filter { $0 > 1 }.reduce(0, +), 25)
+        // The large one is offered as a batch, too, and declined. Where it comes among the others is chance, and it may leave one of them alone.
+        XCTAssertEqual(large.batches.reduce(0, +), 26)
         XCTAssertLessThanOrEqual(large.batches.count, 5)
         XCTAssertLessThanOrEqual(large.batches.max() ?? 0, 10)
         XCTAssertEqual(large.single, 1)
@@ -65,6 +66,41 @@ final class FirstSyncTests: EngineTestCase {
         // The identity, the files of the book, three of previews, the commit.
         XCTAssertEqual(creates, 6)
         try await assertNamed(120)
+    }
+
+    /// CloudKit may take less than this store thinks: then the batches get smaller, down to one alone.
+    func testBatchesThatCloudKitFindsTooLarge() async throws {
+        for most in [7, 1] {
+            try await begin()
+            let fake = FakeCloudKit()
+            await fake.configure { $0.recordLimit = most }
+            store = CloudKitSyncStore(fake)
+            let mac = try await first()
+            try await mac.addPictures(20, of: 100)
+            try await inSync(mac.engine.start())
+            try await assertNamed(20)
+        }
+    }
+
+    /// Cancelled while the last one that was begun arrives: those that were not begun are not passed over, as a copy that is made next would never get them.
+    func testACancelledFetchForACopyIsNoSuccess() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        let other = try await second("Laptop", of: one)
+        try await one.addPictures(10, of: 100)
+        try await inSync(one.engine.sync())
+        let tip = try await XCTUnwrapped(tips().first), local = try await other.engine.localBook(), blob = try await other.engine.snapshot(tip).blob
+        let proxies = proxies, running = Locked<Task<Void, any Error>?>(nil)
+        other.store.step = { moment, request in
+            guard moment == .after, request.hasPrefix("get " + proxies) else { return }
+            while running.value == nil { await Task.yield() }
+            running.value?.cancel()
+        }
+        let task = Task { try await other.engine.keepPreviews(local, blob) }
+        running.change { $0 = task }
+        do { try await task.value; XCTFail("as if all were there") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        let arrived = await other.pictures.previews.count
+        XCTAssertEqual(arrived, 1)
     }
 
     /// Another Mac has stored one of them, with bytes of its own: that one is named as it is there, and the others are stored.

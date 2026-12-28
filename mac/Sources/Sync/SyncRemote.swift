@@ -34,6 +34,8 @@ public actor SyncRemote {
     private var unseen: [String: Set<String>] = [:]
     /// Books whose next index comes from the store alone, also if the kept one could not be removed.
     private var relisted: Set<String> = []
+    /// How often the index of a book was forgotten: a question that was under way meanwhile does not count.
+    private var forgotten: [String: Int] = [:]
     private let refreshing = Turns()
 
     public init(_ store: any SyncStore, cache: any RemoteCache = MemoryRemoteCache(), beforeCommit: @escaping @Sendable () async throws -> Void = {}) {
@@ -151,7 +153,7 @@ public actor SyncRemote {
             } catch SyncRemoteError.newerFormat { isNewer = true }
             kept[entry.key] = CachedCommit(object: StoreObject(size: entry.size, lastModified: entry.lastModified), bytes: bytes)
         }
-        if let remote, isNew || !missing.isEmpty { await cache.keep(kept, remote: remote, book: bookID) }
+        if let remote, isNew || !missing.isEmpty, !deleted.contains(bookID) { await cache.keep(kept, remote: remote, book: bookID) }
         if isNewer { throw SyncRemoteError.newerFormat }
         return commits
     }
@@ -457,7 +459,7 @@ public actor SyncRemote {
         defer { refreshing.end(bookID) }
         while true {
             let remote = try await identityIfAny()
-            let before = indexes[bookID]?.token
+            let before = indexes[bookID]?.token, forgotten = forgotten[bookID]
             // One kept from an earlier launch counts only once the store has said what changed since. Until then nobody sees it (`lists`).
             var kept: KeyIndex?
             if before == nil, let remote, !relisted.contains(bookID) { kept = await cache.keyIndex(remote: remote, book: bookID) }
@@ -469,7 +471,7 @@ public actor SyncRemote {
                 changes = try await store.changes(book: bookID, since: nil)
             }
             // The book was deleted here, or the remote is another one, while the store was asked: what it answered does not continue this index.
-            guard indexes[bookID]?.token == before, knownIdentity == remote else { continue }
+            guard indexes[bookID]?.token == before, self.forgotten[bookID] == forgotten, knownIdentity == remote else { continue }
             guard let changes else {
                 await forgetIndex(bookID)
                 return []
@@ -494,12 +496,15 @@ public actor SyncRemote {
         for key in unseen[bookID] ?? [] { index.entries[key] = nil }
         await cache.keep(index, remote: remote, book: bookID)
     }
-    /// The next question about the book lists it in full.
-    func forgetIndex(_ bookID: String) async {
+    /// The next question about the book lists it in full. The commits as they were read go as well, unless the book is still there.
+    func forgetIndex(_ bookID: String, keepingCommits: Bool = false) async {
         (indexes[bookID], refreshed[bookID], unseen[bookID]) = (nil, nil, nil)
         confirmed.remove(bookID)
         relisted.insert(bookID)
-        if let knownIdentity { await cache.keep(nil as KeyIndex?, remote: knownIdentity, book: bookID) }
+        forgotten[bookID, default: 0] += 1
+        guard let remote = knownIdentity else { return }
+        await cache.keep(nil as KeyIndex?, remote: remote, book: bookID)
+        if !keepingCommits { await cache.keep([:], remote: remote, book: bookID) }
     }
     /// So that a question later in the same sync needs no request.
     private func noteStored(_ key: String, _ size: Int) {

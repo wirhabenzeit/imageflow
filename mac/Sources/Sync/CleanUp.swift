@@ -108,7 +108,7 @@ extension SyncRemote {
     }
 
     /// Which commits there are says what may go. So for that no index counts that was made before.
-    private func relist(_ books: [Book]) async { for book in books { await forgetIndex(book.bookID) } }
+    private func relist(_ books: [Book]) async { for book in books { await forgetIndex(book.bookID, keepingCommits: true) } }
 
     private struct LeftAlone: Error { let why: CleanUpPlan.Skipped }
 
