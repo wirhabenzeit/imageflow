@@ -141,6 +141,9 @@ export const appAsks = {
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
+  /** A layout chosen on the page for this spread, or for one of its pages, as a choice of the window's Layouts panel: the app works out what it changes.
+   * `ok`: the window has the spread and began. */
+  chooseLayout: asks({ spread: string, page: page.optional(), layout: string }, done),
   /** Shows the book in its presentation, from this spread (or `.cover`) on: ⇧W while the page has the keys. `ok`: it is shown. */
   startPresentation: asks({ spread: string }, done),
   /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */

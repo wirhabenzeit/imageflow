@@ -58,6 +58,9 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<De
     notice: (text, isError) => { channel.request('showNotice', { text: text.slice(0, 2000), isError }).catch(() => undefined); },
     quickLook: (source) => hostWindow.show(source, 'quick-look'),
     show: ({ kind, id }, action) => { void act(action, kind, id).then((error) => { if (error) hostWindow.notice(error, true); }); },
+    chooseLayout: (spread, layout, page) => {
+      channel.request('chooseLayout', { spread, layout, ...(page ? { page } : {}) }).catch(() => hostWindow.notice(unanswered, true));
+    },
     chooseFiles: (kind, { spread, box, page }) => {
       channel.request('chooseFiles', { kind, spread, box, ...(page ? { page } : {}) }).catch(() => hostWindow.notice(unanswered, true));
     },

@@ -358,6 +358,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.present(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
+        next.answer(AppAsksChooseLayout.self) { [weak self] ask in
+            guard let self, self.acceptsEdits, self.sidebar.state?.ids.contains(ask.spread) == true else { return PageActionResult(ok: false) }
+            // The choices are read anew: the edit is of the book they are of.
+            self.switchLayout(of: ask.spread, page: ask.page, to: ask.layout, shown: nil, ifStale: .applyBeside)
+            return PageActionResult(ok: true)
+        }
         next.onChange = { [weak self, weak next] connected in
             guard let self, let next, self.page === next, !connected else { return }
             // The page is gone with whatever was open in it, and the next one counts its states from the start.

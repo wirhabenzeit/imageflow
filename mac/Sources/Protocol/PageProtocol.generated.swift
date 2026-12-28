@@ -534,6 +534,19 @@ public struct AppAsksSpreadCommand: AppAsk {
     }
 }
 
+public struct AppAsksChooseLayout: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "chooseLayout"
+    public let spread: String
+    public var page: String? = nil
+    public let layout: String
+    public init(spread: String, page: String? = nil, layout: String) {
+        self.spread = spread
+        self.page = page
+        self.layout = layout
+    }
+}
+
 public struct AppAsksStartPresentation: AppAsk {
     public typealias Reply = PageActionResult
     public static let operation = "startPresentation"

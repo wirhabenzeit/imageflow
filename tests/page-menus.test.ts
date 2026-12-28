@@ -46,8 +46,11 @@ test('a window that edits the book itself also takes files for a box, and what i
   window.hostWindow.quickLook({ kind: 'text', id: 't1' });
   window.hostWindow.show({ kind: 'photo', id: 'p1' }, 'show-photos');
   window.hostWindow.chooseFiles('text', { spread: 's', box: 'b', page: 'right' });
+  window.hostWindow.chooseLayout('s', 'grid', 'left');
+  window.hostWindow.chooseLayout('s', 'opener');
   assert.deepEqual(asked, [['sourceAction', { action: 'edit', kind: 'text', id: 't1' }], ['sourceAction', { action: 'reveal', kind: 'text', id: 'gone' }],
-    ['sourceAction', { action: 'quick-look', kind: 'text', id: 't1' }], ['sourceAction', { action: 'show-photos', kind: 'photo', id: 'p1' }], ['chooseFiles', { kind: 'text', spread: 's', box: 'b', page: 'right' }]]);
+    ['sourceAction', { action: 'quick-look', kind: 'text', id: 't1' }], ['sourceAction', { action: 'show-photos', kind: 'photo', id: 'p1' }], ['chooseFiles', { kind: 'text', spread: 's', box: 'b', page: 'right' }],
+    ['chooseLayout', { spread: 's', layout: 'grid', page: 'left' }], ['chooseLayout', { spread: 's', layout: 'opener' }]]);
 });
 
 test('a command for a spread goes to the window', async () => {

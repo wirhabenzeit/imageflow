@@ -1661,7 +1661,10 @@ export function App() {
       { type: 'separator' }, 'delete-spread'], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
-    if (command === 'change-layout' && result?.value && choices.includes(result.value)) applyEditorLayout(id, result.value, side);
+    if (command === 'change-layout' && result?.value && choices.includes(result.value)) {
+      // A host that edits the book says itself what the layout changes.
+      if (api.hostWindow) api.hostWindow.chooseLayout(id, result.value, side); else applyEditorLayout(id, result.value, side);
+    }
     else if (command && isSpreadCommand(command)) runSpread(command, 'context', { id, ids });
     else if (command === 'book-check') { setCheckScope(id); setCheckRequest((value) => value + 1); }
   }
