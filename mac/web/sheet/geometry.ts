@@ -21,12 +21,12 @@ export function measureSheet(stage: HTMLElement | null, size: { widthMm: number;
   return { width: stage.offsetWidth, height: stage.offsetHeight, sheets };
 }
 
-/** The sheet's metadata, drawn where it is: only the sheet on show, at the revision the page shows of it, is paired
- * with what its frame measured. */
-export function projectSheet(metrics: SheetMetrics | undefined, metadata: { revision: string; meta: SheetMetadata } | undefined,
-  shown: { spread: string; revision: string | undefined }): BookGeometry | undefined {
-  if (!metrics || !metadata || metadata.revision !== shown.revision || metadata.meta.spread !== shown.spread) return undefined;
-  return projectStageGeometry(metrics.width, metrics.height, metrics.sheets, new Map([[shown.spread, metadata.meta]]), 0);
+/** The sheet's metadata, drawn where it is. The metadata is what the frame on show last drew, and so where the boxes
+ * are for the user: a book that has changed since keeps it until the frame has drawn the change, since an editor that is
+ * open sits on it. What may be done there meanwhile is not said here (`interactive`). */
+export function projectSheet(metrics: SheetMetrics | undefined, meta: SheetMetadata | undefined, spread: string | undefined): BookGeometry | undefined {
+  if (!metrics || !meta || spread === undefined || meta.spread !== spread) return undefined;
+  return projectStageGeometry(metrics.width, metrics.height, metrics.sheets, new Map([[spread, meta]]), 0);
 }
 
 /** What a pointer is on: the sheet, the page of it, and the box, element or marked node, in the order the canvas picks them. */

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pageBook } from './document-app.mjs';
 
 /** Notes when the page shows which book, and whether it was ever loaded again. */
 const watch = `(() => {
@@ -139,12 +140,17 @@ export function windowOf(tell, until) {
       const definition = allowedChoices.find(one => one !== current && one !== '__blank__' && spans[choices.indexOf(one)] === spans[choices.indexOf(current)]);
       return definition && { sheet, id, definition, current };
     }),
+    /** A box for a photo as the app was told of it, for a page that takes no drag over it: its middle and its height. */
+    async photoBox(sheet) {
+      const box = ((await tell({ cmd: 'pointer', op: 'places', sheet })).live ?? []).find(({ kind, width, height }) => kind === 'photo' && width > 0.05 && height > 0.05);
+      return box && [box.x + box.width / 2, box.y + box.height / 2, box.height];
+    },
     /** A photo on a page, and where; `any` is the id of a photo to look with. */
     findPhoto: async () => {
       const [any] = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces);
       return window.find(async (sheet, id) => {
         if (!Object.values((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).some(places => places.includes(sheet))) return undefined;
-        const place = await evaluate(dropPlace(any));
+        const place = await evaluate(dropPlace(any)) ?? await window.photoBox(sheet);
         // The sheet may be scrolled: not every point of it can be clicked.
         for (const part of place ? [0, -0.3, 0.3] : []) {
           const point = [place[0], place[1] + part * place[2]];
@@ -227,7 +233,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
   const state = () => app.request({ cmd: 'editing', book });
   const project = async () => plain(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')));
   const sheetOf = (project, id) => project.spreads.find(one => one.id === id);
-  const page = async () => plain(await window.evaluate(`window.imageflow.currentProject().then(one => JSON.stringify(one.value.project))`));
+  const page = async () => plain(await window.evaluate(`${pageBook}.then(one => JSON.stringify(one.project))`));
   const menu = action => app.request({ cmd: 'action', book, action });
   /** The book on disk, once everything shows and has saved the last edit. */
   const agreed = async what => {
@@ -239,6 +245,13 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const shown = await window.watched();
     assert.ok(shown.length);
     assert.deepEqual(await page(), saved, 'the page has the book that is on disk');
+    // What the page of the sheet alone shows of it. The version of the file's format is not told with a change, and the
+    // cover that the format completes the book to is, though the file has none.
+    const patched = plain(await window.evaluate(`JSON.stringify(window.__imageflowSheetTest?.shown()?.project ?? null)`));
+    if (patched) {
+      if (!saved.cover && patched.cover) { assert.deepEqual(Object.keys(patched.cover), ['definition'], 'a cover that is not on disk'); delete patched.cover; }
+      assert.deepEqual({ ...patched, schemaVersion: saved.schemaVersion }, saved, 'the page shows the book that is on disk');
+    }
     return { ...last, saved };
   };
   const timings = {};
@@ -475,7 +488,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await window.select(sheet);
     const id = Object.values(boxesOf(sheetOf(start, 'notebook'))).find(one => one.text).text, place = start.texts[id], file = join(folder, place.path ?? place);
     const read = () => readFile(file, 'utf8'), before = await read();
-    const drawn = words => until('the page has ' + words, async () => JSON.stringify(await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify(value.texts))`)).includes(words), 30);
+    const drawn = words => until('the page has ' + words, async () => JSON.stringify(await window.evaluate(`${pageBook}.then(value => JSON.stringify(value.texts))`)).includes(words), 30);
     const saved = async () => { assert.equal((await app.request({ cmd: 'save', book })).answer, 'saved'); return read(); };
     await edit('text written', () => tell({ cmd: 'writeText', id, text: before + '\nWritten in Swift.\n' }));
     assert.equal((await state()).undo, 'Text edited');
@@ -768,7 +781,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await window.settled();
     await agreed('moved');
     // The sheets are drawn again of the new place, which the page hears of after that.
-    const shown = await until('the page has the new place', async () => { const now = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`); return now[0] === 'Edits elsewhere.imageflow' && now; }, 15);
+    const shown = await until('the page has the new place', async () => { const now = await window.evaluate(`${pageBook}.then(value => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`); return now[0] === 'Edits elsewhere.imageflow' && now; }, 15);
     assert.ok(!shown[1].includes('missing'), JSON.stringify(shown));
     const one = await window.findParameter();
     await edit('parameter after the move', () => window.inspector('set', { key: one.key, value: one.value }));

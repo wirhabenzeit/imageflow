@@ -16,8 +16,7 @@ html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overf
 
 /* What the page draws over the sheet for an editor that opens on it is hidden, as the old page hides it
    (live-editor.mjs): the app outlines what is being edited itself (event `edited`), twice as thick at every zoom, and
-   an editor over a full-bleed photo casts no shadow across the gutter. The editors come with later steps; the rules
-   are here so that the sheet looks as it will from the first one on. */
+   an editor over a full-bleed photo casts no shadow across the gutter. */
 .sheet-editor .edit-target.active { border-color: transparent; }
 .sheet-editor .crop-window { outline-color: transparent; box-shadow: none; }
 .sheet-editor .inline-editor.showing { box-shadow: none; }
@@ -26,3 +25,9 @@ html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overf
 .sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *) { visibility: hidden; pointer-events: none; }
 .sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact) .bar-flyout { visibility: visible; pointer-events: auto; }
 .sheet-editor .edit-popover-compact { background: none; border-color: transparent; box-shadow: none; outline: none; pointer-events: none; }
+/* Where the bars are laid out: over the whole sheet, which stays the pointer's but for what opens on it. */
+.sheet-editor .sheet-bars { position: absolute; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; container-type: size; }
+/* The faded photo around the crop of one page does not reach across the gutter (CropLayer.tsx). */
+.sheet-editor .crop-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.sheet-editor .crop-layer[data-side="left"] { clip-path: inset(0 50% 0 0); }
+.sheet-editor .crop-layer[data-side="right"] { clip-path: inset(0 0 0 50%); }

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pageBook } from './document-app.mjs';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import sharp from 'sharp';
@@ -439,7 +440,7 @@ try {
     assert.equal((await apply([heading('coast', 'After the import')])).result.structuredContent.committed, true);
     // A page that is still loading has the edit from the book it loads, and takes no change. So the page itself is asked.
     await until('the page has the edit', async () => {
-      const script = "window.imageflow ? window.imageflow.currentProject().then(one => one.value.project.spreads.find(one => one.id === 'coast').params.heading) : null";
+      const script = pageBook + ".then(one => one ? one.project.spreads.find(one => one.id === 'coast').params.heading : null)";
       const { result } = await app.request({ cmd: 'window', book: 'Agents', command: { cmd: 'eval', script } }).catch(() => ({}));
       return result?.includes('After the import') && (await shown()).isCurrent;
     }, 40);

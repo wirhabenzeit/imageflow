@@ -1,6 +1,6 @@
 // What the page tells the app without being asked (src/page-protocol.ts, `pageEvents`): which page of the open sheet is
-// selected, what is marked on the sheet for the Inspector to leave out, the guides the app's canvas draws, that the
-// page is editing nothing, and what the sheet's layout calls the book's sheets. Each is the present state of its kind.
+// selected, what is marked on the sheet for the Inspector to leave out, the guides the app's canvas draws, which editor
+// is open and where on the sheet, and what the sheet's layout calls the book's sheets. Each is the present state of its kind.
 import { useEffect } from 'react';
 import { coverGuides, spreadGuides } from '../../../src/canvas-guides';
 import { inspectorTargets } from '../../../src/inspector-targets';
@@ -25,9 +25,12 @@ export function useMarksReport(channel: PageChannel, marks: PageEvents['marks'] 
   useEffect(() => { if (marks) channel.event('marks', marks); }, [key]);
 }
 
-/** Says once that the page edits nothing. An open editor reports itself here in later steps, as the old page does. */
-export function useEditingReport(channel: PageChannel, sheet: { spread: string } | undefined) {
-  useEffect(() => { if (sheet) channel.event('editing', { active: false }); }, [!!sheet]);
+/** The editor that is open, which the app does not throw away by loading the page anew, and where on the sheet what it
+ * edits is: the app draws the outline around it, as thick at every zoom. */
+export function useEditingReport(channel: PageChannel, spread: string | undefined, editing: PageEvents['editing'], place: PageEvents['edited']['place']) {
+  const key = JSON.stringify(editing), edited = JSON.stringify({ spread, place });
+  useEffect(() => { if (spread !== undefined) channel.event('editing', editing); }, [spread === undefined, key]);
+  useEffect(() => { if (spread !== undefined) channel.event('edited', { spread, ...(place ? { place } : {}) }); }, [edited]);
 }
 
 /** The guides of the spreads and of the cover, and what the cover's sheet is called: for the app's own canvas. */

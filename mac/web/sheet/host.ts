@@ -48,6 +48,8 @@ export function createSheetHost(channel: PageChannel) {
     channel,
     /** The book as it is now. */
     readBook: async () => (await readBook()).book,
+    /** The same without the page taking note of it, for the checks (testHook.ts). */
+    peekBook: () => read<Book>('project').catch(() => undefined),
     /** What the template declares, in the format of the book, and how many pages the book has. */
     readTemplate: () => read<{ info: TemplateInfo; pages?: number }>('template'),
     /** What a frame draws a state of the book with: a change of the book the page has is drawn where it is. */

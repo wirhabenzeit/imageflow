@@ -74,6 +74,17 @@ export function hasSheet(facts: BookFacts, id: string): boolean {
   return id === coverInstance ? !!facts.coverGeometry : !!sheetOf(facts, id);
 }
 
+/** The book's sheets in the order the app shows them: the cover, where there is one, then the spreads. */
+export function sheetIds(facts: BookFacts): string[] {
+  return [...(facts.coverGeometry ? [coverInstance] : []), ...(facts.summary?.project.spreads ?? []).map((spread) => spread.id)];
+}
+
+/** The sheet now at a place of the book, or the last one before it; none in a book without sheets. */
+export function sheetInPlace(facts: BookFacts, place: number): string | undefined {
+  const ids = sheetIds(facts);
+  return ids[Math.max(0, Math.min(place, ids.length - 1))];
+}
+
 /**
  * What follows from the saved book and the template. `saved` is adopted as it comes; the template may arrive after
  * the book. The book as the app shows it has the cover its format completes it to (withDefaultCover), possibly with

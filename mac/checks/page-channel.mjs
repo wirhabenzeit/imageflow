@@ -10,7 +10,7 @@ import { appendFile } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { withApp } from './document-app.mjs';
+import { pageBook, pageSelect, withApp } from './document-app.mjs';
 
 let app;
 const request = command => app.request(command);
@@ -25,7 +25,7 @@ const live = spread => until('The live sheet', () => evaluate(
 const closeEditor = `String(window.__imageflowEditBar.action('done').ok)`;
 /** Clicks the photo of the open sheet and returns the state with its crop editor open. */
 async function heroClick() {
-  await evaluate(`void window.__imageflowSelect({ type: 'photo', id: 'hero' })`);
+  await evaluate(`void ${pageSelect}({ type: 'photo', id: 'hero' })`);
   return await bar('crop');
 }
 const bar = kind => until('The edit bar showing ' + kind, () => page('state'), state => state.bar === kind);
@@ -69,7 +69,7 @@ async function checkEditBar(ids) {
   await bar('none');
 }
 
-const heroZoom = async id => Math.max(1, ...Object.values(JSON.parse(await evaluate(`window.imageflow.currentProject().then(({ value }) =>
+const heroZoom = async id => Math.max(1, ...Object.values(JSON.parse(await evaluate(`${pageBook}.then(value =>
   JSON.stringify(value.project.spreads.find(s => s.id === ${JSON.stringify(id)}).boxes.hero.crops ?? {}))`))).map(crop => crop.zoom));
 
 /** What the user does while the page is stuck is done when it goes on: every step of a zoom, and the Done behind them. */

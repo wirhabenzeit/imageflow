@@ -28,7 +28,9 @@ export type CropBarContent = {
   settings?: readonly CropSettingsRow[];
   // The caption of the box's photo. `printed` false: the layout never prints it, so the toolbar has no button, and only
   // Edit Caption… (`request`, a new number asks again) opens the panel.
-  caption?: { photo: string; usage: SourceUsage; save: (caption: string) => void; printed?: boolean; request?: number };
+  caption?: { photo: string; usage: SourceUsage; save: (caption: string) => void; printed?: boolean; request?: number;
+    /** Told when typing in the field begins. */
+    typing?: () => void };
 };
 
 type Props = CropBarContent & Pick<CropBarInput, 'box' | 'label' | 'zoom' | 'maxZoom' | 'ppi'> & {
@@ -80,7 +82,7 @@ export function CropBar({ ref, box, label, zoom, maxZoom, ppi, summary, photo, t
 
   const photoPanel = view && photo && <CropPhotoPanel summary={summary} photo={photo} label={label} view={view} setView={setView} />;
   const captionPanel = caption && captionOpen && <CaptionPanel key={caption.photo} summary={summary} photo={caption.photo} usage={caption.usage}
-    save={caption.save} printed={caption.printed} hide={() => setShown((now) => ({ ...now, open: false }))} />;
+    save={caption.save} typing={caption.typing} printed={caption.printed} hide={() => setShown((now) => ({ ...now, open: false }))} />;
   return <EditBar ref={ref} className="item-controls editing-bar crop-toolbar" onPointerDown={(event) => event.stopPropagation()}
     bar={bar} onAction={act}
     panels={{ [view === 'values' ? 'crop-values' : 'replace-photo']: photoPanel, caption: captionPanel }}

@@ -1,12 +1,14 @@
 // What the app asks of the sheet page by name (src/page-protocol.ts, `pageAsks`): which sheet to open and when it can
-// be edited, which page of it is selected, what a Book check finding outlines, and to finish editing. The app decides
+// be edited, which page of it is selected, which box or field to edit, what a Book check finding outlines, and to
+// finish editing: what is open saves and closes, and the answer waits for every edit of the page. The app decides
 // which sheet is shown; the page waits for the book and the sheet to be there, as the old editor page did
 // (editor-bridge.js `openSheet`, src/embedded-editor.ts): the change that brings a new spread may still be on its way.
-import { COVER_SPREAD_ID } from '../../../src/embedded-editor';
+import { COVER_SPREAD_ID, finishEmbeddedEdits } from '../../../src/embedded-editor';
+import type { PageAsks } from '../../../src/page-protocol';
 import type { PageSide } from '../../../src/project';
+import type { EditQueue } from './edits';
 import type { BookFacts } from './facts';
 import { hasSheet } from './facts';
-import type { SheetHost } from './host';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long the change that brings a new sheet may take to reach the page. */
@@ -23,11 +25,17 @@ export type LifecycleView = {
   open(spread: string, side?: PageSide): void;
   /** Keeps the box of a Book check finding outlined, on whichever sheet it is, until the next click. */
   showFinding(finding: { spread: string; box: string; page?: PageSide } | undefined): void;
+  editors: {
+    /** What saves and closes the editor that is open. */
+    flush(): (() => Promise<void>)[];
+    isAt(owner: PageAsks['selectOwner']['params']): boolean;
+    selectOwner(owner: PageAsks['selectOwner']['params']): PageAsks['selectOwner']['result'];
+  };
 };
 
 type Waiter = { check: () => boolean; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 
-export function createSheetLifecycle(view: () => LifecycleView) {
+export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<EditQueue, 'drain' | 'forgetTold' | 'takeFailures'>) {
   const waiters: Waiter[] = [];
   /** Re-runs every wait the page is holding, after each of its renders. */
   function settle() {
@@ -62,41 +70,68 @@ export function createSheetLifecycle(view: () => LifecycleView) {
     });
   }
 
+  const isReady = () => {
+    const { sheet, ready, facts } = view();
+    return !!sheet && ready?.spread === sheet.spread && ready.project === facts.summary?.id;
+  };
+  /** Saves and closes the editor that is open and waits for every edit. It fails, with the app's words, if one was refused meanwhile. */
+  async function finish(): Promise<{ revision?: string; spread?: string }> {
+    // Before there is a book there is nothing to save, and a close does not wait for one.
+    if (!view().facts.summary) return {};
+    queue.forgetTold();
+    const { revision, spreadId } = await finishEmbeddedEdits({ flush: view().editors.flush(), drain: queue.drain, takeFailures: queue.takeFailures,
+      committed: () => ({ revision: view().facts.summary!.id, spreadId: view().sheet?.spread ?? null, sheet: null }) });
+    return { revision, ...(spreadId === null ? {} : { spread: spreadId }) };
+  }
+  /** The sheets that are being opened: what the app asks next waits its turn behind them. */
+  let opening: Promise<unknown> = Promise.resolve();
+
+  async function openSheet(spread: string, page?: PageSide): Promise<{ spread: string; revision: string }> {
+    await waitFor(() => !!view().facts.summary, 45_000, 'the book to load');
+    // An editor still open saves and closes before the sheet it is on goes. One that cannot save keeps its sheet.
+    await finish();
+    // The sheet may be one the change that selects it has not brought the page yet, a copy just made say.
+    for (const end = Date.now() + arrivingMs; ;) {
+      if (hasSheet(view().facts, spread)) break;
+      if (Date.now() > end) {
+        throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' does not exist in the open book.'), { code: 'invalid' });
+      }
+      await sleep(100);
+    }
+    if (spread === COVER_SPREAD_ID) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
+    view().open(spread, page);
+    await waitFor(() => {
+      const { facts, sheet } = view();
+      // Undo may take the sheet away again before it is drawn.
+      if (facts.summary && !hasSheet(facts, spread)) {
+        throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' is no longer in the open book.'), { code: 'gone' });
+      }
+      return sheet?.spread === spread && isReady();
+    }, 60_000, 'the spread ' + JSON.stringify(spread) + ' to become ready');
+    // The sheet takes the keys, unless the user has opened an editor on it meanwhile, which has them.
+    if (!view().editors.flush().length) document.querySelector<HTMLElement>('.sheet-editor .canvas')?.focus({ preventScroll: true });
+    return { spread, revision: view().facts.summary!.id };
+  }
+
   return {
     settle,
+    finishEditing: finish,
     /** Shows a sheet, by its spread, once the page has the book with it; resolves when the sheet can be edited. */
-    async openSheet(spread: string, page?: PageSide): Promise<{ spread: string; revision: string }> {
-      // An editor still open on another sheet saves and closes first, before the sheet it is on goes (later steps:
-      // the crop, the inline text and the popovers flush here, as `finishEmbeddedEditingNow` does in the old page).
-      await waitFor(() => !!view().facts.summary, 45_000, 'the book to load');
-      // The sheet may be one the change that selects it has not brought the page yet, a copy just made say.
-      for (const end = Date.now() + arrivingMs; ;) {
-        if (hasSheet(view().facts, spread)) break;
-        if (Date.now() > end) {
-          throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' does not exist in the open book.'), { code: 'invalid' });
-        }
-        await sleep(100);
-      }
-      if (spread === COVER_SPREAD_ID) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
-      view().open(spread, page);
-      await waitFor(() => {
-        const now = view();
-        // Undo may take the sheet away again before it is drawn.
-        if (now.facts.summary && !hasSheet(now.facts, spread)) {
-          throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' is no longer in the open book.'), { code: 'gone' });
-        }
-        return now.sheet?.spread === spread && !!now.ready && now.ready.spread === spread &&
-          now.ready.project === now.facts.summary?.id;
-      }, 60_000, 'the spread ' + JSON.stringify(spread) + ' to become ready');
-      const now = view();
-      // The sheet takes the keys: a click or an arrow is its once the canvas has the focus.
-      document.querySelector<HTMLElement>('.sheet-editor .canvas')?.focus({ preventScroll: true });
-      return { spread, revision: now.facts.summary!.id };
+    openSheet(spread: string, page?: PageSide) {
+      const opened = openSheet(spread, page);
+      opening = Promise.allSettled([opening, opened]);
+      return opened;
     },
-    /** Saves what is open in the page. Nothing is, yet: the answers of the edits the page makes come with later steps. */
-    async finishEditing(): Promise<{ revision?: string; spread?: string }> {
-      const { facts, sheet } = view();
-      return facts.summary ? { revision: facts.summary.id, ...(sheet ? { spread: sheet.spread } : {}) } : {};
+    /** Opens the editor of a box or field of the open sheet, once the sheet is there and the editor before it has saved. */
+    async selectOwner(owner: PageAsks['selectOwner']['params']): Promise<PageAsks['selectOwner']['result']> {
+      await opening;
+      try {
+        if (!view().editors.isAt(owner)) await finish();
+        await waitFor(isReady, 30_000, 'the sheet to be ready');
+      } catch (error) {
+        return { opened: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+      return view().editors.selectOwner(owner);
     },
     /** Selects a page of the sheet that is open; false where another sheet is. */
     selectPage(spread: string, page: PageSide): boolean {

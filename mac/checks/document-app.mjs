@@ -8,6 +8,11 @@ import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+/** A script's promise of the book the page has; none while it loads. Either page has it from the app; the page of the sheet alone (IMAGEFLOW_SHEET_EDITOR) through mac/web/sheet/testHook.ts. */
+export const pageBook = '(window.imageflow ? window.imageflow.currentProject().then(one => one.value) : Promise.resolve(window.__imageflowSheetTest?.book()))';
+/** A script's function that opens the editor of a box or field, as the app's Inspector has the page do. */
+export const pageSelect = '(window.__imageflowSelect ?? window.__imageflowSheetTest.select)';
+
 /** `source`: the book, or null for the app without one. `prepare` gets the folders, and what the app is started with, before it starts. `bundle`: another build than that of mac/build.sh. */
 export async function launch({ source = 'sample/starter', env = {}, args = [], prepare, bundle = '.build/mac/ImageFlow.app' } = {}) {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-app-')));
