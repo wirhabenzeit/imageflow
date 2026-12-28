@@ -140,7 +140,8 @@ rules are a PAC script, which knows hosts but neither ports nor schemes, and Chr
 #### What Chromium asks for itself
 
 Chromium also contacts Google of its own accord: for updates of its components, the time, what a form's fields mean (it sends hashes of them) and whether its AI features may be shown.
-None of that passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
+It also starts its notification services on every launch, so that macOS asks the user to allow notifications of the app and of its Alerts helper; the app shows none, and `SystemNotifications` is off for that.
+None of what it asks for passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
 
 - **At its source**: each such feature is switched off, by a command line switch, a feature name or a default preference.
 - **At the network**: the global request context goes through the proxy that is not there, so what a later Chromium adds goes nowhere either. Chromium asks for the time before CEF lets
@@ -541,7 +542,8 @@ labels, favorites); a rejected photo is dimmed while its flag shows.
 **Manage Assets** (Assets menu, `ManageAssetsWindow` around `ManageAssetsView`) lists all assets of a book in a table, with filters by kind and by what needs attention. Its commands are those of the strip, for all that is selected, and its questions appear in it. It never becomes the main
 window: menu bar and Undo stay those of the book.
 
-The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
+The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
+of the tiles stays there (`AssetStripCentre`): held by the asset, not by a distance, until the user scrolls. A list that is all in view stays at its beginning. The height
 is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetStripView.fitBar`). `checks/asset-panel.mjs` holds all of this.
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
@@ -2358,12 +2360,13 @@ placeholder.
 
 ## Interaction notes
 
+- A selected tile of the assets has a ring of 3 pt in the accent colour, grey while its window is not in use (`AssetSelectionRing`).
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
   ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
   long press of its button in the toolbar, never by dragging. The sidebar's button is over the sidebar while that is
   expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
-  three buttons. The Inspector's is at the trailing end.
+  three buttons. The Inspector's is at the trailing end, after the other buttons: the toolbar goes across the Inspector, which begins below it.
 - A scroll of the canvas never selects a sheet: a click, the list and the keys do. The live editor stays on the selected sheet, also out of view; its edit bar
   is hidden until the sheet is back, unless one of its fields has the keyboard. Nothing changes a sheet that the user cannot see: whatever acts on the
   selected one first brings it into view (`BookWindowController.revealSelection`, which says what counts as in view). Delete, and any key for an open photo or element, only does that the first time;

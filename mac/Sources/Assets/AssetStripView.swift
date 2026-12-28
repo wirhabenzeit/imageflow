@@ -168,6 +168,7 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// The edge is dragged: the tiles follow. `isOver` keeps the height for the book.
     public func setPanelHeight(_ height: CGFloat, isOver: Bool) {
         let wanted = Double(Self.bounded(height)), changed = viewOptions.height != wanted
+        if changed { holdCentre() }
         viewOptions.height = wanted
         if isOver { saveViewOptions() }
         if changed { onPreferredHeightChanged?() }
@@ -176,6 +177,8 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// A single row of small thumbnails filling the height, without the tab, filter and toolbar bar. Drag,
     /// selection and Quick Look keep working; the active tab, search and filters still apply.
     public var compact = false {
+        // While the tiles still lie as they did: the compact row has others, without groups.
+        willSet { if newValue != compact { holdCentre() } }
         didSet {
             guard compact != oldValue else { return }
             applyCompact()
@@ -343,8 +346,22 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     private var barHeightConstraint: NSLayoutConstraint!
     /// The height the tile sizes were computed for; a change invalidates the layout.
     private var laidOutHeight: CGFloat = 0
-    /// The strip's own height at its last layout.
-    private var laidOutBounds: CGFloat = 0
+    /// The strip's own size at its last layout, and the width of the tiles' view.
+    private var laidOutSize: NSSize = .zero
+    private var laidOutWidth: CGFloat = 0
+    /// What stays in the middle while the strip changes its size or form. It is kept until the user scrolls or the list changes, not
+    /// read anew with every step: a drag there and back ends where it began, also past an end of the list.
+    private var held: Held?
+    private enum Held {
+        /// The whole list was in view, with nothing in its middle that the user could mean: it stays at its beginning, also when it grows past the strip.
+        case start
+        case centre(AssetStripCentre)
+    }
+    private var seenOffset: CGFloat = 0
+    /// The strip scrolls itself.
+    private var isPlacing = false
+    /// The strip was scrolled, or its size changed by hand. Until then its list stays at the beginning, whatever size it gets as its book opens.
+    private var isMoved = false
 
     private var pendingDrag: PendingDrag?
     private var activeDrag: PendingDrag?
@@ -507,6 +524,16 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -Metrics.scrollerInset, right: 0)
         scrollView.verticalScrollElasticity = .none
         scrollView.documentView = collectionView
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(tilesScrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+    }
+
+    @objc private func tilesScrolled() {
+        let isElsewhere = abs(scrolledBy - seenOffset) > 0.5
+        seenOffset = scrolledBy
+        guard !isPlacing, isElsewhere else { return }
+        isMoved = true
+        releaseCentre()
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -532,38 +559,69 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     /// How far the tiles are scrolled, for checks.
     public var scrolledBy: CGFloat { scrollView.contentView.bounds.minX }
 
-    /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
-    /// staying there, and the grouped strip's headings draw where the tiles now sit.
+    /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with what is in the middle staying there, and the
+    /// grouped strip's headings draw where the tiles now sit.
     public override func layout() {
         headerState.barWidth = bounds.width
-        let anchor = leftmostTile()
+        let isPlacingAlready = isPlacing
+        isPlacing = true
+        // Before the tiles get their new place.
+        if isMoved, held == nil, bounds.size != laidOutSize { held = whatToHold() }
+        laidOutSize = bounds.size
         super.layout()
-        let height = scrollView.bounds.height
-        if abs(height - laidOutHeight) > 0.5 {
-            laidOutHeight = height
+        let size = scrollView.bounds.size, isTall = abs(size.height - laidOutHeight) > 0.5
+        if isTall {
+            laidOutHeight = size.height
             collectionView.collectionViewLayout?.invalidateLayout()
             reconfigureVisibleItems()
-            if let anchor { hold(anchor) }
         }
+        if isTall || abs(size.width - laidOutWidth) > 0.5 {
+            laidOutWidth = size.width
+            placeCentre()
+        }
+        isPlacing = isPlacingAlready
         headingOverlay.needsDisplay = true
     }
 
-    /// The tile at the left edge of what is scrolled to, and how much of it is past the edge; nil at the very start.
-    private func leftmostTile() -> (path: IndexPath, past: CGFloat)? {
-        let left = scrollView.contentView.bounds.minX
-        guard left > 0.5, abs(bounds.height - laidOutBounds) > 0.5 else { laidOutBounds = bounds.height; return nil }
-        laidOutBounds = bounds.height
-        let shown = collectionView.visibleItems().compactMap { item in collectionView.indexPath(for: item).map { ($0, item.view.frame) } }
-        guard let first = shown.filter({ $0.1.maxX > left && $0.1.width > 0 }).min(by: { ($0.1.minX, $0.1.minY) < ($1.1.minX, $1.1.minY) }) else { return nil }
-        return (first.0, (left - first.1.minX) / first.1.width)
+    // MARK: - What stays in the middle
+
+    /// The user changes the strip's size or form: what is in the middle now is to stay there.
+    private func holdCentre() {
+        guard !allIndexPaths.isEmpty else { return }
+        isMoved = true
+        if held == nil { held = whatToHold() }
     }
-    private func hold(_ anchor: (path: IndexPath, past: CGFloat)) {
+
+    /// The user scrolled, or the list is another one.
+    private func releaseCentre() { held = nil }
+
+    private func whatToHold() -> Held? {
+        guard let content = collectionView.collectionViewLayout?.collectionViewContentSize.width else { return nil }
+        return content <= scrollView.contentView.bounds.width + 0.5 ? .start : currentCentre().map(Held.centre)
+    }
+
+    private func currentCentre() -> AssetStripCentre? {
+        let shown = scrollView.contentView.bounds
+        let tiles = (collectionView.collectionViewLayout?.layoutAttributesForElements(in: NSRect(x: shown.minX, y: 0, width: shown.width, height: collectionView.bounds.height)) ?? [])
+            .compactMap { tile in tile.indexPath.flatMap { asset(at: $0) }.map { (id: $0.id, span: tile.frame.minX...tile.frame.maxX) } }
+        return AssetStripCentre(at: shown.midX, of: tiles)
+    }
+
+    /// Scrolls what is held back into the middle, once the tiles lie as they now do.
+    private func placeCentre() {
+        guard case .centre(let centre) = held, let path = indexPath(ofID: centre.id) else { return }
+        let wasPlacing = isPlacing
+        isPlacing = true
+        defer { isPlacing = wasPlacing }
         collectionView.layoutSubtreeIfNeeded()
-        guard asset(at: anchor.path) != nil, let frame = collectionView.layoutAttributesForItem(at: anchor.path)?.frame else { return }
-        let clip = scrollView.contentView, most = max(0, collectionView.frame.width - clip.bounds.width)
-        clip.scroll(to: NSPoint(x: min(most, max(0, frame.minX + anchor.past * frame.width)), y: clip.bounds.minY))
+        guard let layout = collectionView.collectionViewLayout, let frame = layout.layoutAttributesForItem(at: path)?.frame else { return }
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: centre.offset(tile: frame.minX...frame.maxX, viewport: clip.bounds.width, content: layout.collectionViewContentSize.width), y: clip.bounds.minY))
         scrollView.reflectScrolledClipView(clip)
     }
+
+    /// The asset in the middle of what is shown, for checks.
+    public var centreID: String? { currentCentre()?.id }
 
     // MARK: - The bar in a narrow window
 
@@ -1000,8 +1058,13 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
         scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: compact ? 0 : Metrics.scrollerInset, right: 0)
         // Content insets move the scroller too; push it back down into the band kept free for it below the tiles.
         scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: compact ? 0 : -Metrics.scrollerInset, right: 0)
-        // The grouped strip's headings stay out of the compact row.
+        // The grouped strip's headings stay out of the compact row. The assets are the same, so what is in the middle stays there.
+        let kept = held
+        isPlacing = true
         relist(restoring: selectedIDs)
+        held = kept
+        placeCentre()
+        isPlacing = false
     }
 
     // MARK: - Tile geometry
@@ -1028,6 +1091,10 @@ public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollect
     private func reloadPreservingScroll(restoring previousSelection: [String]) {
         let clipView = scrollView.contentView
         let origin = clipView.bounds.origin
+        let wasPlacing = isPlacing
+        isPlacing = true
+        defer { isPlacing = wasPlacing }
+        releaseCentre()
         collectionView.reloadData()
         let wanted = Set(previousSelection)
         collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
