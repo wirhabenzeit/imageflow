@@ -3,6 +3,8 @@ import Foundation
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookPages
+import ImageFlowOpenBook
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageIO
 

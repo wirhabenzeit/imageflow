@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// The full-size pictures of an export: made by their library once, and again only when the picture has changed.

@@ -4,14 +4,14 @@ import Foundation
 
 /// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it: the pattern
 /// desktop/network-gate.ts reads, and matched as the page's security policy matches it.
-struct HiddenPageOrigin: Equatable, Sendable {
+public struct HiddenPageOrigin: Equatable, Sendable {
     /// "http" also allows https, as a policy source does.
-    let scheme: String
-    let host: String
+    public let scheme: String
+    public let host: String
     /// `https://*.maps.example` stands for the subdomains of its host, not for the host itself.
-    let subdomains: Bool
+    public let subdomains: Bool
     /// Nil for the scheme's own port.
-    let port: Int?
+    public let port: Int?
 
     private static let pattern = try! NSRegularExpression(
         pattern: #"^(https?)://(\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\d{1,5}))?\z"#)
@@ -32,7 +32,7 @@ struct HiddenPageOrigin: Equatable, Sendable {
 
     /// Whether the origin names this machine or the local network, which Chromium keeps a public page from unless the
     /// page is permitted to (Local Network Access). A public name that resolves there stays kept from it.
-    var isLocal: Bool {
+    public var isLocal: Bool {
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
         let parts = host.split(separator: ".")
         let numbers = parts.compactMap { UInt8($0) }
@@ -62,34 +62,36 @@ struct HiddenPageOrigin: Equatable, Sendable {
 
 /// The sites that the template of one open book may reach now. Every page of the book asks here for each request: its editor, and a hidden page,
 /// which reaches those of them that it was made with. Safe on any thread.
-final class ReachableSites: @unchecked Sendable {
+public final class ReachableSites: @unchecked Sendable {
     private let lock = NSLock()
     private var names: Set<String> = [], origins: [HiddenPageOrigin] = []
     private var followers: [() -> Bool] = []
 
-    func set(_ sites: [String]) {
+    public init() {}
+
+    public func set(_ sites: [String]) {
         let origins = sites.compactMap(HiddenPageOrigin.init)
         lock.withLock { (names, self.origins) = (Set(sites), origins) }
         // Only the main thread sets the sites and follows them.
         followers.removeAll { !$0() }
     }
     /// Calls `change` on the main thread after every `set`, until it answers false.
-    func follow(_ change: @escaping () -> Bool) { followers.append(change) }
+    public func follow(_ change: @escaping () -> Bool) { followers.append(change) }
     /// The way out for what no request handler sees: only to what the app serves (`served`: any address of each origin) and to these sites.
-    func proxy(served: [String], route: (HiddenPageOrigin) -> String? = { _ in nil }) -> HiddenPageProxy {
+    public func proxy(served: [String], route: (HiddenPageOrigin) -> String? = { _ in nil }) -> HiddenPageProxy {
         let known: [HiddenPageOrigin] = lock.withLock { origins }
         return HiddenPageProxy(known, served: served.compactMap { URLComponents(string: $0).flatMap(EditorRequestRule.origin) }, route: route)
     }
     /// Those of a list that may be reached.
-    func among(_ sites: [String]) -> [String] {
+    public func among(_ sites: [String]) -> [String] {
         let known: Set<String> = lock.withLock { names }
         return sites.filter { known.contains($0) }
     }
-    func among(_ sites: [HiddenPageOrigin]) -> [HiddenPageOrigin] {
+    public func among(_ sites: [HiddenPageOrigin]) -> [HiddenPageOrigin] {
         let known: [HiddenPageOrigin] = lock.withLock { origins }
         return sites.filter(known.contains)
     }
-    func allow(_ url: URLComponents) -> Bool {
+    public func allow(_ url: URLComponents) -> Bool {
         let known: [HiddenPageOrigin] = lock.withLock { origins }
         return known.contains { $0.allows(url) }
     }
@@ -97,22 +99,22 @@ final class ReachableSites: @unchecked Sendable {
 
 /// What the page of the editor and the frames of the template in it may load: what the app serves for them, and the sites that the template may reach. Everything else is
 /// refused, whatever a page's own security policy says.
-struct EditorRequestRule: Sendable {
+public struct EditorRequestRule: Sendable {
     private let own: Set<String>
     private let sites: ReachableSites
 
     /// `served`: any address of each origin that the app serves the editor from.
-    init(served: [String], sites: ReachableSites) {
+    public init(served: [String], sites: ReachableSites) {
         own = Set(served.compactMap { URLComponents(string: $0).flatMap(Self.origin) })
         self.sites = sites
     }
-    static func origin(_ url: URLComponents) -> String? {
+    public static func origin(_ url: URLComponents) -> String? {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), url.user == nil, url.password == nil else { return nil }
         return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
     }
 
     /// `data:`, `blob:` and `about:` hold what a page made itself and reach nothing.
-    func allows(_ url: String) -> Bool {
+    public func allows(_ url: String) -> Bool {
         if ["data:", "blob:", "about:"].contains(where: url.hasPrefix) { return true }
         guard let parts = URLComponents(string: url) else { return false }
         return Self.origin(parts).map(own.contains) ?? false || sites.allow(parts)
@@ -122,7 +124,7 @@ struct EditorRequestRule: Sendable {
 /// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
 /// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
 /// WebRTC over TCP.
-enum HiddenPageProxy: Equatable {
+public enum HiddenPageProxy: Equatable {
     static let nowhere = "127.0.0.1:9"
     /// The allowed origins are reached directly.
     case fixed(bypass: String)
@@ -130,7 +132,7 @@ enum HiddenPageProxy: Equatable {
     case script(String)
 
     /// `route` is how the system reaches an origin: "PROXY host:port" or "SOCKS5 host:port", or nil for directly. `served`: what the app itself serves, reached directly.
-    init(_ origins: [HiddenPageOrigin], served: [String] = [], route: (HiddenPageOrigin) -> String? = { _ in nil }) {
+    public init(_ origins: [HiddenPageOrigin], served: [String] = [], route: (HiddenPageOrigin) -> String? = { _ in nil }) {
         let routes = origins.map(route)
         guard routes.contains(where: { $0 != nil }) else {
             self = .fixed(bypass: (["<-loopback>"] + served + origins.flatMap(\.bypass)).joined(separator: ";"))
@@ -157,7 +159,7 @@ enum HiddenPageProxy: Equatable {
     }
 
     /// The value of Chromium's `proxy` preference.
-    var preference: [String: String] {
+    public var preference: [String: String] {
         switch self {
         case .fixed(let bypass): ["mode": "fixed_servers", "server": Self.nowhere, "bypass_list": bypass]
         case .script(let script):
@@ -169,14 +171,14 @@ enum HiddenPageProxy: Equatable {
 
 /// What a hidden page may do: load its own document once, ask for what lies on that document's origin, and reach the
 /// network origins it was given. Everything else is refused, whatever the page's own security policy says.
-final class HiddenPageRule: @unchecked Sendable {
+public final class HiddenPageRule: @unchecked Sendable {
     /// The most requests of its own origin a page may make when its opener names no number. The app answers each,
     /// so a page that asks without end must run out.
     static let maxRequests = 5000
 
-    static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
+    public static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
 
-    enum Access: Equatable {
+    public enum Access: Equatable {
         case refused
         /// Answered by the app: what the page itself made, or what the app serves for it.
         case own
@@ -184,8 +186,8 @@ final class HiddenPageRule: @unchecked Sendable {
         case network
     }
 
-    let url: String
-    let origins: [HiddenPageOrigin]
+    public let url: String
+    public let origins: [HiddenPageOrigin]
     /// What the book may reach now, which can be less than when the page was made. Nil for a page of no open book.
     private let sites: ReachableSites?
     private let host: String
@@ -198,7 +200,7 @@ final class HiddenPageRule: @unchecked Sendable {
 
     /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name. A network entry that is no
     /// origin allows nothing.
-    init?(url: String, network: [String] = [], sites: ReachableSites? = nil, storesPictures: Bool = false) {
+    public init?(url: String, network: [String] = [], sites: ReachableSites? = nil, storesPictures: Bool = false) {
         guard let host = Self.pageHost(url) else { return nil }
         self.url = url
         self.host = host
@@ -209,7 +211,7 @@ final class HiddenPageRule: @unchecked Sendable {
     }
 
     /// The origins that the page may still reach, for its proxy.
-    var reachable: [HiddenPageOrigin] { sites?.among(origins) ?? origins }
+    public var reachable: [HiddenPageOrigin] { sites?.among(origins) ?? origins }
 
     private static func pageHost(_ url: String) -> String? {
         guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
@@ -219,7 +221,7 @@ final class HiddenPageRule: @unchecked Sendable {
 
     /// Safe on any thread. `data:` and `blob:` hold what the page made itself and reach nothing. The page's own origin
     /// is only read, but for a stored picture, and is never the network's, whatever the list says.
-    func access(_ url: String, method: String) -> Access {
+    public func access(_ url: String, method: String) -> Access {
         if url.hasPrefix("data:") || url.hasPrefix("blob:") { return .own }
         guard let parts = URLComponents(string: url) else { return .refused }
         if parts.host?.lowercased() == host {
@@ -238,7 +240,7 @@ final class HiddenPageRule: @unchecked Sendable {
     /// A page to be printed may print, so what it is answered with is sandboxed against `window.print()`, which would
     /// open a dialog over the app (and `alert` and the like). Scripts and the page's own origin stay as they were.
     /// Added as a second policy beside the response's own, which both then hold.
-    static func unableToPrintItself(_ headers: [String: String]) -> [String: String] {
+    public static func unableToPrintItself(_ headers: [String: String]) -> [String: String] {
         let sandbox = "sandbox allow-scripts allow-same-origin"
         var headers = headers
         let name = headers.keys.first { $0.lowercased() == "content-security-policy" } ?? "content-security-policy"
@@ -247,7 +249,7 @@ final class HiddenPageRule: @unchecked Sendable {
     }
 
     /// Lets the app send the page to another document of its own origin. False for any other address.
-    func expect(_ url: String) -> Bool {
+    public func expect(_ url: String) -> Bool {
         guard Self.pageHost(url) == host else { return false }
         destination = url
         navigated = false
@@ -256,7 +258,7 @@ final class HiddenPageRule: @unchecked Sendable {
 
     /// The document the app sent the page to, once: it cannot go anywhere else, nor load itself again, and has no
     /// frames.
-    func mayNavigate(_ url: String, isMainFrame: Bool) -> Bool {
+    public func mayNavigate(_ url: String, isMainFrame: Bool) -> Bool {
         guard isMainFrame, !navigated, url == destination else { return false }
         navigated = true
         return true
@@ -265,8 +267,8 @@ final class HiddenPageRule: @unchecked Sendable {
 
 /// Where a page may be printed to: a new PDF file directly inside the folder of the export
 /// (`HiddenPageHost.printFolder`). The path comes with a job, and nothing else on disk is to be written or overwritten by one.
-enum HiddenPagePrintPath {
-    static func allows(_ path: String, in folder: String?) -> Bool {
+public enum HiddenPagePrintPath {
+    public static func allows(_ path: String, in folder: String?) -> Bool {
         guard let folder, folder.hasPrefix("/"), path.hasPrefix("/"),
               path.range(of: #"/[A-Za-z0-9_-][A-Za-z0-9._-]*\.pdf\z"#, options: .regularExpression) != nil,
               !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
@@ -287,11 +289,13 @@ enum HiddenPagePrintPath {
 /// A value that arrives exactly once: from whoever settles it first, which may be a deadline or a cancelled wait.
 /// What settles it later is ignored.
 @MainActor
-final class HiddenPageJob<Value: Sendable> {
+public final class HiddenPageJob<Value: Sendable> {
     private var result: Value?
     private var waiting: [CheckedContinuation<Value, Never>] = []
 
-    func settle(_ value: Value) {
+    public init() {}
+
+    public func settle(_ value: Value) {
         guard result == nil else { return }
         result = value
         let continuations = waiting
@@ -301,7 +305,7 @@ final class HiddenPageJob<Value: Sendable> {
 
     /// The value, once there is one. Without one after `timeout` the job settles as `expired`, and if the task that
     /// waits is cancelled, as `cancelled`.
-    func value(within timeout: Duration? = nil, expired: Value? = nil, cancelled: Value) async -> Value {
+    public func value(within timeout: Duration? = nil, expired: Value? = nil, cancelled: Value) async -> Value {
         let deadline = timeout.map { timeout in
             Task { [weak self] in
                 do { try await Task.sleep(for: timeout) } catch { return }
@@ -322,31 +326,31 @@ final class HiddenPageJob<Value: Sendable> {
 }
 
 /// The deadline and the size a job asked for, within what the app gives any job.
-struct HiddenPageLimits: Equatable {
-    let timeout: Duration
+public struct HiddenPageLimits: Equatable {
+    public let timeout: Duration
     /// In UTF-16 code units, as JavaScript counts a string.
-    let maxLength: Int
+    public let maxLength: Int
 
-    init(timeoutMs: Int, maxLength: Int) {
+    public init(timeoutMs: Int, maxLength: Int) {
         timeout = .milliseconds(min(max(timeoutMs, 1), 600_000))
         self.maxLength = min(max(maxLength, 0), 64 * 1024 * 1024)
     }
 }
 
 extension HiddenPageReply {
-    static let timedOut = HiddenPageReply(failure: "timeout", message: "The page did not finish in time.")
-    static let closed = HiddenPageReply(failure: "closed", message: "The page is closed.")
-    static let tooLarge = HiddenPageReply(failure: "too-large", message: "The page's result is too large.")
-    static func failed(_ message: String) -> HiddenPageReply { HiddenPageReply(failure: "failed", message: message) }
+    public static let timedOut = HiddenPageReply(failure: "timeout", message: "The page did not finish in time.")
+    public static let closed = HiddenPageReply(failure: "closed", message: "The page is closed.")
+    public static let tooLarge = HiddenPageReply(failure: "too-large", message: "The page's result is too large.")
+    public static func failed(_ message: String) -> HiddenPageReply { HiddenPageReply(failure: "failed", message: message) }
 }
 
 /// A job's script and its result, as DevTools' Runtime.evaluate carries them.
-enum HiddenPageEvaluation {
+public enum HiddenPageEvaluation {
     /// The script, wrapped so that the page itself answers a value over the limit with its length alone, and an
     /// error with the start of its text alone: DevTools would send what the page throws at any size, and the app
     /// would hold it all before it could refuse it. The page could get round this, so `maxBytes` is what the app
     /// holds it to.
-    static func wrap(_ script: String, maxLength: Int) -> String {
+    public static func wrap(_ script: String, maxLength: Int) -> String {
         "(async () => { try { const value = await (\(script)\n); return typeof value !== 'string' ? null"
             + " : value.length <= \(maxLength) ? value : value.length; }"
             + " catch (error) { try { return { error: String((error && error.stack) || error).slice(0, \(maxError)) }; }"
@@ -357,7 +361,7 @@ enum HiddenPageEvaluation {
     static let maxError = 2000
 
     /// The most bytes the result of a value within the limit takes: a code unit is at most six in JSON (`\u0000`).
-    static func maxBytes(maxLength: Int) -> Int { maxLength * 6 + 4096 }
+    public static func maxBytes(maxLength: Int) -> Int { maxLength * 6 + 4096 }
 
     private struct Result: Decodable {
         struct Value: Decodable { var value: String? }
@@ -386,7 +390,7 @@ enum HiddenPageEvaluation {
     }
 
     /// Reads a result that fits in `maxBytes`. Not for the main thread: it can be large.
-    static func reply(_ json: Data, maxLength: Int) -> HiddenPageReply {
+    public static func reply(_ json: Data, maxLength: Int) -> HiddenPageReply {
         let decoder = JSONDecoder()
         guard let outcome = try? decoder.decode(Outcome.self, from: json) else { return .failed("The page's result cannot be read.") }
         // First: a thrown error comes with a value too, an empty object.

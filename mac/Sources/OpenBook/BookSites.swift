@@ -1,23 +1,24 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
 /// Which sites the template of an open book may reach (ADR 0006). `TemplateGate` decides, from what the template declares and what the user allowed this book on this Mac; this
 /// reads both, asks the user and has the session keep the answer. The pages are made with what came of it.
 @MainActor
-final class BookSites {
+public final class BookSites {
     /// What every page of the book asks before it loads something.
-    let reachable = ReachableSites()
+    public let reachable = ReachableSites()
     /// The sites the template may reach: all that it declares, or none.
-    private(set) var allowed: [String] = []
-    var isAllowed: Bool { !allowed.isEmpty }
+    public private(set) var allowed: [String] = []
+    public var isAllowed: Bool { !allowed.isEmpty }
 
     /// Shows the question, and is true if the user trusts the book.
-    var ask: (([String]) async -> Bool)? { didSet { lookSoon() } }
+    public var ask: (([String]) async -> Bool)? { didSet { lookSoon() } }
     /// `allowed` is another one.
-    var onChange: (() -> Void)?
+    public var onChange: (() -> Void)?
     /// A word for the user, who is not asked.
-    var onNotice: ((String) -> Void)?
+    public var onNotice: ((String) -> Void)?
 
     /// The hashes of the templates that ImageFlow ships or has shipped, which `build.sh` puts into the app.
     nonisolated private static let own: Set<String> = {
@@ -25,7 +26,7 @@ final class BookSites {
         return Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? [])
     }()
 
-    nonisolated static func isOwn(_ hash: String) -> Bool { own.contains(hash) }
+    nonisolated public static func isOwn(_ hash: String) -> Bool { own.contains(hash) }
 
     private let session: BookSession
     private let declarations: TemplatePages
@@ -39,7 +40,7 @@ final class BookSites {
     private var looking: Task<Void, Never>?
     private var following: Task<Void, Never>?
 
-    init(_ session: BookSession, _ declarations: TemplatePages) {
+    public init(_ session: BookSession, _ declarations: TemplatePages) {
         (self.session, self.declarations) = (session, declarations)
         following = Task { [weak self] in
             var known = await session.approvals
@@ -52,14 +53,14 @@ final class BookSites {
         }
     }
 
-    func end() {
+    public func end() {
         isEnded = true
         following?.cancel()
         looking?.cancel()
     }
 
     /// The user trusts the book no longer. It reaches nothing from here on, and they are asked again when it is opened the next time, or its template is another one.
-    func stopTrusting() async throws {
+    public func stopTrusting() async throws {
         // The gate first: no page starts another request while the rest is done, and nothing that has read the record before opens it again.
         withdrawals += 1
         isWithdrawing = true
@@ -80,9 +81,9 @@ final class BookSites {
     }
 
     /// The template or the record may be another one.
-    func lookSoon() { Task { await look() } }
+    public func lookSoon() { Task { await look() } }
     /// Returns once `allowed` is of the template as it is now. While what it declares cannot be read, as of a broken one, that is nothing.
-    func look() async {
+    public func look() async {
         let before = looking
         let next = Task {
             await before?.value

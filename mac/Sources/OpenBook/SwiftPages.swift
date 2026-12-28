@@ -3,39 +3,41 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
 /// The pages of an open book as the app answers them: the book as it is now, made anew after each change.
 @MainActor
-final class SwiftPages {
+public final class SwiftPages {
     /// What the pages of all books keep of their maps.
     private static let store = PageStore()
-    static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
+    public static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
 
-    private static let synthetic = PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos")
+    /// Where the photos of a book that a check makes up are (`IMAGEFLOW_PREVIEW_CACHE` in a check).
+    private let synthetic: URL
 
-    let server: BookPageServer
+    public let server: BookPageServer
     /// The hidden pages in which the previews, the Book check and the print are drawn.
-    let host: HiddenPageHost
+    public let host: HiddenPageHost
     private let page: EditorPage
     let sites: ReachableSites
     /// Names the open book in the addresses of its photos.
     let scope = UUID().uuidString.lowercased()
     /// The sites the template may reach.
-    var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
+    public var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
     /// The hidden pages that draw a whole book for a while: for a check, a PDF or an agent.
-    var jobs: Set<String> = []
+    public var jobs: Set<String> = []
     /// The user trusts the template no longer: these were made with its sites, and end (docs/decisions/0006).
-    func endJobs() { for page in jobs { host.close(page) } }
+    public func endJobs() { for page in jobs { host.close(page) } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
-    private(set) var changes = 0
+    public private(set) var changes = 0
     /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.
     private var pictureChanges = 0
 
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
     /// What this Mac's sync record says of the book's photos.
-    var synced: (() async -> PageContent.Synced?)?
+    public var synced: (() async -> PageContent.Synced?)?
     private let own = OwnFiles()
     private var compiled: (file: URL, template: PageTemplate)?
     /// The revisions the book has had since pages were made last, for whose pages an editor may ask.
@@ -43,8 +45,9 @@ final class SwiftPages {
     private var made: (number: Int, changes: Int, book: PageBook)?
     private var making: Task<PageBook, Error>?
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, syntheticPhotos: URL) {
         (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
+        self.synthetic = syntheticPhotos
         host.sites = sites
         // The live page shows an edit, and asks for its pages, before they are made.
         server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10))
@@ -53,13 +56,13 @@ final class SwiftPages {
             return try await declarations.answerForBook()
         }
     }
-    func end() {
+    public func end() {
         host.closeAll()
         server.close(scope: scope)
     }
 
     /// What the live page and its frames ask for.
-    var editor: EditorAnswer {
+    public var editor: @Sendable (String, HiddenPageUpload?) async -> HiddenPageResponse? {
         { [page] url, upload in TestPages.changed(url, await page.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }).map(HiddenPageResponse.init)) }
     }
     /// The book is this one now.
@@ -112,13 +115,13 @@ final class SwiftPages {
     }
     /// The book as it is now, for one Book check. `end` it when that is done.
     /// `other`: this book instead, with the pictures and the template of the open one. `fixture` marks a synthetic one, which has photos of its own.
-    func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil) async throws -> (book: PageBook, end: () -> Void) {
+    public func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil) async throws -> (book: PageBook, end: () -> Void) {
         var content = try await content()
         content.isForCheck = true
         if let other { content.book = other }
         if let fixture {
             content.fixture = fixture
-            content.pictures = try await SyntheticPhotos.all(in: Self.synthetic)
+            content.pictures = try await SyntheticPhotos.all(in: synthetic)
         }
         let scope = scope, own = own, all = content
         let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
@@ -126,7 +129,7 @@ final class SwiftPages {
         return (book, { [server] in server.remove(book.id) })
     }
     /// The book as it is now, for one print: with the originals of its photos that can be had. `end` it when the PDF is made.
-    func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
+    public func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
             let changes = changes - pictureChanges
@@ -148,7 +151,7 @@ final class SwiftPages {
     }
 
     /// The book as it is now, for one proof: with the pictures that the editor shows. `end` it when the PDF is made.
-    func forProof() async throws -> PrintCopy {
+    public func forProof() async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
             let changes = changes - pictureChanges
@@ -175,26 +178,26 @@ final class SwiftPages {
     struct Changed: LocalizedError { var errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
 
     @MainActor
-    final class PrintCopy {
-        let book: PageBook
+    public final class PrintCopy {
+        public let book: PageBook
         /// The PostScript names of the template's fonts (`PrintedBook.finish`).
-        let fontNames: Set<String>
+        public let fontNames: Set<String>
         /// How many photos are printed from their originals.
-        let originals: Int
+        public let originals: Int
         /// Goes with the copy.
-        let folder: URL
+        public let folder: URL
         private let pages: SwiftPages, number: Int, changes: Int, changed: Changed
         fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int, _ changed: Changed) {
             (self.pages, self.book, self.folder, self.changes, self.changed) = (pages, book, folder, changes, changed)
             (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)
         }
         /// Throws when the book was changed since: the PDF would show another one than the window.
-        func checkIsCurrent() async throws {
+        public func checkIsCurrent() async throws {
             guard await pages.queue.current().number == number, pages.changes - pages.pictureChanges == changes else {
                 throw changed
             }
         }
-        func end() {
+        public func end() {
             pages.server.remove(book.id)
             try? FileManager.default.removeItem(at: folder)
         }

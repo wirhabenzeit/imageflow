@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowPhotosLibrary
 import ImageFlowPictures
 
 /// Files for the book: imported from the panel or a drop, and found again where they were moved to. What the files are is looked at first (`FileImport`, `OpenBookPictures.originals`),

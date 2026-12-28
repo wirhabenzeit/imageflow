@@ -1,10 +1,14 @@
 #if !IMAGEFLOW_RELEASE
 import AppKit
-import IOSurface
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
+import ImageFlowOpenBook
+import ImageFlowPageChannel
+import ImageFlowPhotosLibrary
 import ImageFlowUI
+import IOSurface
 
 /// Checks drive a window through this (`{"cmd":"window",…}` of DocumentTestControl). Each command is answered with the window's state.
 ///

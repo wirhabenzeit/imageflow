@@ -16,7 +16,7 @@ extension PanelPreferences {
     }
 
     /// A submenu of `modeItems`, for the View menu and a toolbar button's contextual menu.
-    static func modeMenu(_ title: String, target: AnyObject? = nil, action: Selector, compactKey: String) -> NSMenu {
+    public static func modeMenu(_ title: String, target: AnyObject? = nil, action: Selector, compactKey: String) -> NSMenu {
         let menu = NSMenu(title: title)
         for item in modeItems(target: target, action: action, compactKey: compactKey) { menu.addItem(item) }
         return menu

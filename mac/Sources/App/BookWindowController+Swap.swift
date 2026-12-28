@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
 import UniformTypeIdentifiers
 
 /// The live sheet with its pages swapped, over the editor until that has drawn the change. Clicks go through to the editor.

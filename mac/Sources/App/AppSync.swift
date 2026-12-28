@@ -2,9 +2,11 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowSync
 import ImageFlowSyncCloudKit
+import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -51,7 +53,8 @@ final class AppSync {
         var timing = SyncTiming()
         // Checks need not wait a minute each time.
         if BookJobs.automated, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
-        templates = TemplateSync(userData, timing, library)
+        templates = TemplateSync(userData, timing) { library() }
+        templates.onNote = { Logs.sync("templates", $0) }
         // Told of the storage by `connect`.
         scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in
             try await ClosedBook.open(folder, engine, locations, pictures)

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// Apple Photos over the fake library: PhotoKit is never touched.

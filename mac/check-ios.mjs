@@ -8,9 +8,9 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-export const portable = ['ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowNavigation', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
+export const portable = ['ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
   'ImageFlowAgents', 'ImageFlowEditing', 'ImageFlowBookTemplate', 'ImageFlowBookPages', 'ImageFlowSync', 'ImageFlowSyncCloudKit', 'ImageFlowSyncSchedule', 'ImageFlowLibrary',
-  'ImageFlowSyncSetup', 'ImageFlowUI'];
+  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook'];
 
 /** The portable modules of a package (`swift package dump-package`), each after those it imports: name, folder, folders left out, and all modules below it. */
 export function plan(manifest, names = portable) {

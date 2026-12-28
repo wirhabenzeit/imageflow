@@ -1,6 +1,5 @@
 import AppKit
 import ImageFlowBookCore
-@testable import ImageFlowCanvas
 import ImageFlowUI
 import SwiftUI
 import XCTest

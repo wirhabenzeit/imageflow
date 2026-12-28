@@ -1,6 +1,11 @@
 import AppKit
+import ImageFlowAppSupport
+import ImageFlowOpenBook
 import enum ImageFlowBookCore.PageSide
 import ImageFlowBookPages
+import ImageFlowMacViews
+import ImageFlowPageChannel
+import ImageFlowPhotosLibrary
 import ImageFlowPictures
 import ImageFlowUI
 import Photos

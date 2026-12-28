@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookPages
+import ImageFlowPageChannel
 
 /// A book on the whole screen, without the editor around it: the presentation of the Electron app (desktop/presentation-windows.ts), whose page this is
 /// (src/Presentation.tsx). The page turns the spreads and follows the book; it cannot edit. The page and its window go when the presentation ends.

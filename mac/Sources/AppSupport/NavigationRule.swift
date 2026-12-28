@@ -11,18 +11,18 @@ import Foundation
 ///   Electron leaves to the content security policy of its render windows (a trusted template's allows them).
 ///
 /// Popups and downloads are never allowed, so they need no rule.
-final class NavigationRule {
+public final class NavigationRule {
     /// The URL the app last sent the view to. Change it before navigating the view.
     var page: String
     /// Any URL of the origin that serves render views; nil when the page embeds none.
     let frames: String?
 
-    init(page: String, frames: String? = nil) {
+    public init(page: String, frames: String? = nil) {
         self.page = page
         self.frames = frames
     }
 
-    func allows(_ url: String, isMainFrame: Bool) -> Bool {
+    public func allows(_ url: String, isMainFrame: Bool) -> Bool {
         if isMainFrame { return Self.same(url, page) }
         if Self.isEmptyDocument(url) { return true }
         guard let frames else { return url.hasPrefix("blob:") && Self.sameOrigin(String(url.dropFirst(5)), page) }

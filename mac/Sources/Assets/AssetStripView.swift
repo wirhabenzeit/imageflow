@@ -35,7 +35,7 @@ func assetLabelColor(_ label: AssetColorLabel) -> NSColor {
 /// A menu item that runs a closure: the strip's menus are rebuilt from state on every open, so their actions
 /// capture what they change instead of routing through tags.
 @MainActor
-final class AssetMenuItem: NSMenuItem {
+public final class AssetMenuItem: NSMenuItem {
     private let handler: () -> Void
 
     init(_ title: String, state: Bool = false, enabled: Bool = true, key: String = "", handler: @escaping () -> Void) {
@@ -50,7 +50,7 @@ final class AssetMenuItem: NSMenuItem {
         fatalError("init(coder:) has not been implemented")
     }
 
-    @objc func fire() { handler() }
+    @objc public func fire() { handler() }
 }
 
 /// A button action that runs a closure.
@@ -96,76 +96,76 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 /// and hands imports over through `onImport` (the panel) and `onImportFiles` (a drop) and the repair
 /// callbacks (`onLocate`, `onLocateFolder`, `onRetry`, `onShowInLightroom`, `onLaunchLightroom`).
 @MainActor
-final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
+public final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
     @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate, NSDraggingSource {
     /// A tile is being dragged, or not any more. The canvas takes the drag itself (CanvasDrops.swift).
-    var onDragging: ((Bool) -> Void)?
+    public var onDragging: ((Bool) -> Void)?
     /// Place on Current Spread, for the chosen assets of one kind; nil leaves the menu item out.
-    var onPlace: ((AssetKind, [String]) -> Void)?
+    public var onPlace: ((AssetKind, [String]) -> Void)?
     /// Whether the live editor can take a placement now; the menu item is disabled otherwise.
-    var canPlace: (() -> Bool)?
+    public var canPlace: (() -> Bool)?
     /// Go to a sheet, by the sidebar's sheet index.
-    var onGoTo: ((Int) -> Void)?
+    public var onGoTo: ((Int) -> Void)?
     /// Remove from Book, for the chosen assets of one kind: the host confirms what is placed and runs the
     /// undoable removal (C-12, C-13).
-    var onRemove: ((AssetKind, [String]) -> Void)?
+    public var onRemove: ((AssetKind, [String]) -> Void)?
     /// Rename…, for one chosen text or file the book owns, with its current name: the host prompts and runs
     /// the change (C-13).
-    var onRename: ((AssetKind, String, String) -> Void)?
+    public var onRename: ((AssetKind, String, String) -> Void)?
     /// The pencil and Edit Text…: the host's editor.
-    var onEditText: ((TextAsset) -> Void)?
+    public var onEditText: ((TextAsset) -> Void)?
     /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
-    var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
+    public var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
-    var onNewText: (() -> Void)?
+    public var onNewText: (() -> Void)?
     /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
     /// height constraint and gives the canvas the difference (C-14).
-    var onPreferredHeightChanged: (() -> Void)?
+    public var onPreferredHeightChanged: (() -> Void)?
     /// Import…, the bar's button: the host opens its panel (files and folders, copy into the book or link).
-    var onImport: (() -> Void)?
+    public var onImport: (() -> Void)?
     /// Files dropped on the strip from Finder or Photos, with the mode the drop means (`copy` or `link`): the
     /// Option key inverts the book's own policy for this drop, as the Electron strip's drop does.
-    var onImportFiles: ((DroppedFiles, String) -> Void)?
+    public var onImportFiles: ((DroppedFiles, String) -> Void)?
     /// Locate…, the repair menu item of one chosen asset whose provider offers it.
-    var onLocate: ((AssetKind, String) -> Void)?
+    public var onLocate: ((AssetKind, String) -> Void)?
     /// Locate Folder…, the repair menu item for any missing source the chosen folder may hold.
-    var onLocateFolder: (() -> Void)?
+    public var onLocateFolder: (() -> Void)?
     /// Retry, the repair menu item while no provider offers anything better.
-    var onRetry: (() -> Void)?
+    public var onRetry: (() -> Void)?
     /// The photos' library is to hand them over anew.
-    var onRefresh: (([String]) -> Void)?
+    public var onRefresh: (([String]) -> Void)?
     /// The user chose tiles, or none any more, or pressed one that was chosen before.
-    var onChoose: (() -> Void)?
+    public var onChoose: (() -> Void)?
     /// Manage Assets…
-    var onManage: (() -> Void)? { get { headerState.onManage } set { headerState.onManage = newValue } }
+    public var onManage: (() -> Void)? { get { headerState.onManage } set { headerState.onManage = newValue } }
     /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
-    var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
+    public var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
     /// Show in Photos, for chosen photos of the library of Apple Photos.
-    var onShowInPhotos: (([String]) -> Void)?
+    public var onShowInPhotos: (([String]) -> Void)?
     /// Show in Lightroom Classic, for chosen photos of a reachable catalog.
-    var onShowInLightroom: ((AssetKind, [String]) -> Void)?
+    public var onShowInLightroom: ((AssetKind, [String]) -> Void)?
     /// Open Lightroom Classic, the repair menu item while its photos are offline.
-    var onLaunchLightroom: (() -> Void)?
+    public var onLaunchLightroom: (() -> Void)?
     /// Allow Access to Photos…, the repair menu item for photos of a library ImageFlow may not read (Apple Photos).
-    var onAllowPhotos: (() -> Void)?
+    public var onAllowPhotos: (() -> Void)?
 
     /// The expanded strip's height until its edge is dragged: top border, control bar, tiles of 120 pt and the scroller inset below them.
-    static let stripHeight: CGFloat = 1 + 36 + 13 + 120
+    public static let stripHeight: CGFloat = 1 + 36 + 13 + 120
     /// What the edge can be dragged to. At the least a text card still has its title, a line of the text and its word count; the
     /// largest is Electron's (`limits.bottom` of src/panels.tsx), and never more than half the canvas column (`BookWindowController`).
-    static let minimumHeight: CGFloat = 126
-    static let maximumHeight: CGFloat = 600
+    public static let minimumHeight: CGFloat = 126
+    public static let maximumHeight: CGFloat = 600
     /// The compact strip's height: top border and one row of small tiles, no control bar.
-    static let compactHeight: CGFloat = 72
+    public static let compactHeight: CGFloat = 72
 
     /// The strip's height: compact is fixed; otherwise it is the one its edge was dragged to.
-    var preferredHeight: CGFloat {
+    public var preferredHeight: CGFloat {
         compact ? Self.compactHeight : Self.bounded(viewOptions.height.map { CGFloat($0) } ?? Self.stripHeight)
     }
     private static func bounded(_ height: CGFloat) -> CGFloat { min(maximumHeight, max(minimumHeight, height.rounded())) }
 
     /// The edge is dragged: the tiles follow. `isOver` keeps the height for the book.
-    func setPanelHeight(_ height: CGFloat, isOver: Bool) {
+    public func setPanelHeight(_ height: CGFloat, isOver: Bool) {
         let wanted = Double(Self.bounded(height)), changed = viewOptions.height != wanted
         viewOptions.height = wanted
         if isOver { saveViewOptions() }
@@ -174,7 +174,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     /// A single row of small thumbnails filling the height, without the tab, filter and toolbar bar. Drag,
     /// selection and Quick Look keep working; the active tab, search and filters still apply.
-    var compact = false {
+    public var compact = false {
         didSet {
             guard compact != oldValue else { return }
             applyCompact()
@@ -306,14 +306,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let token: String
     }
 
-    private(set) var activeTab: AssetKind = .photo
+    public private(set) var activeTab: AssetKind = .photo
     /// Photos, Texts and Files filter apart, as in the Electron strip: their sources and marks differ.
     private var filters: [AssetKind: AssetFilter] = [:]
-    var activeFilter: AssetFilter { filters[activeTab] ?? .all }
-    private(set) var searchText = ""
-    private(set) var viewOptions = AssetViewOptions.standard
+    public var activeFilter: AssetFilter { filters[activeTab] ?? .all }
+    public private(set) var searchText = ""
+    public private(set) var viewOptions = AssetViewOptions.standard
     /// Those the user had for the book in the Electron app, while it has none here.
-    var viewOptionsBefore: (() -> AssetViewOptions?)?
+    public var viewOptionsBefore: (() -> AssetViewOptions?)?
     /// The UserDefaults key of the book whose View settings are loaded.
     private var viewDefaultsKey: String?
     private var state = AssetState.empty
@@ -326,7 +326,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private let topBorder = NSBox()
     private let barView = NSView()
     private let headerState = AssetHeaderState()
-    var isReadOnly: Bool { get { headerState.isReadOnly } set { headerState.isReadOnly = newValue } }
+    public var isReadOnly: Bool { get { headerState.isReadOnly } set { headerState.isReadOnly = newValue } }
     private lazy var barHost = NSHostingView(rootView: AssetHeaderContentView(state: headerState))
     private lazy var emptyHost = NSHostingView(rootView: AssetEmptyStateView(state: headerState))
     private let scrollView = NSScrollView()
@@ -352,12 +352,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Lifecycle
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configureView()
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -508,7 +508,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         scrollView.documentView = collectionView
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             pendingDrag = nil
             activeDrag = nil
@@ -520,7 +520,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     /// A scroll the tiles did not take (up and down, or over the header and the gaps) ends here: sideways it scrolls the tiles,
     /// anything else does nothing. It never goes on to what is behind the panel.
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         guard !isPassingScroll, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) || event.phase == .mayBegin,
               !scrollView.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
         isPassingScroll = true
@@ -529,11 +529,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// How far the tiles are scrolled, for checks.
-    var scrolledBy: CGFloat { scrollView.contentView.bounds.minX }
+    public var scrolledBy: CGFloat { scrollView.contentView.bounds.minX }
 
     /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
     /// staying there, and the grouped strip's headings draw where the tiles now sit.
-    override func layout() {
+    public override func layout() {
         headerState.barWidth = bounds.width
         let anchor = leftmostTile()
         super.layout()
@@ -573,18 +573,18 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// One control of the bar as it stands, for checks.
-    struct BarControl {
-        let name: String
+    public struct BarControl {
+        public let name: String
         /// What it says; empty for one that shows its symbol alone.
-        let title: String
-        let toolTip: String?
+        public let title: String
+        public let toolTip: String?
         /// In the strip's coordinates.
-        let frame: NSRect
+        public let frame: NSRect
         /// Narrower than what it says.
-        let isCut: Bool
+        public let isCut: Bool
     }
 
-    var barControls: [BarControl] {
+    public var barControls: [BarControl] {
         for _ in 0..<AssetHeaderState.BarFit.allCases.count {
             let before = headerState.barFit
             layoutSubtreeIfNeeded()
@@ -600,7 +600,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Installs a fresh snapshot. When the visible list keeps its IDs, the tiles are reconfigured in place —
     /// no reload, so nothing flashes and the scroll position is left alone; otherwise the list reloads with
     /// the previous selection (kept by ID) and the previous scroll offset restored.
-    func apply(_ state: AssetState) {
+    public func apply(_ state: AssetState) {
         let previousIDs = displayedSectionIDs
         let previousSelection = selectedIDs
         self.state = state
@@ -615,7 +615,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         updateEmptyState()
     }
 
-    func setTab(_ kind: AssetKind) {
+    public func setTab(_ kind: AssetKind) {
         guard kind != activeTab else {
             refreshChrome()
             return
@@ -626,7 +626,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         onChoose?()
     }
 
-    func setFilter(_ filter: AssetFilter) {
+    public func setFilter(_ filter: AssetFilter) {
         guard filter != activeFilter else { return }
         filters[activeTab] = filter
         // The popover's controls follow a chip removed while the popover is open.
@@ -634,13 +634,13 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         relist(restoring: selectedIDs)
     }
 
-    func setSearch(_ text: String) {
+    public func setSearch(_ text: String) {
         guard text != searchText else { return }
         searchText = text
         relist(restoring: selectedIDs)
     }
 
-    func setViewOptions(_ options: AssetViewOptions) {
+    public func setViewOptions(_ options: AssetViewOptions) {
         guard options != viewOptions else { return }
         let reorders = options.photoSort != viewOptions.photoSort || options.textSort != viewOptions.textSort
             || options.grouping != viewOptions.grouping || options.gapMinutes != viewOptions.gapMinutes
@@ -657,7 +657,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if preferredHeight != before { onPreferredHeightChanged?() }
     }
 
-    var visibleCount: Int {
+    public var visibleCount: Int {
         switch activeTab {
         case .photo: shownPhotoCount
         case .text: shownTextCount
@@ -666,50 +666,50 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// The selected asset shown first in the strip.
-    var selectedID: String? {
+    public var selectedID: String? {
         selectedAssets().first?.id
     }
 
-    var selectedIDs: [String] {
+    public var selectedIDs: [String] {
         selectedAssets().map(\.id)
     }
 
     /// The shown assets' IDs in strip order, for checks.
-    var displayedIDs: [String] {
+    public var displayedIDs: [String] {
         sections.flatMap { $0.assets.map(\.id) }
     }
 
     /// The tabs' labels with their counts ("Photos 9"), for checks; "Files" appears only where the book offers it (C-3).
-    var tabTitles: [String] { headerState.tabTitles }
+    public var tabTitles: [String] { headerState.tabTitles }
 
     /// The bar's filter chips by title, for checks (C-8).
-    var chipTitles: [String] { headerState.chipTitles }
+    public var chipTitles: [String] { headerState.chipTitles }
 
     /// Runs the chip with that label, as a click on it would.
     @discardableResult
-    func removeChip(labeled label: String) -> Bool { headerState.removeChip(labeled: label) }
+    public func removeChip(labeled label: String) -> Bool { headerState.removeChip(labeled: label) }
 
     /// The tiles' frames in strip coordinates, in list order, for the one-row and sizing checks (C-14).
-    var tileFrames: [NSRect] {
+    public var tileFrames: [NSRect] {
         layoutSubtreeIfNeeded()
         return collectionView.visibleItems().map { collectionView.convert($0.view.frame, to: self) }
             .sorted { $0.minX < $1.minX }
     }
 
     /// The control bar's frame in strip coordinates (zero while compact), for the bar check (C-5).
-    var barFrame: NSRect { barView.isHidden ? .zero : convert(barView.bounds, from: barView) }
+    public var barFrame: NSRect { barView.isHidden ? .zero : convert(barView.bounds, from: barView) }
 
     /// The search field's width, for the narrower and shrinkable bar (C-5).
-    var searchWidth: CGFloat {
+    public var searchWidth: CGFloat {
         let measured = headerState.geometry.search.width
         return measured > 0 ? measured : headerState.searchFieldWidth
     }
 
     /// Whether the bar carries a close button: it must not any more (C-5).
-    var barButtonTitles: [String] { headerState.barButtonTitles }
+    public var barButtonTitles: [String] { headerState.barButtonTitles }
 
     /// The badge strings of the visible tiles by asset ID ("3×", capture time), for checks (C-1, C-11).
-    var tileBadgeTexts: [String: [String]] {
+    public var tileBadgeTexts: [String: [String]] {
         var texts: [String: [String]] = [:]
         for item in collectionView.visibleItems() {
             guard let id = item.view.identifier?.rawValue else { continue }
@@ -728,7 +728,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// What each visible photo tile shows of its picture ("loaded", "loading" or "failed"), by asset ID, for checks.
-    var tileThumbnailStates: [String: String] {
+    public var tileThumbnailStates: [String: String] {
         var states: [String: String] = [:]
         func find(in view: NSView) -> AssetThumbnailView? {
             if let thumbnail = view as? AssetThumbnailView { return thumbnail }
@@ -747,7 +747,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// The day headers shown, for checks.
-    var sectionLabels: [String] {
+    public var sectionLabels: [String] {
         sections.compactMap(\.label)
     }
 
@@ -755,9 +755,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         reloadQuickLookIfOpen()
         onChoose?()
     }
-    func shows(_ id: String) -> Bool { allIndexPaths.contains { asset(at: $0)?.id == id } }
+    public func shows(_ id: String) -> Bool { allIndexPaths.contains { asset(at: $0)?.id == id } }
     /// Selects the shown assets with these IDs. `chooses`: as clicks would.
-    func select(ids: [String], chooses: Bool = false) {
+    public func select(ids: [String], chooses: Bool = false) {
         let wanted = Set(ids)
         collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
         refreshSelectionVisuals()
@@ -768,7 +768,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// Selects one section's assets, as a click on its heading does (C-10).
-    func selectSection(_ section: Int) {
+    public func selectSection(_ section: Int) {
         guard sections.indices.contains(section) else { return }
         let paths = sections[section].assets.indices.map { IndexPath(item: $0, section: section) }
         collectionView.selectionIndexPaths = Set(paths)
@@ -778,7 +778,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     /// Where a menu opens, in the strip's coordinates: the Filter or View button, or the first selected
     /// tile; for checks that photograph the menus.
-    func menuAnchor(_ which: String) -> NSRect? {
+    public func menuAnchor(_ which: String) -> NSRect? {
         switch which {
         case "filter":
             let rect = stripRect(fromBar: headerState.geometry.filter)
@@ -926,7 +926,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var multipleSources: Bool { activeSources.count > 1 }
 
     /// The bar's visible buttons, in order, for checks.
-    var barButtons: [String] {
+    public var barButtons: [String] {
         var titles = ["Photos", "Texts"]
         if state.offersFiles { titles.append("Files") }
         titles.append("Filter")
@@ -1086,15 +1086,15 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Collection data source
 
-    func numberOfSections(in collectionView: NSCollectionView) -> Int {
+    public func numberOfSections(in collectionView: NSCollectionView) -> Int {
         sections.count
     }
 
-    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
         sections.indices.contains(section) ? sections[section].assets.count : 0
     }
 
-    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+    public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         guard let asset = asset(at: indexPath) else {
             return NSCollectionViewItem()
         }
@@ -1116,21 +1116,21 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Collection delegate and flow layout
 
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+    public func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(true)
         }
         chose()
     }
 
-    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
+    public func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(false)
         }
         chose()
     }
 
-    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
         let height = tileHeight
         switch asset(at: indexPath) {
@@ -1145,7 +1145,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         }
     }
 
-    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         insetForSectionAt section: Int) -> NSEdgeInsets {
         let band = !compact && sections[safe: section]?.label != nil ? Metrics.headingBand : 0
         let vertical = compact ? Metrics.compactInset : 0
@@ -1155,18 +1155,18 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         return NSEdgeInsets(top: band + vertical, left: leading, bottom: vertical, right: trailing)
     }
 
-    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         minimumLineSpacingForSectionAt section: Int) -> CGFloat {
         Metrics.tileSpacing
     }
 
-    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         minimumInteritemSpacingForSectionAt section: Int) -> CGFloat {
         Metrics.tileSpacing
     }
 
     /// The parts of the text and file cards in sight, by asset, in their card's coordinates; for checks.
-    var cardParts: [String: [(name: String, text: String, frame: NSRect)]] {
+    public var cardParts: [String: [(name: String, text: String, frame: NSRect)]] {
         layoutSubtreeIfNeeded()
         var cards: [String: [(name: String, text: String, frame: NSRect)]] = [:]
         for item in collectionView.visibleItems() {
@@ -1225,7 +1225,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Drag source
 
-    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+    public func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         // A tile of the selection takes all of it along, any other goes alone, as in the Finder.
         guard self.collectionView.drags(indexPath), let asset = asset(at: indexPath) else { return nil }
         let token = asset.kind.pasteboardText(asset.id)
@@ -1235,12 +1235,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         return pasteboardItem
     }
 
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+    public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
         beginDrag(session)
     }
 
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+    public func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
         endDrag()
     }
@@ -1248,15 +1248,15 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// The collection view owns the session, so the delegate methods above are the live path; the
     /// `NSDraggingSource` methods below mirror them in case a session is ever begun with this view as its
     /// source. `pendingDrag` makes the shared handlers single-shot per session either way.
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         .copy
     }
 
-    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems dragItems: [NSDraggingItem]) {
+    public func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems dragItems: [NSDraggingItem]) {
         beginDrag(session)
     }
 
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         endDrag()
     }
 
@@ -1286,7 +1286,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// For checks: what is dragged when this tile is pressed and moved, with the selection as it is.
-    func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
+    public func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
         for section in 0..<collectionView.numberOfSections {
             for item in 0..<collectionView.numberOfItems(inSection: section) {
                 let path = IndexPath(item: item, section: section)
@@ -1347,7 +1347,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     /// Opens the Filter popover on the bar's button, rebuilt from the strip's state (C-8). It stays open
     /// while filters combine; a click outside closes it.
-    func openFilterPopover() {
+    public func openFilterPopover() {
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
         filterPopover.configure(kind: activeTab, filter: activeFilter, sources: activeSources) { [weak self] kind in
             guard let self, self.activeTab == .photo else { return false }
@@ -1357,32 +1357,32 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         filterPopover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
     }
 
-    func closeFilterPopover() {
+    public func closeFilterPopover() {
         // Without the fade, so a close during the opening animation lands at once.
         filterPopover.animates = false
         filterPopover.close()
         filterPopover.animates = true
     }
 
-    var filterPopoverVisible: Bool { filterPopover.isShown }
+    public var filterPopoverVisible: Bool { filterPopover.isShown }
 
     /// What the open popover shows, for checks and pictures.
-    var filterPopoverContent: NSView? { filterPopover.isShown ? filterPopover.contentViewController?.view : nil }
+    public var filterPopoverContent: NSView? { filterPopover.isShown ? filterPopover.contentViewController?.view : nil }
 
     /// Every control the popover holds, titled as a check reads them (C-8).
-    func filterPopoverTitles() -> [String] {
+    public func filterPopoverTitles() -> [String] {
         filterPopover.controlTitles()
     }
 
     /// Runs the popover's control with that title, as a click on it would.
     @discardableResult
-    func chooseInFilterPopover(titled title: String) -> Bool {
+    public func chooseInFilterPopover(titled title: String) -> Bool {
         filterPopover.choose(titled: title)
     }
 
     /// The View menu items for `TestControl` and `menuShot`, built directly from `headerState.viewMenuSections()`
     /// so checks exercise the exact same item list and action dispatch as `AssetHeaderContentView`.
-    func viewMenuItems() -> [NSMenuItem] {
+    public func viewMenuItems() -> [NSMenuItem] {
         let sections = headerState.viewMenuSections()
         var items: [NSMenuItem] = []
         for (index, section) in sections.enumerated() {
@@ -1440,7 +1440,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// for a reachable catalog, Open Lightroom Classic while its photos are offline, Retry where no provider
     /// offers anything better, Locate… / Locate Folder… where one does) — and Remove from Book last (C-12,
     /// C-13), which the host confirms for what is placed and runs undoable.
-    func contextMenu() -> NSMenu? {
+    public func contextMenu() -> NSMenu? {
         let chosen = selectedAssets()
         guard let first = chosen.first else { return nil }
         let menu = NSMenu()
@@ -1596,7 +1596,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// Quick Look of an asset of the tab on show, which it selects; false if there is no file to show.
-    func quickLook(id: String) -> Bool {
+    public func quickLook(id: String) -> Bool {
         select(ids: [id])
         guard previewAssets.contains(where: { $0.id == id }) else { return false }
         window?.makeFirstResponder(collectionView)
@@ -1604,34 +1604,34 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         return true
     }
 
-    var isQuickLookOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
+    public var isQuickLookOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
     private func reloadQuickLookIfOpen() {
         guard let panel = previewPanel, panel.isVisible else { return }
         panel.reloadData()
     }
 
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+    public override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
         true
     }
 
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    public override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
         previewPanel = panel
         panel.dataSource = self
         panel.delegate = self
     }
 
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    public override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
         panel.dataSource = nil
         panel.delegate = nil
         previewPanel = nil
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+    public func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
         previewAssets.count
     }
 
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+    public func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         let assets = previewAssets
         guard assets.indices.contains(index), let path = assets[index].path else { return nil }
         return AssetPreviewItem(url: URL(fileURLWithPath: path), title: assets[index].title)
@@ -1664,7 +1664,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private func dropMode(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String { DroppedFiles.mode(state, optionHeld: optionHeld) }
 
     /// The drop a drag delivered, as a test drives the same path without a dragging session.
-    func performFileDrop(_ files: [URL], optionHeld: Bool) {
+    public func performFileDrop(_ files: [URL], optionHeld: Bool) {
         guard !files.isEmpty else { return }
         onImportFiles?(DroppedFiles(files, accept: state.fileTypes ?? []), dropMode(optionHeld: optionHeld))
     }
@@ -1679,31 +1679,31 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         dropHint.isHidden = false
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         drops.forget()
         return draggingUpdated(sender)
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let dropped = droppedFiles(sender) else { return [] }
         showDropHint()
         sender.numberOfValidItemsForDrop = dropped.accepted
         return dropped.operation(sender.draggingSourceOperationMask, mode: dropMode())
     }
 
-    override func draggingExited(_ sender: NSDraggingInfo?) {
+    public override func draggingExited(_ sender: NSDraggingInfo?) {
         dropHint.isHidden = true
     }
 
-    override func draggingEnded(_ sender: NSDraggingInfo) {
+    public override func draggingEnded(_ sender: NSDraggingInfo) {
         dropHint.isHidden = true
     }
 
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
         droppedFiles(sender) != nil
     }
 
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let files = droppedFiles(sender) else { return false }
         dropHint.isHidden = true
         onImportFiles?(files, dropMode())

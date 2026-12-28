@@ -2,7 +2,7 @@ import Foundation
 
 /// When the steps of the launch were done, in milliseconds since the process began: one line each in the log, for the checks and for whoever asks where the time goes. The steps of the
 /// first book only.
-enum LaunchClock {
+public enum LaunchClock {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var noted: Set<String> = []
     private static let began: TimeInterval = {
@@ -12,7 +12,7 @@ enum LaunchClock {
         return TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1e6
     }()
 
-    static func note(_ step: String) {
+    public static func note(_ step: String) {
         let at = Int((Date().timeIntervalSince1970 - began) * 1000), isFirst: Bool = lock.withLock { noted.insert(step).inserted }
         if isFirst { fputs("Launch: \(step) at \(at) ms\n", stderr) }
     }

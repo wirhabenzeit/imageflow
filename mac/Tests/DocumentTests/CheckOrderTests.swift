@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowDocument
+@testable import ImageFlowAppSupport
 
 /// Which check of the book runs, which is useless, and which need not run at all.
 final class CheckOrderTests: XCTestCase {

@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowPageChannel
 
 /// The menus the editor page asks for (`showMenu`): the page has the entries and their words, the system shows them. One is open at a time.
 @MainActor

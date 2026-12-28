@@ -1,6 +1,8 @@
 import AppKit
 import CryptoKit
 import ImageFlowBookCore
+import ImageFlowMacViews
+import ImageFlowPageChannel
 
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content (from its
@@ -219,17 +221,5 @@ struct PreviewCache: Sendable {
             stable["sources"] = normalized
         }
         return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
-    }
-}
-
-/// The addresses at which a sheet is drawn.
-enum RenderURL {
-    /// The drawing that a sheet's address names.
-    static func revision(_ string: String) -> String? {
-        guard let url = URL(string: string), let range = url.path.range(of: "/render/") else { return nil }
-        return url.path[range.upperBound...].split(separator: "/").first.map(String.init)
-    }
-    static func spread(_ string: String) -> String? {
-        URLComponents(string: string)?.queryItems?.first { $0.name == "spread" }?.value
     }
 }

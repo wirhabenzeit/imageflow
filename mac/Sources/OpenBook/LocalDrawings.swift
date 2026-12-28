@@ -3,27 +3,28 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
 /// The drawings of the book the app edits: after each change of it, or of what else its pages show, it has new pages made (`SwiftPages`) and tells the window where
 /// each sheet is drawn, and the live page that there is another book. The page hears of an edit before that, by itself (`BookEditing`).
 @MainActor
-final class LocalDrawings {
-    var onDrawing: ((ShownDrawing) -> Void)?
+public final class LocalDrawings {
+    public var onDrawing: ((ShownDrawing) -> Void)?
     /// The newest drawing.
-    private(set) var drawing: ShownDrawing?
+    public private(set) var drawing: ShownDrawing?
     /// The live page is to have this book, unless it has it already.
-    var onBook: ((AppBookChanged) -> Void)?
+    public var onBook: ((AppBookChanged) -> Void)?
     /// Why the book is not drawn as it is, for the user.
-    var onProblem: ((String) -> Void)?
+    public var onProblem: ((String) -> Void)?
     /// The book is drawn again after `onProblem` had this to say of it: a broken template that is mended.
-    var onMended: ((String) -> Void)?
+    public var onMended: ((String) -> Void)?
     /// Returns when the page has been told of this book. A whole book that came before the change itself would load the page again, and take the open crop and
     /// the edits that wait in the page with it.
-    var pageHas: ((_ number: Int) async -> Void)?
+    public var pageHas: ((_ number: Int) async -> Void)?
     /// The tiles of the layout picker can be drawn from the book as it is.
-    var onTiles: (() -> Void)?
+    public var onTiles: (() -> Void)?
 
     private let session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?, pages: SwiftPages
     private var following: [Task<Void, Never>] = []
@@ -34,11 +35,11 @@ final class LocalDrawings {
     private var refused: String?, failure: String?
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
     /// How often the pages were given something that is not in the book: pictures, linked files, a template, the sites it may reach.
-    private(set) var loads = 0
+    public private(set) var loads: Int = 0
     /// Why the types of the template are not checked, once the log says so.
     private var noTypes: String?
 
-    init(session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?, pages: SwiftPages) {
+    public init(session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?, pages: SwiftPages) {
         (self.session, self.queue, self.declarations, self.sites, self.template, self.pictures, self.pages) = (session, queue, declarations, sites, template, pictures, pages)
         sites.onChange = { [weak self] in
             guard let self else { return }
@@ -57,7 +58,7 @@ final class LocalDrawings {
     // MARK: Opening
 
     /// Draws the book for the first time. Throws why that cannot be; another change of the book may mend it.
-    func open() async throws {
+    public func open() async throws {
         let books = queue.follow()
         guard let first = await books.next() else { throw BookError.closed }
         heard = first.number
@@ -80,7 +81,7 @@ final class LocalDrawings {
         look()
     }
     /// The window is closed.
-    func stop() {
+    public func stop() {
         (isOpen, isEnded) = (false, true)
         for task in following { task.cancel() }
         following = []
@@ -115,7 +116,7 @@ final class LocalDrawings {
     // MARK: Drawing
 
     /// The template that the declarations are of is another one: what it is drawn with has changed too.
-    func templateChanged() {
+    public func templateChanged() {
         pages.changed()
         look()
     }
@@ -210,7 +211,7 @@ final class LocalDrawings {
     }
 
     /// What the Book check says of a template that cannot be compiled or whose declarations cannot be read. Nil when they can be.
-    func templateReport() async -> CheckReport? {
+    public func templateReport() async -> CheckReport? {
         switch await template.current() {
         case .fault(let error):
             return CheckReport(state: "error", issues: error.problems.map {
@@ -231,7 +232,7 @@ final class LocalDrawings {
     }
 
     /// What the Book check has to say of the template's types. None when this app cannot check them, which the log says.
-    func templateTypes() async -> [CheckFinding] {
+    public func templateTypes() async -> [CheckFinding] {
         func finding(_ code: String, _ message: String, _ location: FindingPlace? = nil) -> CheckFinding { CheckFinding(code: code, stage: "template", severity: "error", message: message, location: location) }
         switch await template.types() {
         case .report(let report):
@@ -250,14 +251,14 @@ final class LocalDrawings {
     // MARK: Who waits for a drawing
 
     /// Why the newest book is not drawn.
-    var problem: String { failure ?? "The last changes of the book are not drawn yet. Try again in a moment." }
+    public var problem: String { failure ?? "The last changes of the book are not drawn yet. Try again in a moment." }
     /// Whether this book or a later one is drawn, once that is known. If not, `problem` says why.
-    func shows(_ number: Int) async -> Bool {
+    public func shows(_ number: Int) async -> Bool {
         while isOpen, failure == nil, (book?.number ?? 0) < number { await withCheckedContinuation { waiting.append((number, $0)) } }
         return isOpen && (book?.number ?? 0) >= number
     }
     /// Returns once the book is drawn with the template as it is now. False if it cannot be, which `onProblem` says.
-    func showsTemplate() async -> Bool {
+    public func showsTemplate() async -> Bool {
         var hasWaited = false
         while isOpen {
             guard case .bundle(let file) = await template.current(), isOpen else { return false }
@@ -306,7 +307,7 @@ final class LocalDrawings {
     // MARK: What others ask
 
     /// Everything a Book check depends on: the book, and what else its pages show. Not of a later book than the check, if asked for before it.
-    func checkedState() async -> String {
+    public func checkedState() async -> String {
         let loads = loads
         return await "\(loads) " + Self.contents(session.current.snapshot)
     }
@@ -314,7 +315,7 @@ final class LocalDrawings {
     nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
 
     /// Where the layouts of a sheet are drawn, all on one page (`view=layouts` of src/render.tsx); nil unless this very book is drawn, with its pictures.
-    func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {
+    public func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {
         guard isOpen, let book, book.revision == revision, !isMaking, !isDue, changedPictures.waiting.isEmpty else { return nil }
         return Self.url(book.id, [("view", "layouts"), ("spread", sheet), ("sentinel", Self.sentinel()), ("page", page)])
     }

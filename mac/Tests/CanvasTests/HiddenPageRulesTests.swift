@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPageChannel
 
 @MainActor
 final class HiddenPageRulesTests: XCTestCase {

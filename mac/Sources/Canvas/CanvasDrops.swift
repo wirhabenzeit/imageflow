@@ -7,8 +7,13 @@ extension AssetKind {
     func pasteboardText(_ id: String) -> String { rawValue + ":" + id }
 }
 
-struct DraggedAsset: Equatable {
-    let kind: AssetKind, id: String
+public struct DraggedAsset: Equatable {
+    public let kind: AssetKind, id: String
+
+    public init(kind: AssetKind, id: String) {
+        self.kind = kind
+        self.id = id
+    }
 
     static func all(_ pasteboard: NSPasteboard) -> [DraggedAsset] {
         (pasteboard.pasteboardItems ?? []).compactMap { item in
@@ -20,11 +25,19 @@ struct DraggedAsset: Equatable {
 }
 
 /// The photo or text in a box of the live sheet, dragged out of it.
-struct DraggedContent: Codable, Equatable {
+public struct DraggedContent: Codable, Equatable {
     static let pasteboardType = NSPasteboard.PasteboardType("ch.wirhabenzeit.imageflow.box")
-    let isPhoto: Bool, source: String, spread: String, page: String?, box: String
+    public let isPhoto: Bool, source: String, spread: String, page: String?, box: String
 
-    var pasteboardItem: NSPasteboardItem {
+    public init(isPhoto: Bool, source: String, spread: String, page: String?, box: String) {
+        self.isPhoto = isPhoto
+        self.source = source
+        self.spread = spread
+        self.page = page
+        self.box = box
+    }
+
+    public var pasteboardItem: NSPasteboardItem {
         let item = NSPasteboardItem()
         if let data = try? JSONEncoder().encode(self) { item.setData(data, forType: Self.pasteboardType) }
         return item
@@ -32,7 +45,7 @@ struct DraggedContent: Codable, Equatable {
 }
 
 /// What is dragged over the canvas.
-enum CanvasDrag {
+public enum CanvasDrag {
     /// Tiles of the strip.
     case assets([DraggedAsset])
     case content(DraggedContent)
@@ -50,7 +63,7 @@ enum CanvasDrag {
 
 /// Who places what is dragged onto the canvas. Points are of the window.
 @MainActor
-protocol CanvasDropTarget: AnyObject {
+public protocol CanvasDropTarget: AnyObject {
     /// The extensions of the files that the book takes besides photos and texts.
     var acceptedFileTypes: [String] { get }
     /// Asked again and again while the pointer is there: what a drop would do, and with how many items.
@@ -64,12 +77,12 @@ extension CanvasScrollView {
     /// Of the view, in points, that a drag scrolls at.
     static let dropEdge: CGFloat = 48
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         drops.forget()
         return draggingUpdated(sender)
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let drag = drag(sender), let dropTarget else { return [] }
         scrollAtEdge(sender.draggingLocation)
         let answer = dropTarget.canvasDragged(drag, at: sender.draggingLocation, sender)
@@ -78,14 +91,14 @@ extension CanvasScrollView {
     }
 
     /// Also while the pointer rests: the canvas scrolls on at its edges.
-    override func wantsPeriodicDraggingUpdates() -> Bool { true }
+    public override func wantsPeriodicDraggingUpdates() -> Bool { true }
 
-    override func draggingExited(_ sender: NSDraggingInfo?) { dragLeft() }
-    override func draggingEnded(_ sender: NSDraggingInfo) { dragLeft() }
+    public override func draggingExited(_ sender: NSDraggingInfo?) { dragLeft() }
+    public override func draggingEnded(_ sender: NSDraggingInfo) { dragLeft() }
 
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+    public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
 
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let drag = drag(sender) else { return false }
         return dropTarget?.canvasDropped(drag, at: sender.draggingLocation) ?? false
     }
@@ -98,7 +111,7 @@ extension CanvasScrollView {
     }
 
     /// Whether a point of the window is where a drag scrolls the canvas: -1 at the top, 1 at the bottom, 0 elsewhere.
-    func dropEdge(at point: NSPoint) -> CGFloat {
+    public func dropEdge(at point: NSPoint) -> CGFloat {
         let y = convert(point, from: nil).y, depth = isFlipped ? y : bounds.height - y
         return depth < Self.dropEdge ? -1 : depth > bounds.height - Self.dropEdge ? 1 : 0
     }
@@ -121,19 +134,19 @@ extension CanvasScrollView {
 
 /// What is dragged out of a box begins here once it leaves its sheet.
 extension CanvasScrollView: NSDraggingSource {
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { context == .withinApplication ? .move : [] }
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { onContentDragEnded?() }
+    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { context == .withinApplication ? .move : [] }
+    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { onContentDragEnded?() }
 }
 
 /// The outline of what would get a drop (a box, or the whole sheet), and of what the open editor edits. It lies over the live editor as well as over a preview.
-final class BoxOutlineView: NSView {
+public final class BoxOutlineView: NSView {
     /// What is edited has its outline around it, so that it covers none of it; a white line beside it shows it on a photo as well.
     var isEdited = false
     /// How far that outline reaches out of the box, on the screen.
-    static let editedOutset: CGFloat = 3
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
+    public static let editedOutset: CGFloat = 3
+    public override var isFlipped: Bool { true }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func draw(_ dirtyRect: NSRect) {
         // As thick at every zoom.
         let point = 1 / max(0.05, enclosingScrollView?.magnification ?? 1)
         if isEdited {
@@ -156,8 +169,13 @@ final class BoxOutlineView: NSView {
 
 extension SheetDocumentView {
     /// The sheet that would get what is dragged over it, and the box of it, in parts of the sheet's size.
-    struct DropHighlight: Equatable {
-        let sheet: Int, box: CGRect?
+    public struct DropHighlight: Equatable {
+        public let sheet: Int, box: CGRect?
+
+        public init(sheet: Int, box: CGRect?) {
+            self.sheet = sheet
+            self.box = box
+        }
     }
 
     func showDrop() {

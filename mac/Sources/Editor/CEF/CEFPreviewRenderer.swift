@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowOpenBook
+import ImageFlowPageChannel
 import ImageIO
 
 /// The page reported that the sheet cannot render; anything else (a document still loading) is retried.

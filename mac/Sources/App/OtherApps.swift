@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBookCore
+import ImageFlowOpenBook
 import ImageFlowPictures
 
 /// The other programs on this Mac that ImageFlow puts something into or asks something of. A check has a home of its own for them (`IMAGEFLOW_TEST_HOME`), starts none of them, and never sees the user's.

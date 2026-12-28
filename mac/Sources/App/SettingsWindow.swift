@@ -1,7 +1,9 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBookCore
+import ImageFlowPhotosLibrary
 import ImageFlowPictures
+import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI

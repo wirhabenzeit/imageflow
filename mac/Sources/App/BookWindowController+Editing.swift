@@ -2,6 +2,9 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
+import ImageFlowOpenBook
+import ImageFlowPageChannel
 import ImageFlowUI
 import UniformTypeIdentifiers
 

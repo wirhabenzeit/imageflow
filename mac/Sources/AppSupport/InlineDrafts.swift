@@ -2,15 +2,15 @@ import CryptoKit
 import Foundation
 
 /// One backup of the text typed into a field, as the page keeps it (src/inline-draft.ts).
-struct InlineDraft: Codable, Equatable {
-    var session: String
-    var text: String
-    var before: String
+public struct InlineDraft: Codable, Equatable {
+    public var session: String
+    public var text: String
+    public var before: String
     /// Milliseconds since 1970, as the page's `Date.now()`.
-    var at: Double
+    public var at: Double
 
     /// A text as a notice shows it, quoted and shortened; the whole of it stays in the store or goes to the pasteboard.
-    static func shown(_ text: String, limit: Int = 160) -> String {
+    public static func shown(_ text: String, limit: Int = 160) -> String {
         "“" + (text.count > limit ? String(text.prefix(limit)) + "…" : text) + "”"
     }
 }
@@ -18,14 +18,14 @@ struct InlineDraft: Codable, Equatable {
 /// The inline-text backups the app keeps for the page: the page's own copy (localStorage) is in a browser cache that is
 /// new for each app run, so no later launch finds it again. The app mirrors the page's copy out while a text editor is
 /// open, keeps it in a file, and puts it into each new editor page before a field can be opened. The rules are those of src/inline-draft.ts.
-struct InlineDraftStore: Equatable {
+public struct InlineDraftStore: Equatable {
     static let perField = 3
     static let fields = 40
     static let maximumAge: Double = 30 * 24 * 60 * 60 * 1000
 
-    private(set) var drafts: [String: [InlineDraft]] = [:]
+    public private(set) var drafts: [String: [InlineDraft]] = [:]
 
-    init() {}
+    public init() {}
 
     /// What the page's `localStorage.getItem('imageflow.inline-text-drafts')` held; anything unreadable is nothing.
     init(pageJSON: String?, now: Double = Date().timeIntervalSince1970 * 1000) {
@@ -38,10 +38,10 @@ struct InlineDraftStore: Equatable {
         prune()
     }
 
-    var isEmpty: Bool { drafts.isEmpty }
+    public var isEmpty: Bool { drafts.isEmpty }
 
     /// The store as the page reads it. The keys are sorted so the same drafts always give the same text.
-    var json: String {
+    public var json: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(drafts) else { return "{}" }
@@ -50,7 +50,7 @@ struct InlineDraftStore: Equatable {
 
     /// The page's copy replaces ours: it is the one that knows what it saved and what it forgot. Never called with a
     /// page that has not been given ours yet.
-    mutating func mirror(pageJSON: String?, now: Double = Date().timeIntervalSince1970 * 1000) {
+    public mutating func mirror(pageJSON: String?, now: Double = Date().timeIntervalSince1970 * 1000) {
         self = InlineDraftStore(pageJSON: pageJSON, now: now)
     }
 
@@ -70,12 +70,12 @@ struct InlineDraftStore: Equatable {
 
     // MARK: A file
 
-    static func load(from url: URL) -> InlineDraftStore {
+    public static func load(from url: URL) -> InlineDraftStore {
         InlineDraftStore(pageJSON: try? String(contentsOf: url, encoding: .utf8))
     }
 
     /// Written whole and moved into place, readable by the user alone: a reader never sees half a file.
-    func save(to url: URL) {
+    public func save(to url: URL) {
         // The last draft gone: the file goes with it.
         if isEmpty { try? FileManager.default.removeItem(at: url); return }
         do {
@@ -100,8 +100,8 @@ struct InlineDraftStore: Equatable {
 
     /// The folder that holds one file of backups per book, so two running apps never write the same file. A test run
     /// (`IMAGEFLOW_TEST_CONTROL`) keeps it under its own work folder, never in the account's Application Support.
-    static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?,
-                       inPlace: Bool = true) -> URL {
+    public static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?,
+                              inPlace: Bool = true) -> URL {
         if let path = environment["IMAGEFLOW_DRAFT_STORE"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
         // A temporary copy's backups die with its work folder: they would never be offered again.
         if environment["IMAGEFLOW_TEST_CONTROL"] == "1" || !inPlace {
@@ -112,7 +112,7 @@ struct InlineDraftStore: Equatable {
     }
 
     /// Removes the files nothing was saved to for as long as a draft is kept.
-    static func removeExpired(in folder: URL, now: Date = Date()) {
+    public static func removeExpired(in folder: URL, now: Date = Date()) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files where file.pathExtension == "json" {
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -122,7 +122,7 @@ struct InlineDraftStore: Equatable {
 
     /// One book's file, named by the key the editor page files the book's drafts under (it stays with the book when the
     /// folder is renamed or moved, and no other book has it); `bookKey` is the book's place only until the book has said it.
-    static func file(in folder: URL, bookKey: String) -> URL {
+    public static func file(in folder: URL, bookKey: String) -> URL {
         let name = SHA256.hash(data: Data(bookKey.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
         return folder.appendingPathComponent(String(name) + ".json")
     }

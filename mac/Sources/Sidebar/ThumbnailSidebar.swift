@@ -36,10 +36,10 @@ private func sidebarDecodeThumbnail(url: URL, maxPixelSize: Int) -> CGImage? {
 /// Bounded LRU keyed by `SheetItem.id`. Revisions create new identities, so a replaced
 /// sheet can never pick up the previous revision's image. Duplicate requests are coalesced.
 @MainActor
-final class SidebarThumbnailStore {
+public final class SidebarThumbnailStore {
     /// Tiles configured without decoded artwork, cumulative (tests check it does not grow when previews are replaced).
-    var blankedTiles = 0
-    static let shared = SidebarThumbnailStore()
+    public var blankedTiles = 0
+    public static let shared = SidebarThumbnailStore()
 
     private let decodeQueue = DispatchQueue(
         label: "ch.wirhabenzeit.imageflow.sidebar.thumbnails",
@@ -57,7 +57,7 @@ final class SidebarThumbnailStore {
     private var waiters: [UUID: [(CGImage?) -> Void]] = [:]
     private var failed = Set<UUID>()
 
-    func evict(itemIDs: Set<UUID>) {
+    public func evict(itemIDs: Set<UUID>) {
         guard !itemIDs.isEmpty else { return }
         for id in itemIDs {
             images.removeValue(forKey: id)
@@ -67,7 +67,7 @@ final class SidebarThumbnailStore {
         recency.removeAll { itemIDs.contains($0) }
     }
 
-    func clear() {
+    public func clear() {
         images.removeAll()
         costs.removeAll()
         recency.removeAll()
@@ -75,7 +75,7 @@ final class SidebarThumbnailStore {
         totalCost = 0
     }
 
-    func cachedImage(for id: UUID) -> CGImage? {
+    public func cachedImage(for id: UUID) -> CGImage? {
         guard let image = images[id] else { return nil }
         touch(id)
         return image
@@ -86,7 +86,7 @@ final class SidebarThumbnailStore {
     }
 
     /// Decodes a replacement before it is shown, so a tile never drops its old artwork for a loading state.
-    func prepare(_ item: SheetItem) async {
+    public func prepare(_ item: SheetItem) async {
         guard cachedImage(for: item.id) == nil, item.isReadable else { return }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             request(item: item) { _ in done.resume() }
@@ -145,7 +145,7 @@ final class SidebarThumbnailStore {
     }
 
     /// Has the tile of a sheet whose pages are swapped at once, from that of the sheet it stands in for.
-    func exchange(_ item: SheetItem, for standIn: SheetItem) {
+    public func exchange(_ item: SheetItem, for standIn: SheetItem) {
         if let image = cachedImage(for: item.id).flatMap(exchangingHalves) { store(image, for: standIn.id) }
     }
 
@@ -182,45 +182,45 @@ final class SidebarThumbnailStore {
 /// hiding and document mutations belong to the parent, which receives callbacks and supplies fresh state
 /// through `update`.
 @MainActor
-final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    var onSelect: ((Int) -> Void)?
+public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    public var onSelect: ((Int) -> Void)?
     /// Source and final destination sheet indices, including the cover.
-    var onMove: ((Int, Int) -> Void)?
+    public var onMove: ((Int, Int) -> Void)?
     /// Index of the sheet whose facing pages should be swapped.
-    var onSwap: ((Int) -> Void)?
+    public var onSwap: ((Int) -> Void)?
     /// Receives "undo" or "redo".
-    var onHistory: ((String) -> Void)?
+    public var onHistory: ((String) -> Void)?
     /// Receives "add", "duplicate" or "delete" for the selected sheet: the quick-action row, the right-click
     /// menu and the Delete key all route here, as Electron's SpreadBar and spread menu do.
-    var onAction: ((String, Int) -> Void)?
+    public var onAction: ((String, Int) -> Void)?
     /// A layout chosen in a sheet's Change Layout menu: the sheet's index and the layout's ID. The menu lists the
     /// same choices as Electron's spread menu and applies one as the inspector's picker does.
-    var onChangeLayout: ((Int, String) -> Void)?
+    public var onChangeLayout: ((Int, String) -> Void)?
     /// Check This Spread, in the menu of a sheet with findings.
-    var onCheck: ((String) -> Void)?
+    public var onCheck: ((String) -> Void)?
     /// What a selection of several spreads can do, by their IDs. Without it one sheet is selected at a time.
-    var groupActions: ((Set<String>) -> SidebarSheetActions)? {
+    public var groupActions: ((Set<String>) -> SidebarSheetActions)? {
         didSet { if tableView.allowsMultipleSelection != (groupActions != nil) { tableView.allowsMultipleSelection = groupActions != nil } }
     }
     /// "duplicate", "delete", "up", "down", "start" or "end" for the selected spreads, in the book's order.
-    var onGroupAction: ((String, [String]) -> Void)?
+    public var onGroupAction: ((String, [String]) -> Void)?
     /// The copies of several spreads become the selection once they are listed.
-    var selectsNewRows = false
+    public var selectsNewRows = false
     /// Those copies, until the window shows one of them.
     private var newRows: [String] = []
     /// The IDs of the selected rows, in the book's order.
-    var selectedIDs: [String] { tableView.selectedRowIndexes.compactMap { modelIDs.indices.contains($0) ? modelIDs[$0] : nil } }
-    var isGroup: Bool { tableView.selectedRowIndexes.count > 1 }
+    public var selectedIDs: [String] { tableView.selectedRowIndexes.compactMap { modelIDs.indices.contains($0) ? modelIDs[$0] : nil } }
+    public var isGroup: Bool { tableView.selectedRowIndexes.count > 1 }
     /// "Delete Spread", or with several selected "Delete 12 Spreads", as the Electron app names them.
-    func spreadTitle(_ verb: String) -> String { isGroup ? "\(verb) \(selectedIDs.count) Spreads" : "\(verb) Spread" }
+    public func spreadTitle(_ verb: String) -> String { isGroup ? "\(verb) \(selectedIDs.count) Spreads" : "\(verb) Spread" }
     /// A sheet chosen on the canvas is meant alone: of several selected spreads, the one on show stays.
-    func selectShownOnly() {
+    public func selectShownOnly() {
         guard isGroup else { return }
         newRows = []
         selectRowFromKeyboard(lastSyncedSelection)
     }
     /// The sheets the Book check found something on, by their IDs: a dot by their pages.
-    var marks: [String: BookCheckRow.Level] = [:] {
+    public var marks: [String: BookCheckRow.Level] = [:] {
         didSet {
             guard oldValue != marks else { return }
             for row in 0..<tableView.numberOfRows {
@@ -232,11 +232,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private static let tileCellID = NSUserInterfaceItemIdentifier("ThumbnailSidebar.TileCell")
 
-    let header = SidebarHeaderModel()
+    public let header = SidebarHeaderModel()
     /// The book's own settings (the controller wires its commits).
-    let bookSettings = BookSettings()
+    public let bookSettings = BookSettings()
     /// The book has no spreads, and New Spread adds its first.
-    var canStartBook = false { didSet { if canStartBook != oldValue { updateActions(selection: tableView.selectedRow) } } }
+    public var canStartBook = false { didSet { if canStartBook != oldValue { updateActions(selection: tableView.selectedRow) } } }
     /// The sheets, with what is drawn over them.
     private let listArea = SidebarListArea(frame: .zero)
     private let scrollView = SidebarScrollView(frame: .zero)
@@ -264,7 +264,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// The compact rail (`PanelMode.compact`): thumbnails only, fitted to the rail's width, without the header,
     /// the Book settings section, the action row and the labels. Selection, keyboard navigation, drag reorder
     /// and swaps work the same; the tooltip and the accessibility label still name each sheet.
-    var compact = false {
+    public var compact = false {
         didSet {
             guard compact != oldValue else { return }
             header.isCompact = compact
@@ -289,7 +289,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         didSet { if (oldValue == nil) != (activeDrag == nil) { onDragging?(activeDrag != nil) } }
     }
     /// A sheet is being dragged, or not any more.
-    var onDragging: ((Bool) -> Void)?
+    public var onDragging: ((Bool) -> Void)?
     private var draggingSession: NSDraggingSession?
     private var currentDropTarget: SidebarDropTarget?
     private var dragPointerWindow: NSPoint?
@@ -300,12 +300,12 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Lifecycle
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configureView()
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -392,7 +392,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         if case .move(_, _, let gap)? = currentDropTarget { positionInsertionIndicator(forGap: gap) }
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             invalidateDragFeedback(clearActive: true)
             draggingSession = nil
@@ -403,7 +403,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Public API
 
-    func update(items: [SheetItem], state: SidebarState, selection: Int) {
+    public func update(items: [SheetItem], state: SidebarState, selection: Int) {
         let ids = state.ids
         let movable = state.movable
         let swappable = state.swappable
@@ -474,7 +474,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// For checks: a click on a row with ⌘ or ⇧ makes the selection the table would make, asking as the table asks. The table's own
     /// tracking of the mouse takes no events that a check makes while the screen is locked.
-    func click(row: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
+    public func click(row: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard items.indices.contains(row) else { return false }
         var rows = IndexSet(integer: row)
         let selected = tableView.selectedRowIndexes, anchor = tableView.selectedRow
@@ -497,7 +497,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
         return true
     }
-    func press(code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags) {
+    public func press(code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags) {
         focusList()
         guard let window, let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                                                         windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
@@ -508,7 +508,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// Whether row `index` is currently visible (or within a small scroll margin) in the sidebar table,
     /// so preview passes only pre-decode thumbnails that are about to be painted instead of every sheet in a long book.
-    func needsPreparedThumbnail(at index: Int) -> Bool {
+    public func needsPreparedThumbnail(at index: Int) -> Bool {
         guard !isHidden else { return false }
         let count = tableView.numberOfRows
         guard count > 0, index >= 0, index < count else { return index < 8 }
@@ -520,7 +520,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         return index >= low && index <= high
     }
 
-    func focusList() {
+    public func focusList() {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if let row = validSelection(), !tableView.visibleRect.intersects(tableView.rect(ofRow: row)) {
@@ -717,10 +717,10 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     /// Whether the keys go to the list while the one tile that is selected is scrolled out of it.
-    var hasKeysForUnseenTile: Bool {
+    public var hasKeysForUnseenTile: Bool {
         window?.firstResponder === tableView && !isGroup && tableView.selectedRow >= 0 && !tableView.rows(in: tableView.visibleRect).contains(tableView.selectedRow)
     }
-    func showSelectedTile() { tableView.scrollRowToVisible(tableView.selectedRow) }
+    public func showSelectedTile() { tableView.scrollRowToVisible(tableView.selectedRow) }
 
     // MARK: - Geometry
 
@@ -739,10 +739,10 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func rowHeight(for index: Int) -> CGFloat { artworkSize(for: index).height + (compact ? 12 : 34) }
 
     /// Where the picture of the first sheet is in the window, for checks.
-    var firstTile: NSRect { items.isEmpty ? .zero : tableView.convert(artworkRect(forRow: 0), to: nil) }
+    public var firstTile: NSRect { items.isEmpty ? .zero : tableView.convert(artworkRect(forRow: 0), to: nil) }
 
     /// A row's artwork in global top-left screen points, scrolled into view first (UI tests post real drags at it).
-    func artworkScreenRect(row: Int) -> [Double]? {
+    public func artworkScreenRect(row: Int) -> [Double]? {
         guard items.indices.contains(row), let window else { return nil }
         tableView.scrollRowToVisible(row)
         layoutSubtreeIfNeeded()
@@ -892,11 +892,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Table data source and delegate
 
-    func numberOfRows(in tableView: NSTableView) -> Int {
+    public func numberOfRows(in tableView: NSTableView) -> Int {
         items.count
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard items.indices.contains(row) else { return nil }
         let cell: SidebarTileCell
         if let reused = tableView.makeView(withIdentifier: Self.tileCellID, owner: nil) as? SidebarTileCell {
@@ -909,16 +909,16 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         rowHeight(for: row)
     }
 
     /// The cover is no spread: it is selected alone.
-    func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+    public func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
         proposed.count > 1 ? proposed.filteredIndexSet { !isCover(at: $0) } : proposed
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
+    public func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncingSelection else { return }
         newRows = []
         // Select All goes past the question above.
@@ -1097,7 +1097,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Quick actions
 
     /// The selected sheet's quick action (the "Spreads" row's buttons, the context menu, the Delete key).
-    func runAction(_ op: String) {
+    public func runAction(_ op: String) {
         if op == "add", canStartBook { onAction?(op, 0); return }
         guard let selected = validSelection() else { return }
         let acts = actions(for: selected)
@@ -1117,7 +1117,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     /// Moves the selected sheet one row, the ⌥⌘↑/↓ path the Move Up and Move Down buttons share.
-    func moveSelection(by direction: Int) {
+    public func moveSelection(by direction: Int) {
         guard let selected = validSelection() else { return }
         if isGroup {
             let op = direction < 0 ? "up" : "down", acts = actions(for: selected)
@@ -1154,7 +1154,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// The sheet's right-click menu, Electron's spread menu in its order: new and duplicate, the moves (up, down,
     /// to the start, to the end) with the page swap, Change Layout with the layouts the sheet can take (the current
     /// one checked), and delete.
-    func contextMenu(forRow row: Int) -> NSMenu? {
+    public func contextMenu(forRow row: Int) -> NSMenu? {
         guard items.indices.contains(row), !isCover(at: row) else { return nil }
         // A right click selects the row first, as a left click does, so the menu always acts on the sheet
         // under the pointer.
@@ -1245,7 +1245,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         )
     }
 
-    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+    public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         guard let context = makeDragContext(forRow: row) else { return nil }
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(context.token.uuidString, forType: sidebarSheetPasteboardType)
@@ -1253,7 +1253,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         return pasteboardItem
     }
 
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+    public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                    willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
         guard let pending = pendingDrag, pending.revision == dragRevision,
               rowIndexes.contains(pending.source), items.indices.contains(pending.source),
@@ -1278,7 +1278,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         startAutoscrollTimerIfNeeded()
     }
 
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+    public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                    endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         // An accepted drop has already cleared activeDrag in commitDrop.
         // Escape and system cancellations (app switch, modal alert) also end the session without an operation;

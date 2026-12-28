@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
 import ImageFlowUI
 
 /// The sidebar beside the canvas, and the book edits it makes: move, swap, undo and redo.

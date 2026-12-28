@@ -4,6 +4,7 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowLibrary
+import ImageFlowOpenBook
 import ImageFlowSyncSetup
 import ImageFlowTemplateCompiler
 
@@ -32,7 +33,10 @@ final class AppTemplates {
             // Not the user's.
             try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: folder, to: trash.appendingPathComponent(folder.lastPathComponent + "-" + UUID().uuidString))
-        }, probe: { try await TemplatePages.probe($0, in: host) })
+        }, probe: { template in
+            try await TemplatePages.probe(template, in: host, compiler: EsbuildTemplateCompiler.inApp(),
+                                          cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
+        })
         Task { [weak self, library] in await library.onChange { Task { @MainActor in self?.look() } } }
     }
 
@@ -110,7 +114,8 @@ final class AppTemplates {
         let place = folder.appendingPathComponent("Template.imageflow", isDirectory: true), locations = BookLocations(books: folder.appendingPathComponent("state", isDirectory: true))
         let start = try await library.book(from: template.id, hash: template.hash, title: template.label, withOpeningSpreads: true)
         try await NewBook(documents: start.documents, files: start.files).write(to: place, locations: locations)
-        let compiled = try await TemplatePages.compiled(start.source)
+        let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(),
+                                                        cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         guard let drawn = await Task.detached(operation: { PageTemplate(file: compiled) }).value else { return nil }
         let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, access: .readOnly)
         let book = await session.current.snapshot
@@ -154,3 +159,6 @@ private final class TemplatePictures: PreviewSource {
     var answer: HiddenPageAnswer? { nil }
     func release(_ page: String) {}
 }
+
+/// What `TemplateSync` needs of it: the library, and the templates as they have been read.
+extension AppTemplates: TemplateLibrarySource {}

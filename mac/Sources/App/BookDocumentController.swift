@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowLibrary
+import ImageFlowOpenBook
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI

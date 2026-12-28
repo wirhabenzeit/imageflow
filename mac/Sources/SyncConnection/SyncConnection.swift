@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowSync
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
+import ImageFlowSyncSetup
 
 /// The storage that the setting names, as it is now: what `SyncScheduler.use` gets.
 ///

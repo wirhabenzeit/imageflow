@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowMacViews
 
 /// Where the canvas puts its sheets.
 final class SheetLayoutTests: XCTestCase {

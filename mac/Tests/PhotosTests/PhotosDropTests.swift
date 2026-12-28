@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 
 /// Photos dragged out of Photos, which come as files inside its library.
 final class PhotosDropTests: XCTestCase {

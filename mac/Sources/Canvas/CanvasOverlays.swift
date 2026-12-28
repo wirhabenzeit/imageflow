@@ -1,25 +1,30 @@
 import AppKit
 
 /// A guide over a sheet, in parts of it, as the page works them out (src/canvas-guides.ts).
-struct SheetGuide: Equatable {
-    enum Kind: String { case trim, safe, fold, avoid }
-    let kind: Kind, rect: CGRect
+public struct SheetGuide: Equatable {
+    public enum Kind: String { case trim, safe, fold, avoid }
+    public let kind: Kind, rect: CGRect
+
+    public init(kind: Kind, rect: CGRect) {
+        self.kind = kind
+        self.rect = rect
+    }
 }
 
 /// The guides of one sheet, over its picture and over the live editor alike.
-final class SheetGuidesView: NSView {
-    var guides: [SheetGuide] = [] { didSet { if oldValue != guides { needsDisplay = true } } }
+public final class SheetGuidesView: NSView {
+    public var guides: [SheetGuide] = [] { didSet { if oldValue != guides { needsDisplay = true } } }
     /// How much the canvas is magnified: the lines keep their width on screen.
     var magnification: CGFloat = 1 { didSet { if oldValue != magnification { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override var isFlipped: Bool { true }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// As `.trim-guide`, `.safe-guide` and `.cover-fold-avoidance` of src/styles.css.
     private static let trim = NSColor(srgbRed: 0xe3 / 255, green: 0x55 / 255, blue: 0x63 / 255, alpha: 1)
     private static let safe = NSColor(srgbRed: 0x1d / 255, green: 0x98 / 255, blue: 0x7d / 255, alpha: 1)
     private static let avoid = NSColor(srgbRed: 0xd9 / 255, green: 0xae / 255, blue: 0x19 / 255, alpha: 0.17)
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         let line = 1 / max(magnification, 0.01)
         for guide in guides {
             let rect = NSRect(x: guide.rect.minX * bounds.width, y: guide.rect.minY * bounds.height, width: guide.rect.width * bounds.width, height: guide.rect.height * bounds.height)
@@ -42,14 +47,19 @@ final class SheetGuidesView: NSView {
 }
 
 /// What the pointer is over on a sheet that is not being edited: the sheet or its page, and the box.
-final class SheetHoverView: NSView {
-    struct Hover: Equatable {
+public final class SheetHoverView: NSView {
+    public struct Hover: Equatable {
         /// In the document's coordinates.
-        var sheet: CGRect
-        var box: CGRect?
+        public var sheet: CGRect
+        public var box: CGRect?
+
+        public init(sheet: CGRect, box: CGRect?) {
+            self.sheet = sheet
+            self.box = box
+        }
     }
     static let outset: CGFloat = 4
-    var hover: Hover? {
+    public var hover: Hover? {
         didSet {
             guard oldValue != hover else { return }
             isHidden = hover == nil
@@ -58,10 +68,10 @@ final class SheetHoverView: NSView {
             needsDisplay = true
         }
     }
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override var isFlipped: Bool { true }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         guard let hover else { return }
         let accent = NSColor.controlAccentColor
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
@@ -79,7 +89,7 @@ final class SheetHoverView: NSView {
 
 extension SheetDocumentView {
     /// Gives each sheet that is in or near view its guides. Views come and go only as sheets do, so a scroll draws nothing.
-    func placeGuides() {
+    public func placeGuides() {
         let magnification = enclosingScrollView?.magnification ?? 1
         showEdited()
         var wanted: [Int: [SheetGuide]] = [:]
@@ -120,7 +130,7 @@ extension SheetDocumentView {
     }
 
     /// The outline follows the pointer over the sheets other than the selected one, which its editor marks itself.
-    func hover(at point: CGPoint?) {
+    public func hover(at point: CGPoint?) {
         guard let point, let index = sheetIndex(at: point), index != selection else {
             hoverView?.hover = nil
             return

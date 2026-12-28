@@ -10,17 +10,17 @@ public struct PageOutline: Equatable {
 }
 
 /// The outline of the selected page, over the live editor as well as over a preview.
-final class PageOutlineView: NSView {
+public final class PageOutlineView: NSView {
     static let outset: CGFloat = 6
     /// How much of its colour the outline of a page or sheet keeps while something on it is outlined.
     static let behind: CGFloat = 0.35
     var outline: PageOutline? { didSet { if oldValue != outline { needsDisplay = true } } }
     /// Whether something on the page is outlined, which is then what the panels are about.
     var isBehind = false { didSet { if oldValue != isBehind { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override var isFlipped: Bool { true }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         guard let outline else { return }
         let sheet = bounds.insetBy(dx: Self.outset, dy: Self.outset)
         func half(_ side: PageSide) -> NSRect { NSRect(x: side == .left ? sheet.minX : sheet.midX, y: sheet.minY, width: sheet.width / 2, height: sheet.height) }
@@ -50,7 +50,7 @@ final class PageOutlineView: NSView {
 
 extension SheetDocumentView {
     /// After the sheets were laid out, selected or moved, and once a live editor came.
-    func showPageOutline() {
+    public func showPageOutline() {
         guard let pageOutline, sheetFrames.indices.contains(selection), sheetFrames[selection].width > 0, !isAnimatingReorder else {
             pageOutlineView?.isHidden = true
             return orderOverlays()

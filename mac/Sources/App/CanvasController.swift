@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowUI
 
 /// How the canvas shows the book: its layout, the guides, the cover, the captions and marks above the sheets, the menus

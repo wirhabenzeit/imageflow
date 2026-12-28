@@ -16,38 +16,38 @@ final class CenteringClipView: NSClipView {
 
 /// The book canvas: sheets stacked vertically in a native scroll view that owns scrolling, pinch zoom and resizing.
 /// A resize keeps the point at the viewport centre on the same spot of the same sheet.
-final class CanvasScrollView: NSScrollView {
-    let document = SheetDocumentView(frame: .zero)
+public final class CanvasScrollView: NSScrollView {
+    public let document = SheetDocumentView(frame: .zero)
 
     /// Who takes the drags (CanvasDrops.swift).
-    weak var dropTarget: CanvasDropTarget? {
+    public weak var dropTarget: CanvasDropTarget? {
         didSet { registerForDraggedTypes(dropTarget == nil ? [] : [AssetKind.pasteboardType, DraggedContent.pasteboardType] + DroppedFiles.types) }
     }
     let drops = DropReader<CanvasDrag>()
-    var onContentDragEnded: (() -> Void)?
-    var edgeScroll: (direction: CGFloat, entered: TimeInterval, last: TimeInterval)?
+    public var onContentDragEnded: (() -> Void)?
+    public var edgeScroll: (direction: CGFloat, entered: TimeInterval, last: TimeInterval)?
 
     /// After every scroll, zoom, resize or window move.
-    var onViewportChange: (() -> Void)?
+    public var onViewportChange: (() -> Void)?
 
     /// The zoom-out floor the user can always reach again. `focusSheetForEditing` may lower it to fit a huge
     /// sheet; `restoreMinMagnification` gives the default back as soon as the viewport or zoom allows.
     private static let defaultMinMagnification: CGFloat = 0.25
 
     /// The print width of a sheet in millimetres, once the book says it; zoom percentages are relative to it.
-    var sheetWidthMM: CGFloat? { didSet { if sheetWidthMM != oldValue { updateZoomCeiling() } } }
+    public var sheetWidthMM: CGFloat? { didSet { if sheetWidthMM != oldValue { updateZoomCeiling() } } }
     /// The display's points per millimetre, recomputed when the window changes screen.
-    private(set) var displayScale = DisplayScale.fallback
+    public private(set) var displayScale = DisplayScale.fallback
 
     private var isUpdatingLayout = false
     private var observations: [NSObjectProtocol] = []
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configure()
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         super.init(coder: coder)
         configure()
     }
@@ -58,7 +58,7 @@ final class CanvasScrollView: NSScrollView {
 
     /// The grey around the sheets, as in Electron (`--canvas-surface` of src/theme.css). The system's colour for this is as light as a
     /// page on newer systems, so a page with a light background had no visible edge.
-    static let surface = NSColor(name: nil) { appearance in
+    public static let surface = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 0x1e / 255, green: 0x1e / 255, blue: 0x1e / 255, alpha: 1)
             : NSColor(srgbRed: 0xde / 255, green: 0xde / 255, blue: 0xde / 255, alpha: 1)
@@ -82,7 +82,7 @@ final class CanvasScrollView: NSScrollView {
         observeWindow(nil)
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observeWindow(window)
         notifyViewportChange()
@@ -110,12 +110,12 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
-    override func magnify(with event: NSEvent) {
+    public override func magnify(with event: NSEvent) {
         magnify(by: event.magnification, atWindowPoint: event.locationInWindow)
     }
 
     /// One pinch step, anchored at a point in window coordinates.
-    func magnify(by delta: CGFloat, atWindowPoint windowPoint: CGPoint) {
+    public func magnify(by delta: CGFloat, atWindowPoint windowPoint: CGPoint) {
         let target = min(max(magnification * max(0.05, 1 + delta), minMagnification), maxMagnification)
         guard abs(target - magnification) > 0.0001 else { return }
         updatingLayout {
@@ -131,7 +131,7 @@ final class CanvasScrollView: NSScrollView {
 
     /// The magnification at which a sheet shows at its physical print size on this display; nil until the
     /// book's print size is known.
-    var actualSizeMagnification: CGFloat? {
+    public var actualSizeMagnification: CGFloat? {
         // A hidden cover has a frame without a size.
         guard let mm = sheetWidthMM, mm > 0, let width = document.sheetFrames.first(where: { $0.width > 0 })?.width else { return nil }
         return mm * displayScale.pointsPerMillimeter / width
@@ -139,12 +139,12 @@ final class CanvasScrollView: NSScrollView {
 
     /// The zoom as the toolbar shows it: 1.0 is the sheet at its print size. Without a print size it is the
     /// magnification relative to fit.
-    var printZoom: Double {
+    public var printZoom: Double {
         if let actual = actualSizeMagnification { return Double(magnification / actual) }
         return Double(magnification)
     }
 
-    var isFitted: Bool { abs(magnification - 1) < 0.01 }
+    public var isFitted: Bool { abs(magnification - 1) < 0.01 }
 
     /// Actual size has to be reachable, however small the window makes the fit.
     private func updateZoomCeiling() {
@@ -153,7 +153,7 @@ final class CanvasScrollView: NSScrollView {
     }
 
     /// Shows the sheets at their physical print size, around the middle of what the canvas shows.
-    func zoomToActualSize() {
+    public func zoomToActualSize() {
         updateZoomCeiling()
         guard let target = actualSizeMagnification else { return }
         let zoom = min(max(target, minMagnification), maxMagnification)
@@ -164,9 +164,9 @@ final class CanvasScrollView: NSScrollView {
     }
 
     /// How many turns of the wheel have come here. For checks: behind a locked screen none of them scrolls.
-    private(set) var wheelTurns = 0
+    public private(set) var wheelTurns = 0
 
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         wheelTurns += 1
         if event.modifierFlags.contains(.control) {
             let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.006 : 0.08
@@ -181,7 +181,7 @@ final class CanvasScrollView: NSScrollView {
     }
 
     /// Resets the canvas zoom back to fit-width (1.0x), keeping the viewport centered on the same spot.
-    func resetZoomToFit() {
+    public func resetZoomToFit() {
         let anchor = document.viewportAnchor(in: self)
         updatingLayout {
             restoreMinMagnification()
@@ -191,12 +191,12 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
-    override func reflectScrolledClipView(_ clipView: NSClipView) {
+    public override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
         notifyViewportChange()
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: NSSize) {
         let anchor = document.viewportAnchor(in: self)
         // Only a viewport that grew back restores the default floor: shrinking may still need the lowered one.
         let grew = newSize.width > frame.width + 0.5 || newSize.height > frame.height + 0.5
@@ -207,7 +207,7 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
-    func updateDocumentLayout(preservingViewport: Bool) {
+    public func updateDocumentLayout(preservingViewport: Bool) {
         updatingLayout {
             relayout(preserving: preservingViewport ? document.viewportAnchor(in: self) : nil, forceRestore: false)
         }
@@ -257,7 +257,7 @@ final class CanvasScrollView: NSScrollView {
     }
 
     /// The part of the document that can be seen and clicked: the canvas reaches under the toolbar.
-    var uncoveredRect: CGRect {
+    public var uncoveredRect: CGRect {
         var rect = documentVisibleRect
         let covered = min(max(safeAreaInsets.top, 0) / max(magnification, 0.01), rect.height)
         rect.origin.y += covered
@@ -268,7 +268,7 @@ final class CanvasScrollView: NSScrollView {
     /// Makes the sheet ready to edit. A sheet that fits at the current zoom never changes the zoom: when at least a
     /// third of it is visible the viewport stays put, otherwise it scrolls only as far as needed. A larger sheet is
     /// zoomed to fit.
-    func focusSheetForEditing(_ index: Int, animated: Bool = false) {
+    public func focusSheetForEditing(_ index: Int, animated: Bool = false) {
         document.stopScroll()
         updateDocumentLayout(preservingViewport: true)
         // A previous focus may have lowered the floor; start from the default again before deciding whether
@@ -311,7 +311,7 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
-    func sheetFitsInViewport(_ index: Int) -> Bool {
+    public func sheetFitsInViewport(_ index: Int) -> Bool {
         let frames = document.sheetFrames
         guard frames.indices.contains(index) else { return false }
         let visible = documentVisibleRect

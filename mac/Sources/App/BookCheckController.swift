@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowMacViews
+import ImageFlowPageChannel
 import ImageFlowUI
 import SwiftUI
 

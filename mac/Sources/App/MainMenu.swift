@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowMacViews
 import ImageFlowUI
 import UniformTypeIdentifiers
 
