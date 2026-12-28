@@ -161,7 +161,7 @@ a trusted one is never asked about again, also not after its template changed.
   recorded, and the status bar says "This book’s template now also loads maps or data from …", unless no site was recorded before. A template of ImageFlow's own (`Resources/own-templates.json`, written by `build.sh`) reaches its sites without a
   question, but only while it is that template: its book is not trusted for it, and nothing is recorded. Once it is edited the book is asked like any other (Electron's `updateNetwork` keeps the sites). Any other book reaches none, and is asked. While
   the declarations cannot be read, a book reaches nothing, trusted or not.
-- **`BookSites`** (`Sources/App/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
+- **`BookSites`** (`Sources/OpenBook/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
   book asks again when its template or its sites change, and when it is opened again; nothing is written.
 - **The record** is `approvals.json` in the app's own [state of the book](#books-as-documents), which also has the linked originals: `trust:book` for the book, and `network:<site>` for each site with the hash of the template that asked. Any of
   these makes a book trusted, as in Electron. The form is Electron's, whose record of a book is copied there when the book is opened here for the first time; a downloaded book has `trust:book` from the start. Electron's own store is only read,
@@ -325,8 +325,9 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
 | `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). |
-| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `PreviewCache` keeps previews between launches. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing` puts an open book together with the panels and the strip of its window; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, and `CEF`, the one there is: Chromium, like the Electron app's artwork and print path. |
+| `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`bash mac/check-ios.mjs`). |
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
 | `web` | What the pages get besides the built editor app, and what JavaScriptCore runs: `editor-bridge.js` (`window.imageflow` of the editor page), `page-host.ts` (the page's end of the channel to the app), `page-menus.ts`, `live-editor.mjs` (the editor reduced to one live sheet), `presentation-bridge.js` and `agent-checks.ts`. `web/build.mjs` bundles the TypeScript ones, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
@@ -345,7 +346,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](#agent-access)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
 | `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](#agent-access)). |
-| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue, document core and the open book (`swift test --package-path mac`). |
 
 ## Editing a book in place
 
@@ -409,7 +410,7 @@ so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
 
 **In the app** `PictureLibraries` is made at launch and shared by all books. It writes `lightroom-bridge.json`, which the
-plugin looks for, and removes it at the end. Each open book has a `DocumentPictures` (`Sources/App/`): it follows the photos of the book, writes what
+plugin looks for, and removes it at the end. Each open book has a `DocumentPictures` (`Sources/OpenBook/`): it follows the photos of the book, writes what
 is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `LocalDrawings` has the
 sheets drawn again that show a picture which arrived, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
 once a book is open. Opening Lightroom Classic and installing its plugin is `LightroomApp`; the app offers it where Import Selected from Lightroom Classic… finds no plugin.
@@ -743,7 +744,7 @@ written, the book cannot be shown, and the window says why.
 `swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles. `node mac/checks/swift-document.mjs --only template` (`checks/swift-template.mjs`) has the app
 open, edit, check and export a book after changes of its template.
 
-**What it declares.** `TemplatePages` (`Sources/App/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle.
+**What it declares.** `TemplatePages` (`Sources/OpenBook/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle.
 `DeclarationsPage` (`Sources/BookTemplate/`) answers each request of that page and refuses all others: the page has no network.
 
 - It gets the scripts and assets of the template and the ID of the template that the book names, which the page compares. The photos, texts and files of the book are empty: declarations are made when the
@@ -761,7 +762,7 @@ open, edit, check and export a book after changes of its template.
 check and the export (`https://render/`). `checks/no-node.mjs` holds that: the app, copied out of the checkout and with an environment that knows no Node, opens, edits,
 saves, previews, checks and exports a book, and nothing runs but the app and macOS.
 
-- `SwiftPages.editor` and `SwiftPages.host` (`Sources/App/SwiftPages*.swift`) answer the editor and the hidden pages. Only these two hosts are the app's own in a page; every
+- `SwiftPages.editor` and `SwiftPages.host` (`Sources/OpenBook/SwiftPages*.swift`) answer the editor and the hidden pages. Only these two hosts are the app's own in a page; every
   other address goes through the rules of [the sites](#sites-a-template-may-reach).
 - `LocalDrawings` decides which sheets are drawn again, by what each draws of the book, its pictures and its texts.
 - `BookJobs` has the Book check, the export and the changes that end them. An edit during an export stops it, new facts of a picture that was fetched for it do not.
@@ -889,7 +890,7 @@ A full storage gets nothing more for a while, or until the library changes; what
 
 Other differences from Electron: a record that the storage has lost is stored again at its revision, not one higher, so it does not win over a change that another Mac made after it and that arrives late. A template with the files of a built-in one is taken in like any other.
 
-`TemplateSync` in the app joins it to the storage of the books; the Templates window and Settings → Sync show `LibrarySyncStatus`. `LibraryPassTests` has two Macs over one storage, one that is cut off, and records as Electron 1.x wrote them; `LibrarySyncTests` has the times. `node mac/checks/icloud.mjs` has the two Macs over the real iCloud.
+`TemplateSync` (`Sources/OpenBook/`) joins it to the storage of the books; the Templates window and Settings → Sync show `LibrarySyncStatus`. `LibraryPassTests` has two Macs over one storage, one that is cut off, and records as Electron 1.x wrote them; `LibrarySyncTests` has the times. `node mac/checks/icloud.mjs` has the two Macs over the real iCloud.
 
 ### Duplicate, Revert and the title
 
