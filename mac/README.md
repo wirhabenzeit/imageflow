@@ -1037,11 +1037,19 @@ project; here the page sends the operations (`requestEdit`) with the revision th
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 carried out only if everything it changes is still as the page showed it (`ifStale: .applyBeside`): an agent may have changed another sheet a moment ago. Otherwise it is refused, as it may mean another box than there is now.
 
+An edit may instead say what it is meant for (`expects`: the layout of a sheet or page, a box with what is in it, values it replaces). The app then carries it out on the book as it is
+by then, if that still holds there (`.applyIf`, `PageEditRule.swift`), as it does for a control of the Inspector: two quick edits of one sheet do not get in each other's way. The answer says
+whether the book changed (`applied`) or was as the edit wanted it already (`unchanged`).
+
+Where the change depends on the book, the page does not work it out but says what the user did, and the app says what that changes: a caption typed at a box (`saveCaption`: the
+first caption of a photo switches on that the box prints it, `LiveBook.captionSwitch`), a layout chosen in the menu of a sheet (`chooseLayout`, carried out as a choice of the Layouts panel),
+and Place on Current Spread, which never reaches the page (`LiveBook.plan(dropping:)`, as a drop). A turn or a flip is an operation of its own (`turn_photo`).
+
 ### Menus of the page
 
 The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`web/page-menus.ts`, `PageMenu`). That goes for every menu of the page:
 the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
-passes them on (`spreadCommand`), and the window does what the sidebar does for them. What is about the file of a box (choosing or replacing it,
+passes them on (`spreadCommand`), and the window does what the sidebar does for them. Change Layout goes the same way (`chooseLayout`). What is about the file of a box (choosing or replacing it,
 Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). The app itself adds Check This Spread to the menu of a sheet with findings. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
