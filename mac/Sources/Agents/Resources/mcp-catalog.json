@@ -2360,7 +2360,7 @@
               "flip-horizontal",
               "flip-vertical"
              ],
-             "description": "A quarter turn to the left or right, or a flip, of the photo as it stands now."
+             "description": "A quarter turn, or a flip."
             }
            },
            "required": [
@@ -2369,7 +2369,7 @@
             "by"
            ],
            "additionalProperties": false,
-           "description": "Turn or flip the photo in a box from how it stands now. Its crops in every layout keep the same part of the picture in view. To set how it stands outright, use set_crop."
+           "description": "Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture."
           },
           {
            "type": "object",
@@ -4734,7 +4734,7 @@
             "flip-horizontal",
             "flip-vertical"
            ],
-           "description": "A quarter turn to the left or right, or a flip, of the photo as it stands now."
+           "description": "A quarter turn, or a flip."
           }
          },
          "required": [
@@ -4743,7 +4743,7 @@
           "by"
          ],
          "additionalProperties": false,
-         "description": "Turn or flip the photo in a box from how it stands now. Its crops in every layout keep the same part of the picture in view. To set how it stands outright, use set_crop."
+         "description": "Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture."
         },
         {
          "type": "object",

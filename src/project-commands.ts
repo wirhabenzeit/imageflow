@@ -169,9 +169,9 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
     .refine(validAddress, addressMessage)
     .describe('Set the crop of the photo in a box for the spread\'s current layout, measured on the photo as turned. A turn applies in every layout.'),
   z.strictObject({ op: z.literal('turn_photo'), ...boxTarget.shape,
-    by: z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']).describe('A quarter turn to the left or right, or a flip, of the photo as it stands now.') })
+    by: z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']).describe('A quarter turn, or a flip.') })
     .refine(validAddress, addressMessage)
-    .describe('Turn or flip the photo in a box from how it stands now. Its crops in every layout keep the same part of the picture in view. To set how it stands outright, use set_crop.'),
+    .describe('Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture.'),
   z.strictObject({ op: z.literal('add_set_items'), ...setTarget,
     sources: z.array(id).min(1).max(100).describe('Photo IDs, each a new item.'),
     before: setItem.optional().describe('Insert before this item; omitted appends.') })
