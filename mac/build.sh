@@ -6,24 +6,27 @@
 # measure it, with the ID of a development build. Debug is for Xcode alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-derived="$PWD/.build/xcode"
 case "${1:-}" in
-  --locked) ;;
   '') configuration=Profile; kind=development; out="$PWD/.build/mac" ;;
   --release) configuration=Release; kind=release; out="$PWD/.build/mac-release" ;;
   *) echo "Usage: mac/build.sh [--release]" >&2; exit 2 ;;
 esac
-[[ "${1:-}" == --locked ]] || node mac/update-key.mjs check "$kind"
-if [[ "${1:-}" != --locked ]]; then mkdir -p "$derived" "$out"; log="$derived/build-$kind.log"; fi
-# One build at a time in a folder of Xcode's: a second waits. SPARKLE_ED_PUBLIC_KEY is a throwaway key of a rehearsal (mac/update-key.mjs). The script phases read it from a
-# file, and only for the time of this build: as a build setting it would compile every module anew whenever it changes.
-build() {
-  trap 'rm -f "$derived/update-key"' EXIT
-  if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then printf %s "$SPARKLE_ED_PUBLIC_KEY" > "$derived/update-key"; else rm -f "$derived/update-key"; fi
-  xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -configuration "$configuration" -derivedDataPath "$derived" -skipPackagePluginValidation -skipMacroValidation build
-}
-if [[ "${1:-}" == --locked ]]; then configuration=$2; build; exit; fi
-if ! /usr/bin/lockf -k "$derived/build.lock" bash "$0" --locked "$configuration" > "$log" 2>&1; then
+xcode="$PWD/.build/xcode"
+mkdir -p "$xcode" "$out"
+# One build at a time, to the last step: a second one waits, and then finds the bundle whole. The script phases fill it anew each time.
+if [[ -z "${IMAGEFLOW_BUILD_LOCKED:-}" ]]; then
+  IMAGEFLOW_BUILD_LOCKED=1 exec /usr/bin/lockf -k "$xcode/build.lock" bash mac/build.sh "$@"
+fi
+node mac/update-key.mjs check "$kind"
+# Each configuration has a folder of its own: in one, Xcode removes the modules of the other with every change of configuration.
+derived="$xcode/$kind" log="$xcode/build-$kind.log"
+# SPARKLE_ED_PUBLIC_KEY is a throwaway key of a rehearsal (mac/update-key.mjs). The script phases read it from a file, and only for the time of this build: as a build setting
+# it would compile every module anew whenever it changes.
+trap 'rm -f "$xcode/update-key"' EXIT
+if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then printf %s "$SPARKLE_ED_PUBLIC_KEY" > "$xcode/update-key"; else rm -f "$xcode/update-key"; fi
+# ARCHS: the project's own setting does not reach the package, whose modules would be compiled for Intel too.
+if ! xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -configuration "$configuration" -derivedDataPath "$derived" -skipPackagePluginValidation -skipMacroValidation \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build > "$log" 2>&1; then
   grep -E '(error|fatal)[: ]|^\*\* BUILD FAILED' "$log" | head -40 >&2 || true
   echo "The build failed: $log" >&2
   exit 1
