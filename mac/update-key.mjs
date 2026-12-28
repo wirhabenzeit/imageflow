@@ -5,8 +5,8 @@ import { createPrivateKey, createPublicKey, randomBytes, sign, verify } from 'no
 import { pathToFileURL } from 'node:url';
 
 const placeholder = 'THE-OWNER-SETS-THIS';
-/** What the owner replaces by what generate_keys prints. No release can be built before. A change of it later cuts off every app that has the old one. */
-export const releasePublicKey = placeholder;
+/** What Sparkle's generate_keys printed for the owner's key. A change of it cuts off every app that has the old one. */
+export const releasePublicKey = 'HK6U3Qw6GfarhoirDGw8Uek/tNUKkrzy7xtg3xJO4bI=';
 /** Of development builds, which look for no updates. Nobody has its private half. */
 const developmentPublicKey = '5igokYqseB/y2fUAWVrr3ptsOCU02Nz73jzXVt4bJuw=';
 
