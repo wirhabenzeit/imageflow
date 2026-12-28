@@ -2,18 +2,15 @@ import AppKit
 import ImageFlowUI
 import SwiftUI
 
-/// Holds the shared SwiftUI `InspectorView` inside AppKit, plugging in the `NSCollectionView` layout picker.
+/// Holds the shared SwiftUI `InspectorView` inside AppKit.
 @MainActor
 public final class InspectorPane: NSView {
-    private let host: NSHostingView<InspectorView<LayoutGrid>>
+    private let host: NSHostingView<InspectorView>
     private let sections: InspectorSections
 
-    public init(_ sections: InspectorSections, picker: LayoutPickerView) {
+    public init(_ sections: InspectorSections) {
         self.sections = sections
-        let root = InspectorView(sections: sections, layoutTileInset: LayoutPickerView.Metrics.tileInset) {
-            LayoutGrid(picker: picker)
-        }
-        host = NSHostingView(rootView: root)
+        host = NSHostingView(rootView: InspectorView(sections: sections))
         super.init(frame: .zero)
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
@@ -40,15 +37,5 @@ public final class InspectorPane: NSView {
         let furthest = max(0, documentHeight - viewportHeight + topInset)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), furthest) - topInset))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-}
-
-private struct LayoutGrid: NSViewRepresentable {
-    let picker: LayoutPickerView
-    func makeNSView(context: Context) -> LayoutPickerView { picker }
-    func updateNSView(_ view: LayoutPickerView, context: Context) {}
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LayoutPickerView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite else { return nil }
-        return CGSize(width: width, height: nsView.contentHeight(width: width))
     }
 }

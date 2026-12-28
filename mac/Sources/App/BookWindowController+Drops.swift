@@ -198,7 +198,7 @@ extension BookWindowController: CanvasDropTarget {
         guard let kind else { return }
         let ids = importedSources
         importedSources = []
-        if assetStrip.activeTab != kind { assetStrip.setTab(kind) }
+        if assetStrip.model.activeTab != kind { assetStrip.model.setTab(kind) }
         assetStrip.select(ids: ids)
     }
 

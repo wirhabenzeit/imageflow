@@ -20,11 +20,9 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
 
     init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController, _ updates: UpdatesState) {
         (self.recents, self.synced, self.books) = (recents, synced, books)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 470), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = NSWindow([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         super.init(window: window)
         (window.title, window.titleVisibility, window.titlebarAppearsTransparent, window.isMovableByWindowBackground) = ("Welcome to ImageFlow", .hidden, true, true)
-        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize) = (false, false, true, NSSize(width: 660, height: 420))
-        window.delegate = self
         state.version = SettingsWindow.version
         state.onCommand = { command in
             let action = switch command {
@@ -40,13 +38,8 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
             guard let self, let folder = book.folder else { return }
             attempt { try await self.books.retitle(folder, title) }
         }
-        let host = NSHostingController(rootView: WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) })
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 800, height: 470))
-        window.center()
-        if !BookJobs.automated { windowFrameAutosaveName = "WelcomeWindow" }
-        QuietChecks.keepBack(window)
+        let content = WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) }
+        fillWindow(with: content, size: NSSize(width: 800, height: 470), minSize: NSSize(width: 660, height: 420), savedAs: "WelcomeWindow")
         recents.onChange = { [weak self] in self?.look() }
         synced.onChange { [weak self] in self?.show() }
         synced.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.synced.refresh() } }

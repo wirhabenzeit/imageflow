@@ -5,7 +5,7 @@ import SwiftUI
 /// The Inspector: the sections of the selected sheet, of the photo that is selected on it, or of an asset.
 @MainActor @Observable
 public final class InspectorSections {
-    public let layouts = PanelFold("inspector.pageTemplateCollapsed")
+    public let layouts = PanelFold("inspector.pageTemplateCollapsed"), layoutPicker = LayoutPickerModel()
     public let contents = SpreadContents(), parameters = ParameterInspector(), photo = SelectedPhoto(), asset = AssetInspectorModel()
     /// Content that no layout on show has a box for, and what other content replaced.
     public let aside = KeptContents("inspector.keptCollapsed"), replaced = KeptContents("inspector.replacedCollapsed")
@@ -28,18 +28,10 @@ public final class InspectorSections {
     @ObservationIgnored public var height: CGFloat = 0
 }
 
-/// Platform-independent Inspector shell: macOS plugs its `NSCollectionView` layout picker into `layoutGrid`;
-/// iPadOS can plug a SwiftUI or `UICollectionView` layout picker into the same slot.
-public struct InspectorView<LayoutContent: View>: View {
+public struct InspectorView: View {
     public let sections: InspectorSections
-    public let layoutTileInset: CGFloat
-    @ViewBuilder public let layoutGrid: () -> LayoutContent
 
-    public init(sections: InspectorSections, layoutTileInset: CGFloat = 0, @ViewBuilder layoutGrid: @escaping () -> LayoutContent) {
-        self.sections = sections
-        self.layoutTileInset = layoutTileInset
-        self.layoutGrid = layoutGrid
-    }
+    public init(sections: InspectorSections) { self.sections = sections }
 
     public var body: some View {
         @Bindable var layouts = sections.layouts
@@ -53,7 +45,7 @@ public struct InspectorView<LayoutContent: View>: View {
                 } else {
                     PanelSection(title: "Layout", hasHeading: !sections.isCompact, isOpen: $layouts.isOpen) {
                         // The previews begin where the words do, with the ring of the current one around them.
-                        layoutGrid().padding(.horizontal, sections.isCompact ? 0 : -layoutTileInset)
+                        LayoutPickerView(model: sections.layoutPicker, isCompact: sections.isCompact).padding(.horizontal, sections.isCompact ? 0 : -LayoutGrid.inset)
                     }
                     .padding(.horizontal, sections.isCompact ? 0 : PanelMetrics.inset)
                     if sections.showsContents { section(sections.contents.fold) { SpreadContentsView(model: sections.contents, isCompact: sections.isCompact) } }

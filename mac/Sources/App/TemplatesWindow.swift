@@ -16,10 +16,9 @@ final class TemplatesWindow: NSWindowController {
 
     init(_ templates: AppTemplates, _ sync: AppSync) {
         (self.templates, self.sync) = (templates, sync)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = NSWindow([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         super.init(window: window)
-        window.title = "Templates"
-        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize, window.toolbarStyle) = (false, false, true, NSSize(width: 700, height: 440), .unified)
+        (window.title, window.toolbarStyle) = ("Templates", .unified)
         state.onPerform = { [weak self] in self?.perform($0, $1) }
         state.onImport = { [weak self] in self?.importTemplates($0) }
         state.onAllow = { [weak self] isAllowed, template in self?.attempt { try self?.templates.allow(isAllowed, template) } }
@@ -28,15 +27,7 @@ final class TemplatesWindow: NSWindowController {
         templates.onChange { [weak self] in self?.show() }
         sync.onChange { [weak self] in self?.showSync() }
         showSync()
-        let host = NSHostingController(rootView: TemplatesContentView(state: state))
-        host.sizingOptions = []
-        // The toolbar and the search field are the view's.
-        host.sceneBridgingOptions = [.toolbars]
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 860, height: 600))
-        window.center()
-        if !BookJobs.automated { windowFrameAutosaveName = "TemplatesWindow" }
-        QuietChecks.keepBack(window)
+        fillWindow(with: TemplatesContentView(state: state), size: NSSize(width: 860, height: 600), minSize: NSSize(width: 700, height: 440), hasToolbar: true, savedAs: "TemplatesWindow")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

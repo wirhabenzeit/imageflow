@@ -19,18 +19,10 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
 
     init(_ book: BookWindowController) {
         self.book = book
-        let window = ListWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        let window = ListWindow([.titled, .closable, .miniaturizable, .resizable])
         super.init(window: window)
-        (window.isReleasedWhenClosed, window.isRestorable, window.minSize, window.delegate) = (false, false, NSSize(width: 640, height: 320), self)
         (window.title, window.toolbarStyle) = ("Assets", .unified)
-        let host = NSHostingController(rootView: ManageAssetsView(model: model))
-        host.sizingOptions = []
-        host.sceneBridgingOptions = [.toolbars]
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 900, height: 560))
-        QuietChecks.keepBack(window)
-        window.center()
-        if !BookJobs.automated { windowFrameAutosaveName = "ManageAssetsWindow" }
+        fillWindow(with: ManageAssetsView(model: model), size: NSSize(width: 900, height: 560), minSize: NSSize(width: 640, height: 320), hasToolbar: true, savedAs: "ManageAssetsWindow", isListed: true)
         model.onCommand = { [weak self] in self?.run($0, $1) }
         model.onCancel = { [weak book] in book?.editing.copying?.cancel() }
         model.onTrash = { [weak self] in self?.trash($0) }

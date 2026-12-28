@@ -117,15 +117,16 @@ final class UITests: XCTestCase {
         ])
     }
 
+    private func photo(_ id: String, unused: Bool, provider: String) -> PhotoAsset {
+        PhotoAsset(id: id, title: id, fileName: id + ".jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: unused, aspectRatio: nil, provider: provider)
+    }
+
     func testAssetHeaderStateResponsiveFitTabsAndChips() {
-        let state = AssetHeaderState()
-        state.offersFiles = true
-        state.photoCounts = .init(shown: 2, total: 9)
-        state.textCounts = .init(shown: 3, total: 3)
-        state.fileCounts = .init(shown: 4, total: 4)
-        state.tabFiltersActive = [.photo: true]
-        state.activeFilter = AssetFilter(placement: .unused)
-        state.activeTab = .photo
+        let list = AssetStripModel(), state = AssetHeaderState(list)
+        list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? "package" : "photos") },
+                              texts: (0..<3).map { TextAsset(id: "t\($0)", title: "", fileName: "", excerpt: "", words: 0, originalPath: nil, usage: "", unused: false) },
+                              files: (0..<4).map { FileAsset(id: "f\($0)", fileName: "", originalPath: nil, usage: "", unused: false) }))
+        list.setFilter(.unused)
 
         state.barWidth = 1000
         XCTAssertEqual(state.barFit, .full)
@@ -137,24 +138,22 @@ final class UITests: XCTestCase {
         XCTAssertEqual(state.searchFieldWidth, AssetHeaderState.fullSearchWidth)
         XCTAssertEqual(state.controls().map(\.name), ["Tabs", "Search", "Filter", "View", "Import", "Chip"])
 
-        var removedFilter: AssetFilter?
-        state.onRemoveChip = { removedFilter = $0 }
         XCTAssertTrue(state.removeChip(labeled: "Unused"))
-        XCTAssertEqual(removedFilter, .all)
+        XCTAssertEqual(list.activeFilter, .all)
 
-        state.activeTab = .text
+        list.setTab(.text)
         state.barWidth = 360
         XCTAssertGreaterThanOrEqual(state.barFit.rawValue, AssetHeaderState.BarFit.symbols.rawValue)
         XCTAssertFalse(state.showsTitles)
         XCTAssertEqual(state.controls().map(\.name).filter { $0 != "Chip" }, ["Tabs", "Search", "Filter", "View", "New Text", "Import"])
 
-        state.activeTab = .file
+        list.setTab(.file)
         XCTAssertFalse(state.showsViewMenu)
         XCTAssertFalse(state.showsNewText)
         XCTAssertEqual(state.viewMenuSections(), [])
 
         // Honest `isCut` reporting when a control's frame is narrower than its natural width or past `barWidth`.
-        state.activeTab = .photo
+        list.setTab(.photo)
         state.barWidth = 400
         state.geometry.filter = CGRect(x: 350, y: 6, width: 60, height: 22)
         state.geometry.idealWidths["Filter"] = 70
@@ -162,17 +161,15 @@ final class UITests: XCTestCase {
         XCTAssertTrue(filterControl.isCut, "squeezed and overflowing control must report isCut == true")
 
         // Single shared View menu model drives options and actions.
-        state.multipleSources = true
-        state.onUpdateView = { change in change(&state.viewOptions) }
         let sections = state.viewMenuSections()
         XCTAssertEqual(sections.map(\.heading), ["Sort Photos By", "Group Photos", nil])
         state.performViewMenuAction(.photoSort(.name))
         state.performViewMenuAction(.gapMinutes(360))
         state.performViewMenuAction(.toggleCaptureTime)
-        XCTAssertEqual(state.viewOptions.photoSort, .name)
-        XCTAssertEqual(state.viewOptions.grouping, .gap)
-        XCTAssertEqual(state.viewOptions.gapMinutes, 360)
-        XCTAssertTrue(state.viewOptions.showCaptureTime)
+        XCTAssertEqual(list.viewOptions.photoSort, .name)
+        XCTAssertEqual(list.viewOptions.grouping, .gap)
+        XCTAssertEqual(list.viewOptions.gapMinutes, 360)
+        XCTAssertTrue(list.viewOptions.showCaptureTime)
     }
 
     func testBookTrustStateWordingAndActions() {

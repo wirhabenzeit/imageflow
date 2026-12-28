@@ -32,15 +32,15 @@ final class AssetStripCentreTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: width, height: AssetStripView.stripHeight))
         window.contentView?.addSubview(strip)
-        strip.apply(AssetState(photos: (0..<count).map { n in
+        strip.model.apply(AssetState(photos: (0..<count).map { n in
             var photo = PhotoAsset(id: "p\(n)", title: "p\(n)", fileName: "p\(n).jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true,
                                    aspectRatio: [1.5, 0.67, 1.78, 1][n % 4])
             photo.captured = String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60)
             return photo
         }, texts: []))
-        var options = strip.viewOptions
+        var options = strip.model.viewOptions
         options.grouping = .day
-        strip.setViewOptions(options)
+        strip.model.setViewOptions(options)
         strip.layoutSubtreeIfNeeded()
         return (window, strip)
     }

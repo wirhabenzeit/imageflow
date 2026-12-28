@@ -36,7 +36,7 @@ extension BookWindowController {
             let away = await editing.unreachable(of: question.keys)
             guard !away.isEmpty else { return confirmCopy(question, on: window) }
             let gone = Set(away.map(\.key)), others = question.keys.filter { !gone.contains($0) }
-            switch await UnreachableCopiesSheet(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count)).ask(on: window) {
+            switch await UnreachableCopiesSheet.ask(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count), on: window) {
             case .locateFolder: askForFolder(on: window)
             case .copyOthers: confirmCopy(self.question(of: Set(others)), on: window)
             case .cancel: break
@@ -58,9 +58,9 @@ extension BookWindowController {
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
-    @objc func copyChosenIntoBook() { copyIntoBook(assetStrip.selectedIDs.map { Self.key(assetStrip.activeTab, $0) }) }
+    @objc func copyChosenIntoBook() { copyIntoBook(assetStrip.selectedIDs.map { Self.key(assetStrip.model.activeTab, $0) }) }
     @objc func copyAllIntoBook() { copyIntoBook(nil) }
-    var canCopyChosen: Bool { !question(of: Set(assetStrip.selectedIDs.map { Self.key(assetStrip.activeTab, $0) })).keys.isEmpty }
+    var canCopyChosen: Bool { !question(of: Set(assetStrip.selectedIDs.map { Self.key(assetStrip.model.activeTab, $0) })).keys.isEmpty }
 
     // MARK: Texts
 
