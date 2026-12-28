@@ -1,6 +1,6 @@
 import Foundation
 
-/// The live page of one window, around the frames that draw its book (`BookPageServer`): the editor app, the scripts that connect it to this one, and the
+/// The pages of one window, around the frames that draw its book (`BookPageServer`): the sheet that is edited (mac/web/sheet-editor.tsx), the presentation, and the
 /// book as it is now. Nothing listens anywhere, and nobody else can ask.
 public final class EditorPage: Sendable {
     public static let url = BookPageServer.editorOrigin + "/"
@@ -14,11 +14,9 @@ public final class EditorPage: Sendable {
     public typealias Template = @Sendable () async throws -> Data
 
     private let server: BookPageServer, scope: String, template: Template
-    /// Whether the page is the sheet alone (mac/web/sheet-editor.tsx) and not the editor app with everything but its sheet hidden.
-    private let isSheetOnly: Bool
 
-    public init(_ server: BookPageServer, scope: String, sheetOnly: Bool = false, template: @escaping Template) {
-        (self.server, self.scope, self.template, isSheetOnly) = (server, scope, template, sheetOnly)
+    public init(_ server: BookPageServer, scope: String, template: @escaping Template) {
+        (self.server, self.scope, self.template) = (server, scope, template)
     }
 
     /// What the page and its frames ask for. Nil for an address of another host.
@@ -28,14 +26,11 @@ public final class EditorPage: Sendable {
         guard upload == nil else { return BookPageServer.nothing(405) }
         let steps = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         switch steps {
-        case [""]: return isSheetOnly ? Self.sheetPage : page(Self.scripts)
+        case [""]: return Self.sheetPage
         case ["__imageflow", "sheet-editor.js"]: return server.file(server.app.appendingPathComponent("sheet-editor.js"), "text/javascript")
         case ["__imageflow", "sheet-editor.css"]: return server.file(server.app.appendingPathComponent("sheet-editor.css"), "text/css")
-        case ["presentation"]: return page(Self.presentationScripts)
-        case ["__imageflow", "channel.js"]: return server.file(server.app.appendingPathComponent("page-host.js"), "text/javascript")
-        case ["__imageflow", "bridge.js"]: return server.file(server.app.appendingPathComponent("editor-bridge.js"), "text/javascript")
+        case ["presentation"]: return presentationPage
         case ["__imageflow", "presentation-bridge.js"]: return server.file(server.app.appendingPathComponent("presentation-bridge.js"), "text/javascript")
-        case ["__imageflow", "live-editor.mjs"]: return server.file(server.app.appendingPathComponent("live-editor.mjs"), "text/javascript")
         case ["__imageflow", "project"]:
             guard let book = await server.waiting(for: { server.newest(of: scope) }) else { return Self.failure("The editor has no open book.") }
             return Self.json(book.summary)
@@ -53,33 +48,20 @@ public final class EditorPage: Sendable {
     }
     private static func failure(_ message: String) -> BookPageServer.Answer { json((try? JSONEncoder().encode(["error": message])) ?? Data("{}".utf8), status: 500) }
 
-    /// `editorPolicy` of desktop/csp.ts. The two scripts in the page itself are the app's.
-    private static let policy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob: "
+    /// `editorPolicy` of desktop/csp.ts.
+    private static let policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob: "
         + "\(BookPageServer.origin); frame-src \(BookPageServer.origin); frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-    /// In front of every script of the editor app, which finds the way to this one there.
-    private static let scripts = """
-        <script src="/__imageflow/channel.js"></script>
-            <script>window.__imageflowHost={"basePath":"/","without":["picker-components"]};</script>
-            <script src="/__imageflow/bridge.js"></script>
-            <script>window.__imageflowHost={embedded:true};</script>
-
-        """
-    /// The page of the sheet alone: its script brings the channel with it.
+    /// The sheet that is edited: its script brings the channel to the app with it.
     private static let sheetPage = BookPageServer.answer(Data("""
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><title>ImageFlow</title><link rel="stylesheet" href="/__imageflow/sheet-editor.css"></head>
         <body><div id="root"></div><script src="/__imageflow/sheet-editor.js"></script></body></html>
 
         """.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": policy])
-    /// Of the page that only shows the book (src/PresentationWindow.tsx).
-    private static let presentationScripts = """
-        <script src="/__imageflow/channel.js"></script>
-            <script src="/__imageflow/presentation-bridge.js"></script>
-
-        """
-    private func page(_ scripts: String) -> BookPageServer.Answer {
+    /// The renderer app at its presentation (src/PresentationWindow.tsx), behind the script with its way to the app.
+    private var presentationPage: BookPageServer.Answer {
         guard var text = try? String(contentsOf: server.app.appendingPathComponent("index.html"), encoding: .utf8), let first = text.range(of: "<script") else { return BookPageServer.nothing(404) }
-        text.insert(contentsOf: scripts, at: first.lowerBound)
+        text.insert(contentsOf: "<script src=\"/__imageflow/presentation-bridge.js\"></script>\n    ", at: first.lowerBound)
         return BookPageServer.answer(Data(text.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy])
     }
 }

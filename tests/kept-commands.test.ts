@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TemplateInfo } from '../src/desktop';
 import { formatSchema, mm } from '../src/format';
+import { sheetTemplate } from '../src/cover-sheet';
 import { keptEdit } from '../src/kept-edit';
 import { keptItems } from '../src/page-editor';
 import { coverInstance, photoIndexSchema, projectSchema } from '../src/project';
@@ -104,11 +105,13 @@ test('discarding leaves the source in the book and the box its settings', () => 
 
 test('the editor makes its edits with the commands, and none if the item is gone', () => {
   const files = book(), [item] = keptItems(files.project.spreads[0], template.spreads);
-  assert.notEqual(keptEdit(template, 'a', item, { box: 'hero' }).change(files), false);
+  assert.notEqual(keptEdit(template, 'a', item, { box: 'hero' })(files), false);
   assert.equal(files.project.spreads[0].boxes.hero.photo, 'p1');
   const once = structuredClone(files);
-  assert.equal(keptEdit(template, 'a', item, { box: 'hero' }).change(files), false);
-  assert.equal(keptEdit(template, 'a', item).change(files), false);
+  assert.equal(keptEdit(template, 'a', item, { box: 'hero' })(files), false);
+  assert.equal(keptEdit(template, 'a', item)(files), false);
   assert.deepEqual(files, once);
-  assert.deepEqual(keptEdit(template, coverInstance, item).operations, [{ op: 'discard_kept', cover: true, item: second }]);
+  const [onCover] = keptItems({ ...files.project.cover!, id: coverInstance }, sheetTemplate(template, coverInstance).spreads);
+  assert.notEqual(keptEdit(template, coverInstance, onCover)(files), false);
+  assert.equal(files.project.cover!.boxes.back.photo, undefined);
 });

@@ -6,7 +6,7 @@ import type { InlineEditing } from '../../../src/BookFrame';
 import type { EditOperation } from '../../../src/desktop';
 import { documentEditorFor, editorTargetGone } from '../../../src/editor-session';
 import { targetKey } from '../../../src/edit-targets';
-import type { EmbeddedFinishRef } from '../../../src/embedded-editor';
+import type { FinishRef } from '../../../src/editor-session';
 import { elementRect, hiddenOccurrence, inlinePlacement, presentationFor } from '../../../src/inline-editors';
 import type { OpenEditor } from '../../../src/inline-editors';
 import type { PageSide } from '../../../src/project';
@@ -26,7 +26,7 @@ export function useTemplateEditor(view: SheetView, queue: EditQueue) {
   const [open, setOpen] = useState<Open>();
   /** The editor shows in place of the artwork, which the sheet's frame then hides. */
   const [showing, setShowing] = useState(false);
-  const finishRef: EmbeddedFinishRef = useRef<(() => Promise<void>) | null>(null);
+  const finishRef: FinishRef = useRef<(() => Promise<void>) | null>(null);
   const sessions = useRef(0);
   const [save] = useState(() => createParameterSaves(queue.run));
   const editor = open?.editor, { summary } = view.facts;

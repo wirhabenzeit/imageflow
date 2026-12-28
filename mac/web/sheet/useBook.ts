@@ -1,5 +1,5 @@
 // The book the sheet editor shows: read from the app once, then followed through its changes. Those arrive two ways
-// (src/host-edits.ts): as `applyChange`, which the host patches into the book the page has, and as whole books, when
+// (hostEdits.ts): as `applyChange`, which the host patches into the book the page has, and as whole books, when
 // a change brings what a patch cannot (a new picture, text or template). The template is read apart, at an address of
 // the page's own; it can arrive after the book, and after a book that brings another one.
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ export type BookReading = {
   /** Whether the app cannot read the template any more that the book has now, as while its declarations are not valid. The
    * sheet stays as it was drawn before; `epoch` counts these times, as the frame is to be loaded anew after each. `why`: the app's words. */
   held: { why?: string; epoch: number };
-  /** What went wrong following the book, once; the app shows it, as the old page's status bar did (`showNotice`). */
+  /** What went wrong following the book, once; the app shows it (`showNotice`). */
   error: string;
 };
 

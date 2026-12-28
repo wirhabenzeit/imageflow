@@ -2,5 +2,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
-  "include": ["page-host.ts", "sheet-editor.tsx", "agent-checks.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
+  "include": ["presentation-bridge.ts", "sheet-editor.tsx", "agent-checks.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
 }

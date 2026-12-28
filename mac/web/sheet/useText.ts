@@ -6,7 +6,7 @@ import type { InlineEditing } from '../../../src/BookFrame';
 import type { EditOperations, TemplateInfo } from '../../../src/desktop';
 import { targetKey } from '../../../src/edit-targets';
 import { readEdit, resolveEditPath } from '../../../src/editing';
-import type { EmbeddedFinishRef } from '../../../src/embedded-editor';
+import type { FinishRef } from '../../../src/editor-session';
 import { scopeSpread } from '../../../src/project';
 import type { Project, SpreadState } from '../../../src/project';
 import { fieldEdit, storedValue } from './actions';
@@ -36,7 +36,7 @@ export function useText(view: SheetView, queue: EditQueue) {
   const [showing, setShowing] = useState(false);
   /** The height of what is typed, which can be more than the text had when the sheet was drawn. */
   const [height, setHeight] = useState(0);
-  const finishRef: EmbeddedFinishRef = useRef<(() => Promise<void>) | null>(null);
+  const finishRef: FinishRef = useRef<(() => Promise<void>) | null>(null);
   const sessions = useRef(0);
   // The same function at every render: an editor that saved closes once, and then does what the click was that closed it.
   const close = useCallback(() => setOpen(undefined), []);

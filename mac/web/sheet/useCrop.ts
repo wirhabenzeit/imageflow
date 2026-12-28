@@ -3,7 +3,7 @@
 // until the edits are answered and the sheet is drawn as the book then is, so the old crop does not show in between.
 import { useEffect, useRef, useState } from 'react';
 import type { CropPreview, EmptiedBox } from '../../../src/BookFrame';
-import type { EmbeddedFinishRef } from '../../../src/embedded-editor';
+import type { FinishRef } from '../../../src/editor-session';
 import { orientedSize, placementIn } from '../../../src/spread';
 import type { Placement, Turn } from '../../../src/spread';
 import { clearEdit, cropEdit, resetCropEdit, turnEdit } from './actions';
@@ -46,7 +46,7 @@ export function useCrop(view: SheetView, queue: EditQueue) {
   const [preview, setPreview] = useState<CropPreview>();
   /** A photo taken out of its box: the sheet on show empties the box at once, before it is drawn anew. */
   const [emptied, setEmptied] = useState<EmptiedBox>();
-  const finishRef: EmbeddedFinishRef = useRef<(() => Promise<void>) | null>(null);
+  const finishRef: FinishRef = useRef<(() => Promise<void>) | null>(null);
   const asked = useRef(0);
   /** The edits of the selection that the app has not answered. The count is state too, since the overlay waits for it. */
   const under = useRef(0);

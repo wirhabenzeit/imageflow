@@ -4,7 +4,7 @@ import ImageFlowPageChannel
 import ImageFlowUI
 
 /// What the live page has marked, as it last said: which settings of a layout are edited on the page itself, so that the Inspector leaves them out, and the texts there
-/// are on the sheet it shows. The page says it once a sheet is drawn with the layout it has. Until then a layout has what it had the last time (`editedOnPage` of src/App.tsx).
+/// are on the sheet it shows. The page says it once a sheet is drawn with the layout it has. Until then a layout has what it had the last time (as `editedOnPage` of src/Inspector.tsx).
 public struct PageMarkMemory: Sendable {
     public struct Place: Hashable, Sendable {
         public let sheet: String, page: String?

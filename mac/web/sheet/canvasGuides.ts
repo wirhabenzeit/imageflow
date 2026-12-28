@@ -1,6 +1,6 @@
-import type { ResolvedCover } from './cover';
-import { sheetPages } from './format';
-import type { ResolvedFormat } from './format';
+import type { ResolvedCover } from '../../../src/cover';
+import { sheetPages } from '../../../src/format';
+import type { ResolvedFormat } from '../../../src/format';
 
 /**
  * The canvas guides of a sheet as parts of it, for the native app, which draws them over its own canvas: what `Guides`

@@ -2,7 +2,7 @@
 // a photo box, whose photo is chosen in it on the page.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EditOperations } from '../../../src/desktop';
-import type { EmbeddedFinishRef } from '../../../src/embedded-editor';
+import type { FinishRef } from '../../../src/editor-session';
 import { targetKey } from '../../../src/edit-targets';
 import type { BoxOperation } from '../../../src/BoxContent';
 import type { Placement } from '../../../src/spread';
@@ -31,7 +31,7 @@ export type ShownPopover = NonNullable<ReturnType<typeof shownOf>>;
 export function usePopover(view: SheetView, queue: EditQueue) {
   const [open, setOpen] = useState<Open>();
   const sessions = useRef(0);
-  const finishRef: EmbeddedFinishRef = useRef<(() => Promise<void>) | null>(null);
+  const finishRef: FinishRef = useRef<(() => Promise<void>) | null>(null);
   const [save] = useState(() => createParameterSaves(queue.run));
   // The same function at every render: the popover closes on a press outside, which it listens to anew with another.
   const close = useCallback(() => setOpen(undefined), []);

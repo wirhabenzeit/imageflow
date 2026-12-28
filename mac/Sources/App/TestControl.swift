@@ -182,8 +182,10 @@ final class TestControl {
             let revision = await editing.session.current.snapshot.revision
             reply(["written": await editing.write(text, to: id, basedOn: command["stale"] as? Bool == true ? BookRevision(id: "") : revision)])
         case "place":
-            if let path = command["import"] as? String, let box = command["box"] as? String, let spread = book.selectedSpread {
-                book.importFile(path, isPhoto: command["photo"] as? Bool == true, spread: spread, sheet: book.requested, box: box, page: (command["page"] as? String).flatMap(PageSide.init))
+            // `import`: the file that is chosen for what the page asked for.
+            if let path = command["import"] as? String, let ask = book.filesAsked {
+                book.filesAsked = nil
+                book.importFile(path, for: ask)
             }
             if let side = (command["side"] as? String).flatMap(PageSide.init) { book.choosePage(side) }
             reply(book.placeForChecks)
@@ -253,7 +255,7 @@ final class TestControl {
             book.pageMenu.close()
         } else if command["dismiss"] as? Bool == true { book.pageMenu.close()
         } else if command["show"] as? Bool == true { book.pageMenu.track() }
-        reply(["open": true, "menu": titles, "place": book.pageMenu.place.map { [Double($0.x), Double($0.y)] } ?? []])
+        reply(["open": true, "menu": titles])
     }
 
     /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.

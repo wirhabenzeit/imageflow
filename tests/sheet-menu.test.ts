@@ -32,7 +32,7 @@ const spreads: SpreadState[] = [
 const book = { spreads, template, sequence: pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), format) };
 
 /** The menu as the app shows it: the page's items with their words, as `showContextMenu` hands them over. */
-const shown = (items: ContextMenuItem[], state: ReturnType<typeof sheetMenuState>) => commandItems(items, state, true).items;
+const shown = (items: ContextMenuItem[], state: ReturnType<typeof sheetMenuState>) => commandItems(items, state).items;
 type Shown = AppAsks['showMenu']['params']['items'];
 /** An entry's word, a group's with its choices, and a separator as a dash; a group holds titles again. */
 type Title = string | Title[];

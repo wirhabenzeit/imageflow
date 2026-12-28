@@ -1,11 +1,11 @@
 // What the app asks of the sheet page by name (src/page-protocol.ts, `pageAsks`): which sheet to open and when it can
 // be edited, which page of it is selected, which box or field to edit, what a Book check finding outlines, and to
 // finish editing: what is open saves and closes, and the answer waits for every edit of the page. The app decides
-// which sheet is shown; the page waits for the book and the sheet to be there, as the old editor page did
-// (editor-bridge.js `openSheet`, src/embedded-editor.ts): the change that brings a new spread may still be on its way.
-import { COVER_SPREAD_ID, finishEmbeddedEdits } from '../../../src/embedded-editor';
+// which sheet is shown; the page waits for the book and the sheet to be there: the change that brings a new spread may still be on its way.
 import type { PageAsks } from '../../../src/page-protocol';
+import { coverInstance } from '../../../src/project';
 import type { PageSide } from '../../../src/project';
+import { finishEdits } from './finishEdits';
 import type { EditQueue } from './edits';
 import type { BookFacts } from './facts';
 import { hasSheet } from './facts';
@@ -85,9 +85,10 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
     // Before there is a book there is nothing to save, and a close does not wait for one.
     if (!view().facts.summary) return {};
     queue.forgetTold();
-    const { revision, spreadId } = await finishEmbeddedEdits({ flush: view().editors.flush(), drain: queue.drain, takeFailures: queue.takeFailures,
-      committed: () => ({ revision: view().facts.summary!.id, spreadId: view().sheet?.spread ?? null, sheet: null }) });
-    return { revision, ...(spreadId === null ? {} : { spread: spreadId }) };
+    return finishEdits({ flush: view().editors.flush(), drain: queue.drain, takeFailures: queue.takeFailures, committed: () => {
+      const { facts, sheet } = view();
+      return { revision: facts.summary!.id, ...(sheet ? { spread: sheet.spread } : {}) };
+    } });
   }
   /** The sheets that are being opened: what the app asks next waits its turn behind them. */
   let opening: Promise<unknown> = Promise.resolve();
@@ -104,7 +105,7 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
       }
       await sleep(100);
     }
-    if (spread === COVER_SPREAD_ID) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
+    if (spread === coverInstance) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
     // It says so at once instead of waiting for a sheet that does not come.
     const { held, ready } = view();
     if (held !== undefined && ready?.spread !== spread) throw new Error(held);

@@ -150,16 +150,12 @@ public struct PageMenuItem: Codable, Equatable {
     public var label: String? = nil
     public var enabled: Bool? = nil
     public var checked: Bool? = nil
-    public var toolTip: String? = nil
-    public var shortcut: String? = nil
     public var submenu: [PageMenuItem]? = nil
-    public init(id: String? = nil, label: String? = nil, enabled: Bool? = nil, checked: Bool? = nil, toolTip: String? = nil, shortcut: String? = nil, submenu: [PageMenuItem]? = nil) {
+    public init(id: String? = nil, label: String? = nil, enabled: Bool? = nil, checked: Bool? = nil, submenu: [PageMenuItem]? = nil) {
         self.id = id
         self.label = label
         self.enabled = enabled
         self.checked = checked
-        self.toolTip = toolTip
-        self.shortcut = shortcut
         self.submenu = submenu
     }
 }
@@ -481,15 +477,13 @@ public struct AppAsksRequestEdit: AppAsk {
     public static let operation = "requestEdit"
     public let operationId: String
     public let basedOn: String
-    public var operations: String? = nil
-    public var history: String? = nil
+    public let operations: String
     public var label: String? = nil
     public var expects: PageEditBasis? = nil
-    public init(operationId: String, basedOn: String, operations: String? = nil, history: String? = nil, label: String? = nil, expects: PageEditBasis? = nil) {
+    public init(operationId: String, basedOn: String, operations: String, label: String? = nil, expects: PageEditBasis? = nil) {
         self.operationId = operationId
         self.basedOn = basedOn
         self.operations = operations
-        self.history = history
         self.label = label
         self.expects = expects
     }
@@ -526,13 +520,9 @@ public struct AppAsksShowMenu: AppAsk {
     public typealias Reply = PageMenuChoice
     public static let operation = "showMenu"
     public let items: [PageMenuItem]
-    public var x: Double? = nil
-    public var y: Double? = nil
     public var sheet: Bool? = nil
-    public init(items: [PageMenuItem], x: Double? = nil, y: Double? = nil, sheet: Bool? = nil) {
+    public init(items: [PageMenuItem], sheet: Bool? = nil) {
         self.items = items
-        self.x = x
-        self.y = y
         self.sheet = sheet
     }
 }
@@ -589,13 +579,6 @@ public struct AppAsksArrowKey: AppAsk {
     public let key: String
     public init(key: String) {
         self.key = key
-    }
-}
-
-public struct AppAsksShowLayouts: AppAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "showLayouts"
-    public init() {
     }
 }
 

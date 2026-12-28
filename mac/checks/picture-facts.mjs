@@ -94,7 +94,7 @@ async function red(sheet) {
 const fetched = lightroom => lightroom.jobs.filter(({ type }) => type === 'thumbnails' || type === 'render').flatMap(job => job.photos ?? job.uuids).length;
 /** Counts what the page is told of the book and how often a frame reads it again. */
 const watch = `(() => {
-  const api = window.imageflow ?? window.__imageflowSheetTest.host, seen = window.__seen = { reads: 0, sheet: document.querySelector('iframe') };
+  const api = window.__imageflowSheetTest.host, seen = window.__seen = { reads: 0, sheet: document.querySelector('iframe') };
   const { renderData } = api;
   api.renderData = (...args) => { seen.reads += 1; return renderData(...args); };
   new MutationObserver(() => { if (document.querySelector('iframe') !== seen.sheet) seen.replaced = true; }).observe(document.body, { subtree: true, childList: true });

@@ -1,4 +1,4 @@
-// What every page of the app's editor has, whichever script draws it (page-host.ts for the editor app, sheet-editor.tsx for the sheet alone): the message channel to the
+// What the pages of a book's window have, the sheet editor (sheet-editor.tsx) and the presentation (presentation-bridge.ts): the message channel to the
 // app (src/page-channel.ts), and what the page says and answers without knowing what it shows.
 //
 // Template code does not run in this document. It runs in frames of another origin, which cannot reach

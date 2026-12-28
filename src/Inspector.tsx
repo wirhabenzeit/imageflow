@@ -10,7 +10,7 @@ import { ModelFields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
-import type { BookGeometry, EditOperations, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import { layoutPreviewKey } from './layout-preview';
 import { ArtworkPreview } from './ArtworkPreview';
 import { revealIn } from './reveal';
@@ -330,7 +330,7 @@ function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
   select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, coverRatio, targetsStale, showSource, editCaption, adopt, compact = false }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
-  edit: (change: Edit, notice?: string | (() => string), selected?: string, canvasId?: string, operations?: EditOperations) => void;
+  edit: (change: Edit, notice?: string | (() => string), selected?: string, canvasId?: string) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
   quickLook: () => void; focus?: { box: string; at: number };
   targets?: InspectorTarget[]; currentContent?: string; open: (owner: { type: 'photo' | 'markdown' | 'element'; id: string }) => void;
@@ -386,8 +386,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   }
   function discardKept(item: KeptItem, notice: string) {
     if (!template) return;
-    const { change, operations } = keptEdit(template, sheet.id, item);
-    edit(change, notice, undefined, undefined, operations);
+    edit(keptEdit(template, sheet.id, item), notice);
   }
   const allKept = template ? keptItems(sheet, template.spreads) : [];
   const kept = allKept.filter((item) => !item.replaced);

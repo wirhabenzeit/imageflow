@@ -150,9 +150,9 @@ export function windowOf(tell, until) {
     /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
     async chooses(open, title) {
       await open();
-      const { menu, place } = await until('the menu', async () => { const now = await tell({ cmd: 'pageMenu' }); return now.open && now; }, 10);
+      const { menu } = await until('the menu', async () => { const now = await tell({ cmd: 'pageMenu' }); return now.open && now; }, 10);
       await tell({ cmd: 'pageMenu', ...(title === null ? { dismiss: true } : { choose: title }) });
-      return { menu, place };
+      return { menu };
     },
     /** A press of the other button of the mouse, which asks for the menu of what is there. */
     async rightClick(x, y) {
@@ -220,13 +220,10 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const shown = await window.watched();
     assert.ok(shown.length);
     assert.deepEqual(await page(), saved, 'the page has the book that is on disk');
-    // What the page of the sheet alone shows of it. The version of the file's format is not told with a change, and the
-    // cover that the format completes the book to is, though the file has none.
-    const patched = plain(await window.evaluate(`JSON.stringify(window.__imageflowSheetTest?.shown()?.project ?? null)`));
-    if (patched) {
-      if (!saved.cover && patched.cover) { assert.deepEqual(Object.keys(patched.cover), ['definition'], 'a cover that is not on disk'); delete patched.cover; }
-      assert.deepEqual({ ...patched, schemaVersion: saved.schemaVersion }, saved, 'the page shows the book that is on disk');
-    }
+    // The version of the file's format is not told with a change, and the cover that the format completes the book to is, though the file has none.
+    const patched = plain(await window.evaluate(`JSON.stringify(window.__imageflowSheetTest.shown().project)`));
+    if (!saved.cover && patched.cover) { assert.deepEqual(Object.keys(patched.cover), ['definition'], 'a cover that is not on disk'); delete patched.cover; }
+    assert.deepEqual({ ...patched, schemaVersion: saved.schemaVersion }, saved, 'the page shows the book that is on disk');
     return { ...last, saved };
   };
   const timings = {};

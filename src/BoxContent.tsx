@@ -165,7 +165,7 @@ export function textSource({ summary, spread, box, label, change, importText, fl
   summary: ProjectSummary; spread: SpreadState; box: string; label: string; change: Change;
   quickLook?: (source: SourceRef) => void; importText: () => void; flow?: { part: number; parts: number };
   failure?: (message: string) => void;
-  /** Where a page that has no `window.imageflow` (the native app's sheet alone) opens a text or its file. */
+  /** Where a page that has no `window.imageflow` (the native app's sheet) opens a text or its file. */
   api?: Pick<DesktopApi, 'showMarkdown' | 'sourceAction'>;
 }) {
   const assigned = spread.boxes[box]?.text;

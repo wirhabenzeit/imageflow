@@ -10,7 +10,7 @@ import type { Rect } from './desktop';
 import type { PageSide } from './project';
 import { centered, getCrop, maxZoom, placementOf } from './spread';
 import type { Dimensions, Placement, Turn } from './spread';
-import type { EmbeddedFinishRef } from './embedded-editor';
+import type { FinishRef } from './editor-session';
 
 
 // A selected photo. Dragging it moves the photo inside its frame; pinching (or ctrl-scrolling) and the toolbar zoom
@@ -38,8 +38,8 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
   save: (placement: Placement, notice?: string) => void | boolean | Promise<boolean>; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
   // What the toolbar shows besides the crop (CropBar).
   bar: CropBarContent;
-  // Embedded editor lifecycle: commit a drag or pending gesture and wait for its save before closing.
-  finishRef?: EmbeddedFinishRef;
+  // For a page that finishes the editor itself: commit a drag or pending gesture and wait for its save before closing.
+  finishRef?: FinishRef;
 }) {
   const aspect = frame.width / frame.height;
   const normal = (value?: Placement) => placementOf(getCrop(photo, value ?? centered, aspect), value?.zoom ?? 1);
@@ -83,7 +83,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     else if (pending.current) commit();
     close();
   }
-  async function finishEmbedded() {
+  async function finishNow() {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && controls(focused)) focused.blur();
     if (settling) { close(); return; }
@@ -94,8 +94,8 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     if ((await saving) === false) throw new Error('The crop could not be saved.');
     close();
   }
-  const finishLatest = useRef(finishEmbedded);
-  finishLatest.current = finishEmbedded;
+  const finishLatest = useRef(finishNow);
+  finishLatest.current = finishNow;
   useEffect(() => {
     if (!finishRef) return;
     const finish = () => finishLatest.current();
@@ -266,7 +266,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     zoomAround(factor);
     commit();
   };
-  // The native Mac shell draws this toolbar itself (window.__imageflowEditBar, installed by live-editor.mjs); in the
+  // The native Mac shell draws this toolbar itself (window.__imageflowEditBar, mac/web/sheet/editBar.ts); in the
   // standalone app nothing listens and this does nothing. It acts through the same handlers as the buttons above.
   const barRun = useRef<(name: string, payload: Record<string, unknown>) => boolean>(() => false);
   barRun.current = (name, payload) => {

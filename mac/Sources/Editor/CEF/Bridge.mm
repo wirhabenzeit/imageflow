@@ -826,7 +826,7 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
 
 // --- DevTools protocol observer --------------------------------------------
 
-// The function a script of the page calls to send the app a text (mac/web/page-host.ts).
+// The function a script of the page calls to send the app a text (mac/web/page-base.ts).
 NSString *const kIFPageFunction = @"__imageflowToApp";
 // Six bytes for each of the 2 Mi characters of the longest message (`maxPageMessage`, src/page-channel.ts), and the rest
 // of the event.

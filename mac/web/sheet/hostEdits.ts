@@ -5,9 +5,36 @@
 // Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
-import type { EditBasis, HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
-import type { PageChannel } from './page-channel';
-import type { Project, RenderProject, SpreadState } from './project';
+import type { CaptionRequest, EditOperation, HistoryState, ProjectChange, ProjectSummary } from '../../../src/desktop';
+import type { PageChannel } from '../../../src/page-channel';
+import type { PageSide, Project, RenderProject, SpreadState } from '../../../src/project';
+
+/** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what
+ * is in it, and values the edit replaces. `requestEdit` of src/page-protocol.ts. */
+export type EditBasis = {
+  sheet: string; page?: PageSide; layout: string;
+  box?: { id: string; kind: 'photo' | 'text'; source?: string };
+  /** A parameter by its edit path, or a text of a photo (`title`, `caption`, `credit`, `altText`); no `value` where there is none. */
+  values?: ({ parameter: string; value?: unknown } | { photo: string; field: string; value?: unknown })[];
+};
+
+/** What the editor needs of a host that edits the book itself. */
+export type HostEdits = {
+  /** The page shows what the edit changed when this resolves; `applied` is false for one that left the book as it was. A
+   * refused edit rejects with the app's words and `code`. Without `expects` the edit is refused if its sheet has changed since
+   * the page's book; with it, if what it names is no longer so. */
+  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis }): Promise<{ applied: boolean; label?: string }>;
+  /** As `request`, for a caption. */
+  caption(request: CaptionRequest & { label?: string }): Promise<{ applied: boolean; label?: string }>;
+  /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
+  onChange(listener: (next: ProjectSummary) => boolean): () => void;
+  /** The editor shows this book from now on. */
+  adopted(summary: ProjectSummary): void;
+  /** Whether the page shows this state of the app's book, or a later one. */
+  isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
+  /** The user is dragging this photo or text out of its box, or not any more: the app takes the drag over where it leaves the page. */
+  carrying(item?: { kind: 'photo' | 'text'; source: string; spread: string; page?: PageSide; box: string }): void;
+};
 
 /** `LiveChange.record` of mac/Sources/BookCore, as far as a page can take it in place. */
 type Change = {
@@ -24,10 +51,6 @@ type Change = {
 
 /** An edit's basis as `requestEdit` carries it: values as JSON. */
 type SentValue = { parameter?: string; photo?: string; field?: string; value?: string };
-type Sent = Omit<EditBasis, 'values'> & { values?: SentValue[] };
-
-/** The code of an edit that the page cannot say in operations yet. */
-export const unsupportedEdit = 'UNSUPPORTED_EDIT';
 
 /** The project after a change; undefined for a change that needs the whole book. Spreads that did not change keep their
  * identity. */
@@ -69,23 +92,14 @@ export function patchProject(project: Project, change: Change): Project | undefi
   return next;
 }
 
-type Status = { project: string; type: string; status?: { state: string } };
-type Service = {
-  renderData(id: string): Promise<RenderProject | null>;
-  requestBookStatus(id: string): Promise<unknown>;
-  tellStatus(status: Status): void;
-};
-
-/** `service`: how the page asks the app, whose answers for the book it loaded hold for every change of it. */
-export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' | 'event'>, service: Service) {
+/** `readData`: what the app draws a whole book with, which holds for every change of it. */
+export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' | 'event'>, readData: (id: string) => Promise<RenderProject | null>) {
   /** What the page shows: `revision` is the app's name of the book, `shown.id` the one of its drawing. */
   let shown: ProjectSummary | undefined, revision: string | undefined, order = -1;
   /** The last book that came whole. */
   let whole: ProjectSummary | undefined, drawn: Promise<RenderProject | null> | undefined;
-  let status: Status | undefined;
   /** The projects of the changes since, for the frames that draw them. */
   const patched = new Map<string, Project>();
-  const seen = new Set<string>();
   let listener: ((next: ProjectSummary) => boolean) | undefined;
 
   // By ID: a book lists its photos in the order they were read, which is another one each time.
@@ -118,38 +132,31 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
     if (answer.outcome === 'refused') throw Object.assign(new Error(answer.message ?? 'The change was not made.'), { code: answer.code });
     return { applied: answer.outcome === 'applied', ...(answer.label ? { label: answer.label } : {}) };
   };
-  async function ask(edit: { operations?: string; history?: 'undo' | 'redo'; label?: string; expects?: Sent }) {
-    if (revision === undefined) throw new Error('The editor has no open book.');
-    // The app may wait for the template to be read, up to 20 s, before it answers.
-    const answer = await channel.request('requestEdit', { operationId: crypto.randomUUID(), basedOn: revision, ...edit }, { timeoutMs: 30_000 });
-    return answered(answer);
-  }
 
   const edits: HostEdits = {
-    request: ({ operations, label, expects }) => {
+    request: async ({ operations, label, expects }) => {
+      if (revision === undefined) throw new Error('The editor has no open book.');
       const { values, ...place } = expects ?? {};
       const sent = expects && { ...place as Omit<EditBasis, 'values'>,
         ...(values ? { values: values.map(({ value, ...of }): SentValue => ({ ...of, ...(value === undefined ? {} : { value: JSON.stringify(value) }) })) } : {}) };
-      return ask({ ...(operations ? { operations: JSON.stringify(operations) } : {}), ...(label ? { label } : {}), ...(sent ? { expects: sent } : {}) });
+      // The app may wait for the template to be read, up to 20 s, before it answers.
+      return answered(await channel.request('requestEdit', { operationId: crypto.randomUUID(), basedOn: revision, operations: JSON.stringify(operations),
+        ...(label ? { label } : {}), ...(sent ? { expects: sent } : {}) }, { timeoutMs: 30_000 }));
     },
     caption: async (request) => {
       if (revision === undefined) throw new Error('The editor has no open book.');
       return answered(await channel.request('saveCaption', { operationId: crypto.randomUUID(), ...request }, { timeoutMs: 30_000 }));
     },
-    history: async (direction) => { await ask({ history: direction }); },
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },
     adopted(summary) {
       shown = summary;
-      seen.add(summary.id);
       ({ revision, order } = summary.followed ?? { revision: summary.id, order: -1 });
       if (patched.has(summary.id)) return;
       whole = summary;
       drawn = undefined;
-      status = undefined;
       patched.clear();
     },
     isBehind,
-    hasShown: (id) => seen.has(id),
     carrying: (item) => channel.event('carrying', { active: !!item, ...item }),
   };
 
@@ -158,23 +165,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
     /** What the frames draw. Never null for a change: a frame that is there is then updated where it is. */
     async renderData(id: string) {
       const project = patched.get(id);
-      if (!project && id !== whole?.id) return service.renderData(id);
-      const data = await (drawn ??= service.renderData(whole!.id));
+      if (!project && id !== whole?.id) return readData(id);
+      const data = await (drawn ??= readData(whole!.id));
       if (!data) drawn = undefined;
       return data && (project ? { ...data, project } : data);
-    },
-    /** The template is the same for every change of a book: what the app said of it holds for them all. */
-    async requestBookStatus(id: string) {
-      if (!patched.has(id) || !status) return service.requestBookStatus(patched.has(id) ? whole!.id : id);
-      service.tellStatus({ ...status, project: id });
-      return null;
-    },
-    onStatus(next: Status) {
-      if (next.type !== 'status' || next.status?.state !== 'ready') return;
-      const first = !status;
-      status = next;
-      // A change asked before the app had answered for the book it changed.
-      if (first && shown && shown.id !== next.project && patched.has(shown.id)) service.tellStatus({ ...next, project: shown.id });
     },
     /** What the editor is to hear of a change the app tells: nothing of a book the page has, or is past. */
     changes(change: ProjectChange): ProjectChange[] {
@@ -192,7 +186,7 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
       // The book on show, read again without a sheet that is drawn differently, as when Lightroom connects: the page keeps
       // its drawing, and any editor in it, and only takes what is known of the sources now.
       const { followed } = next;
-      if (change.redraw?.length === 0 && shown && whole && status && drawn && followed?.revision === revision && followed?.order === order &&
+      if (change.redraw?.length === 0 && shown && whole && drawn && followed?.revision === revision && followed?.order === order &&
           drawnPictures(next) === drawnPictures(whole)) {
         whole = { ...whole, sources: next.sources };
         shown = { ...shown, sources: next.sources };

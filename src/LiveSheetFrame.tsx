@@ -106,7 +106,7 @@ export function LiveSheetFrame({
     }
   };
   const fetchData = async (revision: string) => {
-    // A host without `window.imageflow` (the page of the sheet alone) hands its own way of reading the data in.
+    // A host without `window.imageflow` (the native app's sheet) hands its own way of reading the data in.
     const read = renderData ?? window.imageflow?.renderData;
     if (!read) return undefined;
     try {

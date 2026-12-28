@@ -7,8 +7,7 @@ out/
 .imageflow-sdk/
 site/.vitepress/dist/
 site/.vitepress/cache/
-mac/web/page-host.generated.js
-mac/web/page-host.generated.*.js
+mac/web/presentation-bridge.generated.*
 mac/web/agent-checks.generated.js
 mac/web/sheet-editor.generated.*
 mac/web/agent-checks.generated.*.js

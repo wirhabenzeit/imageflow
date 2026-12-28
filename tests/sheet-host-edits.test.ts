@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ProjectSummary } from '../src/desktop';
-import { createHostEdits, patchProject } from '../src/host-edits';
+import { createHostEdits, patchProject } from '../mac/web/sheet/hostEdits';
 import { appAsks } from '../src/page-protocol';
 import type { Project } from '../src/project';
 
@@ -40,7 +40,7 @@ function connected() {
   const host = createHostEdits({
     answer: (kind: string, run: any) => { answers[kind] = run; },
     request: async (kind: string, payload: any) => { asked.push([kind, payload]); return answer; },
-  } as any, { renderData: async (id) => ({ project: 'of ' + id, media: 'kept' }) as any, requestBookStatus: async () => null, tellStatus: () => undefined });
+  } as any, async (id) => ({ project: 'of ' + id, media: 'kept' }) as any);
   const shown: ProjectSummary[] = [];
   host.edits.onChange((next) => { shown.push(next); host.edits.adopted(next); return true; });
   const change = (from: string, to: string, order: number, title: string) =>
@@ -60,7 +60,6 @@ test('changes are taken in their order, and the frames draw them with the pictur
   assert.deepEqual(shown[1].history, { undo: 'Text' });
   const drawn = await host.renderData('r3') as any;
   assert.deepEqual([drawn.media, drawn.project.spreads[0].params.title], ['kept', 'Three']);
-  assert.ok(host.edits.hasShown('render') && host.edits.hasShown('r2') && !host.edits.hasShown('r9'));
 });
 
 test('whole books of the app are taken only when newer than the page, or with another picture', () => {
@@ -86,10 +85,9 @@ test('a book read again that draws no sheet differently leaves the page as it is
     ({ ...summary(id, order, project(spread('a')), revision), ...sources(state), ...more }) as any as ProjectSummary;
   const tell = (value: ProjectSummary, redraw?: string[]) => host.changes({ value, ...(redraw ? { redraw } : {}) }).length;
   host.edits.adopted(book('render', 1, 'r1', 'offline'));
-  // Not before the page has drawn it and knows its template.
+  // Not before the page has drawn it.
   assert.equal(tell(book('again', 1, 'r1', 'available'), []), 1);
   await host.renderData('render');
-  host.onStatus({ project: 'render', type: 'status', status: { state: 'ready' } });
   assert.equal(tell(book('again', 1, 'r1', 'available')), 1);
   assert.equal(tell(book('again', 1, 'r1', 'available'), ['a']), 1);
   assert.equal(tell(book('again', 1, 'r1', 'available', { photoRevisions: { q: 'new' } }), []), 1);
@@ -108,7 +106,7 @@ test('an edit says the book it was made on, and a refusal has its words and its 
   assert.equal((await host.edits.request({ operations: [{ op: 'clear_box' }], label: 'Cleared' })).applied, true);
   assert.deepEqual([asked[0][1].basedOn, asked[0][1].operations, asked[0][1].label], ['r2', '[{"op":"clear_box"}]', 'Cleared']);
   refuse({ outcome: 'refused', code: 'SET_FULL', message: 'Full' });
-  await assert.rejects(host.edits.request({ label: 'More' }), { message: 'Full', code: 'SET_FULL' });
+  await assert.rejects(host.edits.request({ operations: [], label: 'More' }), { message: 'Full', code: 'SET_FULL' });
 });
 
 test('an edit says what it is meant for, and whether it changed the book', async () => {

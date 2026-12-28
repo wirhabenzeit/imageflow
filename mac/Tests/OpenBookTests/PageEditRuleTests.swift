@@ -7,16 +7,14 @@ import ImageFlowPageChannel
 final class PageEditRuleTests: XCTestCase {
     private typealias Rule = EditRequest.StaleRule
     private typealias Expectation = EditRequest.Expectation
-    private func request(history: String? = nil, _ basis: PageEditBasis? = nil) -> AppAsksRequestEdit {
-        var request = AppAsksRequestEdit(operationId: "one", basedOn: "r1", history: history)
+    private func request(_ basis: PageEditBasis? = nil) -> AppAsksRequestEdit {
+        var request = AppAsksRequestEdit(operationId: "one", basedOn: "r1", operations: "[]")
         request.expects = basis
         return request
     }
 
     func testAnEditWithoutWordsForWhatItMeansIsBesideWhatChanged() {
         XCTAssertEqual(Rule(request()), .applyBeside)
-        XCTAssertEqual(Rule(request(history: "undo")), .apply)
-        XCTAssertEqual(Rule(request(history: "redo", PageEditBasis(sheet: "a", layout: "photo"))), .apply, "a step of the history is of whatever came last")
     }
 
     func testWhatThePageSaysItMeans() {

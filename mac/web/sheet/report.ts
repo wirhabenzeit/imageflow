@@ -2,7 +2,7 @@
 // selected, what is marked on the sheet for the Inspector to leave out, the guides the app's canvas draws, which editor
 // is open and where on the sheet, and what the sheet's layout calls the book's sheets. Each is the present state of its kind.
 import { useEffect } from 'react';
-import { coverGuides, spreadGuides } from '../../../src/canvas-guides';
+import { coverGuides, spreadGuides } from './canvasGuides';
 import { inspectorTargets } from '../../../src/inspector-targets';
 import type { BookGeometry, ProjectSummary } from '../../../src/desktop';
 import type { PageChannel } from '../../../src/page-channel';

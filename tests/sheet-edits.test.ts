@@ -15,7 +15,7 @@ import { nextNode } from '../mac/web/sheet/owner';
 import { createParameterSaves, ownedPaths } from '../mac/web/sheet/parameters';
 import { fieldTarget, isOwnClick } from '../mac/web/sheet/useEditors';
 import type { ProjectSummary, TemplateInfo } from '../src/desktop';
-import { finishEmbeddedEdits } from '../src/embedded-editor';
+import { finishEdits } from '../mac/web/sheet/finishEdits';
 import type { Project, SpreadState } from '../src/project';
 
 const hero = { spread: 'one', layout: 'photo', box: 'hero', kind: 'photo' as const, source: 'dunes' };
@@ -79,8 +79,8 @@ test('a finish fails for an edit refused meanwhile, and not for one the user has
   const { queue, said } = queueOf(async (label) => { if (label === 'bad') throw Object.assign(new Error('Another photo is there now.'), { code: 'changed' }); return { applied: true }; });
   const finish = (run?: string) => {
     queue.forgetTold();
-    return finishEmbeddedEdits({ flush: run ? [async () => { await queue.run(named(run)); }] : [], drain: queue.drain, takeFailures: queue.takeFailures,
-      committed: () => ({ revision: 'r', spreadId: 'one', sheet: null }) });
+    return finishEdits({ flush: run ? [async () => { await queue.run(named(run)); }] : [], drain: queue.drain, takeFailures: queue.takeFailures,
+      committed: () => ({ revision: 'r', spread: 'one' }) });
   };
   assert.equal(await queue.run(named('bad')), false);
   assert.ok(said.includes('error Another photo is there now.'));
