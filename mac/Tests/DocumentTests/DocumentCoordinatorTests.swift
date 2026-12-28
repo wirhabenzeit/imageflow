@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowDocument
+@testable import ImageFlowAppSupport
 
 final class DocumentCoordinatorTests: XCTestCase {
     private func readyCoordinator() -> DocumentCoordinator {

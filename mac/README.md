@@ -64,8 +64,8 @@ the real Sparkle. More in [Releasing the native Mac app](../docs/development/nat
 ### Xcode
 
 `mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` (Profile for the development build, Release for `--release`) into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. It also builds with the hosted runner's Xcode 26.6. Run `npm ci` and `npm run build` first. The app's target has
-`Sources/App`, `Protocol`, `Canvas`, `Sidebar`, `Assets`, `Inspector`, `Photos`, `Navigation` and `Editor` as folders, so a new file there needs no change of the
-project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
+`Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the
+project; everything else it uses comes from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
 the app as users get it, with the ID of the Electron app: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build. **Profile**, which Product → Profile
 uses, is an optimized development build. The unit
 tests run with `swift test`, not from the project's scheme.
@@ -110,7 +110,7 @@ The live editor runs the template too:
   switches that would run template code outside it (`--no-sandbox`, `--single-process` and the like). The helpers enter it through the framework's
   `libcef_sandbox.dylib` (`Sources/Editor/CEF/Helper.mm`), and a renderer that was given no sandbox to enter exits.
   Without that library the app says so and does not start.
-- `Sources/Navigation/NavigationRule.swift` decides every navigation: the page loads only the URL the
+- `Sources/AppSupport/NavigationRule.swift` decides every navigation: the page loads only the URL the
   app sent it to, and a frame only a render view of the book or an empty document. No popups, new windows or downloads.
 
 The frames of the live editor that run the template (the live sheet, the inline text, the element editor) have a
@@ -319,13 +319,14 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | Path | What it is |
 | --- | --- |
 | `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.mjs`). |
-| `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
-| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
-| `Sources/Inspector` | macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
-| `Sources/Protocol` | `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
+| `Sources/Canvas` | Part of `ImageFlowMacViews` (which also holds `Sidebar`, `Assets` and `Inspector`): `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
+| `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
+| `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
+| `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
+| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, and `CEF`, the one there is: Chromium, like the Electron app's artwork and print path. |
-| `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
+| `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
 | `web` | What the pages get besides the built editor app, and what JavaScriptCore runs: `editor-bridge.js` (`window.imageflow` of the editor page), `page-host.ts` (the page's end of the channel to the app), `page-menus.ts`, `live-editor.mjs` (the editor reduced to one live sheet), `presentation-bridge.js` and `agent-checks.ts`. `web/build.mjs` bundles the TypeScript ones, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](#the-book-store)). |

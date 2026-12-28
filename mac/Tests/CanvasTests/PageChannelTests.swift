@@ -1,5 +1,6 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPageChannel
+@testable import ImageFlowMacViews
 
 private extension PageChannel {
     func received(_ text: String, from sender: Int) { received(Data(text.utf8), length: text.utf16.count, from: sender) }

@@ -5,70 +5,76 @@ import Foundation
 /// It owns which sheet the user asked for, which sheet the live editor holds, which command is awaiting the page's
 /// answer, and whether the window is closing. It has no AppKit or browser dependency: each input returns the effects
 /// the window controller must perform. An edit of the book does not go through here: it leaves the live sheet in the editor.
-struct DocumentCoordinator {
-    enum Operation: String, Equatable {
+public struct DocumentCoordinator {
+    public enum Operation: String, Equatable {
         case open
         case finish
     }
 
-    struct Command: Equatable {
-        let id: Int
-        let action: Operation
-        let sheet: Int
+    public struct Command: Equatable {
+        public let id: Int
+        public let action: Operation
+        public let sheet: Int
+
+        public init(id: Int, action: Operation, sheet: Int) {
+            self.id = id
+            self.action = action
+            self.sheet = sheet
+        }
     }
 
-    enum Effect: Equatable {
+    public enum Effect: Equatable {
         case report(String)
         case openSheet(Int)
         case finishSheet(Int)
     }
 
     /// The sheet the user selected last.
-    private(set) var requested: Int
+    public private(set) var requested: Int
     /// The sheet the editor shows, from its open request until it finishes. A capture keeps it active too.
-    private(set) var active: Int?
+    public private(set) var active: Int?
     /// The serial number of the command awaiting its reply.
-    private(set) var pending: Command?
+    public private(set) var pending: Command?
     /// A finished sheet's preview is being captured; further commands wait for it.
-    private(set) var capturing = false
-    private(set) var serial = 0
+    public private(set) var capturing = false
+    public private(set) var serial = 0
     /// The window has the book: sheets can open.
-    private(set) var ready = false
+    public private(set) var ready = false
     /// The window is closing: nothing opens any more.
-    private(set) var closing = false
+    public private(set) var closing = false
     /// An open failed; wait for the next selection before trying again instead of looping on advance.
     private var awaitingSelection = false
     /// Whether the book has a sheet to open. Without one the editor finishes and stays empty.
-    var hasSheets = true
+    public var hasSheets = true
     /// The sheets that are not drawn yet. None of them opens before it is.
-    var undrawn: Set<Int> = []
+    public var undrawn: Set<Int> = []
     /// The live editor must finish and the requested sheet open again, although `active` may already name it: the
     /// sheets are others and what it shows is not known to be that sheet (`sheetsChanged`).
     private var reopen = false
 
-    init(requested: Int = 0) {
+    public init(requested: Int = 0) {
         self.requested = requested
     }
 
-    var isClosing: Bool { closing }
+    public var isClosing: Bool { closing }
     /// The window takes an edit now: the book is open, and nothing is closing.
-    var acceptsEdits: Bool { ready && !closing }
+    public var acceptsEdits: Bool { ready && !closing }
 
     /// The value the window exposes as `pending` so previews, clicks and tests wait during a capture too.
-    var blockingID: Int? {
+    public var blockingID: Int? {
         pending?.id ?? (capturing ? serial : nil)
     }
 
-    mutating func setRequested(_ index: Int) {
+    public mutating func setRequested(_ index: Int) {
         requested = index
     }
 
-    mutating func bookOpened() {
+    public mutating func bookOpened() {
         ready = true
     }
 
     /// A selection from the canvas or sidebar. Further selections during a pending command only update `requested`.
-    mutating func select(_ index: Int) -> [Effect] {
+    public mutating func select(_ index: Int) -> [Effect] {
         guard !closing else { return [] }
         requested = index
         awaitingSelection = false
@@ -77,7 +83,7 @@ struct DocumentCoordinator {
 
     /// Takes the next step towards the requested state: finish the live sheet, or open the requested one. Does nothing
     /// while a command or capture is in flight; its reply calls this again.
-    mutating func advance() -> [Effect] {
+    public mutating func advance() -> [Effect] {
         guard ready, !closing, pending == nil, !capturing else { return [] }
         // After a failed open or finish only a new selection tries again.
         if awaitingSelection { return [] }
@@ -91,7 +97,7 @@ struct DocumentCoordinator {
     }
 
     /// Allocates the serial number for a command the window is about to send to the page.
-    mutating func beginCommand(_ action: Operation, sheet: Int) -> Command? {
+    public mutating func beginCommand(_ action: Operation, sheet: Int) -> Command? {
         guard ready, !closing, pending == nil, !capturing else { return nil }
         serial += 1
         let command = Command(id: serial, action: action, sheet: sheet)
@@ -100,19 +106,19 @@ struct DocumentCoordinator {
     }
 
     /// Returns the command a reply answers, or nil for a stale or duplicate one.
-    mutating func acknowledgeReply(_ id: Int) -> Command? {
+    public mutating func acknowledgeReply(_ id: Int) -> Command? {
         guard let pending, pending.id == id else { return nil }
         self.pending = nil
         return pending
     }
 
     /// The page opened the sheet. If the selection changed meanwhile, finish it and advance to the latest.
-    mutating func openSucceeded(_ command: Command) -> [Effect] {
+    public mutating func openSucceeded(_ command: Command) -> [Effect] {
         reopen || requested != command.sheet || active != command.sheet ? advance() : []
     }
 
     /// The sheet that was to open is no longer in the book, which is no problem: what is selected now opens.
-    mutating func openOvertaken(_ command: Command) -> [Effect] {
+    public mutating func openOvertaken(_ command: Command) -> [Effect] {
         if pending?.id == command.id { pending = nil }
         (active, reopen) = (nil, false)
         return advance()
@@ -120,7 +126,7 @@ struct DocumentCoordinator {
 
     /// A failed command reports the problem, and drops the failed session so the next navigation can recover instead
     /// of retrying forever.
-    mutating func fail(_ command: Command, message: String) -> [Effect] {
+    public mutating func fail(_ command: Command, message: String) -> [Effect] {
         if pending?.id == command.id { pending = nil }
         awaitingSelection = true
         switch command.action {
@@ -134,7 +140,7 @@ struct DocumentCoordinator {
     }
 
     /// Creating the embedded browser failed before an open command was sent.
-    mutating func openFailed(_ index: Int, message: String) -> [Effect] {
+    public mutating func openFailed(_ index: Int, message: String) -> [Effect] {
         if active == index { active = nil }
         awaitingSelection = true
         return [.report(message)]
@@ -144,7 +150,7 @@ struct DocumentCoordinator {
     /// old index is now (nil: it is gone) and `selected` where the selection goes. A live editor whose sheet only
     /// moved stays. It finishes and the selection opens again when its sheet is gone (a draft it cannot save then
     /// keeps it open) or when an open in flight may have opened whatever sheet now has that index.
-    mutating func sheetsChanged(selected: Int, place: (Int) -> Int?) {
+    public mutating func sheetsChanged(selected: Int, place: (Int) -> Int?) {
         if capturing {
             capturing = false
             active = nil
@@ -161,19 +167,19 @@ struct DocumentCoordinator {
     }
 
     /// The book was drawn again: an open that failed may work now.
-    mutating func bookLoaded() {
+    public mutating func bookLoaded() {
         if active == nil { awaitingSelection = false }
     }
 
     /// The live sheet was finished. Keeps `active` set while its preview is captured, blocking other commands.
     @discardableResult
-    mutating func beginCapture() -> Bool {
+    public mutating func beginCapture() -> Bool {
         guard !closing, pending == nil, !capturing, active != nil else { return false }
         capturing = true
         return true
     }
 
-    mutating func completeCapture() -> [Effect] {
+    public mutating func completeCapture() -> [Effect] {
         guard capturing else { return [] }
         capturing = false
         active = nil
@@ -181,13 +187,13 @@ struct DocumentCoordinator {
     }
 
     /// The live sheet was finished and needs no preview capture.
-    mutating func finishSucceeded(_ command: Command) -> [Effect] {
+    public mutating func finishSucceeded(_ command: Command) -> [Effect] {
         if active == command.sheet { active = nil }
         return advance()
     }
 
     /// The window is closing, with the book saved. No effect comes after this.
-    mutating func beginClosing() {
+    public mutating func beginClosing() {
         closing = true
         if capturing {
             capturing = false

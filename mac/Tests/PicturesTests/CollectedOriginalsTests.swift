@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// What “Include all files” of Duplicate takes into the copy.

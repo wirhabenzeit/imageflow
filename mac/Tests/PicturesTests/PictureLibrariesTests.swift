@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// The module as the app uses it: one set of libraries, with a stand-in for the plugin and for Photos, and books opened from it.

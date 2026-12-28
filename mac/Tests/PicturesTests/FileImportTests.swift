@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// Files that are chosen for a book, and originals that are looked for, with real files in a temporary folder.

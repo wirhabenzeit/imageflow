@@ -1,7 +1,8 @@
 import AppKit
 import ImageFlowUI
 import XCTest
-@testable import ImageFlowCanvas
+@testable import ImageFlowPageChannel
+@testable import ImageFlowMacViews
 
 /// What a drag over the canvas is about, and where on a sheet it lands.
 @MainActor

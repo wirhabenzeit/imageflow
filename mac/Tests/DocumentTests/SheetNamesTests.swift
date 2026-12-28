@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowDocument
+@testable import ImageFlowAppSupport
 
 final class SheetNamesTests: XCTestCase {
     private func row(_ id: String, _ layout: String, _ label: String? = nil) -> SheetNames.Row { .init(id: id, layout: layout, label: label ?? "The " + layout) }

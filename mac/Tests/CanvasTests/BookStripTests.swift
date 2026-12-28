@@ -1,6 +1,6 @@
 import XCTest
 @testable import ImageFlowBookCore
-@testable import ImageFlowCanvas
+@testable import ImageFlowMacViews
 @testable import ImageFlowPictures
 
 /// The strip of a book that the app edits itself, from what the book, the pictures and the texts' files say.

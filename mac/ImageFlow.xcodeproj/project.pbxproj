@@ -65,47 +65,12 @@
 			path = App;
 			sourceTree = "<group>";
 		};
-		1F1000000000000000000002 /* Assets */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Assets;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000003 /* Canvas */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Canvas;
-			sourceTree = "<group>";
-		};
 		1F1000000000000000000004 /* Editor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				1F100000000000000000000A,
 			);
 			path = Editor;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000005 /* Inspector */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Inspector;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000006 /* Navigation */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Navigation;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000007 /* Photos */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Photos;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000008 /* Protocol */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Protocol;
-			sourceTree = "<group>";
-		};
-		1F1000000000000000000009 /* Sidebar */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Sidebar;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -138,14 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				1F1000000000000000000001 /* App */,
-				1F1000000000000000000002 /* Assets */,
-				1F1000000000000000000003 /* Canvas */,
 				1F1000000000000000000004 /* Editor */,
-				1F1000000000000000000005 /* Inspector */,
-				1F1000000000000000000006 /* Navigation */,
-				1F1000000000000000000007 /* Photos */,
-				1F1000000000000000000008 /* Protocol */,
-				1F1000000000000000000009 /* Sidebar */,
 			);
 			name = "App sources";
 			path = Sources;
@@ -177,14 +135,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				1F1000000000000000000001 /* App */,
-				1F1000000000000000000002 /* Assets */,
-				1F1000000000000000000003 /* Canvas */,
 				1F1000000000000000000004 /* Editor */,
-				1F1000000000000000000005 /* Inspector */,
-				1F1000000000000000000006 /* Navigation */,
-				1F1000000000000000000007 /* Photos */,
-				1F1000000000000000000008 /* Protocol */,
-				1F1000000000000000000009 /* Sidebar */,
 			);
 			name = ImageFlow;
 			packageProductDependencies = (
