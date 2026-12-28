@@ -32,7 +32,7 @@ Not covered, and so by hand below: pushes, the app itself (Settings, the conflic
 
 ## What is tested, and how it is kept apart
 
-The app is the release build, signed with an Apple Development certificate (`node mac/sign.mjs --development`). It has to be that build: the provisioning profile is for `ch.wirhabenzeit.imageflow`, and the build of `mac/build.sh` without `--release` is `….native`.
+The app is the release build, signed with an Apple Development certificate (`node mac/sign.mjs --development`). It has to be that build for this test: its provisioning profile is for `ch.wirhabenzeit.imageflow`. The build of `mac/build.sh` without `--release` is `….native`, which has an App ID and a Mac Development profile of its own for the same container; `node mac/sign.mjs --development .build/mac/ImageFlow.app` signs it with that profile, for everyday work on sync with the app's checks switched on.
 
 It therefore has the ID of your installed ImageFlow, but none of the switches for checks (no `IMAGEFLOW_…` variable has any effect). `--user-data` gives it another folder for settings, templates, sync records and the caches of originals. These it shares with the installed app all the same:
 

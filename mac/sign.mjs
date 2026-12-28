@@ -3,7 +3,8 @@
 //   node mac/sign.mjs --verify [APP]    only verifies
 //   node mac/sign.mjs --development [--verify] [APP]
 //                                       with an Apple Development certificate and iCloud's Development environment, for trying sync on the Macs that the provisioning
-//                                       profile lists (docs/development/icloud-sync-test.md). Never for users: mac/release.mjs refuses such an app
+//                                       profile lists (docs/development/icloud-sync-test.md). Never for users: mac/release.mjs refuses such an app. APP may be the
+//                                       development build (.build/mac/ImageFlow.app), which has an ID and a profile of its own and keeps its documents
 // The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE as for the Electron app (scripts/mac-build-options.mjs).
 // It has to be a Developer ID, or with --development an Apple Development one, which then needs the profile too: neither is taken for the other.
 // Without it the signature is ad hoc: for trying the hardened runtime on this Mac, never for users. No identity is looked for.
@@ -18,7 +19,7 @@ import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { bundleId } from '../scripts/mac-identity.mjs';
 import { findIdentity } from '../scripts/mac-signing-identity.mjs';
-import { helperSuffixes, setKeys } from './identity.mjs';
+import { helperSuffixes, setKeys, developmentId } from './identity.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -81,12 +82,16 @@ export function developmentOptions(env = process.env) {
 }
 
 /** The iCloud entitlements of a release, for the database and the push service that only development builds use. */
-export const developmentEntitlements = (release) => ({ ...release, 'com.apple.developer.icloud-container-environment': 'Development', 'com.apple.developer.aps-environment': 'development' });
+export const developmentEntitlements = (release, id = bundleId) => ({
+  ...release, 'com.apple.application-identifier': release['com.apple.developer.team-identifier'] + '.' + id,
+  'com.apple.developer.icloud-container-environment': 'Development', 'com.apple.developer.aps-environment': 'development',
+});
+
 
 /** Those that a program gets. No get-task-allow for development either: it only lets a debugger attach, and CloudKit works without. `read`: tests run where there is no plutil. */
-export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development } = {}, read = entitlementsIn) {
+export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development, id } = {}, read = entitlementsIn) {
   let own = entitlements ? await read(plist(entitlements === 'app' && icloud ? 'app.icloud' : entitlements)) : {};
-  if (entitlements === 'app' && development) own = developmentEntitlements(own);
+  if (entitlements === 'app' && development) own = developmentEntitlements(own, id);
   // An ad-hoc signature has no team, so the hardened runtime takes the framework for a stranger's. With a certificate, of either kind, both have the same one.
   return isAdHoc && loadsChromium ? { ...own, [libraryValidation]: true } : own;
 }
@@ -98,6 +103,8 @@ export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc
 export const developmentDocuments = (info) => ({ CFBundleDocumentTypes: undefined, UTExportedTypeDeclarations: undefined, UTImportedTypeDeclarations: info.UTExportedTypeDeclarations ?? info.UTImportedTypeDeclarations });
 /** Throws unless a development build opens no documents, and any other does: signed for a release later, the bundle of a development build would lack them. */
 export function verifyDocuments(info, development = false) {
+  // A development build has another ID and only imports the types, so it is never their owner.
+  if (development && info.CFBundleIdentifier === developmentId) return;
   if (development) assert.ok(!info.CFBundleDocumentTypes && !info.UTExportedTypeDeclarations, 'A development build must not be what books open in from the Finder.');
   else assert.ok(info.CFBundleDocumentTypes?.length, 'The app opens no documents. It was signed with --development before: build it anew.');
 }
@@ -142,12 +149,10 @@ export async function signApp(app, { identity, keychain, provisioningProfile, de
     await rm(embedded, { force: true });
     const profile = identity ? provisioningProfile : undefined;
     if (profile) await copyFile(profile, embedded);
-    if (development) {
-      const file = join(app, 'Contents/Info.plist');
-      setKeys(file, developmentDocuments(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout)));
-    }
+    const plistFile = join(app, 'Contents/Info.plist'), about = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', plistFile])).stdout), id = about.CFBundleIdentifier;
+    if (development && id !== developmentId) setKeys(plistFile, developmentDocuments(about));
     for (const one of await programs(app)) {
-      const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
+      const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development, id }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
       if (file) await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify(wanted) });
       // Only what Apple notarizes needs a timestamp from its server.
       await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity && !development ? '--timestamp' : '--timestamp=none',
@@ -175,6 +180,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
   // Without one of these the app starts all the same, and cannot open a book, check it, or answer agents.
   for (const part of needed) await access(join(app, part)).catch(() => { throw new Error('The app has no ' + part + '.'); });
   const report = [], profile = await embeddedProfile(app);
+  const id = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout).CFBundleIdentifier;
   if (icloud !== undefined) assert.equal(!!profile, icloud, icloud ? 'The provisioning profile is missing.' : 'The app has a provisioning profile that it should not have.');
   for (const one of await programs(app)) {
     // The file itself, as `--deep` does not look at a program in a place where it expects none.
@@ -185,7 +191,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
       assert.equal(/^TeamIdentifier=(.+)$/m.exec(about)?.[1], team, 'Signed by another team: ' + one.name);
       if (kind === 'release') assert.match(about, /^Timestamp=/m, 'No secure timestamp, without which Apple does not notarize: ' + one.name);
     }
-    const wanted = await entitlementsFor(one, { isAdHoc, icloud: !!profile, development });
+    const wanted = await entitlementsFor(one, { isAdHoc, icloud: !!profile, development, id });
     assert.deepEqual(has, wanted, 'The entitlements are not those of mac/entitlements: ' + one.name);
     report.push({ name: one.name, entitlements: Object.keys(has), why: one.library ? 'a library' : one.why });
   }
@@ -249,7 +255,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await verifyMacVersion(app, version);
   if (options.identity) {
     const info = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout);
-    assert.equal(info.CFBundleIdentifier, bundleId, 'Only a release build is signed with a certificate (mac/build.sh --release): the provisioning profiles are for its bundle ID.');
+    // Each ID has a provisioning profile of its own. A development build is never signed for users.
+    assert.ok(info.CFBundleIdentifier === bundleId || (values.development && info.CFBundleIdentifier === developmentId),
+      'Only a release build is signed with a Developer ID (mac/build.sh --release): its provisioning profile is for that bundle ID.');
     verifyUpdateKeys(info, !values.development);
   }
   if (!values.verify) await signApp(app, options);

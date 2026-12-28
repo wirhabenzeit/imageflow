@@ -115,3 +115,6 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-swift-
       - run: npm run build
       - run: npm run test:mac:headless
+      # What a future iPad app would share still compiles without AppKit.
+      - name: Compile the portable modules for iPadOS
+        run: node mac/check-ios.mjs

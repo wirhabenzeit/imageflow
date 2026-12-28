@@ -25,7 +25,7 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 
 `mac/identity.mjs` writes this; what both apps share is in `scripts/mac-identity.mjs`. In Xcode, **Release** is the release build and **Profile** an optimized development build.
 
-**Do not build Release in Xcode on a Mac where ImageFlow is used.** Xcode registers what it builds with Launch Services, so macOS may open books with it. `mac/build.sh --release` registers nothing. Launching its app does, as does unpacking the ZIP.
+**Do not build Release in Xcode on a Mac where ImageFlow is used.** Xcode registers what it builds with Launch Services, so macOS may open books with it. `mac/build.sh --release` builds with `xcodebuild` too, in `.build/xcode`, and takes the registration back, so it leaves nothing registered. Launching its app does, as does unpacking the ZIP.
 
 ### What it reads and writes of the user
 
