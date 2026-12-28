@@ -133,9 +133,11 @@ export const appAsks = {
   requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional(), expects: pageEditBasis.optional() },
     pageEditAnswer),
   /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
-   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. Answered as
-   * `requestEdit`. */
-  saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional() },
+   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
+   * `ofPhoto` it was typed for the photo itself, beside the page: it is saved whatever the box holds by then, and only the switch is a matter of the box.
+   * Answered as `requestEdit`. */
+  saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional(),
+    ofPhoto: boolean.optional() },
     pageEditAnswer),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */

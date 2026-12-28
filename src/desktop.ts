@@ -734,7 +734,9 @@ export type EditOperation = { op: string } & Record<string, unknown>;
 /** The operations of an edit, or how to say them from the book as the edit left it: whatever they take from the book is then not that of
  * a moment ago, which an edit before this one may have changed. */
 /** A caption typed for the photo of a box, over the caption `before`: the host says what it changes (`saveCaption` of src/page-protocol.ts). */
-export type CaptionRequest = { photo: string; caption: string; before: string; spread: string; page?: PageSide; layout: string; box: string };
+export type CaptionRequest = { photo: string; caption: string; before: string; spread: string; page?: PageSide; layout: string; box: string;
+  /** Typed for the photo itself, as in the caption field: saved whatever the box holds by then. */
+  ofPhoto?: boolean };
 export type EditOperations = EditOperation[] | { caption: CaptionRequest } | ((files: { project: import('./project').Project }) => EditOperation[] | { caption: CaptionRequest } | undefined);
 
 /** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what

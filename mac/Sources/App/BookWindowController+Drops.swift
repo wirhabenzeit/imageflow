@@ -124,7 +124,6 @@ extension BookWindowController: CanvasDropTarget {
         return true
     }
 
-    /// One edit, worked out with the book as it is once the page has entered what it had open. The window then goes to the sheet, unless the user went elsewhere meanwhile.
     /// The asset menu's Place on Current Spread: into the empty boxes of the selected sheet, or of its selected page, and what is left over into a photo set with
     /// room (`LiveBook.plan(dropping:)`), as one edit. Worked out on the book as it is when the edit has its turn.
     func placeAssets(kind: AssetKind, ids: [String]) {
@@ -152,6 +151,7 @@ extension BookWindowController: CanvasDropTarget {
         }
     }
 
+    /// One edit, worked out with the book as it is once the page has entered what it had open. The window then goes to the sheet, unless the user went elsewhere meanwhile.
     private func placeDropped(_ place: DropPlace, from before: Int, _ editing: BookEditing, _ work: @escaping @MainActor (LiveBook) -> (operations: [EditOperation], label: String)?) {
         editing.begin { [weak self] in
             // The user has been told.

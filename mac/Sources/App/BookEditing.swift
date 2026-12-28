@@ -292,16 +292,21 @@ final class BookEditing: DocumentHistory {
     /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
     private func caption(from request: AppAsksSaveCaption) async -> PageEditAnswer {
         let photo = ExactString(request.photo), sheet = ExactString(request.spread), page = request.page.flatMap(PageSide.init), box = ExactString(request.box), layout = ExactString(request.layout)
+        let caption = EditOperation.setPhotoMetadata(request.photo, [(key: "caption", value: request.caption)]), label = request.label ?? "Caption updated"
         do {
             let (book, snapshot) = try await queue.book()
-            var operations = [EditOperation.setPhotoMetadata(request.photo, [(key: "caption", value: request.caption)])]
             let isFirst = request.before.allSatisfy(\.isWhitespace) && !request.caption.allSatisfy(\.isWhitespace)
-            if isFirst, let address = book.captionSwitch(of: box, holding: photo, on: sheet, page: page, layout: layout) { operations.append(.setParameter(address, to: .bool(true))) }
+            let turnedOn = isFirst ? book.captionSwitch(of: box, holding: photo, on: sheet, page: page, layout: layout).map { EditOperation.setParameter($0, to: .bool(true)) } : nil
             // A caption of the book is the one that was typed over; where it has none, the photo's own was shown.
             let stored = book.photos[photo]?["caption"]
             let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .text(ExactString(request.before)))])
-            return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations(operations),
-                                                                label: request.label ?? "Caption updated", ifStale: .applyIf(meant))))
+            let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])),
+                                                          label: label, ifStale: .applyIf(meant)))
+            // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
+            if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
+                return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId + "-photo"), basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
+            }
+            return await answer(outcome)
         } catch { return refuse(EditRefusal.closed, error.localizedDescription) }
     }
     private func answer(_ outcome: EditOutcome) async -> PageEditAnswer {

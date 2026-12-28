@@ -507,7 +507,8 @@ public struct AppAsksSaveCaption: AppAsk {
     public let layout: String
     public let box: String
     public var label: String? = nil
-    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil) {
+    public var ofPhoto: Bool? = nil
+    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil, ofPhoto: Bool? = nil) {
         self.operationId = operationId
         self.photo = photo
         self.caption = caption
@@ -517,6 +518,7 @@ public struct AppAsksSaveCaption: AppAsk {
         self.layout = layout
         self.box = box
         self.label = label
+        self.ofPhoto = ofPhoto
     }
 }
 

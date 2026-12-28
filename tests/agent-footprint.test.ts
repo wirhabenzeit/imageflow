@@ -11,7 +11,8 @@ test('layout-local operations name their spread, page or cover', () => {
     { op: 'assign_source', spread: 'b', page: 'left', box: 'hero', photo: 'p' },
     { op: 'set_crop', cover: true, box: 'front', centerX: .5, centerY: .5, zoom: 1 },
     { op: 'swap_content', from: { spread: 'c', box: 'one' }, to: { spread: 'd', box: 'two' } },
-  ), { units: [{ spread: 'a' }, { spread: 'b', page: 'left' }, { spread: coverInstance }, { spread: 'c' }, { spread: 'd' }] });
+    { op: 'turn_photo', spread: 'e', box: 'hero', by: 'left' },
+  ), { units: [{ spread: 'a' }, { spread: 'b', page: 'left' }, { spread: coverInstance }, { spread: 'c' }, { spread: 'd' }, { spread: 'e' }] });
 });
 
 test('a cover parameter names the cover by its scope', () => {
