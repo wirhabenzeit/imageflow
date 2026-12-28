@@ -149,7 +149,7 @@ extension SyncEngine {
 
     /// Does the same with many, the first alone, then a few at once. Goes on after an error that is about one of them, and stops at one that the others would meet as well.
     /// Returns those that are not done. `before` is asked now and then.
-    private func each<Item: Sendable>(_ items: [Item], progress: (@Sendable (SyncProgress) async -> Void)?, before: @escaping @Sendable () async throws -> Void = {},
+    func each<Item: Sendable>(_ items: [Item], progress: (@Sendable (SyncProgress) async -> Void)?, before: @escaping @Sendable () async throws -> Void = {},
                                       _ body: @escaping @Sendable (Item) async throws -> Void) async -> (left: [Item], because: (any Error)?) {
         var waiting = items[...], left: [Item] = [], because: (any Error)?, isStopped = false, running = 0, done = 0, looked = ContinuousClock.now
         await progress?(SyncProgress(done: 0, total: items.count))
@@ -178,7 +178,10 @@ extension SyncEngine {
                 for _ in running..<max(running, 6) { next() }
             }
         }
-        return (left + waiting, because)
+        left += waiting
+        // Cancelled while the last ones came to a good end: what was not begun is lacking all the same.
+        if because == nil, !left.isEmpty { because = CancellationError() }
+        return (left, because)
     }
     private static func isForAll(_ error: any Error) -> Bool {
         if let error = error as? SyncStoreError { return error.isAccess || error.kind == .full }

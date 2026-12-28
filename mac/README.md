@@ -1739,7 +1739,7 @@ beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one build
 | `MemoryStore`, `FolderStore` | For tests and development. `MemoryStore(.likeCloudKit)` has a change feed and batches and no copies, as iCloud. A folder is the same for `FolderStore` and the Electron app's. |
 | `SyncRemote` | The layout over a store: commits, blobs, the identity, tombstones, the key index. It checks the digest of every blob it reads or stores. |
 | `RemoteRecords.swift` | Reads and writes the records of `ImageFlowBookCore` (`CommitHeader`, `RemoteIdentity`, `BookTombstone`) as they are stored. A snapshot is bytes with a digest here. |
-| `RemoteCache` | What is kept of a remote between launches. So far only in memory. |
+| `RemoteCache` | What is kept of a remote. `FileRemoteCache` keeps it between launches, for iCloud ([below](#what-is-kept-for-the-next-start)); otherwise it is in memory. |
 
 Differences from TypeScript:
 
@@ -1763,10 +1763,34 @@ Differences from TypeScript:
 - *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
 - *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
 
-- *Limits.* CloudKit takes 400 records in a request. A larger batch is `declined`, and `SyncRemote` halves it.
+- *Limits.* CloudKit takes 400 records in a request. A larger batch is `declined`, as is one that CloudKit itself finds too large (`limitExceeded`), and `SyncRemote` halves it.
+- *Writes to a zone go one after the other.* Each takes over half a second, whatever is in it and however many are sent at once. So what is small goes in batches of up to 50 objects and 1 MB, one batch at a time: the files of a book, and its
+  previews (`SyncRemote.putPreviews`). Reads are not held up like that: previews, files and originals come down six at a time.
 - *Cancelling.* An upload that is cancelled at its very end may be there, whole, although the call says that it was cancelled.
 
 `swift test` never reaches the real CloudKit. [`node mac/checks/icloud.mjs`](../docs/development/icloud-sync-test.md#the-automated-check) runs `ICloudTests.swift` with it, in the Development environment.
+
+### What is kept for the next start
+
+`FileRemoteCache` keeps two files for each book in `sync-index/<remote>` of the `--user-data` folder: `<book>.index.json`, the key index with the change token it goes with, and `<book>.commits.json`, the commits as they were read. So a start
+asks iCloud only for what changed since the last one, and reads no commit twice. Only stores with a change feed have an index: a folder is listed each time, and nothing is kept of it.
+
+A file begins with the SHA-256 of the rest and names its format (`version`), remote, account and book. One that is missing or damaged, or of another format, remote, account or book, does not count: the book is listed in full, and the file made anew. The same
+goes for a token that iCloud no longer takes, which is also its answer when the zone was deleted and made again. When the zone is gone, or the book was deleted from sync here, both files of the book go, and the files of another remote go when this one is first written to. The folder can be deleted at any time. Older builds and the Electron app do not look at it.
+
+An index that was kept is as old as the last launch. *Nothing is decided by it alone*:
+
+| Who asks the index | Why an old one does no harm |
+| --- | --- |
+| The commits of a book, its objects, what it takes up (`commits`, `objects`, `usage`) | The kept index is first joined with what the feed has since its token. If the feed cannot be asked, the call fails, and nobody sees the index. |
+| Whether a file, a preview or a cover need not be sent (`lists`), which originals are there (`listed`) | Says no until this launch has asked the feed, as each step of a sync does first. A no costs a request to store what is there already, which changes nothing. |
+| Previews that are listed (`putPreviews`) | They are read back. One that is gone is sent. |
+| Whether a book may have a tombstone (`mayHaveTombstone`) | It uses only what this launch found within the last five seconds. |
+| Clean Up | Forgets the index of every book before it plans and again before it deletes. The objects are listed from the store besides, and a book is left alone if a commit is listed that could not be read. |
+| Delete from Sync | The warning compares the commits with a listing of the store, and the deletion deletes what such a listing has. |
+| What this Mac has just stored (`noteStored`) | Counts at once, and is kept for the next start only when the feed has it, too. |
+
+A kept commit is used only while the index has it with the same size and time, and its file is whole.
 
 ### Tests of the storage
 
@@ -1821,7 +1845,7 @@ a sync that was cut off anywhere is gone on with by the next. A book that never 
 
 | | Written | If it ends here |
 | --- | --- | --- |
-| 1 | The files the remote lacks, and the previews, under their digests | No commit refers to them. The next push finds them, or a clean-up takes them away. |
+| 1 | The files the remote lacks, and the previews, under their digests, in batches that are stored whole or not at all | No commit refers to them. The next push finds them and sends only the others, or a clean-up takes them away. Of a preview that is there already, the bytes are read back, and the version names those. |
 | 2 | `sync/push.json` in the book's state: the commit, its snapshot, and the record of 4 | The next sync looks for that commit. It is not there, so the very same one is sent, if the remote is as it was and still has the files, the previews and the cover that it names. Else an ordinary push or merge follows. |
 | 3 | The snapshot and then the commit (one batch where the store has batches) | The next sync finds the commit and only does 4. The same when the reply was lost. No second version comes of it. |
 | 4 | `sync.json`: `lastSynced`, without `abandoned` | The note names an older version than `lastSynced` and is dropped. |

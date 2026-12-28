@@ -109,7 +109,10 @@ public final class CloudKitSyncStore: SyncStore {
             let records = zip(places, objects).map { place, object in
                 CloudKitNewRecord(name: place.name, value: .data(object.bytes), size: object.bytes.count, sha256: SyncDigest.of(object.bytes))
             }
-            return try await self.create(records, in: zone, atomically: true, progress: nil) == .created ? .created : .existed
+            do { return try await self.create(records, in: zone, atomically: true, progress: nil) == .created ? .created : .existed } catch let failure as CloudKitFailure where failure.code == "limitExceeded" {
+                // CloudKit draws the line lower than this store. It has stored none of them.
+                return .declined
+            }
         }
     }
 

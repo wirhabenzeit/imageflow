@@ -86,7 +86,7 @@ public enum StoreBatchPut: Equatable, Sendable {
     case created
     /// One of the keys existed, so none was stored.
     case existed
-    /// This store does not store these together (keys in different books, too many or too large). Nothing was sent.
+    /// This store does not store these together (keys in different books, too many or too large). Nothing was stored.
     case declined
 }
 

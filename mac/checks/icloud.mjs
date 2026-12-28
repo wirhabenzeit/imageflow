@@ -29,7 +29,9 @@ const refuse = (why) => { console.error('Not started: ' + why); process.exit(2);
 /** Each of these runs in a process of its own, all at once: mostly they wait for iCloud. `:1/3` is every third test of a class. */
 const groups = [['ICloudStoreTests:1/3'], ['ICloudStoreTests:2/3'], ['ICloudStoreTests:3/3'], ['ICloudEngineTests:1/2'], ['ICloudEngineTests:2/2'], ['CloudKitConformanceTests:1/2'], ['CloudKitConformanceTests:2/2'],
   ['ICloudOriginalsTests'], ['ICloudDownloadTests', 'ICloudLibraryTests']];
-const className = (name) => name.split(':')[0], classes = [...new Set(groups.flat().map(className))];
+/** What is timed runs after them, alone. */
+const timed = ['ICloudTimingTests'];
+const className = (name) => name.split(':')[0], classes = [...new Set([...groups.flat(), ...timed].map(className))];
 const given = process.argv.slice(2), unknown = given.filter((name) => !classes.includes(name));
 if (unknown.length) refuse('there are no tests ' + unknown.join(', ') + '. There are: ' + classes.join(', '));
 
@@ -188,6 +190,7 @@ try {
   console.log(`Built, signed and verified in ${seconds(began)}: Apple Development, iCloud's Development environment. Zones: ${namespace}…`);
   const start = Date.now();
   await Promise.all(groups.map((names) => names.filter((name) => !given.length || given.includes(className(name)))).filter((names) => names.length).map(runGroup));
+  if (!isStopped && (!given.length || given.includes(timed[0]))) await runGroup(timed);
   if (!isStopped) console.log(`${results.filter(({ passed }) => passed).length} of ${results.length} passed in ${seconds(start)}`);
 } catch (error) { failure = error; }
 if (isStopped) await new Promise(() => {});

@@ -29,6 +29,13 @@ public actor SyncRemote {
     private var indexes: [String: KeyIndex] = [:], refreshed: [String: ContinuousClock.Instant] = [:]
     /// Books found without a tombstone, while nothing changed in them since (`mayHaveTombstone`).
     private var confirmed: Set<String> = []
+    /// Keys that are in an index as this Mac stored them, and that the change feed has not shown yet. They are not kept beyond this launch: if one was deleted again before the feed was asked,
+    /// nothing says for sure that the feed tells.
+    private var unseen: [String: Set<String>] = [:]
+    /// Books whose next index comes from the store alone, also if the kept one could not be removed.
+    private var relisted: Set<String> = []
+    /// How often the index of a book was forgotten: a question that was under way meanwhile does not count.
+    private var forgotten: [String: Int] = [:]
     private let refreshing = Turns()
 
     public init(_ store: any SyncStore, cache: any RemoteCache = MemoryRemoteCache(), beforeCommit: @escaping @Sendable () async throws -> Void = {}) {
@@ -48,7 +55,7 @@ public actor SyncRemote {
     private func readIdentity() async throws -> String? { try await store.get(RemoteKey.identity).flatMap(RemoteIdentity.read(stored:))?.remoteID }
     private func know(_ identity: String) -> String {
         // What is known of another remote says nothing about this one.
-        if let knownIdentity, knownIdentity != identity { (indexes, refreshed, confirmed, written) = ([:], [:], [], [:]) }
+        if let knownIdentity, knownIdentity != identity { (indexes, refreshed, confirmed, unseen, written) = ([:], [:], [], [:], [:]) }
         knownIdentity = identity
         return identity
     }
@@ -146,7 +153,7 @@ public actor SyncRemote {
             } catch SyncRemoteError.newerFormat { isNewer = true }
             kept[entry.key] = CachedCommit(object: StoreObject(size: entry.size, lastModified: entry.lastModified), bytes: bytes)
         }
-        if let remote, isNew || !missing.isEmpty { await cache.keep(kept, remote: remote, book: bookID) }
+        if let remote, isNew || !missing.isEmpty, !deleted.contains(bookID) { await cache.keep(kept, remote: remote, book: bookID) }
         if isNewer { throw SyncRemoteError.newerFormat }
         return commits
     }
@@ -187,32 +194,63 @@ public actor SyncRemote {
         public let key: BlobKey, bytes: Data, sha256: String?
         public init(_ key: BlobKey, _ bytes: Data, sha256: String? = nil) { (self.key, self.bytes, self.sha256) = (key, bytes, sha256) }
     }
-    /// Stores small blobs together where the store can, and otherwise one by one.
-    public func put(_ blobs: [SmallBlob]) async throws {
+    /// The most that is sent as one batch. A store that takes less says so, and gets it in halves.
+    static let batchSize = 1 << 20, batchCount = 50
+
+    /// Stores small blobs together where the store can, and otherwise one by one. Returns those that were there already.
+    @discardableResult
+    public func put(_ blobs: [SmallBlob]) async throws -> Set<BlobKey> {
         for blob in blobs {
             try refuseDeleted(blob.key.bookID)
             if SyncDigest.of(blob.bytes) != (try Self.digest(of: blob.key, given: blob.sha256)) { throw SyncRemoteError.damaged(key: blob.key.key) }
         }
-        try await putTogether(blobs[...])
+        return try await putTogether(blobs[...])
     }
-    private func putTogether(_ blobs: ArraySlice<SmallBlob>) async throws {
-        guard !blobs.isEmpty else { return }
+    /// The same for previews, of which another Mac may have stored one with other bytes: answers with the SHA-256 of what is there now, read back wherever it is not sure that it is this Mac's.
+    public func putPreviews(_ blobs: [SmallBlob]) async throws -> [BlobKey: String] {
+        var digests: [BlobKey: String] = [:], there = blobs.filter { lists($0.key) }.map(\.key), new = blobs.filter { !lists($0.key) }
+        for blob in blobs { digests[blob.key] = blob.sha256 ?? SyncDigest.of(blob.bytes) }
+        // What an earlier try has stored is not sent again. One that is gone all the same is.
+        let read = try await stored(there)
+        for (key, digest) in read { digests[key] = digest }
+        new += blobs.filter { there.contains($0.key) && read[$0.key] == nil }
+        there = Array(try await put(new))
+        for (key, digest) in try await stored(there) { digests[key] = digest }
+        return digests
+    }
+    /// The SHA-256 of what is stored under these keys now. A few are read at a time.
+    private func stored(_ keys: [BlobKey]) async throws -> [BlobKey: String] {
+        try await withThrowingTaskGroup(of: (BlobKey, String?).self) { group in
+            var waiting = keys.makeIterator(), digests: [BlobKey: String] = [:]
+            func next() { if let key = waiting.next() { group.addTask { [store] in (key, try await store.get(key.key).map(SyncDigest.of)) } } }
+            for _ in 0..<6 { next() }
+            while let (key, digest) = try await group.next() {
+                digests[key] = digest
+                next()
+            }
+            return digests
+        }
+    }
+    private func putTogether(_ blobs: ArraySlice<SmallBlob>) async throws -> Set<BlobKey> {
+        guard !blobs.isEmpty else { return [] }
         if store.features.contains(.batches) {
             for blob in blobs { try refuseDeleted(blob.key.bookID) }
             switch try await store.putAllIfAbsent(blobs.map { StoreBatchObject(key: $0.key.key, bytes: $0.bytes) }) {
             case .created:
                 for blob in blobs { noteStored(blob.key.key, blob.bytes.count) }
-                return
+                return []
             case .declined where blobs.count > 1:
                 // One large blob must not keep the small ones beside it from going up together.
                 let middle = blobs.startIndex + (blobs.count + 1) / 2
-                try await putTogether(blobs[..<middle])
-                return try await putTogether(blobs[middle...])
+                let first = try await putTogether(blobs[..<middle])
+                return try await putTogether(blobs[middle...]).union(first)
             // A batch stores nothing when one was there: each on its own keeps that one and adds the others.
             case .declined, .existed: break
             }
         }
-        for blob in blobs { try await put(blob.key, .bytes(blob.bytes), sha256: blob.sha256) }
+        var there: Set<BlobKey> = []
+        for blob in blobs { if try await put(blob.key, .bytes(blob.bytes), sha256: blob.sha256) == .existed { there.insert(blob.key) } }
+        return there
     }
 
     /// A whole blob, or nil when the remote does not have it (yet). For small ones. Throws `damaged` when its bytes are not those that its key, or for
@@ -273,7 +311,7 @@ public actor SyncRemote {
             var index = indexes[book]
             if index == nil { index = await cache.keyIndex(remote: remote, book: book) }
             for blob in gone { index?.entries[blob.key] = nil }
-            if let index { await cache.keep(index, remote: remote, book: book) }
+            if let index { await keep(index, remote, book) }
         }
     }
 
@@ -421,8 +459,11 @@ public actor SyncRemote {
         defer { refreshing.end(bookID) }
         while true {
             let remote = try await identityIfAny()
-            if indexes[bookID] == nil, let remote, let kept = await cache.keyIndex(remote: remote, book: bookID), knownIdentity == remote { indexes[bookID] = kept }
-            let token = indexes[bookID]?.token
+            let before = indexes[bookID]?.token, forgotten = forgotten[bookID]
+            // One kept from an earlier launch counts only once the store has said what changed since. Until then nobody sees it (`lists`).
+            var kept: KeyIndex?
+            if before == nil, let remote, !relisted.contains(bookID) { kept = await cache.keyIndex(remote: remote, book: bookID) }
+            let token = before ?? kept?.token
             var isWhole = token == nil
             let changes: StoreChanges?
             do { changes = try await store.changes(book: bookID, since: token) } catch let error as SyncStoreError where error.kind == .changeTokenExpired && token != nil {
@@ -430,12 +471,12 @@ public actor SyncRemote {
                 changes = try await store.changes(book: bookID, since: nil)
             }
             // The book was deleted here, or the remote is another one, while the store was asked: what it answered does not continue this index.
-            guard indexes[bookID]?.token == token, knownIdentity == remote else { continue }
+            guard indexes[bookID]?.token == before, self.forgotten[bookID] == forgotten, knownIdentity == remote else { continue }
             guard let changes else {
                 await forgetIndex(bookID)
                 return []
             }
-            let known = indexes[bookID]?.entries ?? [:]
+            let known = (indexes[bookID] ?? kept)?.entries ?? [:]
             // This Mac's own writes are in the index already. Another Mac's make the tombstone be asked for again.
             if isWhole || changes.deleted.contains(where: { known[$0] != nil }) || changes.changed.contains(where: { known[$0.key] == nil }) { confirmed.remove(bookID) }
             var index = KeyIndex(token: changes.token, entries: isWhole ? [:] : known)
@@ -443,19 +484,34 @@ public actor SyncRemote {
             for entry in changes.changed { index.entries[entry.key] = StoreObject(size: entry.size, lastModified: entry.lastModified) }
             indexes[bookID] = index
             refreshed[bookID] = .now
-            if let remote { await cache.keep(index, remote: remote, book: bookID) }
+            relisted.remove(bookID)
+            if isWhole { unseen[bookID] = nil } else { unseen[bookID]?.subtract(changes.changed.map(\.key) + changes.deleted) }
+            // While nothing changes, what is kept stays good, with its token.
+            if let remote, isWhole || !changes.changed.isEmpty || !changes.deleted.isEmpty { await keep(index, remote, bookID) }
             return index.entries.map { StoreEntry(key: $0.key, size: $0.value.size, lastModified: $0.value.lastModified) }.sorted { StoreKey.precedes($0.key, $1.key) }
         }
     }
-    private func forgetIndex(_ bookID: String) async {
-        (indexes[bookID], refreshed[bookID]) = (nil, nil)
+    private func keep(_ index: KeyIndex, _ remote: String, _ bookID: String) async {
+        var index = index
+        for key in unseen[bookID] ?? [] { index.entries[key] = nil }
+        await cache.keep(index, remote: remote, book: bookID)
+    }
+    /// The next question about the book lists it in full. The commits as they were read go as well, unless the book is still there.
+    func forgetIndex(_ bookID: String, keepingCommits: Bool = false) async {
+        (indexes[bookID], refreshed[bookID], unseen[bookID]) = (nil, nil, nil)
         confirmed.remove(bookID)
-        if let knownIdentity { await cache.keep(nil as KeyIndex?, remote: knownIdentity, book: bookID) }
+        relisted.insert(bookID)
+        forgotten[bookID, default: 0] += 1
+        guard let remote = knownIdentity else { return }
+        await cache.keep(nil as KeyIndex?, remote: remote, book: bookID)
+        if !keepingCommits { await cache.keep([:], remote: remote, book: bookID) }
     }
     /// So that a question later in the same sync needs no request.
     private func noteStored(_ key: String, _ size: Int) {
         let book = String(key.split(separator: "/")[1])
-        if let index = indexes[book], index.entries[key] == nil { indexes[book]?.entries[key] = StoreObject(size: size, lastModified: Date()) }
+        guard let index = indexes[book], index.entries[key] == nil else { return }
+        indexes[book]?.entries[key] = StoreObject(size: size, lastModified: Date())
+        unseen[book, default: []].insert(key)
     }
 }
 

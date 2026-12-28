@@ -64,7 +64,7 @@ final class ICloudStoreTests: EngineTestCase {
         try await b.subscribe()
     }
 
-    /// More than one request may have, stored together, and what a start costs, which lists each book in full.
+    /// More than one request may have, stored together, and what a listing in full costs.
     func testManyRecords() async throws {
         let a = try connect(), remote = SyncRemote(a), count = 620
         let blobs = try (0..<count).map { number in let bytes = Data("text \(number)".utf8); return SyncRemote.SmallBlob(try .content(book, digest: SyncDigest.of(bytes)), bytes) }
@@ -75,7 +75,7 @@ final class ICloudStoreTests: EngineTestCase {
         do { _ = try await database().create(records, in: "nowhere", atomically: true, progress: nil); XCTFail("401 records were taken") } catch { XCTAssertEqual((error as? CloudKitFailure)?.code, "limitExceeded") }
         _ = try await remote.identity()
         try await TestStorage.timed("\(count) small records stored") { try await remote.put(blobs) }
-        let late = SyncRemote(try connect()), listed = try await TestStorage.timed("\(count) records listed in full, as at every start") { try await late.objects(book, in: .content) }
+        let late = SyncRemote(try connect()), listed = try await TestStorage.timed("\(count) records listed in full, as at a first start") { try await late.objects(book, in: .content) }
         XCTAssertEqual(Set(listed.map(\.key)), Set(blobs.map(\.key.key)))
         let again = try await TestStorage.timed("listed again with the token, nothing new") { try await late.objects(book, in: .content) }
         XCTAssertEqual(again, listed)
@@ -251,6 +251,42 @@ final class ICloudStoreTests: EngineTestCase {
     }
 }
 private extension SyncEngine { func sweeps(_ body: @escaping @Sendable (URL) -> Void) { sweepsClones = body } }
+
+/// How long the first sync of a book with many pictures takes, and a start after it. mac/checks/icloud.mjs runs these alone, after all others, so that nothing else is in their way.
+final class ICloudTimingTests: EngineTestCase {
+    override func newStorage() -> TestStorage { .iCloud() }
+    private let count = 300, size = 60_000
+
+    func testAFirstSyncAndAStart() async throws {
+        let mac = try await first()
+        try await mac.addPictures(count, of: TestStorage.isReal ? size : 200)
+        try await TestStorage.timed("first sync of a book with \(count) previews of \(size / 1000) KB") { _ = try await inSync(mac.engine.start()) }
+        let work = try scratch(), previews = TestPictures(), download = BookDownload(from: SyncRemote(try XCTUnwrap(storage).connect()), locations: BookLocations(books: work.appendingPathComponent("state")), staging: work.appendingPathComponent("staging"))
+        try await TestStorage.timed("the same book downloaded on another Mac") { try await download.download(Self.bookID, to: work.appendingPathComponent("Coast.imageflow"), previews: previews) }
+        let arrived = await previews.previews, sent = await mac.pictures.previews
+        XCTAssertEqual(arrived, sent)
+
+        // The same previews one at a time, as it was before there were batches: a few, as each takes as long as the other.
+        let connection = try XCTUnwrap(storage).connect(), few = sent.values.prefix(10), began = ContinuousClock.now
+        for preview in few { try await connection.putIfAbsent("books/\(Self.bookID)/proxies/\(UUID().uuidString.lowercased())-preview-v1.jpg", .bytes(preview.bytes)) }
+        let each = began.duration(to: .now) / few.count
+        TestStorage.note("one preview at a time, as before: \(each.formatted(.units(allowed: [.milliseconds]))) each, so \((each * count).formatted(.units(allowed: [.seconds]))) for all")
+
+        // A larger book, and two starts: one that knows nothing, as every start before, and one that has the key index of the last.
+        let blobs = try (0..<800).map { number in let bytes = Data("text \(number)".utf8); return SyncRemote.SmallBlob(try .content(Self.bookID, digest: SyncDigest.of(bytes)), bytes) }
+        try await SyncRemote(connection).put(blobs)
+        let folder = work.appendingPathComponent("sync-index")
+        mac.cache = { FileRemoteCache(folder, account: "one") }
+        for start in ["that lists the book in full, as before", "with the index of the last one"] {
+            let remote = SyncRemote(try XCTUnwrap(storage).connect(), cache: FileRemoteCache(folder, account: "one"))
+            _ = try await remote.identity()
+            let commits = try await TestStorage.timed("the commits of a book with over \(count + blobs.count) records, at a start \(start)") { try await remote.commits(Self.bookID) }
+            XCTAssertEqual(commits.count, 1)
+        }
+        try await mac.open()
+        try await TestStorage.timed("the whole sync after such a start, nothing new") { _ = try await inSync(mac.engine.sync()) }
+    }
+}
 
 final class UploadClonesTests: XCTestCase {
     func testOnlyOldOnesOfAnEarlierLaunchGo() throws {

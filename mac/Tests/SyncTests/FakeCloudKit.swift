@@ -22,6 +22,8 @@ actor FakeCloudKit: CloudKitDatabase {
     let pageSize: Int
     /// The most bytes in all, and in an asset.
     var quota = Int.max, assetLimit = Int.max
+    /// The most records that a request may save.
+    var recordLimit = 400
     /// Called as a request begins, and in the middle of a transfer.
     var onCall: (@Sendable (FakeCloudKit, Operation) async -> Void)?
     var onTransfer: (@Sendable (FakeCloudKit) async -> Void)?
@@ -102,7 +104,7 @@ actor FakeCloudKit: CloudKitDatabase {
     func create(_ records: [CloudKitNewRecord], in name: String, atomically: Bool, progress: (@Sendable (Double) -> Void)?) async throws -> [String: CloudKitFailure] {
         try await begin(.create)
         // The real one refuses such a request before it sends anything.
-        guard records.count <= 400 else { throw CloudKitFailure("limitExceeded") }
+        guard records.count <= recordLimit else { throw CloudKitFailure("limitExceeded") }
         guard Set(records.map(\.name)).count == records.count else { throw CloudKitFailure("invalidArguments") }
         var failed: [String: CloudKitFailure] = [:], contents: [String: Data] = [:]
         for record in records {
