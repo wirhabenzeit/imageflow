@@ -5,7 +5,7 @@
 //   node mac/release.mjs --rehearsal  neither notarizes nor sends anything: all of the app as it is, into .build/mac-release/rehearsal/
 // With SPARKLE_ED_PRIVATE_KEY (mac/update-key.mjs) both also start mac/sign-update.mjs at the end, as on the owner's Mac. The release job does that in a step of its own.
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,12 @@ const { createMacZip, notarizeMacRelease } = await import('../scripts/mac-releas
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
+/** The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. */
+async function keepSymbols(zip) {
+  const symbols = releaseApp + '.dSYM';
+  await access(symbols);
+  await run('ditto', ['-c', '-k', '--keepParent', symbols, zip.replace(/\.zip$/, '.dSYM.zip')]);
+}
 /** Only this process gets the key. */
 function signForUpdates(folder) {
   if (key.SPARKLE_ED_PRIVATE_KEY) execFileSync(process.execPath, [fileURLToPath(new URL('./sign-update.mjs', import.meta.url)), folder], { stdio: 'inherit', env: { ...process.env, ...key } });
@@ -36,6 +42,7 @@ if (values.rehearsal) {
   await mkdir(join(place, 'out'), { recursive: true });
   const work = await mkdtemp(join(place, 'dmg-'));
   try { await Promise.all([createMacZip(releaseApp, zip), createMacDmg(releaseApp, dmg, work)]); } finally { await rm(work, { recursive: true, force: true }); }
+  await keepSymbols(zip);
   signForUpdates(join(place, 'out'));
   console.log('Not notarized, for trying only:\n' + zip + '\n' + dmg);
 } else {
@@ -45,5 +52,6 @@ if (values.rehearsal) {
   if (key.SPARKLE_ED_PRIVATE_KEY && publicKeyOf(updatePrivateKey(key)) !== publicKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');
   const paths = nativeMacArtifactPaths(root, version);
   await notarizeMacRelease({ root, version, app: releaseApp, ...options, paths, verify: async (app, identity) => printReport(app, await verifyApp(app, { identity })) });
+  await keepSymbols(paths.zip);
   signForUpdates(join(root, 'out'));
 }

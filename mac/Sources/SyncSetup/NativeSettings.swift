@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the user has chosen in this app: `native-settings.json` in ImageFlow's folder. The Electron app has settings of its own beside it (`settings.json`), and both may be in use for now.
+/// What the user has chosen in this app: `preferences.json` in ImageFlow's folder. The Electron app had settings of its own beside it (`settings.json`), which the first start reads.
+/// Builds before 1.2.0-beta.1 called the file `native-settings.json`: one of those is taken over under the new name.
 ///
 /// Read anew each time and written whole, so what this version does not know of stays in it. A file that is no JSON object is put aside before another is written, and
 /// one that cannot be read is not written over.
@@ -9,7 +10,14 @@ public struct NativeSettings: Sendable {
     private let onProblem: @Sendable (String) -> Void
     /// `onProblem`: is told, for the log, when the file was put aside or not written.
     public init(userData: URL, onProblem: @escaping @Sendable (String) -> Void = { fputs($0 + "\n", stderr) }) {
-        (file, self.onProblem) = (userData.appendingPathComponent("native-settings.json"), onProblem)
+        (file, self.onProblem) = (userData.appendingPathComponent("preferences.json"), onProblem)
+        Self.adopt(userData.appendingPathComponent("native-settings.json"), as: file)
+    }
+
+    /// Gives a file of an earlier name its present one, unless there is one of that name already.
+    public static func adopt(_ old: URL, as file: URL) {
+        let files = FileManager.default
+        if (try? files.attributesOfItem(atPath: file.path)) == nil, (try? files.attributesOfItem(atPath: old.path)) != nil { try? files.moveItem(at: old, to: file) }
     }
 
     public struct Unreadable: LocalizedError { public let errorDescription: String? = "ImageFlow cannot read its settings, so it did not change them." }
@@ -24,7 +32,7 @@ public struct NativeSettings: Sendable {
         // Also a link that leads nowhere is a file that cannot be read.
         if (try? files.attributesOfItem(atPath: file.path)) != nil {
             guard let data = try? Data(contentsOf: file) else {
-                onProblem("native-settings.json cannot be read, and is not written over")
+                onProblem("preferences.json cannot be read, and is not written over")
                 throw Unreadable()
             }
             if let object = Self.object(data) { values = object } else {
@@ -43,7 +51,7 @@ public struct NativeSettings: Sendable {
         try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let aside {
             try files.moveItem(at: file, to: aside)
-            onProblem("native-settings.json is damaged: it is kept as " + aside.lastPathComponent + ", and the settings start anew")
+            onProblem("preferences.json is damaged: it is kept as " + aside.lastPathComponent + ", and the settings start anew")
         }
         do { try data.write(to: file, options: .atomic) } catch {
             // Otherwise the app would take this for its first start.
@@ -53,7 +61,7 @@ public struct NativeSettings: Sendable {
     }
     private static func asideName(at date: Date = Date()) -> String {
         let time = date.formatted(.iso8601.year().month().day().dateSeparator(.dash).time(includingFractionalSeconds: true).timeSeparator(.omitted))
-        return "native-settings.damaged-" + time + ".json"
+        return "preferences.damaged-" + time + ".json"
     }
     private func write(_ value: Any?, for key: String) throws { try update { $0[key] = value } }
 

@@ -102,7 +102,7 @@ private struct SyncPane: View {
             Picker("Sync through", selection: Binding { state.syncChoice } set: { state.onChooseSync?($0) }) {
                 Text("Off").tag(AppSettingsState.SyncChoice.off)
                 Text("iCloud").tag(AppSettingsState.SyncChoice.iCloud).selectionDisabled(!state.canChooseICloud && state.syncChoice != .iCloud)
-                Text("Folder").tag(AppSettingsState.SyncChoice.folder)
+                if state.offersFolder { Text("Folder").tag(AppSettingsState.SyncChoice.folder) }
             }
             .pickerStyle(.segmented)
             if state.syncChoice == .folder {

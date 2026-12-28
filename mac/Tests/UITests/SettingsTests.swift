@@ -82,4 +82,36 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: settings.file.path))
         XCTAssertEqual(settings.appearance, .system)
     }
+
+    /// Builds before 1.2.0-beta.1 wrote `native-settings.json`. With it the Electron app's settings are not read a second time.
+    func testTheSettingsOfAnEarlierNameAreKept() throws {
+        try electron(#"{"appearance":"dark"}"#)
+        try Data(#"{"appearance":"light","syncedBooks":[]}"#.utf8).write(to: folder.appendingPathComponent("native-settings.json"))
+        let settings = NativeSettings(userData: folder)
+        XCTAssertEqual(settings.file.lastPathComponent, "preferences.json")
+        XCTAssertEqual(settings.appearance, .light)
+        XCTAssertEqual(try settings.takeOverElectronSettings(), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("native-settings.json").path))
+        // One of the present name is not replaced by an older one.
+        try Data(#"{"appearance":"dark"}"#.utf8).write(to: folder.appendingPathComponent("native-settings.json"))
+        XCTAssertEqual(NativeSettings(userData: folder).appearance, .light)
+    }
+
+    /// A folder as the storage is for tests and development (docs/decisions/0012): a release offers iCloud alone.
+    @MainActor
+    func testAReleaseOffersNoFolderToSyncThrough() {
+        let state = AppSettingsState()
+        var chosen: [AppSettingsState.SyncChoice] = []
+        state.onChooseSync = { chosen.append($0) }
+        state.canChooseICloud = true
+        XCTAssertTrue(state.enabledButtonTitles.contains("Folder"))
+        state.canChooseFolder = false
+        XCTAssertEqual(Array(state.enabledButtonTitles.prefix(2)), ["Off", "iCloud"])
+        XCTAssertFalse(state.enabledButtonTitles.contains("Folder"))
+        XCTAssertFalse(state.choose(buttonTitle: "Folder"))
+        XCTAssertEqual(chosen, [])
+        // One that is set, by a development build, is shown and can be left.
+        state.syncChoice = .folder
+        XCTAssertTrue(state.offersFolder)
+    }
 }

@@ -218,7 +218,7 @@ try {
     assert.ok(!enabled.includes('Sync automatically') && !enabled.includes('Manage Synced Books…'), enabled.join('|'));
     assert.equal((await studio.sync()).label, null);
     assert.deepEqual(await studio.offers('syncNow:', 'startSyncing:', 'stopSyncing:', 'downloadOriginals:'), [false, false, false, false]);
-    assert.equal(await exists(join(studio.userData, 'native-settings.json')), false);
+    assert.equal(await exists(join(studio.userData, 'preferences.json')), false);
   });
   await check('a folder is chosen in Settings, and kept', async () => {
     // Inside a book: refused.
@@ -230,7 +230,7 @@ try {
       const now = await until('the folder is the storage', async () => { const now = await mac.settings(); return now.place === 'Shared' && now; }, 20);
       assert.deepEqual(now.chosen, ['Folder', 'Sync automatically', 'Keep originals on this Mac']);
       assert.ok(!now.enabled.includes('iCloud'), 'this build is not entitled to iCloud');
-      const { sync, ...others } = JSON.parse(await readFile(join(mac.userData, 'native-settings.json'), 'utf8'));
+      const { sync, ...others } = JSON.parse(await readFile(join(mac.userData, 'preferences.json'), 'utf8'));
       // The system has two names for its temporary folder.
       assert.deepEqual([sync.kind, await realpath(sync.path), others], ['folder', remote, {}]);
     }
@@ -347,7 +347,7 @@ try {
     await laptop.shows('In sync');
   });
   await check('a launch syncs the books that sync, without a window', async () => {
-    assert.deepEqual(JSON.parse(await readFile(join(laptop.userData, 'native-settings.json'), 'utf8')).syncedBooks, [laptop.book]);
+    assert.deepEqual(JSON.parse(await readFile(join(laptop.userData, 'preferences.json'), 'utf8')).syncedBooks, [laptop.book]);
     await laptop.quit();
     const before = await versions();
     await studio.heading('coast', 'While it was not running');
@@ -518,7 +518,7 @@ try {
     await sleep(14_000);
     assert.equal(await versions(), before);
     assert.equal((await laptop.headings()).coast, had);
-    assert.equal(JSON.parse(await readFile(join(studio.userData, 'native-settings.json'), 'utf8')).sync, undefined);
+    assert.equal(JSON.parse(await readFile(join(studio.userData, 'preferences.json'), 'utf8')).sync, undefined);
     // Both can go on from there.
     await studio.settings({ choose: 'Folder', folder: remote });
     await until('it is sent', async () => (await studio.sync()).label === 'In sync' && await versions() > before, 60);

@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAgentTools
+import ImageFlowBookCore
 import ImageFlowPictures
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
@@ -252,6 +253,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         state.appearance = sync.settings.appearance
         state.syncChoice = AppSettingsState.SyncChoice(sync.setting)
         state.canChooseICloud = SyncConnection.hasICloud
+        state.canChooseFolder = !CheckMode.isRelease
         if case .folder(let folder)? = sync.setting {
             state.folderName = folder.lastPathComponent
             state.folderPath = folder.path

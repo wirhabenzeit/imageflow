@@ -56,6 +56,9 @@ public final class AppSettingsState {
     // MARK: Sync
     public var syncChoice: SyncChoice = .off
     public var canChooseICloud = false
+    /// A folder as the storage is for tests and development (docs/decisions/0012): a release build offers iCloud alone, and shows a folder only where one is set.
+    public var canChooseFolder = true
+    public var offersFolder: Bool { canChooseFolder || syncChoice == .folder }
     public var folderName = ""
     public var folderPath = ""
     public var syncStatus = "Off"
@@ -145,7 +148,7 @@ public final class AppSettingsState {
     public var enabledButtonTitles: [String] {
         var titles: [String] = ["Off"]
         if canChooseICloud || syncChoice == .iCloud { titles.append("iCloud") }
-        titles.append("Folder")
+        if offersFolder { titles.append("Folder") }
         if canSyncTemplatesHere { titles.append(LibrarySyncNotice.Answer.syncHere.rawValue) }
         if syncChoice == .folder { titles.append("Change…") }
         if syncIsConfigured {
@@ -159,7 +162,7 @@ public final class AppSettingsState {
         switch title {
         case "Off": onChooseSync?(.off); return true
         case "iCloud" where canChooseICloud || syncChoice == .iCloud: onChooseSync?(.iCloud); return true
-        case "Folder": onChooseSync?(.folder); return true
+        case "Folder" where offersFolder: onChooseSync?(.folder); return true
         case "Change…" where syncChoice == .folder: onChangeFolder?(); return true
         case LibrarySyncNotice.Answer.syncHere.rawValue where canSyncTemplatesHere: onSyncTemplatesHere?(); return true
         case "Sync automatically" where syncIsConfigured: onSetAutomatically?(!syncAutomatically); return true

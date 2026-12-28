@@ -91,7 +91,7 @@ async function runRelease(app) {
   for (const folder of [home, userData, untouched]) await mkdir(folder, { recursive: true });
   await cp('sample/starter', book, { recursive: true, filter: (path) => !path.endsWith('node_modules') });
   await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
-  await writeFile(join(userData, 'native-settings.json'), JSON.stringify({ agentAccess: true }));
+  await writeFile(join(userData, 'preferences.json'), JSON.stringify({ agentAccess: true }));
   const names = Object.fromEntries(['PREVIEW_CACHE', 'DRAFT_STORE', 'USER_DATA', 'TEST_HOME', 'TEST_TRASH', 'TEST_PROBE', 'FAKE_PHOTOS'].map((name) => ['IMAGEFLOW_' + name, join(untouched, name)]));
   const child = spawn(join(app, 'Contents/MacOS/ImageFlow'), ['--user-data', userData, '--book', book, ...['--work', '--settings', '--state', '--copies'].flatMap((name) => [name, join(untouched, name.slice(2))]),
     '--log-net-log=' + netLog, '-ApplePersistenceIgnoreState', 'YES'],

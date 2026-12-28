@@ -611,8 +611,9 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         refreshState()
     }
 
-    @objc func undoEdit() { book.sidebar.perform("undo", sheet: book.requested) }
-    @objc func redoEdit() { book.sidebar.perform("redo", sheet: book.requested) }
+    // As Edit › Undo and Redo do, so that the button and the menu undo the same: what is being typed, if a text is, and an edit of the book otherwise.
+    @objc func undoEdit() { book.bookWindow.undoBook(nil) }
+    @objc func redoEdit() { book.bookWindow.redoBook(nil) }
     @objc func zoomIn() { if !book.zoomsPresentation(.zoomIn) { zoomCanvas(by: 1.2) } }
     @objc func zoomOut() { if !book.zoomsPresentation(.zoomOut) { zoomCanvas(by: 1 / 1.2) } }
 

@@ -599,7 +599,7 @@ try {
     assert.equal((await call(claude, 'list_books')).structuredContent.projects.length, 1);
   });
   await check('turned off while that cannot be saved: agents are cut off all the same, and the user is told', async () => {
-    const settings = join(userData, 'native-settings.json'), kept = await readFile(settings);
+    const settings = join(userData, 'preferences.json'), kept = await readFile(settings);
     await rm(settings);
     // No file can be written in the place of a folder.
     await mkdir(join(settings, 'in the way'), { recursive: true });
@@ -624,7 +624,7 @@ try {
     assert.equal(await exists(connection), false);
     assert.equal(await exists(dirname(socket)), false);
     assert.equal(code(await call(claude, 'list_books')), 'CONNECTION_UNAVAILABLE');
-    assert.deepEqual(JSON.parse(await readFile(join(userData, 'native-settings.json'), 'utf8')), { agentAccess: false });
+    assert.deepEqual(JSON.parse(await readFile(join(userData, 'preferences.json'), 'utf8')), { agentAccess: false });
     await app.quit();
   });
   await check('the token is in no message and no argument', async () => {

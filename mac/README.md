@@ -433,7 +433,9 @@ Electron evicts previews at its start without knowing which books are open here.
 `assets-meta.json`, fields of a newer version included; the revisions, letter for letter (one that came out differently
 would fetch every preview of every book again); the plugin protocol; the preview store
 (`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`, 1 GB, least recently used first); and the names and keys of
-renditions (`<userData>/Cache/renditions`, 512 MB), so thumbnails made by Electron are used. `Tests/PicturesTests/Fixtures`
+renditions (512 MB), so thumbnails made by Electron are used. The renditions and the originals for print can be made again, so they are in
+`~/Library/Caches/<bundle id>/pictures`, which the system may clear and no backup holds; the release build moves the Electron app's `<userData>/Cache/renditions` and
+`Cache/originals` there once (`PictureLibraries.ofApp`). An app that was given `--user-data`, and every check, keeps them in that folder. `Tests/PicturesTests/Fixtures`
 holds what the Electron app's own code wrote; `node mac/Tests/PicturesTests/Fixtures/make.mjs` writes it again.
 
 **`BookPictures`** is the part a book's session uses. `open(pictures)` returns how each is shown now and fetches missing
@@ -619,7 +621,7 @@ profile by 2.3 and 35. The rendering intent makes no difference, and neither of 
 `OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library. A photo that cannot be had is printed from its preview and
 its page marked.
 
-**What a library made is kept** in `<user data>/Cache/originals` (`PictureOriginalStore`), so the next export has it at once, and the renditions made of it for print too. The name has the
+**What a library made is kept** in `pictures/originals` of the caches (`PictureOriginalStore`; above), so the next export has it at once, and the renditions made of it for print too. The name has the
 picture and a revision (`PictureRevisions.printKey`):
 
 - In Lightroom any change that it counts makes the photo anew, a rating too: the hash of the develop settings may miss an edit (ADR 0011). In Photos the content revision, which moves with every visual edit;
@@ -842,7 +844,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **The built-in templates** are in `Contents/Resources/starters`, with their names in `starters.json`; `bundle.sh` puts them there, for `build.sh` and for the Xcode project. A new book gets the declarations for those who edit its template from `AuthoringSDK`, as after a rebuild of its packages.
 - **Welcome** (⇧⌘1, `WelcomeWindow`, `WelcomeContentView`) comes at launch if no book opens, with a click on the Dock icon while no window is open, and after a book that failed to open. It goes when a book's window comes up. `WelcomeBook.list` makes one list of the books
   that were opened on this Mac and those that [sync](#sync-in-the-app); a book is one row, whichever list has it. Rename changes the title in the book: one that is not open is opened for it without a window, saved and closed (`BookDocumentController.retitle`).
-- **The recent books** (`RecentBooks`, also for File → Open Recent) are `native-recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over
+- **The recent books** (`RecentBooks`, also for File → Open Recent) are `recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over
   the Electron app's `recent-documents.json`, which is only read. The system's list of recent documents, for the Dock's menu, is noted only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
 
 ### The template library
@@ -2061,7 +2063,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 
 | | |
 | --- | --- |
-| `NativeSettings` | `native-settings.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"icloud"}`; absent is off), `syncedBooks`, the books that sync, at most 100, `formerSync`, the last five storages before, and `syncAutomatically` and `keepOriginals`, which are only there when turned off. Other keys are kept. |
+| `NativeSettings` | `preferences.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"icloud"}`; absent is off), `syncedBooks`, the books that sync, at most 100, `formerSync`, the last five storages before, and `syncAutomatically` and `keepOriginals`, which are only there when turned off. Other keys are kept. |
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
 | `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |
@@ -2071,7 +2073,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 | `BookList`, `StorageWords` | The rows of Synced Books; sizes and the clean-up plan in words. |
 | `CoverPicture` | The cover of a version: the first sheet's preview, 320 px wide, its right half if that sheet is a spread. |
 
-- **Settings → Sync** has Off, iCloud and Folder. iCloud can be chosen only in a build with the entitlement. A folder inside a book is refused. A folder that is away is never made anew (`FolderStore(isExpected:)`): books say “Sync unavailable” until it is back.
+- **Settings → Sync** has Off and iCloud, and in a development build Folder, which is for tests and development ([ADR 0012](../docs/decisions/0012-sync-backend-and-library.md)); a release shows Folder only where one is set already. iCloud can be chosen only in a build with the entitlement. A folder inside a book is refused. A folder that is away is never made anew (`FolderStore(isExpected:)`): books say “Sync unavailable” until it is back.
 - **A book syncs once File → Sync → Start Syncing is chosen for it.** Before that the user is asked to trust it, as its template runs on the other Macs.
   A new book starts by itself if the user has asked for that and its template is trusted; if the storage is not known yet or away, as soon as it is there, while the book stays open (`DocumentSync.startOnceItCan`). Electron also remembers that after the book was closed.
 - **The status** is at the end of the status bar; a click syncs, opens Settings, or asks what the book waits for. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
@@ -2187,7 +2189,7 @@ agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private
 - `Sources/AgentLink` (`ImageFlowAgentLink`) is both ends of the connection, without AppKit. The connection file and the messages are those of `desktop/mcp-connection.ts`:
   bridges of the Electron app reach this app too, and the helper that one. Once connected, the helper serves the tools as the app describes them, and
   tells its agent when they differ from its own.
-- `AgentAccess` in the app has the switch and answers the tools. The switch is kept in `native-settings.json`, apart from the Electron app's, in the folder that `--user-data`
+- `AgentAccess` in the app has the switch and answers the tools. The switch is kept in `preferences.json`, apart from the Electron app's, in the folder that `--user-data`
   names. `mcp-connection.json` is there while the app listens; the app that listens first has it.
 
 The SDK reads arguments into dictionaries, without the order of their keys, and refuses half characters and deep nesting without a word an agent can use.
@@ -2333,9 +2335,9 @@ placeholder.
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
 - **What the Electron app kept in its windows' storage** is taken over once, before the first window, where this app has no choice of its own yet: panels (`ElectronViews`), and for each book, when it is opened, the arrangement of the photos and
   a hidden cover. `ElectronStorage` reads Chromium's files (LevelDB) without opening them as a database, so nothing is written there. It does not check their checksums. The grid of the canvas and folded sections are not taken over.
-- **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
+- **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `preferences.json`,
   what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
-  A damaged `native-settings.json` is kept beside the new one as `native-settings.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
+  A damaged `preferences.json` is kept beside the new one as `preferences.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
   `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).

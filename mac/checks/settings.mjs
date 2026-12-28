@@ -44,7 +44,7 @@ try {
   assert.ok(now.texts.includes('Updates are available in the signed macOS release of ImageFlow.'), now.texts.join('|'));
   assert.deepEqual(now.buttons, []);
   await picture('general');
-  const mine = async () => JSON.parse(await readFile(join(app.userData, 'native-settings.json'), 'utf8'));
+  const mine = async () => JSON.parse(await readFile(join(app.userData, 'preferences.json'), 'utf8'));
   assert.deepEqual(await mine(), { agentAccess: true, appearance: 'light', keepOriginals: false });
   console.log('ok   General, and the settings of the Electron app');
 

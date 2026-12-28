@@ -88,8 +88,9 @@ jobs:
       - name: Record the versions the feeds announce
         id: feeds
         run: |
-          version() { node -e 'const f=process.argv[1]; try { console.log(require(f).release?.version ?? "none") } catch { console.log("missing") }' "$PWD/.build/site/updates/$1/darwin-arm64/RELEASES.json"; }
-          echo "feeds=beta:$(version beta) stable:$(version stable)" >> "$GITHUB_OUTPUT"
+          version() { node -e 'const f=process.argv[1]; try { console.log(require(f).release?.version ?? "none") } catch { console.log("missing") }' "$PWD/.build/site/updates/$1/darwin-arm64/${2:-RELEASES}.json"; }
+          # Those of the native app too, and what hands the Electron app over to it (HANDOVER.json).
+          echo "feeds=beta:$(version beta) stable:$(version stable) native-beta:$(version native/beta) native-stable:$(version native/stable) handover-beta:$(version native/beta HANDOVER) handover-stable:$(version native/stable HANDOVER)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
@@ -150,11 +151,11 @@ jobs:
         env:
           EXPECTED: ${{ needs.build.outputs.feeds }}
         run: |
-          live() { curl -fsS "$1/$2/darwin-arm64/RELEASES.json?run=$GITHUB_RUN_ID-$RANDOM" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).release?.version ?? "none"))'; }
+          live() { curl -fsS "$1/$2/darwin-arm64/${3:-RELEASES}.json?run=$GITHUB_RUN_ID-$RANDOM" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).release?.version ?? "none"))'; }
           for base in https://imageflow.uk/updates https://wirhabenzeit.github.io/imageflow/updates; do
             # The Pages CDN caches for up to ten minutes.
             for attempt in $(seq 1 26); do
-              actual="beta:$(live $base beta || echo error) stable:$(live $base stable || echo error)"
+              actual="beta:$(live $base beta || echo error) stable:$(live $base stable || echo error) native-beta:$(live $base native/beta || echo error) native-stable:$(live $base native/stable || echo error) handover-beta:$(live $base native/beta HANDOVER || echo error) handover-stable:$(live $base native/stable HANDOVER || echo error)"
               [ "$actual" = "$EXPECTED" ] && { echo "Live feeds at $base: $actual"; continue 2; }
               sleep 30
             done

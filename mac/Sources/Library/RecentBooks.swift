@@ -8,7 +8,7 @@ public struct RecentBook: Identifiable, Equatable, Sendable {
     var bookmark: Data?
 }
 
-/// The books that were opened last, for Open Recent and the Welcome window: `native-recents.json` beside the app's settings, with their covers in `Recent Covers`. The Electron app keeps a list of
+/// The books that were opened last, for Open Recent and the Welcome window: `recents.json` beside the app's settings, with their covers in `Recent Covers`. The Electron app keeps a list of
 /// its own in `recent-documents.json`; the first start takes over what is in it.
 ///
 /// Nothing of this is ever in a book.
@@ -22,7 +22,10 @@ public final class RecentBooks {
     private let file: URL, covers: URL
 
     public init(folder: URL) {
-        (file, covers) = (folder.appendingPathComponent("native-recents.json"), folder.appendingPathComponent("Recent Covers", isDirectory: true))
+        (file, covers) = (folder.appendingPathComponent("recents.json"), folder.appendingPathComponent("Recent Covers", isDirectory: true))
+        // The name of builds before 1.2.0-beta.1.
+        let old = folder.appendingPathComponent("native-recents.json")
+        if !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: old.path) { try? FileManager.default.moveItem(at: old, to: file) }
         read()
     }
 
