@@ -3,9 +3,6 @@ import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 
-@MainActor
-func makeEditorEngine() -> any EditorEngine { CEFEngine() }
-
 /// The editor in an embedded Chromium (CEF), the engine the Electron app's artwork and print export already use.
 @MainActor
 final class CEFEngine: EditorEngine {

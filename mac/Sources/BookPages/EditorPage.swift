@@ -4,6 +4,7 @@ import Foundation
 /// book as it is now. Nothing listens anywhere, and nobody else can ask.
 public final class EditorPage: Sendable {
     public static let url = BookPageServer.editorOrigin + "/"
+    public static func url(at origins: PageOrigins) -> String { origins.editor + "/" }
     /// The page that presents the book, from this spread on.
     public static func presentation(from spread: String, origins: PageOrigins = .current) -> String {
         var url = URLComponents(string: origins.editor + "/presentation")!

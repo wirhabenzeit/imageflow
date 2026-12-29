@@ -13,15 +13,17 @@ let package = Package(
         .library(name: "ImageFlowModules", targets: ["ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookDocument", "ImageFlowEditing",
             "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowSyncConnection",
             "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowMacViews",
-            "ImageFlowAppSupport", "ImageFlowOpenBook"]),
+            "ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowWebPages"]),
         // What a future iPad app would share, to build for the iOS simulator as a whole. The list is that of mac/check-ios.mjs.
         .library(name: "ImageFlowPortable", targets: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowBookRules", "ImageFlowBookDocument",
             "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
-            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary"]),
+            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary", "ImageFlowWebPages"]),
     ],
     targets: [
         .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookDocument", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
             "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
+        // The pages of a book in WebKit: an iPad has no other engine, and the Mac app shows books with it where the user asks for it.
+        .target(name: "ImageFlowWebPages", dependencies: ["ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Sources/WebPages"),
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
@@ -75,6 +77,7 @@ let package = Package(
         .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
         .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Tests/OpenBookTests"),
+        .testTarget(name: "WebPagesTests", dependencies: ["ImageFlowWebPages", "ImageFlowBookPages", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Tests/WebPagesTests"),
         // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.
         .testTarget(name: "AppTests", path: "Tests/AppTests", exclude: ["ImageFlowApp.xctestplan"]),
     ],

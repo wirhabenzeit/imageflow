@@ -54,6 +54,12 @@ public struct HiddenPageOrigin: Equatable, Sendable {
         return subdomains ? asked.hasSuffix("." + host) && asked.count > host.count + 1 : asked == host
     }
 
+    /// The addresses of the origin as the patterns of a WebKit content rule list, whose expressions know no alternatives. An engine leaves a scheme's own port out of an address.
+    public var contentRules: [String] {
+        let name = (subdomains ? "([^/:@?#]+\\.)+" : "") + host.replacingOccurrences(of: ".", with: "\\.")
+        return schemes.map { "^\($0)://\(name)" + (port.flatMap { [scheme] number in number == Self.defaultPort(scheme) ? nil : ":\(number)" } ?? "") + "/" }
+    }
+
     /// The entries of Chromium's proxy bypass list that let the origin, and nothing else, around the dead proxy.
     var bypass: [String] {
         schemes.map { "\($0)://\(subdomains ? "*." : "")\(host):\(port ?? Self.defaultPort($0))" }
@@ -82,6 +88,7 @@ public final class ReachableSites: @unchecked Sendable {
         let known: [HiddenPageOrigin] = lock.withLock { origins }
         return HiddenPageProxy(known, served: served.compactMap { URLComponents(string: $0).flatMap(EditorRequestRule.origin) }, route: route)
     }
+    public var all: [HiddenPageOrigin] { lock.withLock { origins } }
     /// Those of a list that may be reached.
     public func among(_ sites: [String]) -> [String] {
         let known: Set<String> = lock.withLock { names }
@@ -370,7 +377,9 @@ public enum HiddenPageEvaluation {
     public static func wrap(_ script: String, maxLength: Int) -> String {
         "(async () => { try { const value = await (\(script)\n); return typeof value !== 'string' ? null"
             + " : value.length <= \(maxLength) ? value : value.length; }"
-            + " catch (error) { try { return { error: String((error && error.stack) || error).slice(0, \(maxError)) }; }"
+            + " catch (error) { try { const said = String(error), at = String((error && error.stack) || '');"
+            // Only Chromium's stack begins with the message.
+            + " return { error: (at.includes(said) ? at : said + '\\n' + at).slice(0, \(maxError)) }; }"
             + " catch { return { error: 'The script failed.' }; } } })()"
     }
 

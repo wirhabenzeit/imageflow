@@ -19,13 +19,15 @@ public struct PlatformCapabilities: Equatable, Sendable {
     public var supportsExport: Bool
     /// Templates of one's own can be compiled, which takes a program of its own, and so imported.
     public var supportsTemplateAuthoring: Bool
+    /// There is an engine of the app's own beside the system's to show books with.
+    public var choosesEngine: Bool
 
     public static let macOS = PlatformCapabilities(
         deviceName: "this Mac", capitalizedDeviceName: "This Mac", devicesName: "Macs", fileBrowserName: "Finder", fileBrowserInSentence: "the Finder",
-        supportsLightroom: true, supportsAgents: true, supportsSparkleUpdates: true, supportsExport: true, supportsTemplateAuthoring: true)
+        supportsLightroom: true, supportsAgents: true, supportsSparkleUpdates: true, supportsExport: true, supportsTemplateAuthoring: true, choosesEngine: true)
     public static let iPadOS = PlatformCapabilities(
         deviceName: "this iPad", capitalizedDeviceName: "This iPad", devicesName: "devices", fileBrowserName: "Files", fileBrowserInSentence: "Files",
-        supportsLightroom: false, supportsAgents: false, supportsSparkleUpdates: false, supportsExport: false, supportsTemplateAuthoring: false)
+        supportsLightroom: false, supportsAgents: false, supportsSparkleUpdates: false, supportsExport: false, supportsTemplateAuthoring: false, choosesEngine: false)
     #if os(macOS)
     public static let current = macOS
     #else

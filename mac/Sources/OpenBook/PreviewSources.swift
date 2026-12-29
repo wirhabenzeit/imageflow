@@ -12,7 +12,7 @@ public extension HiddenPageResponse {
 }
 
 extension SwiftPages: PreviewSource {
-    public var pages: HiddenPageHost { host }
+    public var pages: HiddenPageHost { previews }
     public func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
         guard let id = RenderURL.revision(url), let book = server.book(id) else { throw EditorError("The book has changed since.") }
         return (url, sites.among(book.network))

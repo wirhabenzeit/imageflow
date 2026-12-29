@@ -39,7 +39,7 @@ extension SwiftPages {
     private func draw(_ page: CheckPage, of book: PageBook) async throws -> CheckDrawing {
         // One check draws several pages, and the user may have taken the trust back since the first.
         guard book.network.allSatisfy(network.contains) else { throw CheckDrawingFailure("The template of the book may not reach its sites any more. Try again.") }
-        let sentinel = PreviewSentinel(), id = "agent-" + UUID().uuidString, base = BookPageServer.origin + "/render/" + book.id
+        let sentinel = PreviewSentinel(), id = "agent-" + UUID().uuidString, base = server.apart.render + "/render/" + book.id
         var url = URLComponents(string: base)!
         url.queryItems = [URLQueryItem(name: "view", value: page.view)] + [("request", page.request), ("inspect", page.inspect)].compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         // A plus sign in a query is a space for the page.

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowBookPages
 import ImageFlowPageChannel
 
 /// An answer to a hidden page's request.
@@ -98,4 +99,12 @@ extension HiddenView {
 @MainActor
 public protocol HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost
+    /// Where the previews of a book are drawn, if that is another engine than the one for its template, its checks and its print. Nil: there is one engine for all.
+    func makePreviewPages() -> HiddenPageHost?
+    /// Where the live page and the previews are.
+    var origins: PageOrigins { get }
+}
+extension HiddenPageProviding {
+    public func makePreviewPages() -> HiddenPageHost? { nil }
+    public var origins: PageOrigins { .current }
 }

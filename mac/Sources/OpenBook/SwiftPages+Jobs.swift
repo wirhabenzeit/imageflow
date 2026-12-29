@@ -24,8 +24,8 @@ extension SwiftPages {
             host.close(page)
         }
         var timeoutMs = idleMs + 30_000
-        var reply = await host.open(OpenHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000, url: BookPageServer.origin + "/render/" + book.id + view,
-                                                          network: try await prepare(page, BookPageServer.origin + "/render/" + book.id).network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
+        var reply = await host.open(OpenHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000, url: server.apart.render + "/render/" + book.id + view,
+                                                          network: try await prepare(page, server.apart.render + "/render/" + book.id).network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
             guard let self else { throw CancellationError() }
             return try await self.answer(url, upload)
         }

@@ -53,6 +53,15 @@ private struct GeneralPane: View {
         } footer: { Footnote("Pages and PDFs keep the template’s colors.") }
         Section { LabeledContent("Version", value: state.version) }
         if platform.supportsSparkleUpdates { UpdatesSection(state: state.updates) }
+        if platform.choosesEngine {
+            Section("Experimental") {
+                Toggle(isOn: Binding { state.showsBooksWithWebKit } set: { state.onSetShowsBooksWithWebKit?($0) }) {
+                    Text(AppSettingsState.webKitTitle)
+                    Text("The engine of the coming iPad app draws the pages in the window. The Book check and PDFs stay as they are, so a line can break elsewhere in a PDF than in the window.")
+                }
+                if state.showsBooksWithWebKit != state.isShowingBooksWithWebKit { Text(AppSettingsState.engineNote).font(.callout).foregroundStyle(.secondary) }
+            }
+        }
     }
 }
 

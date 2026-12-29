@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 export const portable = ['ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
   'ImageFlowAgents', 'ImageFlowEditing', 'ImageFlowBookTemplate', 'ImageFlowBookPages', 'ImageFlowSync', 'ImageFlowSyncCloudKit', 'ImageFlowSyncSchedule', 'ImageFlowLibrary',
-  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary'];
+  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary', 'ImageFlowWebPages'];
 
 /** The portable modules of a package (`swift package dump-package`), each after those it imports: name, folder, folders left out, and all modules below it. */
 export function plan(manifest, names = portable) {
