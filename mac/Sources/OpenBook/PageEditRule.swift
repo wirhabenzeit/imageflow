@@ -4,11 +4,10 @@ import ImageFlowEditing
 import ImageFlowPageChannel
 
 extension EditRequest.StaleRule {
-    /// How an edit of the page meets a book that is newer than the page's (`requestEdit` of src/page-protocol.ts). Undo is of whatever came last. An edit says what the
+    /// How an edit of the page meets a book that is newer than the page's (`requestEdit` of src/page-protocol.ts). An edit says what the
     /// page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means. nil for an expectation that says
     /// nothing a book could hold.
     public init?(_ request: AppAsksRequestEdit) {
-        guard request.history == nil else { self = .apply; return }
         guard let basis = request.expects else { self = .applyBeside; return }
         var values: [EditRequest.Expectation.Held] = []
         for held in basis.values ?? [] {

@@ -97,7 +97,7 @@ final class BookEditing: DocumentHistory {
         }
         self.isCopy = isCopy
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
-        // A page that shows an edit already draws only what else is new (editor-bridge.js).
+        // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
         drawings.onBook = { [weak self] in
             self?.page?.post(AppEventBookChanged.self, $0)
             self?.onBook?($0)
@@ -273,19 +273,11 @@ final class BookEditing: DocumentHistory {
     }
 
     private func edit(from request: AppAsksRequestEdit) async -> PageEditAnswer {
-        let edit: EditRequest.Edit
-        switch request.history {
-        case "undo": edit = .undo
-        case "redo": edit = .redo
-        default:
-            guard let text = request.operations else { return refuse("UNSUPPORTED_EDIT", Self.unsupported) }
-            guard case .array(let list)? = try? JSONParser.parse(text) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-            edit = .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })
-        }
-        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere,
-        // or the page says what it means.
+        guard case .array(let list)? = try? JSONParser.parse(request.operations) else { return refuse("INVALID_OPERATION", Self.unsupported) }
+        let operations = list.items.map { EditOperation(Record($0.object ?? JObject([]))) }
+        // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
         guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: edit,
+        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: .operations(operations),
                                                       label: request.label, ifStale: rule))
         return await answer(outcome)
     }
@@ -303,7 +295,9 @@ final class BookEditing: DocumentHistory {
             let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])),
                                                           label: label, ifStale: .applyIf(meant)))
             // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
+            // A caption that changed meanwhile is one: the newer one stays.
             if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
+                if let now = try await queue.book().0.photos[photo]?["caption"], now != .text(ExactString(request.before)) { return await answer(outcome) }
                 return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId + "-photo"), basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
             }
             return await answer(outcome)
@@ -337,7 +331,7 @@ final class BookEditing: DocumentHistory {
         let isSame = before.revision == book.revision
         let difference = isSame ? BookDifference(change: "{}", sheets: [], concernsSources: false) : await queue.difference(from: before, to: book)
         onChange?(book.number, difference?.sheets, book.needsReload || difference?.concernsSources != false)
-        // A new picture, text or template comes with the whole book, from whoever reads those (src/host-edits.ts).
+        // A new picture, text or template comes with the whole book, from whoever reads those (mac/web/sheet/hostEdits.ts).
         guard !book.needsReload, let difference, let page, page.isConnected else { return }
         let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.change, undo: book.history.undo, redo: book.history.redo)
         // A page that hangs is not to hold up the others for long; it gets the whole book.

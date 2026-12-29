@@ -5,7 +5,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
-import type { EditOperation, EditOperations } from './desktop';
+import type { EditOperations } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, editBarHost, useBarRevision } from './EditBar';
@@ -19,7 +19,7 @@ import type { Edit } from './Inspector';
 import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
-import type { EmbeddedFinishRef } from './embedded-editor';
+import type { FinishRef } from './editor-session';
 
 // The field as the operation `set_parameter` of src/project-commands.ts names it.
 function fieldAddress(spread: string, { scope, page, owner }: EditTarget) {
@@ -39,8 +39,8 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   shown: (showing: boolean) => void;
   notice: (message: string) => void;
   caption?: { summary: ProjectSummary; usage: SourceUsage };
-  // Embedded editor lifecycle: finish this editor explicitly and wait for its save, instead of clicking Done.
-  finishRef?: EmbeddedFinishRef;
+  // For a page that finishes the editor itself: save as Done does and wait for its save.
+  finishRef?: FinishRef;
 }) {
   const layout = scopeSpread(spread, target.page)?.definition ?? '';
   // One stable frame and baseline per opening. Saves and unrelated book redraws never replace pending typing.
@@ -131,12 +131,11 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     const value = draft.current;
     // A caption saves as Edit Caption… does, switching on Show caption for a photo's first caption (UI-014).
     const captioned = opened.caption?.photo && caption && { ...opened.caption, photo: opened.caption.photo, summary: caption.summary };
-    const captionOperations: EditOperation[] = [];
     const applied = await edit((files) => (captioned
-      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value, captionOperations)
+      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
     opened.param.label + ' updated', opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]
-      : captioned ? { caption: { photo: captioned.photo, caption: value, before: opened.before, ...captioned.at } } : () => captionOperations);
+      : captioned ? { caption: { photo: captioned.photo, caption: value, before: opened.before, ...captioned.at } } : undefined);
     if (applied) {
       forgetInlineDraft(opened.backup);
       setSaved(true);
@@ -152,8 +151,8 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       settleFinish(new Error(message));
     }
   }
-  // The embedded lifecycle flushes the same Done path, waiting until the frame reports its draft and the save commits.
-  function finishEmbedded() {
+  // Goes the same way as Done, waiting until the frame reports its draft and the save commits.
+  function finishNow() {
     if (finishRun.current) return finishRun.current;
     if (saved) { close(); return Promise.resolve(); }
     // A frame that already failed reported why. Flushing it would clear that message (`flush` resets the error)
@@ -168,8 +167,8 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     if (!finishWait.current) return;
     if (failed || flushTimedOut) settleFinish(new Error(error || 'The text editor did not respond.'));
   }, [failed, flushTimedOut, error]);
-  const finishLatest = useRef(finishEmbedded);
-  finishLatest.current = finishEmbedded;
+  const finishLatest = useRef(finishNow);
+  finishLatest.current = finishNow;
   useEffect(() => {
     if (!finishRef) return;
     const finish = () => finishLatest.current();

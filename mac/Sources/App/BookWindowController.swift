@@ -112,6 +112,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let notices = PageNoticeState()
     /// For the checks: what would have been opened.
     var filesOpened: [String] = []
+    /// For the checks: the files the page last asked for.
+    var filesAsked: AppAsksChooseFiles?
     /// The windows in which its texts are edited.
     lazy var textEditors = TextEditors(self)
     /// Manage Assets, once it was opened.
@@ -315,7 +317,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     /// Runs one of the open crop or text editor's edit-bar actions (`zoom`, `reset`, `turn`, `remove`, `caption`,
-    /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
+    /// `format`, `done`, `discard`) in the page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
     func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
         guard pageToCommand() != nil else { return }
@@ -348,8 +350,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.editing.connect(next)
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
-            guard let self, let browser = self.browser else { return PageMenuChoice() }
-            let chosen = await self.pageMenu.show(self.check.added(to: ask), in: browser)
+            guard let self else { return PageMenuChoice() }
+            let chosen = await self.pageMenu.show(self.check.added(to: ask))
             return PageMenuChoice(id: self.check.takes(chosen) ? nil : chosen)
         }
         next.answer(AppAsksCanvasInfo.self) { [weak self] ask in

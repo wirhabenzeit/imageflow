@@ -1,0 +1,33 @@
+/* The page of the sheet editor. The app lays it out at the sheet's size and draws everything around it (mac/README.md,
+   "The live sheet"), so the one sheet is the whole stage: no zoom, no scroll, no panels, none of the chrome that
+   styles.css gives the editor's canvas of many sheets. The frame fills the page, and the sheet's own marks stay out of
+   the app's way. */
+html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overflow: hidden; background: #fff; }
+
+/* The shell is the sheet's place, nothing else; the app focuses it for the keys. */
+.sheet-editor { display: block; min-width: 0; min-height: 0; }
+.sheet-editor .canvas { position: absolute; inset: 0; overflow: hidden; background: #fff; }
+.sheet-editor .canvas:focus-visible { outline: none; }
+.sheet-editor .stage { position: absolute; inset: 0; display: block; margin: 0; padding: 0; border: 0; gap: 0;
+  max-width: none; grid-template: none; overflow: hidden; }
+.sheet-editor .canvas-sheet { position: absolute; inset: 0; display: block; margin: 0; padding: 0; gap: 0; }
+.sheet-editor .canvas-sheet-frame { position: absolute; inset: 0; max-width: none; max-height: none;
+  aspect-ratio: auto; margin: 0; box-shadow: none; background: #fff; }
+
+/* What the page draws over the sheet for an editor that opens on it is hidden: the app outlines what is being edited itself (event `edited`), twice as thick at every zoom, and
+   an editor over a full-bleed photo casts no shadow across the gutter. */
+.sheet-editor .edit-target.active { border-color: transparent; }
+.sheet-editor .crop-window { outline-color: transparent; box-shadow: none; }
+.sheet-editor .inline-editor.showing { box-shadow: none; }
+/* The bars of an open editor are the app's own, below the canvas; they stay laid out, only invisible, so the flyouts
+   anchored to them (a discarded draft, a save that failed) still show on the page. */
+.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *) { visibility: hidden; pointer-events: none; }
+.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact) .bar-flyout { visibility: visible; pointer-events: auto; }
+.sheet-editor .edit-popover-compact { background: none; border-color: transparent; box-shadow: none; outline: none; pointer-events: none; }
+/* Where the bars are laid out: over the whole sheet, which stays the pointer's but for what opens on it. */
+.sheet-editor .sheet-bars { position: absolute; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; container-type: size; }
+.sheet-editor .sheet-bars > :not(.edit-popover-compact, .inline-editor-bar, .crop-toolbar) { pointer-events: auto; }
+/* The faded photo around the crop of one page does not reach across the gutter (CropLayer.tsx). */
+.sheet-editor .crop-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.sheet-editor .crop-layer[data-side="left"] { clip-path: inset(0 50% 0 0); }
+.sheet-editor .crop-layer[data-side="right"] { clip-path: inset(0 0 0 50%); }

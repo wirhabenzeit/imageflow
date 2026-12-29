@@ -241,6 +241,7 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await writeFile(index, now);
     await until('the message is gone', async () => await window.status() === 'Loaded the book as it changed on disk.', 60);
     await until('the parameter is gone', async () => (await window.edit('probe', 'x')).outcome === 'refused', 30);
+    await until('the live sheet drawn from the mended template', async () => { const drawn = await window.drawn(); return drawn && drawn !== before; }, 30);
     assert.deepEqual((await report()).findings.filter(one => one.severity === 'error' && one.code.startsWith('template-')), []);
   });
   await check('template: one that never ends loading holds up neither an edit nor quitting', async () => {

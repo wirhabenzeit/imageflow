@@ -108,7 +108,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         var items = ask.items
         let end = items.lastIndex { $0.id == nil && $0.submenu == nil } ?? items.count
         items.insert(contentsOf: [PageMenuItem(), PageMenuItem(id: Self.checkSpread, label: "Check This Spread")], at: end)
-        return AppAsksShowMenu(items: items, x: ask.x, y: ask.y, sheet: ask.sheet)
+        return AppAsksShowMenu(items: items, sheet: ask.sheet)
     }
 
     /// The entry that was chosen is the app's own, and done.

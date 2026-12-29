@@ -1,7 +1,7 @@
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton, DiscardPrompt } from './EditingBar';
-import type { EditOperation, ProjectSummary } from './desktop';
+import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import type { Edit } from './Inspector';
 import { captionSwitch, resolveValue } from './parameters';
@@ -41,24 +41,18 @@ const shownCaption = (files: Pick<ProjectSummary, 'photoIndex' | 'photoProvided'
 /**
  * Saves a caption. The first caption of a photo switches on the box it was entered at, as a switch that is off prints
  * nothing; changing one that was there leaves a switch the user turned off alone. `find` is the box as it is when the
- * edit applies, or undefined when it no longer holds the photo. The change writes what it did to `operations`, as commands, with `address` for
- * the box.
+ * edit applies, or undefined when it no longer holds the photo.
  */
 export function captionEdit(summary: Pick<ProjectSummary, 'photoIndex' | 'photoProvided'>, photo: string, value: string,
-  toggle?: { parameters: Parameters; find: (files: ProjectFiles) => SpreadState['boxes'][string] | undefined; address?: Record<string, unknown> },
-  operations: EditOperation[] = []): Edit {
+  toggle?: { parameters: Parameters; find: (files: ProjectFiles) => SpreadState['boxes'][string] | undefined }): Edit {
   const first = !shownCaption(summary, photo).trim() && !!value.trim();
   return (files) => {
     const entry = files.photoIndex[photo];
     if (!entry) return;
     entry.caption = value;
-    operations.splice(0, operations.length, { op: 'set_photo_metadata', photo, values: { caption: value } });
     const key = captionSwitch(toggle?.parameters);
     const box = first && key !== undefined ? toggle!.find(files) : undefined;
-    if (box && box.photo === photo && resolveValue(toggle!.parameters[key!], box.params[key!]) !== true) {
-      box.params[key!] = true;
-      operations.push({ op: 'set_parameter', scope: 'box', ...toggle!.address, key: key!, value: true });
-    }
+    if (box && box.photo === photo && resolveValue(toggle!.parameters[key!], box.params[key!]) !== true) box.params[key!] = true;
   };
 }
 
@@ -66,9 +60,10 @@ export function captionEdit(summary: Pick<ProjectSummary, 'photoIndex' | 'photoP
 // elsewhere deselects the photo; Escape keeps the saved caption, after asking when one was typed.
 // `printed` is false at a box whose layout never prints the caption (`printsCaption`); the field says so, as a caption
 // typed there changes nothing on this page.
-export function CaptionField({ summary, photo, label = 'Caption', usage, save, autoFocus = false, done, printed }: {
+// `typing` is told when typing begins, for a host that has to know which caption was shown then.
+export function CaptionField({ summary, photo, label = 'Caption', usage, save, typing, autoFocus = false, done, printed }: {
   summary: ProjectSummary; photo: string; label?: string; usage: SourceUsage; save: (caption: string) => void; autoFocus?: boolean; done?: () => void;
-  printed?: boolean;
+  printed?: boolean; typing?: () => void;
 }) {
   const id = useId();
   const saved = summary.photoIndex[photo]?.caption ?? '';
@@ -78,7 +73,11 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
   const typed = useRef<string>(undefined);
   const live = useRef({ saved, save });
   live.current = { saved, save };
-  const type = (value: string | undefined) => { typed.current = value; setDraft(value); };
+  const type = (value: string | undefined) => {
+    if (value !== undefined && typed.current === undefined) typing?.();
+    typed.current = value;
+    setDraft(value);
+  };
   // Escape asks before it takes back a caption that was typed (DiscardPrompt). While it asks, the field losing focus to
   // the question does not save (`held`); the field going away still does.
   const field = useRef<HTMLTextAreaElement>(null);
@@ -132,8 +131,8 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
 // The panel of the crop toolbar's Caption… button (`CropBar`), beside the box's own settings such as Show caption. At a
 // box that doesn't print captions (`printed` false) there is no button, as a caption typed there looks like a failed edit
 // (UI-017); Edit Caption… still opens the panel, which says so.
-export function CaptionPanel({ summary, photo, usage, save, printed, hide }: {
-  summary: ProjectSummary; photo: string; usage: SourceUsage; save: (caption: string) => void; printed?: boolean; hide: () => void;
+export function CaptionPanel({ summary, photo, usage, save, typing, printed, hide }: {
+  summary: ProjectSummary; photo: string; usage: SourceUsage; save: (caption: string) => void; typing?: () => void; printed?: boolean; hide: () => void;
 }) {
   // The toolbar's part that holds the button and this panel.
   const root = useRef<HTMLElement | null>(null);
@@ -162,6 +161,6 @@ export function CaptionPanel({ summary, photo, usage, save, printed, hide }: {
   }, []);
   return <div ref={(node) => { root.current = node?.parentElement ?? null; }} className="bar-flyout crop-action-panel" role="dialog" aria-label="Photo caption">
     <header><strong>Caption</strong><CloseButton label="Close caption" close={close} /></header>
-    <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} autoFocus done={close} label="Text" printed={printed} />
+    <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} typing={typing} autoFocus done={close} label="Text" printed={printed} />
   </div>;
 }

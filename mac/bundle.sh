@@ -65,9 +65,12 @@ editor_app() {
   if [[ ! -f dist/index.html ]]; then lacks "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)"; return; fi
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
-  # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
-  cp mac/web/page-host.generated.js "$1/Resources/editor/page-host.js"
-  cp mac/web/editor-bridge.js mac/web/live-editor.mjs mac/web/presentation-bridge.js "$1/Resources/editor/"
+  # The editor of the Electron app, which nothing here opens.
+  rm -f "$1/Resources/editor/assets/"App-*
+  # The page of the sheet that is edited, and what connects the presentation to the app (mac/Sources/BookPages/EditorPage.swift).
+  cp mac/web/sheet-editor.generated.js "$1/Resources/editor/sheet-editor.js"
+  cp mac/web/sheet-editor.generated.css "$1/Resources/editor/sheet-editor.css"
+  cp mac/web/presentation-bridge.generated.js "$1/Resources/editor/presentation-bridge.js"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/OpenBook/BookSites.swift).
 own_templates() {

@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowBookTemplate
 import ImageFlowEditing

@@ -77,9 +77,6 @@ const pageMenuItem = named('PageMenuItem', z.object({
   id: string.optional(), label: string.optional(), enabled: boolean.optional(),
   /** Shows the menu's checkmark. */
   checked: boolean.optional(),
-  toolTip: string.optional(),
-  /** A key shown beside the entry, one of `popupShortcuts` (src/desktop.ts), which the page handles itself. */
-  shortcut: string.optional(),
   get submenu() { return z.array(pageMenuItem).optional(); },
 }));
 
@@ -122,15 +119,14 @@ const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['appl
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
   ping: { params: ping(), result: pong },
-  /** An edit of a book the app edits itself (docs/decisions/0018, decision 2), or a step of its history. `operations` is
-   * the JSON of a list of operations of src/project-commands.ts; without it and `history` the page has no words for the
-   * edit yet, and the app says so to the user. `basedOn` is the revision the edit was made against: a session that has
+  /** An edit of a book the app edits itself (docs/decisions/0018, decision 2). `operations` is
+   * the JSON of a list of operations of src/project-commands.ts. `basedOn` is the revision the edit was made against: a session that has
    * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
    * that holds there. The same `operationId` is never carried out twice.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional(), expects: pageEditBasis.optional() },
+  requestEdit: asks({ operationId: string, basedOn: string, operations: string, label: string.optional(), expects: pageEditBasis.optional() },
     pageEditAnswer),
   /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
    * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
@@ -139,14 +135,13 @@ export const appAsks = {
   saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional(),
     ofPhoto: boolean.optional() },
     pageEditAnswer),
-  /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
-   * comes when it closes: the entry that was chosen, if there is one. */
-  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional(),
+  /** Shows a menu of the system at the pointer. The answer comes when it closes: the entry that was chosen, if there is one. */
+  showMenu: asks({ items: z.array(pageMenuItem),
     /** It is the menu of the selected sheet: the app adds Check This Spread where its Book check found something there. */
     sheet: z.boolean().optional() },
     named('PageMenuChoice', z.object({ id: string.optional() }))),
   /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
-   * (src/canvas-guides.ts). Sent when it changes. */
+   * (mac/web/sheet/canvasGuides.ts). Sent when it changes. */
   canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
@@ -158,8 +153,6 @@ export const appAsks = {
   startPresentation: asks({ spread: string }, done),
   /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */
   arrowKey: asks({ key: z.enum(['up', 'down', 'left', 'right']) }, done),
-  /** Shows the layouts of the selected sheet, for a cover that has none yet. */
-  showLayouts: asks({}, done),
   /** What the page has to tell the user: in the Electron app its status bar says it. `isError`: something did not work. A request, since each one counts. */
   showNotice: asks({ text: string, isError: boolean }, done),
   /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from.
@@ -175,7 +168,7 @@ export const pageAsks = {
   /** For tests and measurements: nothing in the product sends it. */
   ping: { params: ping(), result: pong },
   /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
-   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/web/live-editor.mjs). */
+   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/web/sheet/editBar.ts). */
   editBarAction: asks({ name: string, payload: z.record(string, parameterValue).optional() }, done),
   /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
   selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },

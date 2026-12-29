@@ -1,12 +1,33 @@
 // Starts the built app on a copy of a book in a temporary folder, with a home and user data of its own, and sends it the test commands of
 // mac/Sources/App/DocumentTestControl.swift. `withApp` is for the checks of one window.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+// Scripts for the page of the book's window, which has them in mac/web/sheet/testHook.ts.
+/** A promise of the book the page has; none while it loads. */
+export const pageBook = 'Promise.resolve(window.__imageflowSheetTest?.book())';
+/** A function that opens the editor of a box or field, as the app's Inspector has the page do. */
+export const pageSelect = 'window.__imageflowSheetTest.select';
+/** A function that opens an editor by its name, or that of an element, as the app has the page do for its book settings. */
+export const pageOpenEditor = 'window.__imageflowSheetTest.openEditor';
+/** What the user edits on the page, as the page tells the app; empty for nothing. */
+export const pageEditing = '(window.__imageflowSheetTest?.editing() ?? "")';
+
+/** The processes an app has started for its pages. */
+export function helpersOf({ pid }) {
+  try { return execFileSync('/usr/bin/pgrep', ['-P', String(pid)], { encoding: 'utf8' }).trim().split('\n').map(Number); } catch { return []; }
+}
+/** Deletes the folder of an app that has ended. Its helpers (`helpersOf`, asked while it ran) can outlive it by a second and write their log there, so they go first. */
+export async function clearAway(folder, helpers) {
+  const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (const end = Date.now() + 10_000; helpers.some(isAlive) && Date.now() < end;) await sleep(20);
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 
 /** `source`: the book, or null for the app without one. `prepare` gets the folders, and what the app is started with, before it starts. `bundle`: another build than that of mac/build.sh. */
 export async function launch({ source = 'sample/starter', env = {}, args = [], prepare, bundle = '.build/mac/ImageFlow.app' } = {}) {
@@ -25,6 +46,7 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
     env: { ...process.env, ...variables, ...env },
     stdio: ['pipe', 'ignore', 'pipe'] });
   const app = { child, work, home, userData, book, log: '', ended: undefined }, waiting = new Map();
+  let helpers = [];
   let last = 0;
   child.on('exit', (code, signal) => { app.ended = { code, signal }; for (const answer of waiting.values()) answer({ error: 'The app has ended' }); });
   createInterface({ input: child.stderr }).on('line', (line) => {
@@ -35,6 +57,7 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
   });
   /** One command to the app; `inWindow` one to the book's window (TestControl.swift). */
   app.ask = (command, seconds = 30) => new Promise((done, failed) => {
+    if (command.cmd === 'quit') helpers = helpersOf(child);
     const id = ++last, late = setTimeout(() => failed(new Error('No answer to ' + JSON.stringify(command))), seconds * 1000);
     waiting.set(id, (reply) => { clearTimeout(late); if (reply.error) failed(new Error(reply.error + ', for ' + JSON.stringify(command))); else done(reply); });
     child.stdin.write(JSON.stringify({ book: 'Book', ...command, id }) + '\n');
@@ -58,8 +81,8 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
   /** The book is open and its page runs. */
   app.opened = () => app.until('the book is open', async () => (await app.document())?.page, 60);
   app.stop = async () => {
-    if (!app.ended) { child.kill('SIGKILL'); await app.until('the app has ended', () => app.ended, 5).catch(() => {}); }
-    await rm(work, { recursive: true, force: true, maxRetries: 5 });
+    if (!app.ended) { helpers = helpersOf(child); child.kill('SIGKILL'); await app.until('the app has ended', () => app.ended, 5).catch(() => {}); }
+    await clearAway(work, helpers);
   };
   return app;
 }

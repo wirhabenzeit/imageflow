@@ -49,9 +49,9 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
     'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
-  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/web/page-host.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
-    'tests/mac-host-surfaces.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
-  assert.equal(desktopRelevant(['mac/web/page-host.ts', 'src/page-protocol.ts']), true, 'the native app together with shared code');
+  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/web/page-base.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
+    'tests/mac-icloud-signing.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
+  assert.equal(desktopRelevant(['mac/web/page-base.ts', 'src/page-protocol.ts']), true, 'the native app together with shared code');
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
 });
 
@@ -69,7 +69,7 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
   for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-host.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   // The job compiles the app too, which these decide.
   for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   assert.match(await readFile('.github/workflows/ci.yml', 'utf8'), /\n      - name: Compile the app\n        run: bash mac\/build\.sh\n/);

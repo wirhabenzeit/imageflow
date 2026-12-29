@@ -24,7 +24,7 @@ import { EditBar, useBarRevision, useNativeBar } from './EditBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, editorOperations, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
-import type { EmbeddedFinishRef } from './embedded-editor';
+import type { FinishRef } from './editor-session';
 
 // Template components report values from an isolated frame. Apply each valid change through the app's save
 // queue, keeping the frame mounted while the book renders. Closing flushes any field still being typed.
@@ -57,8 +57,8 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   prepare?: () => Promise<string | void>;
   // The network origins the book may reach now; when they change, the frame loads again under the new policy.
   network?: string;
-  // Embedded editor lifecycle: flush the frame, wait for its save and report failure or completion.
-  finishRef?: EmbeddedFinishRef;
+  // For a page that finishes the editor itself: flush the frame, wait for its save and report failure or completion.
+  finishRef?: FinishRef;
 }) {
   const spread = scopeSpread(sheet, target.page) ?? sheet;
   const element = target.kind === 'element' ? target.element : '';
@@ -298,7 +298,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     if (await apply(draft.current, spreadDraft.current, local)) setClosing(true);
     else settleFinish(new Error(lastFailure.current || error || 'The editor could not be saved.'));
   }
-  function finishEmbedded() {
+  function finishNow() {
     if (finishRun.current) return finishRun.current;
     if (failed) return Promise.reject(new Error(error || 'The editor failed.'));
     if (stale) return Promise.reject(new Error(subject + ' changed. Reopen the editor to continue.'));
@@ -321,8 +321,8 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     else if (stale) settleFinish(new Error(subject + ' changed. Reopen the editor to continue.'));
     else if (blocked) settleFinish(new Error(blocked));
   }, [failed, flushTimedOut, error, saveRejected, stale, blocked, subject]);
-  const finishLatest = useRef(finishEmbedded);
-  finishLatest.current = finishEmbedded;
+  const finishLatest = useRef(finishNow);
+  finishLatest.current = finishNow;
   useEffect(() => {
     if (!finishRef) return;
     const finish = () => finishLatest.current();

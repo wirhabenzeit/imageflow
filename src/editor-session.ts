@@ -4,6 +4,9 @@ import { resolveParams, sameValue } from './parameters';
 import { coverInstance, scopeSpread, sheetIn } from './project';
 import type { PageSide, SpreadState, Values } from './project';
 
+/** Where an open editor puts how it is finished, for a page that does so itself: it saves, closes, and resolves then, or fails and stays open. */
+export type FinishRef = { current: (() => Promise<void>) | null };
+
 // What an open custom editor works on, and the rules that keep its saves safe while the book changes around it.
 //
 // An editor is opened from one spread: an element's editor for that element, or a document editor for document

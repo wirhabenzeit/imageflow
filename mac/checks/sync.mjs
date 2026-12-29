@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pageBook } from './document-app.mjs';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
@@ -165,7 +166,7 @@ class Mac {
   has(spread, value, limit) { return until(this.name + ' has “' + value + '”', async () => (await this.sync().catch(() => {}), (await this.headings())[spread] === value), limit); }
   /** Until the page itself has the heading. It takes a change, or loads the whole book if the change comes while it is still loading. */
   draws(spread, value) {
-    const script = 'window.imageflow ? window.imageflow.currentProject().then(one => JSON.stringify(one.value.project)) : null';
+    const script = pageBook + '.then(one => one ? JSON.stringify(one.project) : null)';
     return until(this.name + '’s page has “' + value + '”', async () => {
       const { result } = await this.request({ cmd: 'window', book: 'Coast', command: { cmd: 'eval', script } }).catch(() => ({}));
       let project = result ? JSON.parse(result) : null;

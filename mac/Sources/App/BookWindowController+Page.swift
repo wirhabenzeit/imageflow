@@ -11,7 +11,6 @@ extension BookWindowController {
     func connectPage(_ page: PageChannel) {
         page.observe(PageEventSelection.self) { [weak self] in self?.take($0) }
         page.answer(AppAsksArrowKey.self) { [weak self] in PageActionResult(ok: self?.step($0.key) ?? false) }
-        page.answer(AppAsksShowLayouts.self) { [weak self] _ in PageActionResult(ok: self?.showLayoutChoices() ?? false) }
         page.answer(AppAsksShowNotice.self) { [weak self] in
             self?.show(notice: $0.text, isError: $0.isError)
             return PageActionResult(ok: true)
@@ -103,22 +102,13 @@ extension BookWindowController {
         if let name = names[key] { step(name) }
     }
 
-    /// "Choose a cover layout": the Inspector with its layouts open.
-    private func showLayoutChoices() -> Bool {
-        if inspector.mode != .expanded { inspector.setMode(.expanded) }
-        inspector.sections.layouts.isOpen = true
-        inspector.pane.scroll(to: 0)
-        return true
-    }
-
     /// For the checks: where the user is, and what the panels are about.
     var placeForChecks: [String: Any] {
         ["sheet": requested, "spread": selectedSpread ?? NSNull(), "side": selectedSide?.rawValue ?? NSNull(), "isLive": active == requested && pending == nil,
          "page": selectedPage?.rawValue ?? NSNull(), "layouts": inspector.layoutPicker.state.page ?? NSNull(), "inspector": inspector.sections.parameters.state.page ?? NSNull(),
          "current": inspector.layoutPicker.state.current ?? NSNull(), "outline": canvas.document.pageOutline.map { [$0.side.rawValue, $0.isSplit] as [Any] } ?? NSNull(),
          "halves": shownSheets?.pages.halves.map { $0.map(\.rawValue) } ?? [], "split": shownSheets?.split.sorted() ?? [], "reported": reportedSelection?.page ?? NSNull(),
-         "notice": notices.notice.map { ["text": $0.text, "isError": $0.isError] as [String: Any] } ?? NSNull(), "opened": filesOpened, "quickLook": assetStrip.isQuickLookOpen,
-         "layoutsOpen": inspector.isShown && inspector.sections.layouts.isOpen]
+         "notice": notices.notice.map { ["text": $0.text, "isError": $0.isError] as [String: Any] } ?? NSNull(), "opened": filesOpened, "asksFor": filesAsked?.kind ?? NSNull(), "quickLook": assetStrip.isQuickLookOpen]
     }
 
     // MARK: Notices
@@ -198,7 +188,9 @@ extension BookWindowController {
     }
 
     private func chooseFiles(_ ask: AppAsksChooseFiles) -> Bool {
-        guard acceptsEdits, let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return false }
+        guard acceptsEdits, sidebar.state?.ids.contains(ask.spread) == true else { return false }
+        // A check answers it (`place` of TestControl).
+        if BookJobs.automated { filesAsked = ask; return true }
         let isPhoto = ask.kind == "photo", panel = NSOpenPanel()
         panel.title = isPhoto ? "Choose Photo" : "Choose Markdown File"
         panel.prompt = "Choose"
@@ -207,15 +199,16 @@ extension BookWindowController {
         panel.allowedContentTypes = isPhoto ? [.image] : UTType(filenameExtension: "md").map { [$0] } ?? []
         panel.beginSheetModal(for: bookWindow) { [weak self] response in
             guard response == .OK, let path = panel.url?.path else { return }
-            self?.importFile(path, isPhoto: isPhoto, spread: ask.spread, sheet: sheet, box: ask.box, page: ask.page.flatMap(PageSide.init))
+            self?.importFile(path, for: ask)
         }
         return true
     }
     /// One step of Undo: the file into the book, and into the box.
-    func importFile(_ path: String, isPhoto: Bool, spread: String, sheet: Int, box: String, page: PageSide?) {
-        let place = SheetPlace(kind: isPhoto ? "photo" : "markdown", id: box, page: page?.rawValue, x: 0, y: 0, width: 1, height: 1), mode = assets?.importPolicy ?? "copy"
+    func importFile(_ path: String, for ask: AppAsksChooseFiles) {
+        guard let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return }
+        let place = SheetPlace(kind: ask.kind == "photo" ? "photo" : "markdown", id: ask.box, page: ask.page, x: 0, y: 0, width: 1, height: 1), mode = assets?.importPolicy ?? "copy"
         report("Importing files…")
-        changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: spread, half: page ?? .left, place: place)).words }
+        changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: ask.spread, half: ask.page.flatMap(PageSide.init) ?? .left, place: place)).words }
     }
 }
 

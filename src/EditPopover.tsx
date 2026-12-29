@@ -22,7 +22,7 @@ import type { PageSide, Project, SpreadState, Values } from './project';
 import { editBlocks, editorOwns, fieldPath, fieldsOf, parameterAddress, plainFields, withDrafts, writeField } from './inspector-model';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import { usePanelModel } from './panel-model';
-import type { EmbeddedFinishRef } from './embedded-editor';
+import type { FinishRef } from './editor-session';
 
 type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
@@ -62,8 +62,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Other things to do with what is edited, after the controls, and a Markdown box's text source, before them.
   actions?: { id: string; label: string; run: () => void }[]; source?: TextSource;
   textFallback?: { parameter: string; text: string; label: string };
-  // Embedded editor lifecycle: apply the drafts, close only after the save commits, and report failures.
-  finishRef?: EmbeddedFinishRef;
+  // For a page that finishes the editor itself: apply the drafts, close only after the save commits, and report failures.
+  finishRef?: FinishRef;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
@@ -164,8 +164,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   }
   // Done and Close apply what was typed. While editing is paused nothing can be applied, so they ask as Escape does.
   const finish = () => { if (blocked) leave(); else applyThen(close); };
-  // Embedded lifecycle: apply drafts and close only when the queued save committed; keep the popover open on failure.
-  const finishEmbedded = async () => {
+  // Applies the drafts and closes only when the queued save committed; the popover stays open on failure.
+  const finishNow = async () => {
     if (blocked) throw new Error(blocked);
     held.current = [];
     setAsking(undefined);
@@ -184,8 +184,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   };
   const latest = useRef(applyThen);
   latest.current = applyThen;
-  const finishLatest = useRef(finishEmbedded);
-  finishLatest.current = finishEmbedded;
+  const finishLatest = useRef(finishNow);
+  finishLatest.current = finishNow;
   useEffect(() => {
     if (!finishRef) return;
     const finish = () => finishLatest.current();

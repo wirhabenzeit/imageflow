@@ -60,7 +60,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         for fold in [sections.layouts, sections.contents.fold] { fold.onChange = { [weak self] in self?.tilesMayBeDue() } }
         layoutPicker.onChoose = { [weak self] definition in self?.perform(definition) }
         // A content row selects its element on the canvas: the live editor opens the editor a click on the
-        // box itself would (editor-bridge.js replays a click at a point the frame picks inside it).
+        // box itself would (`selectOwner` of src/page-protocol.ts).
         sections.contents.onSelect = { [weak self] item in self?.selectContent(item) }
         sections.contents.thumbnailPath = { [weak book] photo in
             book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
@@ -268,9 +268,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     // MARK: - Selecting on the canvas
 
     /// A click on an On-this-spread row: the live editor selects that element, opening the same editor a
-    /// click on the box itself would. The page (editor-bridge.js `__imageflowSelect`) asks the live frame
-    /// where the element is drawn, replays a real click at a point nothing above it covers, and the React
-    /// editor's own stage handling opens the crop, text or element editor for it.
+    /// click on the box itself would. The page (`selectOwner` of mac/web/sheet/lifecycle.ts) finds it among what
+    /// the live frame has drawn, and opens the crop, text or element editor for it.
     func selectContent(_ item: InspectorContentItem) {
         guard let page = book.pageToCommand() else { return }
         let text = item.isText ? item.edits : nil
@@ -283,7 +282,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private static let editorPatience = Duration.seconds(60)
 
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
-    /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
+    /// so no marked node has to be drawn (`openEditor` of mac/web/sheet/lifecycle.ts).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
         guard let page = book.pageToCommand() else {
             NSSound.beep()

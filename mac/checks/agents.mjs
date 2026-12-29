@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pageBook, pageEditing, pageOpenEditor } from './document-app.mjs';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import sharp from 'sharp';
@@ -274,8 +275,8 @@ try {
   await check('what the user changes in an open editor is saved, whatever an agent does beside it', async () => {
     const { ids } = await window.settled(), before = await shown();
     await window.select(ids.indexOf('dial'));
-    const editing = () => window.evaluate('JSON.stringify(window.__imageflowEditing ?? "")');
-    await window.evaluate(`(void window.__imageflowOpenEditor({ element: 'dial' }), 'true')`);
+    const editing = () => window.evaluate(`JSON.stringify(${pageEditing})`);
+    await window.evaluate(`(void ${pageOpenEditor}({ element: 'dial' }), 'true')`);
     await until('the editor is open', async () => await editing() === 'element editor', 30);
     const turns = async () => spread(await saved('project'), 'dial').elements.dial.params?.turns ?? 0;
     const click = async () => { const last = await turns(); await window.click(0.5, 0.5); return last; };
@@ -439,7 +440,7 @@ try {
     assert.equal((await apply([heading('coast', 'After the import')])).result.structuredContent.committed, true);
     // A page that is still loading has the edit from the book it loads, and takes no change. So the page itself is asked.
     await until('the page has the edit', async () => {
-      const script = "window.imageflow ? window.imageflow.currentProject().then(one => one.value.project.spreads.find(one => one.id === 'coast').params.heading) : null";
+      const script = pageBook + ".then(one => one ? one.project.spreads.find(one => one.id === 'coast').params.heading : null)";
       const { result } = await app.request({ cmd: 'window', book: 'Agents', command: { cmd: 'eval', script } }).catch(() => ({}));
       return result?.includes('After the import') && (await shown()).isCurrent;
     }, 40);

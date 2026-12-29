@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import { CloseButton, useBarFlyout } from './EditingBar';
 import { Field } from './Fields';
-import type { EditOperation, ProjectSummary } from './desktop';
+import type { EditOperation, DesktopApi, ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { boxBase } from './project';
 import { takePhotoOut } from './photo-sets';
@@ -14,6 +14,7 @@ import type { EditBarItem } from './edit-bar';
 import { openMarkdown } from './markdown-open';
 import type { SourceRef } from './source-items';
 import { centered, placementIn, setPlacement } from './spread';
+import type { Placement } from './spread';
 
 // The platform's part of a box editor: what fills the box. Photos and Markdown are ImageFlow's own content, so
 // their assignment, crop and text flow are edited here, next to the template's box parameters, wherever the box
@@ -23,14 +24,16 @@ import { centered, placementIn, setPlacement } from './spread';
 export type BoxOperation = (spread: PhotoLayout) => EditOperation | undefined;
 type Change<T = SpreadState> = (update: (spread: T) => void, notice: string, operation: BoxOperation) => void;
 type PhotoLayout = Pick<SpreadState, 'definition' | 'boxes'>;
+/** Takes a crop that was entered as numbers or reset, for a caller that says what the user did rather than change the layout. */
+type SetCrop = (placement: Placement, notice: string) => void;
 
 /** The crop a box has, as the command that sets it. */
 const cropOperation = ({ boxes, definition }: PhotoLayout, box: string) =>
   boxes[box]?.photo ? { op: 'set_crop', ...placementIn(boxes[box], definition) } : undefined;
 
 // What a box's editor and the crop toolbar's menu do with its photo: choose another, take it out, and its crop as numbers.
-export function boxPhoto({ summary, spread, box, label, change, assigned: reassigned }: {
-  summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>;
+export function boxPhoto({ summary, spread, box, label, change, setCrop, assigned: reassigned }: {
+  summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>; setCrop?: SetCrop;
   // Called after the photo is replaced or removed, such as to end a selection that showed the old photo.
   assigned?: () => void;
 }) {
@@ -53,7 +56,7 @@ export function boxPhoto({ summary, spread, box, label, change, assigned: reassi
       <Field key={key}
         param={{ type: 'number', label: name, default: centered[key], min: key === 'zoom' ? 1 : 0, max: key === 'zoom' ? 20 : 1, step: .01 }}
         value={placement[key]}
-        change={(value) => change((item) => {
+        change={(value) => setCrop ? setCrop({ ...placement, [key]: value }, 'Crop updated') : change((item) => {
           const state = item.boxes[box];
           if (state?.photo) setPlacement(state, item.definition, { ...placementIn(state, item.definition), [key]: value });
         }, 'Crop updated', (item) => cropOperation(item, box))} />,
@@ -64,8 +67,8 @@ export function boxPhoto({ summary, spread, box, label, change, assigned: reassi
 export type BoxPhoto = ReturnType<typeof boxPhoto>;
 
 // Choose, replace or remove the photo of a box from the keyboard; the canvas and photo strip are drag-only.
-export function PhotoContent({ summary, spread, box, label, change, inspect, adjustCrop, cropping, values = false, assigned: reassigned, caption }: {
-  summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>;
+export function PhotoContent({ summary, spread, box, label, change, setCrop, inspect, adjustCrop, cropping, values = false, assigned: reassigned, caption }: {
+  summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>; setCrop?: SetCrop;
   // Called after the photo is replaced or removed, such as to end a selection that showed the old photo.
   assigned?: () => void;
   inspect?: (source: SourceRef) => void; adjustCrop?: () => void;
@@ -78,7 +81,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   cropping?: boolean; values?: boolean;
 }) {
   const state = spread.boxes[box];
-  const { assigned, placement, choose, remove: removePhoto, fields } = boxPhoto({ summary, spread, box, label, change, assigned: reassigned });
+  const { assigned, placement, choose, remove: removePhoto, fields } = boxPhoto({ summary, spread, box, label, change, setCrop, assigned: reassigned });
   const ownCrop = !!state?.crops && Object.hasOwn(state.crops, spread.definition);
   const moved = placement.zoom !== 1 || placement.centerX !== centered.centerX || placement.centerY !== centered.centerY;
   const pick = <select className="box-photo-pick" aria-label={(assigned ? 'Replace photo in ' : 'Choose photo for ') + label} value=""
@@ -109,7 +112,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
         moved ? 'Moved' : '', moved && !ownCrop ? 'From another layout' : ''].filter(Boolean).join(' · ')}</p>
       <div className="box-actions">
         {adjustCrop && <button type="button" onClick={adjustCrop}>Adjust Crop</button>}
-        <button type="button" disabled={!moved} onClick={() => change((item) => {
+        <button type="button" disabled={!moved} onClick={() => setCrop ? setCrop(centered, 'Crop reset') : change((item) => {
           if (item.boxes[box]?.photo) setPlacement(item.boxes[box], item.definition, centered);
         }, 'Crop reset', (item) => cropOperation(item, box))}>Reset Crop</button>
       </div>
@@ -158,16 +161,17 @@ export function CropPhotoPanel({ summary, photo: { assigned, choose, fields }, l
 }
 
 // The Markdown box's text source: its menu as the edit bar describes it (`textSourceMenu`), and what each choice does.
-export function textSource({ summary, spread, box, label, change, importText, flow, quickLook, failure }: {
+export function textSource({ summary, spread, box, label, change, importText, flow, quickLook, failure, api = window.imageflow }: {
   summary: ProjectSummary; spread: SpreadState; box: string; label: string; change: Change;
   quickLook?: (source: SourceRef) => void; importText: () => void; flow?: { part: number; parts: number };
   failure?: (message: string) => void;
+  /** Where a page that has no `window.imageflow` (the native app's sheet) opens a text or its file. */
+  api?: Pick<DesktopApi, 'showMarkdown' | 'sourceAction'>;
 }) {
   const assigned = spread.boxes[box]?.text;
   const choices = textChoices(summary);
   const name = assigned ? choices.find(([id]) => id === assigned)?.[1] ?? 'Missing text' : 'No text';
   async function editText(id: string) {
-    const api = window.imageflow;
     if (!api) return;
     try { const result = await openMarkdown(api, { id }); if ('error' in result) failure?.(result.error); }
     catch { failure?.('Could not open the Markdown editor.'); }
@@ -175,7 +179,7 @@ export function textSource({ summary, spread, box, label, change, importText, fl
   // Show in Finder and Edit in Default App say what went wrong, as Edit Text… does.
   async function fileAction(action: 'reveal' | 'open' | 'open-app', id: string) {
     const fallback = action === 'reveal' ? 'Could not show the file in Finder.' : 'Could not open the file.';
-    try { const result = await window.imageflow?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
+    try { const result = await api?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
     catch (error) { failure?.(error instanceof Error ? error.message : fallback); }
   }
   function assign(value?: string) {

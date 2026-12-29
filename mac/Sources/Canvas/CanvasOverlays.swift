@@ -1,6 +1,6 @@
 import AppKit
 
-/// A guide over a sheet, in parts of it, as the page works them out (src/canvas-guides.ts).
+/// A guide over a sheet, in parts of it, as the page works them out (mac/web/sheet/canvasGuides.ts).
 public struct SheetGuide: Equatable {
     public enum Kind: String { case trim, safe, fold, avoid }
     public let kind: Kind, rect: CGRect

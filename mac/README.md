@@ -1,7 +1,7 @@
 # Native Mac app
 
 A native AppKit shell for ImageFlow, built on the findings of the #519 spikes (PR #528). AppKit owns the window,
-the book canvas, the thumbnail sidebar and every gesture; the React editor runs in an embedded browser placed over
+the book canvas, the thumbnail sidebar and every gesture; the sheet that is edited is a small React page (`web/sheet-editor.tsx`) in an embedded browser placed over
 the selected sheet, and Swift owns the book.
 
 The prototype edits a disposable copy of the starter book. After building the editor, `node mac/run.mjs --book PATH`
@@ -14,7 +14,7 @@ changes made to the book outside the app (see [Changes from outside](#changes-fr
 needs no Node for them (see [Books as documents](#books-as-documents) and [Pages of an open book](#pages-of-an-open-book)).
 
 ```sh
-npm run build        # the editor the app embeds, and the type check of mac/web
+npm run build        # the renderer the app embeds, and the type check of mac/web
 npm run start:mac    # builds and opens the app with a copy of the starter book
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
 npm run test:mac           # all Swift tests and all checks of the app
@@ -180,13 +180,13 @@ a trusted one is never asked about again, also not after its template changed.
 ## Template panel surfaces (ADR 0016)
 
 What this app cannot draw is `picker-components`. The app says so in the data of a book (`PageBook`), which render frames, the template's
-`capabilities` and the Book check read, and to the embedded page (`EditorPage`, `window.imageflow.hostWithout()`).
+`capabilities` and the Book check read.
 
 - The native Inspector draws a layout family's `choice` or `choices` and never mounts its `picker.component`. A
   component-only picker shows nothing, and the Book check warns of every component picker
   (`declaration-host-picker`). A template that lists `picker-components` in `requires` is refused as one that
   requires controls this app does not draw, without advice to update.
-- `panel-editors` is present: an element's or a document's custom editor opens in the embedded page, over the sheet
+- `panel-editors` is present: an element's or a document's custom editor opens in the [live sheet](#the-live-sheet), over the sheet
   (or on the page, for `presentation: 'inline'`), from a click on its element or marked node. Neither needs that node
   to be drawn: every document editor has a row under the sidebar's Book settings, which opens it as a dialog on the
   selected sheet (one with a layout), and an element's On this spread row opens its editor. As in the Electron app,
@@ -241,19 +241,38 @@ the harness chooses or cancels its command without entering AppKit's modal menu 
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
 menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
 
+## The live sheet
+
+The sheet that is edited is a page of its own, `https://editor/`: `web/sheet-editor.tsx` with the modules of `web/sheet/`. It draws that one sheet and the editors that open on it. The app draws everything around it: the other sheets as previews,
+the panels, the edit bar, the guides and the outline of what is edited. It lays the page out at the size of the sheet.
+
+- **The sheet** is drawn by the frame that the Electron app has too (`src/LiveSheetFrame.tsx`), and so are the editors of a crop, a text, a caption, an element and a document (`src/CropEditor.tsx`,
+  `src/InlineTextEditor.tsx`, `src/EditPopover.tsx`, `src/ElementEditor.tsx`). The rest of the Electron window (`src/App.tsx`) is not part of the page.
+- **The book and its template** are read at addresses of the page (`/__imageflow/project`, `/__imageflow/template`, `EditorPage`); each later change comes as a message, and the page shows its book with that change
+  (`host.ts`, `hostEdits.ts`). The cover that the format completes the book to is a sheet like any other, always with a layout: the app lists a cover only if the format has a layout for one.
+- **A press** is worked out from where the boxes of the drawn sheet are (`geometry.ts`), and does something only while what is drawn is the book as it is (`data-ready`). A click opens the editor of what it is on (`useEditors.ts`), a double click on a
+  text shows it in Quick Look, and a drag moves what is in a box to another box or into a photo set (`useMove.ts`, `moves.ts`).
+- **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
+- **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it.
+
+`checks/page-boxes.mjs` drags photos onto a photo set until it is full, opens Quick Look, chooses a text from the disk, and opens a book whose cover names an unknown layout.
+
+`npm run build` comes first: the renderer it builds (`dist`) draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](#the-presentation).
+`web/build.mjs`, which `mac/build.sh` runs, bundles the live sheet itself.
+
 ## The channel between the page and the app
 
-The editor page and the app send each other messages (#542). Neither asks the other by a timer: the page tells what
+The page and the app send each other messages (#542). Neither asks the other by a timer: the page tells what
 changed when it changes, and the app asks only when it wants something done.
 
 `src/page-protocol.ts` names every message with its shape. TypeScript infers its types from it, and
 `npm run generate:protocol` writes the Swift ones (`Sources/Protocol/PageProtocol.generated.swift`; `npm run build`,
 `mac/build.sh` and `tests/page-channel.test.ts` fail while that file is out of date). The two ends are `src/page-channel.ts`, installed
-in the page by `web/page-host.ts` before any other script, and `Sources/Protocol/PageChannel.swift`. Electron has
+in each page by `web/page-base.ts` as its script starts, and `Sources/Protocol/PageChannel.swift`. Electron has
 neither.
 
 - **Requests**, either way: an ID, a kind and a payload, answered once with a reply or an error.
-  `page.request(PageAsksSelectOwner(…))` in Swift, `window.__imageflowChannel.request('ping', …)` in the page.
+  `page.request(PageAsksSelectOwner(…))` in Swift, `channel.request('ping', …)` in the page.
 - **Events**, either way: the *present state* of a kind (`editBar`, `editing`, `places`). One of a kind is on its way at a
   time; until the other side has taken it, a newer one replaces the one that waits. So a burst costs what the receiver
   can take, and nothing that has to arrive one by one may be an event.
@@ -303,8 +322,8 @@ What the channel does not do, and whoever uses it has to:
   before it. For edits there is the [edit queue](#the-edit-queue).
 - **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
   have done it, may yet do it, or never got it. An edit has an ID of its own that makes a repetition harmless.
-- **Payloads are checked on arrival only, and only by the app.** `editBar` comes from untyped code
-  (`live-editor.mjs`), and the crop and text editors publish `state: object`: a field renamed there
+- **Payloads are checked on arrival only, and only by the app.** The crop and text editors publish the state of
+  `editBar` as `state: object`: a field renamed there
   compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is.
 
 **What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
@@ -330,7 +349,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, and `CEF`, the one there is: Chromium, like the Electron app's artwork and print path. |
 | `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`bash mac/check-ios.mjs`). |
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
-| `web` | What the pages get besides the built editor app, and what JavaScriptCore runs: `editor-bridge.js` (`window.imageflow` of the editor page), `page-host.ts` (the page's end of the channel to the app), `page-menus.ts`, `live-editor.mjs` (the editor reduced to one live sheet), `presentation-bridge.js` and `agent-checks.ts`. `web/build.mjs` bundles the TypeScript ones, and `bundle.sh` puts all into `Contents/Resources`. |
+| `web` | The page of the [live sheet](#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), `page-menus.ts`, and what JavaScriptCore runs (`agent-checks.ts`). `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
@@ -361,13 +380,13 @@ and in a disposable copy alike: `BookSession` notices it (see [The book store](#
 book are watched where they are (see [Pictures that are files](#pictures-that-are-files)). Photos of Apple Photos and Lightroom Classic are watched through their providers: they
 load again when the provider becomes available or reports a change (see [Photos and Lightroom pictures](#photos-and-lightroom-pictures)).
 
-- The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
+- The live sheet follows every change. An open inline editor keeps its typing; if the field it
   edits changed, or its sheet is gone, it cannot be saved, and leaving it is refused until it is discarded.
 - The sidebar, Inspector, asset strip and Undo follow, and only the sheets that are drawn differently have their previews made
   again (`LocalDrawings`). The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
   the one now in its place opens.
 - A load that draws no sheet differently (`redraw` is empty), as when Lightroom connects and has nothing new, changes nothing
-  on the screen: the page keeps its drawing and any editor open in it (`src/host-edits.ts`).
+  on the screen: the page keeps its drawing and any editor open in it (`web/sheet/hostEdits.ts`).
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
   sheets; other sheets cannot open until it loads again.
 - A template that fails to load, or is still loading, does not keep the window from closing or the app from quitting:
@@ -757,7 +776,7 @@ open, edit, check and export a book after changes of its template.
   template is loaded, before there is a book. A template that calls `file()` while it is loaded gets no file. The styles are left out too.
 - It is read in the default format, once for each compiled bundle. An edit of the book opens no page. Until new declarations are there, or if they are not valid, edits are judged by those before.
 - The page is of the template's author, so its answer is not trusted: at most 8 MB, within 30 s, and checked (`Template(reported:)`).
-- The editor app comes from `Contents/Resources/editor`, where `build.sh` copies `dist/index.html` and `dist/assets`: run `npm run build` first. It is the same in development and in a packaged app.
+- The renderer comes from `Contents/Resources/editor`, where `build.sh` copies `dist/index.html` and `dist/assets`: run `npm run build` first. It is the same in development and in a packaged app.
 - What is wrong is said in the status bar. In the Book check it is `template-declaration-invalid` or `template-id-mismatch` for each problem of the declarations, `template-load-failed` for a template that throws or does not
   finish, and `template-page-failed` when the page itself failed, which is tried again at the next question.
 - Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: edits are refused with the reason.
@@ -981,7 +1000,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 
 - **Captions**: the pages and the name of each sheet, the issue dot, and for the selected one how its pages are laid out.
 - **Guides** (View → Show Guides, off in a new window): bleed, safe area, and on the cover the spine and flaps. The page works them out from the template's format with the geometry the Electron app draws them with
-  (`src/canvas-guides.ts`) and hands them to the app (`canvasInfo`), which draws them over the previews and the live editor alike.
+  (`web/sheet/canvasGuides.ts`) and hands them to the app (`canvasInfo`), which draws them over the previews and the live editor alike.
 - **Hover** outlines the sheet, page and box under the pointer, but for the selected sheet, which its editor marks itself. The boxes are those kept with each picture.
 - **What the edit bar is about** has an outline in the accent colour with a white line beside it, 2 points thick at every zoom, for as long as its editor is open: a box, an element or
   a text. The page says where it is (event `edited`) and draws none itself here; the outline of the sheet and of the page fades meanwhile.
@@ -1038,8 +1057,8 @@ compile) are grouped by their code. Notes that are only good to know are listed 
 
 ### Edits from the page
 
-`src/host-edits.ts` is the page's side. The editor makes an edit as it does in Electron, and names the same change as operations of `src/project-commands.ts`. Electron saves the
-project; here the page sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. Edits queue in the page, so operations that say something of
+The page never changes the book itself. It names each edit as operations of `src/project-commands.ts` (`web/sheet/actions.ts`, `moves.ts`) and sends them to the app (`requestEdit`, `hostEdits.ts`) with the revision that it shows;
+the app carries them out, saves the book and tells the page what changed. Edits queue in the page (`edits.ts`), so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 carried out only if everything it changes is still as the page showed it (`ifStale: .applyBeside`): an agent may have changed another sheet a moment ago. Otherwise it is refused, as it may mean another box than there is now.
 
@@ -1053,15 +1072,14 @@ and Place on Current Spread, which never reaches the page (`LiveBook.plan(droppi
 
 ### Menus of the page
 
-The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`web/page-menus.ts`, `PageMenu`). That goes for every menu of the page:
-the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
+The page has the entries of its menus and their words, the app shows them: the page asks it with `showMenu` (`web/page-menus.ts`, `web/sheet/boxMenu.ts`, `sheetMenu.ts`, `PageMenu`). Its menus are the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
 passes them on (`spreadCommand`), and the window does what the sidebar does for them. Change Layout goes the same way (`chooseLayout`). What is about the file of a box (choosing or replacing it,
 Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). The app itself adds Check This Spread to the menu of a sheet with findings. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
 
 View → Presentation (⇧W) shows the book on the whole screen, from the selected sheet on; Present from Beginning (⌥⇧W) starts at the first. `BookPresentation` has a window without a frame over the screen
-of the book's window, and in it a page of its own, `https://editor/presentation`: Electron's (`src/PresentationWindow.tsx`), so keys, clicks, the overview and the zoom are the same. `web/presentation-bridge.js`
+of the book's window, and in it a page of its own, `https://editor/presentation`: Electron's (`src/PresentationWindow.tsx`), so keys, clicks, the overview and the zoom are the same. `web/presentation-bridge.ts`
 gives that page the book to read, and nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
 Its surface fills the window (`IFSurfaceFillsWindow`): the page is as wide as the screen, not 1200 points as in the editor.
 

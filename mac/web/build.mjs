@@ -1,13 +1,15 @@
-// Bundles page-host.ts for the editor page into page-host.generated.js, and agent-checks.ts for the app's JavaScriptCore into
-// agent-checks.generated.js (both git-ignored). `build.mjs agent-checks FILE` writes only the last one, there. mac/bundle.sh runs this.
+// Bundles sheet-editor.tsx, the page of a book's window, into sheet-editor.generated.js and .css, presentation-bridge.ts for the page that presents a book into
+// presentation-bridge.generated.js,
+// and agent-checks.ts for the app's JavaScriptCore into agent-checks.generated.js (all git-ignored). `build.mjs agent-checks FILE` writes only the last one, there. mac/bundle.sh runs this.
 import { rename, writeFile } from 'node:fs/promises';
 import { build as bundle } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const root = file('../../');
-const pageHostBundle = file('./page-host.generated.js');
+const presentationBundle = file('./presentation-bridge.generated.js');
 const agentChecksBundle = file('./agent-checks.generated.js');
+const sheetEditorBundle = file('./sheet-editor.generated.js');
 
 const common = { bundle: true, write: false, metafile: true, logLevel: 'warning', absWorkingDir: root };
 
@@ -35,14 +37,20 @@ async function bundleAgentChecks() {
 }
 
 async function build() {
-  const [pageHost, agentChecks] = await Promise.all([
-    bundle({ ...common, entryPoints: [file('./page-host.ts')], platform: 'browser', format: 'iife', target: 'es2022' }),
+  const [presentation, agentChecks, sheetEditor] = await Promise.all([
+    bundle({ ...common, entryPoints: [file('./presentation-bridge.ts')], platform: 'browser', format: 'iife', target: 'es2022' }),
     bundleAgentChecks(),
+    // As Vite builds the editor app: React for production, and no profile of the development server.
+    bundle({ ...common, entryPoints: [file('./sheet-editor.tsx')], outfile: sheetEditorBundle, platform: 'browser', format: 'iife', target: 'es2022', jsx: 'automatic', minify: true,
+      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.IMAGEFLOW_PROFILE': 'undefined', 'import.meta.env.DEV': 'false' },
+      loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' } }),
   ]);
+  const files = [[presentationBundle, presentation.outputFiles[0]], [agentChecksBundle, agentChecks.outputFiles[0]],
+    ...sheetEditor.outputFiles.map((output) => [output.path.endsWith('.css') ? sheetEditorBundle.replace(/\.js$/, '.css') : sheetEditorBundle, output])];
   // Whole or not at all: another build may be reading them.
-  for (const [path, result] of [[pageHostBundle, pageHost], [agentChecksBundle, agentChecks]]) {
+  for (const [path, output] of files) {
     const partial = path.replace(/(\.\w+)$/, '.' + process.pid + '$1');
-    await writeFile(partial, result.outputFiles[0].contents);
+    await writeFile(partial, output.contents);
     await rename(partial, path);
   }
 }

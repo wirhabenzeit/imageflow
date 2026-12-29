@@ -5,11 +5,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { clearAway, helpersOf, pageOpenEditor } from './document-app.mjs';
 import { painted } from './surface.mjs';
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-zoom-')));
@@ -47,7 +48,7 @@ const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow')
     IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'service') },
 });
 const exited = new Promise(done => child.once('exit', done)), pending = new Map();
-let log = '', next = 0;
+let log = '', next = 0, helpers = [];
 child.stdin.on('error', () => {});
 createInterface({ input: child.stderr }).on('line', line => {
   if (!line.startsWith('TEST ')) { log += line + '\n'; return; }
@@ -175,7 +176,7 @@ try {
       const [side, now] = [await tell({ cmd: 'sidebar', op: 'state' }), await inspector({ op: 'state' })];
       return side.ready && side.aligned && now.spreadId === ids[sheet] && now.contents;
     });
-    if (kind === 'element') await tell({ cmd: 'eval', script: `window.__imageflowOpenEditor({ element: 'map' }).then(() => 'true')` });
+    if (kind === 'element') await tell({ cmd: 'eval', script: `${pageOpenEditor}({ element: 'map' }).then(() => 'true')` });
     else await inspector({ op: 'selectContent', id });
     const bar = await until('the bar of the ' + kind, async () => { const now = await tell({ cmd: 'editBar' }); return now.kind === kind && !now.hidden && now; }, 20);
     for (const zoom of [1, 2.5, 3.6]) {
@@ -193,12 +194,13 @@ try {
   }
   assert.equal(feet.size, 1, 'one place and height above the panel: ' + [...feet].join(' | '));
   console.log('ok   the bar of a text, a photo, a story and a map at one place at every zoom');
+  helpers = helpersOf(child);
   await request({ cmd: 'quit' });
   await Promise.race([exited, sleep(10_000)]);
 } catch (error) {
   console.log('FAIL ' + String(error.stack).slice(0, 3000) + '\n' + log.slice(-2000));
   process.exitCode = 1;
 } finally {
-  if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; }
-  if (process.env.KEEP) console.log(work); else await rm(work, { recursive: true, force: true });
+  if (child.exitCode === null && child.signalCode === null) { helpers = helpersOf(child); child.kill('SIGKILL'); await exited; }
+  if (process.env.KEEP) console.log(work); else await clearAway(work, helpers);
 }
