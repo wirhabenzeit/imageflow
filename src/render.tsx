@@ -86,11 +86,16 @@ import { isUnavailableSource } from './source-diagnostics';
 import './render.css';
 
 const post = (data: unknown) => window.parent.postMessage(data, editorURL.slice(0, -1));
-// After the next painted frame. A frame that is not shown yet gets no animation frames, so a short timer stands in.
+// After the page's next rendering, and the task after it, by which that rendering is handed over to be drawn: it is on screen a frame or so later. A new observer is told of its
+// element in that rendering, also in a frame of another origin, to which WebKit gives only every other animation frame. A frame that is not shown yet is not rendered, so a short
+// timer stands in.
 const afterPaint = () => new Promise<void>((resolve) => {
-  const done = () => { clearTimeout(timer); resolve(); };
+  const done = () => { clearTimeout(timer); observer.disconnect(); port1.close(); resolve(); };
   const timer = setTimeout(done, 100);
-  requestAnimationFrame(() => requestAnimationFrame(done));
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = done;
+  const observer = new ResizeObserver(() => port2.postMessage(null));
+  observer.observe(document.documentElement);
 });
 const isRefit = () => new URLSearchParams(location.search).has('refit');
 let resolveRenderReady: ((result: { status: RenderStatus; preview: Window['imageflowPreview'] }) => void) | undefined;
@@ -1827,11 +1832,7 @@ async function settle(images: HTMLImageElement[], frames = true) {
   ]);
   await document.fonts.ready;
   if (!frames) return decoded;
-  // Hidden frames may not get animation frames; the timeout keeps the render from stalling.
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    setTimeout(resolve, 100);
-  });
+  await afterPaint();
   return decoded;
 }
 
