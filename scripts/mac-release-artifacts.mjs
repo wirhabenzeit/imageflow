@@ -1,8 +1,8 @@
+// Imports no npm package, and nothing that does: the native app is signed and notarized where none is installed (mac/release.mjs).
 import { X509Certificate } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { notarize } from '@electron/notarize';
 import { createMacDmg } from './mac-dmg.mjs';
 import { macArtifactPaths } from './mac-paths.mjs';
 import { run, verifyMacSigning, verifyMacVersion, verifyNotarization } from './verify-mac-signing.mjs';
@@ -15,9 +15,9 @@ export async function prepareMacRelease({ root, version, arch, notarization, pat
   return { ...paths, work: await mkdtemp(join(root, '.build/dmg-')) };
 }
 
-/** `verify` and `paths`: the native app has others (mac/release.mjs). */
+/** `notarize`: that of @electron/notarize for the Electron app, and mac/notarize.mjs for the native one, which has other `verify` and `paths` too (mac/release.mjs). */
 export async function notarizeMacRelease({ verify = verifyMacSigning, ...options }, build) {
-  const { identity, version, notarization } = options;
+  const { identity, version, notarize, notarization } = options;
   const prepared = await prepareMacRelease(options);
   try {
     const app = build ? await build() : options.app;
@@ -38,7 +38,7 @@ export async function createMacZip(app, archive) {
   return archive;
 }
 
-async function macReleaseArtifacts({ app, keychain, notarization }, { zip, dmg, work }) {
+async function macReleaseArtifacts({ app, keychain, notarize, notarization }, { zip, dmg, work }) {
   const image = await createMacDmg(app, join(work, 'ImageFlow.dmg'), work);
   // Use the verified app's leaf certificate so codesign never reinterprets a non-ASCII identity name.
   const prefix = join(work, 'signer-');

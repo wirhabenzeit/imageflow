@@ -113,7 +113,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
     channel.answer('selectOwner', (owner) => lifecycle.selectOwner(owner));
     const openEditor = async (request: EditorRequest) => ({ opened: await lifecycle.openEditor(request) });
     channel.answer('openEditor', openEditor);
-    installTestHook({ host, book: host.peekBook, shown: () => savedRef.current, select: lifecycle.selectOwner, openEditor, editing: () => editingRef.current.label ?? '' });
+    if (__IMAGEFLOW_TEST_HOOK__) installTestHook({ host, book: host.peekBook, shown: () => savedRef.current, select: lifecycle.selectOwner, openEditor, editing: () => editingRef.current.label ?? '' });
     announce();
   }, []);
 

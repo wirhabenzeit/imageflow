@@ -83,7 +83,7 @@ gh secret set SPARKLE_ED_PRIVATE_KEY --env release < <private folder>/imageflow-
 
 Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and commit it, store the exported file in your password manager and delete it from the disk. Until then `mac/build.sh --release` fails at once, and a Developer ID build with another key is refused by `mac/sign.mjs`.
 
-`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY` and writes the JSON file beside it. It loads no npm package, so none runs in a process that has the key. With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
+`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY` and writes the JSON file beside it. It loads no npm package, so none runs in a process that has the key; nor do `mac/sign.mjs` and `mac/release.mjs`, which notarizes with `xcrun notarytool` and `stapler` (`mac/notarize.mjs`). With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
 
 ## What a release publishes
 
@@ -178,12 +178,18 @@ For the native app only `-test.N` tags work now, which stay drafts: `mac/credent
 |---|---|---|
 | `version` | runs | runs |
 | `mac`, `upgrade-test` | run | skipped |
-| `mac-native` | skipped | runs |
+| `build-native`, `sign-and-notarize-native` | skipped | run |
 | `draft`, `publish`, `refresh-feeds` | run | run |
 
 - GitHub skips a job if one above it was skipped. So `draft` has a condition that names the jobs which must have succeeded for this app: a build that failed, was cancelled, or was skipped by mistake makes no draft. `publish` and `refresh-feeds` have conditions for the same reason.
-- `mac-native` validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`) before it builds, builds without any, signs, launches the signed app without credentials (`mac/checks/release.mjs --signed`), notarizes, and only then signs the ZIP for updates (`node mac/sign-update.mjs`), in a step that has this key and no Apple credentials. The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
-- **What remains open:** the install scripts of `npm ci` and the build run earlier on the same runner, so a malicious package could change what later steps run, and so get at their secrets. Only a signing job of its own, without `npm ci`, that takes the ZIP as an artifact would close that for the key of the updates. It would need a second approval of the `release` environment, and is not built.
+- `build-native` runs `npm ci`, `npm run build` and `bash mac/build.sh --release`. It has no secret and is not in the `release` environment. It passes the unsigned app and its debug information on as one archive, since an artifact by itself keeps neither links nor which files are programs.
+- `sign-and-notarize-native` is in the `release` environment, so the approval comes after the build. It checks out the tagged commit again, and installs no package and takes no cache: install scripts and build tools ran on another runner, and cannot reach the secrets. All its scripts use Node and the tools of macOS and Xcode alone (`tests/sign-update.test.ts`).
+  1. It validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`).
+  2. It unpacks the app, signs it and notarizes it, each with the credentials of Apple in a temporary keychain.
+  3. It signs the ZIP for updates (`node mac/sign-update.mjs`), in a step that has this key and no Apple credentials, and uploads the files.
+  4. It launches the signed app (`mac/checks/release.mjs --signed`). This comes last because the app has programs from npm packages in it (esbuild, tsc), which must not run before a step with a secret. If it fails, the job fails and there is no draft; the two submissions to Apple were then for nothing.
+- The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
+- **What remains open:** a malicious package can still change the app while it is built, and the signature then covers that. `mac/sign.mjs` refuses programs it does not know, but not a changed one.
 - `version` fails unless its output `app` is one of the two, or both builds would be skipped and the run would end green without a release. `tests/release-workflow.test.ts` tries the conditions of the later jobs with every combination of results.
 - `scripts/release-draft.mjs` takes exactly the files of the app that the version is, and `scripts/release-publish.mjs` publishes only a release that has all of them and none of the other app.
 - `draft` and `publish` run without `npm ci`, so their scripts must import no package. `tests/release-app.test.ts` holds them to it.
@@ -198,11 +204,11 @@ The **verify** job of `pages.yml` compares only the feeds of the Electron app wi
 After a `1.2.0-test.N` tag:
 
 - **Packaged app** passed on the commit with the native checks. They open windows, which no hosted Mac had done for this app before.
-- `mac` and `upgrade-test` are skipped, `mac-native` runs, and `draft` and `publish` run although two jobs above them were skipped. `refresh-feeds` is skipped.
+- `mac` and `upgrade-test` are skipped, `build-native` and `sign-and-notarize-native` run, and `draft` and `publish` run although two jobs above them were skipped. `refresh-feeds` is skipped.
 - The signed app launches on the runner with library validation, and Apple accepts the app and the disk image within the time limit.
 - The draft has the three files under [What a release publishes](#what-a-release-publishes) and no other, and stays a draft.
 
-After a `1.1.0-test.N` tag, `mac-native` is skipped and the draft has the ZIP and the DMG of the Electron app.
+After a `1.1.0-test.N` tag, `build-native` and `sign-and-notarize-native` are skipped and the draft has the ZIP and the DMG of the Electron app.
 
 ## Steps for the owner
 

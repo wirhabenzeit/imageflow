@@ -3,6 +3,7 @@
 //   node mac/release.mjs              notarizes the app and the image, and writes both files into out/. Needs the variables of the Electron release: APPLE_SIGNING_IDENTITY, and
 //                                     APPLE_NOTARY_PROFILE or APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER (docs/signing.md)
 //   node mac/release.mjs --rehearsal  neither notarizes nor sends anything: all of the app as it is, into .build/mac-release/rehearsal/
+// It uses Node and the tools of macOS and Xcode, and no npm package: the job that has the credentials installs none (tests/sign-update.test.ts).
 // With SPARKLE_ED_PRIVATE_KEY (mac/update-key.mjs) both also start mac/sign-update.mjs at the end, as on the owner's Mac. The release job does that in a step of its own.
 import { execFileSync } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -11,15 +12,16 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { run, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
+import { createMacDmg } from '../scripts/mac-dmg.mjs';
+import { nativeMacArtifactPaths } from '../scripts/mac-paths.mjs';
+import { createMacZip, notarizeMacRelease } from '../scripts/mac-release-artifacts.mjs';
+import { notarize } from './notarize.mjs';
 import { printReport, releaseApp, verifyApp } from './sign.mjs';
 import { publicKeyOf, takePrivateKey, updatePrivateKey } from './update-key.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Run Mac releases on a Mac.');
-// Before anything is started, and before any npm package is loaded: the imports above reach none, those below do (tests/sign-update.test.ts).
+// Before anything is started, which would inherit it.
 const key = takePrivateKey();
-const { createMacDmg } = await import('../scripts/mac-dmg.mjs');
-const { nativeMacArtifactPaths } = await import('../scripts/mac-paths.mjs');
-const { createMacZip, notarizeMacRelease } = await import('../scripts/mac-release-artifacts.mjs');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
@@ -51,7 +53,7 @@ if (values.rehearsal) {
   const publicKey = (await run('plutil', ['-extract', 'SUPublicEDKey', 'raw', join(releaseApp, 'Contents/Info.plist')])).stdout.trim();
   if (key.SPARKLE_ED_PRIVATE_KEY && publicKeyOf(updatePrivateKey(key)) !== publicKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');
   const paths = nativeMacArtifactPaths(root, version);
-  await notarizeMacRelease({ root, version, app: releaseApp, ...options, paths, verify: async (app, identity) => printReport(app, await verifyApp(app, { identity })) });
+  await notarizeMacRelease({ root, version, app: releaseApp, notarize, ...options, paths, verify: async (app, identity) => printReport(app, await verifyApp(app, { identity })) });
   await keepSymbols(paths.symbols);
   signForUpdates(join(root, 'out'));
 }

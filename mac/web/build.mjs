@@ -1,6 +1,7 @@
 // Bundles sheet-editor.tsx, the page of a book's window, into sheet-editor.generated.js and .css, presentation-bridge.ts for the page that presents a book into
 // presentation-bridge.generated.js,
-// and agent-checks.ts for the app's JavaScriptCore into agent-checks.generated.js (all git-ignored). `build.mjs agent-checks FILE` writes only the last one, there. mac/bundle.sh runs this.
+// and agent-checks.ts for the app's JavaScriptCore into agent-checks.generated.js (all git-ignored). `build.mjs agent-checks FILE` writes only the last one, there. mac/bundle.sh runs this,
+// for a release build with `--release`: the page then has no `window.__imageflowSheetTest`, with which the checks (mac/checks) read it (sheet/testHook.ts).
 import { rename, writeFile } from 'node:fs/promises';
 import { build as bundle } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,13 +37,14 @@ async function bundleAgentChecks() {
   return result;
 }
 
-async function build() {
+async function build(release) {
   const [presentation, agentChecks, sheetEditor] = await Promise.all([
     bundle({ ...common, entryPoints: [file('./presentation-bridge.ts')], platform: 'browser', format: 'iife', target: 'es2022' }),
     bundleAgentChecks(),
     // As Vite builds the editor app: React for production, and no profile of the development server.
     bundle({ ...common, entryPoints: [file('./sheet-editor.tsx')], outfile: sheetEditorBundle, platform: 'browser', format: 'iife', target: 'es2022', jsx: 'automatic', minify: true,
-      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.IMAGEFLOW_PROFILE': 'undefined', 'import.meta.env.DEV': 'false' },
+      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.IMAGEFLOW_PROFILE': 'undefined', 'import.meta.env.DEV': 'false',
+        __IMAGEFLOW_TEST_HOOK__: String(!release) },
       loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' } }),
   ]);
   const files = [[presentationBundle, presentation.outputFiles[0]], [agentChecksBundle, agentChecks.outputFiles[0]],
@@ -57,5 +59,5 @@ async function build() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'agent-checks') await writeFile(process.argv[3], (await bundleAgentChecks()).outputFiles[0].contents);
-  else await build();
+  else await build(process.argv[2] === '--release');
 }

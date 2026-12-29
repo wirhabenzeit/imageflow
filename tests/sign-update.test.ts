@@ -11,14 +11,13 @@ const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { describeUpdate } = await load('mac/sign-update.mjs');
 const { throwawayKey, verifyUpdate } = await load('mac/update-key.mjs');
 
-/** The npm packages that a script reaches through its imports, and the files on the way. `atStart`: only what is loaded before its first line runs. */
-async function reached(entry: string, atStart = false) {
+/** The npm packages that a script reaches through its imports, and the files on the way. */
+async function reached(entry: string) {
   const { metafile } = await build({ entryPoints: [entry], bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' });
   const files = new Set<string>(), packages = new Set<string>(), visit = (file: string) => {
     if (files.has(file)) return;
     files.add(file);
-    for (const { path, kind, external } of metafile.inputs[file].imports) {
-      if (atStart && kind !== 'import-statement') continue;
+    for (const { path, external } of metafile.inputs[file].imports) {
       if (!external) visit(path); else if (!isBuiltin(path)) packages.add(path);
     }
   };
@@ -26,13 +25,13 @@ async function reached(entry: string, atStart = false) {
   return { packages: [...packages], files: [...files] };
 }
 
-test('no npm package is loaded where the key of the updates is', async () => {
-  for (const script of ['mac/sign-update.mjs', 'mac/update-key.mjs']) assert.deepEqual((await reached(script)).packages, [], script);
+test('no npm package is loaded where the credentials of the native release are', async () => {
+  // All that the job `sign-and-notarize-native` starts, which installs none (.github/workflows/release.yml), and what those scripts start.
+  for (const script of ['mac/sign-update.mjs', 'mac/update-key.mjs', 'mac/credentials.mjs', 'mac/sign.mjs', 'mac/release.mjs', 'mac/checks/release.mjs', 'scripts/release-main.mjs', 'scripts/release-secrets.mjs']) assert.deepEqual((await reached(script)).packages, [], script);
   assert.ok((await reached('mac/sign-update.mjs')).files.includes('scripts/release-app.mjs'), 'the imports are followed');
-  // This one needs packages, and takes the key out of its environment before it loads them. So does what starts it in the release job.
-  for (const script of ['mac/release.mjs', 'mac/credentials.mjs']) assert.deepEqual((await reached(script, true)).packages, [], script);
-  const { packages } = await reached('mac/release.mjs');
-  assert.ok(packages.includes('@electron/notarize') && packages.includes('semver'), packages.join());
+  assert.ok((await reached('mac/release.mjs')).files.includes('mac/notarize.mjs'));
+  // The Electron app still has Apple notarize it with the package.
+  assert.ok((await reached('scripts/notarize-mac.mjs')).packages.includes('@electron/notarize'));
 });
 
 test('the file beside the ZIP is what the feed takes, with a signature that the app accepts', () => {
