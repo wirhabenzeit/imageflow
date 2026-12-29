@@ -104,25 +104,48 @@ public final class SidebarModel {
     public func run(_ op: String) {
         if op == "add", canStartBook { onAction?(op, 0); return }
         guard let index = list.currentIndex else { return }
-        let can = actions(for: index)
-        guard ["add": can.add, "duplicate": can.duplicate, "delete": can.delete, "up": can.up, "down": can.down, "start": can.start, "end": can.end][op] == true else { return }
-        if list.isGroup, op != "add" { onGroupAction?(op, list.selectedIDs) } else { onAction?(op, index) }
+        run(op, on: list.isGroup && op != "add" ? list.selectedIDs : [list.sheets[index].id], isGroup: list.isGroup)
+    }
+    /// Runs a spread command on the exact spread IDs it was opened for, revalidating that they still exist and allow `op`.
+    public func run(_ op: String, on ids: [String], isGroup: Bool? = nil) {
+        let grouped = isGroup ?? (ids.count > 1)
+        if grouped, op != "add" {
+            guard !ids.isEmpty, ids.allSatisfy({ list.index(of: $0) != nil }) else { return }
+            let can = groupActions?(Set(ids)) ?? .none
+            guard Self.allows(op, in: can) else { return }
+            onGroupAction?(op, ids)
+            return
+        }
+        guard let id = ids.first, let index = list.index(of: id) else { return }
+        let can = state?.actions(at: index) ?? .none
+        guard Self.allows(op, in: can) else { return }
+        onAction?(op, index)
+    }
+    private static func allows(_ op: String, in can: SidebarSheetActions) -> Bool {
+        ["add": can.add, "duplicate": can.duplicate, "delete": can.delete, "up": can.up, "down": can.down, "start": can.start, "end": can.end][op] == true
     }
     /// One sheet up or down. Whether it could.
     @discardableResult
     public func moveSelection(by step: Int) -> Bool {
         guard let index = list.currentIndex else { return false }
-        if list.isGroup {
-            let can = actions(for: index)
+        return move(list.isGroup ? list.selectedIDs : [list.sheets[index].id], by: step, isGroup: list.isGroup)
+    }
+    @discardableResult
+    public func move(_ ids: [String], by step: Int, isGroup: Bool? = nil) -> Bool {
+        let grouped = isGroup ?? (ids.count > 1)
+        if grouped {
+            guard !ids.isEmpty, ids.allSatisfy({ list.index(of: $0) != nil }) else { return false }
+            let can = groupActions?(Set(ids)) ?? .none
             guard step < 0 ? can.up : can.down else { return false }
-            onGroupAction?(step < 0 ? "up" : "down", list.selectedIDs)
-        } else {
-            guard list.canMove(from: index, to: index + step) else { return false }
-            onMove?(index, index + step)
+            onGroupAction?(step < 0 ? "up" : "down", ids)
+            return true
         }
+        guard let id = ids.first, let index = list.index(of: id), list.canMove(from: index, to: index + step) else { return false }
+        onMove?(index, index + step)
         return true
     }
-    public func swapPages() { if let index = list.currentIndex, list.sheets[index].isSwappable { onSwap?(index) } }
+    public func swapPages() { if let index = list.currentIndex { swapPages(id: list.sheets[index].id) } }
+    public func swapPages(id: String) { if let index = list.index(of: id), list.sheets[index].isSwappable { onSwap?(index) } }
     public func undo() { if state?.canUndo == true { onHistory?("undo") } }
     public func redo() { if state?.canRedo == true { onHistory?("redo") } }
     /// Delete, as the key: whether there was something to delete.
@@ -144,11 +167,15 @@ public final class SidebarModel {
         guard list.sheets.indices.contains(index), !list.sheets[index].isCover else { return nil }
         list.pick(index)
         let can = actions(for: index), sheet = list.sheets[index], isGroup = list.isGroup
-        func item(_ title: String, _ op: String, _ isEnabled: Bool) -> MenuEntry { .item(title, isEnabled: isEnabled) { [weak self] in self?.run(op) } }
+        let targetIDs = isGroup ? list.selectedIDs : [sheet.id]
+        func item(_ title: String, _ op: String, _ isEnabled: Bool) -> MenuEntry {
+            .item(title, isEnabled: isEnabled) { [weak self] in self?.run(op, on: op == "add" ? [sheet.id] : targetIDs, isGroup: op == "add" ? false : isGroup) }
+        }
         var menu = [item("New Spread", "add", can.add), item(spreadTitle("Duplicate"), "duplicate", can.duplicate), .separator,
-                    .item("Move Up", isEnabled: can.up) { [weak self] in self?.moveSelection(by: -1) }, .item("Move Down", isEnabled: can.down) { [weak self] in self?.moveSelection(by: 1) },
+                    .item("Move Up", isEnabled: can.up) { [weak self] in self?.move(targetIDs, by: -1, isGroup: isGroup) },
+                    .item("Move Down", isEnabled: can.down) { [weak self] in self?.move(targetIDs, by: 1, isGroup: isGroup) },
                     item("Move to Start", "start", can.start), item("Move to End", "end", can.end)]
-        if sheet.isSwappable, !isGroup { menu.append(.item("Swap Pages") { [weak self] in self?.swapPages() }) }
+        if sheet.isSwappable, !isGroup { menu.append(.item("Swap Pages") { [weak self] in self?.swapPages(id: sheet.id) }) }
         if let layouts = state?.layouts(at: index), layouts.choices.count > 1, !isGroup {
             menu += [.separator, .submenu("Change Layout", layouts.choices.map { choice in
                 .item(choice.label, isChecked: choice.id == layouts.current) { [weak self] in

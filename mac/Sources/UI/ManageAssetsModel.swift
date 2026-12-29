@@ -8,6 +8,28 @@ public final class ManageAssetsModel {
         case quickLook, edit, open, reveal, rename, copy, remove, showInLightroom, refresh, showInPhotos, launchLightroom, allowPhotos, locate, locateFolder, importFiles
         /// A sheet, as the sidebar counts them.
         case goTo(Int)
+
+        /// Nil for one that is about no asset.
+        var rule: AssetCommand? {
+            switch self {
+            case .quickLook: .quickLook
+            case .edit: .edit
+            case .open: .openInApp
+            case .reveal: .reveal
+            case .rename: .rename
+            case .copy: .copyIntoBook
+            case .remove: .remove
+            case .showInLightroom: .showInLightroom
+            case .refresh: .refreshLightroom
+            case .showInPhotos: .showInPhotos
+            case .launchLightroom: .launchLightroom
+            case .allowPhotos: .allowPhotos
+            case .locate: .locate
+            case .locateFolder: .locateFolder
+            case .goTo(let sheet): .goTo(sheet)
+            case .importFiles: nil
+            }
+        }
     }
     /// A file of the book's folder that nothing in the book names.
     public struct UnusedFile: Identifiable, Equatable, Sendable {
@@ -84,24 +106,30 @@ public final class ManageAssetsModel {
         public let items: [AssetItem]
         public var id: String { title }
     }
+    /// While it is copied into, the book takes no edits either.
+    private var context: AssetCommandContext { .init(acceptsEdits: isEnabled, supportsLightroom: platform.supportsLightroom) }
+    private func offer(_ command: Command, for some: [AssetItem]) -> (items: [AssetItem], isEnabled: Bool)? {
+        guard let offer = command.rule.flatMap({ AssetCommandRules.offer($0, for: some.map(AssetSubject.init), in: context) }) else { return nil }
+        let ids = Set(offer.subjects.map { AssetItem.key($0.kind, $0.id) })
+        return (ids.count == some.count ? some : some.filter { ids.contains($0.id) }, offer.isEnabled)
+    }
+
     /// The buttons of the footer, for the selection or else for all assets.
     public var buttons: [Choice] {
         var buttons: [Choice] = []
-        func add(_ command: Command, _ title: (Int) -> String, _ wanted: (AssetItem) -> Bool) {
-            let some = items.filter(wanted)
-            if !some.isEmpty { buttons.append(Choice(command: command, title: title(some.count), items: some)) }
+        func add(_ command: Command, for some: [AssetItem]? = nil, _ title: (Int) -> String) {
+            guard let offer = offer(command, for: some ?? items) else { return }
+            buttons.append(Choice(command: command, title: title(offer.items.count), isEnabled: offer.isEnabled, items: offer.items))
         }
-        func offers(_ repair: String) -> (AssetItem) -> Bool { { !$0.isAvailable && !$0.isPending && $0.repairs.contains(repair) } }
-        add(.locateFolder, { _ in "Locate Folder…" }, offers("locate-folder"))
-        if platform.supportsLightroom {
-            add(.refresh, { "Refresh \($0) Photo\($0 == 1 ? "" : "s") from Lightroom Classic" }) { $0.isOutOfDate && $0.provider == "lightroom" }
-            add(.launchLightroom, { _ in "Open Lightroom Classic" }, offers("launch"))
-        }
-        add(.allowPhotos, { _ in "Allow Access to Photos…" }, offers("allow"))
+        add(.locateFolder) { _ in "Locate Folder…" }
+        add(.refresh, for: items.filter(\.isOutOfDate)) { "Refresh \($0) Photo\($0 == 1 ? "" : "s") from Lightroom Classic" }
+        add(.launchLightroom) { _ in "Open Lightroom Classic" }
+        add(.allowPhotos) { _ in "Allow Access to Photos…" }
         let chosen = self.chosen
-        if chosen.isEmpty { add(.copy, { "Copy All \($0) into Book…" }) { !$0.isInBook } } else {
-            let some = chosen.filter { !$0.isInBook }
-            if items.contains(where: { !$0.isInBook }) { buttons.append(Choice(command: .copy, title: "Copy \(some.count) Selected into Book…", isEnabled: !some.isEmpty, items: some)) }
+        if chosen.isEmpty { add(.copy) { "Copy All \($0) into Book…" } } else if items.contains(where: { !$0.isInBook }) {
+            // Also with none to copy among those that are chosen, so that the button does not come and go.
+            let some = offer(.copy, for: chosen)
+            buttons.append(Choice(command: .copy, title: "Copy \(some?.items.count ?? 0) Selected into Book…", isEnabled: some?.isEnabled ?? false, items: some?.items ?? []))
         }
         return buttons
     }
@@ -110,40 +138,41 @@ public final class ManageAssetsModel {
         let some = shown.filter { ids.contains($0.id) }
         guard let first = some.first else { return [] }
         let one = some.count == 1
-        func title(_ word: String, _ rest: String = "") -> String { one ? word + rest : word + " \(some.count)" + (rest.isEmpty ? " Items" : rest) }
         var groups: [[Choice]] = [[]]
-        func add(_ command: Command, _ title: String, isEnabled: Bool = true, _ items: [AssetItem]? = nil) { groups[groups.count - 1].append(Choice(command: command, title: title, isEnabled: isEnabled, items: items ?? some)) }
+        func add(_ command: Command, _ title: (Int) -> String) {
+            guard let offer = offer(command, for: some) else { return }
+            groups[groups.count - 1].append(Choice(command: command, title: title(offer.items.count), isEnabled: offer.isEnabled, items: offer.items))
+        }
 
-        if one, first.kind == .text { add(.edit, "Edit Text…") }
-        add(.quickLook, title("Quick Look"), isEnabled: some.contains { $0.path != nil })
-        if one { for place in first.places { if let sheet = place.sheet { add(.goTo(sheet), "Go to " + place.label) } } }
+        add(.edit) { _ in "Edit Text…" }
+        add(.quickLook) { $0 == 1 ? "Quick Look" : "Quick Look \($0) Items" }
+        if one { for place in first.places { if let sheet = place.sheet { add(.goTo(sheet)) { _ in "Go to " + place.label } } } }
         groups.append([])
-        if one, first.kind != .photo { add(.rename, "Rename…", isEnabled: first.isInBook && first.isAvailable) }
-        let outside = some.filter { !$0.isInBook }
-        if !outside.isEmpty { add(.copy, outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…", outside) }
+        add(.rename) { _ in "Rename…" }
+        add(.copy) { $0 == 1 ? "Copy into Book…" : "Copy \($0) into Book…" }
         groups.append([])
-        add(.reveal, platform.showInFileBrowser, isEnabled: some.allSatisfy { $0.path != nil })
-        if one, first.kind == .text { add(.open, "Open in Its App", isEnabled: first.path != nil) }
-        let lightroom = platform.supportsLightroom ? some.filter { $0.provider == "lightroom" } : [], photos = some.filter { $0.provider == "photos" }
-        if !lightroom.isEmpty { add(.showInLightroom, "Show in Lightroom Classic", isEnabled: lightroom.contains { !["offline", "missing"].contains($0.state) }, lightroom) }
-        if lightroom.contains(where: \.isAvailable) { add(.refresh, "Refresh from Lightroom Classic", lightroom.filter(\.isAvailable)) }
-        if !photos.isEmpty { add(.showInPhotos, "Show in Photos", isEnabled: photos.contains { !["denied", "missing"].contains($0.state) }, photos) }
-        if one, !first.isAvailable, !first.isPending, first.repairs.contains("locate") { add(.locate, "Locate…") }
+        add(.reveal) { _ in platform.showInFileBrowser }
+        add(.open) { _ in "Open in Its App" }
+        add(.showInLightroom) { _ in "Show in Lightroom Classic" }
+        add(.refresh) { _ in "Refresh from Lightroom Classic" }
+        add(.showInPhotos) { _ in "Show in Photos" }
+        add(.locate) { _ in "Locate…" }
         groups.append([])
-        add(.remove, one ? "Remove from Book" : "Remove \(some.count) Assets from Book")
+        add(.remove) { $0 == 1 ? "Remove from Book" : "Remove \($0) Assets from Book" }
         return groups.filter { !$0.isEmpty }
     }
     /// Those that change the book.
-    public static func edits(_ command: Command) -> Bool {
-        switch command {
-        case .edit, .rename, .copy, .remove, .locate, .locateFolder, .importFiles: true
-        default: false
-        }
-    }
+    public static func edits(_ command: Command) -> Bool { command.rule?.isEdit ?? true }
+    /// The assets may be others since the choice was offered: it is for those that are left, if they still have it.
     public func run(_ choice: Choice) {
-        guard choice.isEnabled, isEnabled || !Self.edits(choice.command) else { return }
+        var items = choice.items
+        if choice.command.rule == nil { guard choice.isEnabled, isEnabled else { return } } else {
+            let now = Dictionary(self.items.map { ($0.id, $0) }) { first, _ in first }
+            guard choice.isEnabled, let offer = offer(choice.command, for: items.compactMap { now[$0.id] }), offer.isEnabled else { return }
+            items = offer.items
+        }
         notice = nil
-        onCommand?(choice.command, choice.items)
+        onCommand?(choice.command, items)
     }
 
     // MARK: Files the book does not use

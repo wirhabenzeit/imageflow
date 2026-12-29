@@ -71,13 +71,108 @@ extension LiveBook {
     }
 }
 
+/// Canonical content state of a single box: the assigned photo or text together with every framing/orientation
+/// property cleared by replacement (`photo`, `text`, `crops`, `focus`, `rotation`, `mirror`).
+public struct BoxContentState: Equatable, Sendable {
+    public let fields: [ExactString: Value]
+    public static let empty = BoxContentState(fields: [:])
+    public var isEmpty: Bool { fields.isEmpty }
+    public var source: ExactString? { fields["photo"]?.text ?? fields["text"]?.text }
+
+    init(box: Record?) {
+        guard let box else { fields = [:]; return }
+        var map: [ExactString: Value] = [:]
+        for key in BoxContent.clearedKeys {
+            if let value = box[key] { map[key] = value }
+        }
+        fields = map
+    }
+    init(fields: [ExactString: Value]) { self.fields = fields }
+}
+
+/// One ordered item of a photo set: its stable item box key and its canonical box content.
+public struct PhotoSetItemState: Equatable, Sendable {
+    public let key: ExactString
+    public let content: BoxContentState
+    public init(key: ExactString, content: BoxContentState) {
+        self.key = key
+        self.content = content
+    }
+}
+
+/// Canonical layout, box content, and photo-set state of a destination sheet/page.
+public struct DestinationState: Equatable, Sendable {
+    public let layout: ExactString
+    public let boxes: [ExactString: BoxContentState]
+    public let sets: [ExactString: [PhotoSetItemState]]
+}
+
 extension LiveBook {
+    private func destinationContext(on id: ExactString, page: PageSide?) -> (state: Record, definition: ExactString, layout: Layout)? {
+        guard let sheet = sheet(id), sheet.isSplit == (page != nil), let state = sheet.state(page), let definition = state["definition"]?.text,
+              let layout = (id == coverID ? context.template.coverLayouts(in: context.template.formatID) : context.template.layouts)[definition.text] else { return nil }
+        return (state, definition, layout)
+    }
+
     /// The photo or text in a box, and what the layout calls the box; of one that is an item of a photo set, what it calls the set.
     public func content(of box: ExactString, on id: ExactString, page: PageSide?) -> (source: ExactString?, label: String?) {
-        guard let sheet = sheet(id), sheet.isSplit == (page != nil), let state = sheet.state(page), let definition = state["definition"]?.text,
-              let layout = (id == coverID ? context.template.coverLayouts(in: context.template.formatID) : context.template.layouts)[definition.text] else { return (nil, nil) }
-        let saved = state["boxes"]?.record?[box]?.record
-        return (saved?["photo"]?.text ?? saved?["text"]?.text, layout.boxes[PhotoSets(of: state).set(holding: box.text) ?? box.text]?.label)
+        guard let ctx = destinationContext(on: id, page: page) else { return (nil, nil) }
+        let saved = ctx.state["boxes"]?.record?[box]?.record
+        return (saved?["photo"]?.text ?? saved?["text"]?.text, ctx.layout.boxes[PhotoSets(of: ctx.state).set(holding: box.text) ?? box.text]?.label)
+    }
+
+    /// Canonical box content state (photo/text plus crops, focus, rotation, mirror) for a single box.
+    public func boxContent(of box: ExactString, on id: ExactString, page: PageSide?) -> (layout: ExactString, content: BoxContentState)? {
+        guard let ctx = destinationContext(on: id, page: page) else { return nil }
+        return (ctx.definition, BoxContentState(box: ctx.state["boxes"]?.record?[box]?.record))
+    }
+
+    /// Resolves `box` to the owning photo set ID if it names a photo set or one of its item boxes.
+    public func photoSetID(for box: ExactString, on id: ExactString, page: PageSide?) -> ExactString? {
+        guard let ctx = destinationContext(on: id, page: page) else { return nil }
+        if ctx.layout.boxes[box.text]?.kind == .photoSet { return box }
+        if let owner = PhotoSets(of: ctx.state).set(holding: box.text), ctx.layout.boxes[owner]?.kind == .photoSet {
+            return ExactString(owner)
+        }
+        return nil
+    }
+
+    /// Canonical ordered item identities and box contents for a photo set.
+    public func photoSetItems(of set: ExactString, on id: ExactString, page: PageSide?) -> (layout: ExactString, items: [PhotoSetItemState])? {
+        guard let ctx = destinationContext(on: id, page: page) else { return nil }
+        let sets = PhotoSets(of: ctx.state), saved = ctx.state["boxes"]?.record
+        let items = sets.items(of: set.text).map { key in
+            let exact = ExactString(key)
+            return PhotoSetItemState(key: exact, content: BoxContentState(box: saved?[exact]?.record))
+        }
+        return (ctx.definition, items)
+    }
+
+    /// Canonical layout, non-empty box contents, and non-empty photo sets for a whole sheet or page.
+    public func destinationState(on id: ExactString, page: PageSide?) -> DestinationState? {
+        guard let ctx = destinationContext(on: id, page: page) else { return nil }
+        let saved = ctx.state["boxes"]?.record
+        var boxes: [ExactString: BoxContentState] = [:]
+        if let saved {
+            for entry in saved.entries {
+                let state = BoxContentState(box: entry.value.record)
+                if !state.isEmpty { boxes[entry.key] = state }
+            }
+        }
+        let photoSets = PhotoSets(of: ctx.state)
+        var sets: [ExactString: [PhotoSetItemState]] = [:]
+        var setNames = Set(ctx.layout.boxes.entries.filter { $0.value.kind == .photoSet }.map { ExactString($0.key) })
+        if let storedSets = ctx.state["sets"]?.record {
+            for entry in storedSets.entries { setNames.insert(entry.key) }
+        }
+        for setKey in setNames {
+            let items = photoSets.items(of: setKey.text).map { key in
+                let exact = ExactString(key)
+                return PhotoSetItemState(key: exact, content: BoxContentState(box: saved?[exact]?.record))
+            }
+            if !items.isEmpty { sets[setKey] = items }
+        }
+        return DestinationState(layout: ctx.definition, boxes: boxes, sets: sets)
     }
 
     /// The photo of Apple Photos with this identifier, if the book has it.

@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowPhotosLibrary
 import ImageFlowUI
@@ -14,22 +15,9 @@ struct DropPlace {
     /// None beside the boxes.
     let place: SheetPlace?
 
-    /// The page that the drop is about, of a sheet that is shown as two pages.
-    func page(in book: LiveBook) -> PageSide? { book.sheet(ExactString(spread))?.isSplit == true ? place?.page.flatMap(PageSide.init) ?? half : nil }
-}
-
-extension LiveBook {
-    /// What a drop puts where; nil if it would put nothing. Beside the boxes the sources fill those that are empty.
-    func plan(dropping sources: [DroppedSource], at place: DropPlace) -> DropPlan? {
-        let plan = plan(dropping: sources, on: ExactString(place.spread), page: place.page(in: self), box: place.place.map { ExactString($0.id) })
-        return plan?.count ?? 0 > 0 ? plan : nil
-    }
-    /// Of files that are dropped on a box only the first that fits is placed; on a photo set all photos are.
-    func plan(placing sources: [DroppedSource], in place: DropPlace) -> DropPlan? {
-        guard let at = place.place else { return nil }
-        let fitting = sources.filter { $0.isPhoto == (at.kind != "markdown") }
-        guard let first = fitting.first, let one = plan(dropping: [first], at: place) else { return nil }
-        return one.set == nil ? one : plan(dropping: fitting, at: place)
+    /// The same for the book, which knows sheets by their IDs only.
+    var destination: PlacementDestination {
+        PlacementDestination(spread: spread, half: half, box: place.map { .init($0.id, $0.kind == "set" ? .set : $0.kind == "markdown" ? .text : .photo, page: $0.page.flatMap(PageSide.init)) })
     }
 }
 
@@ -72,12 +60,12 @@ extension BookWindowController: CanvasDropTarget {
             // Beside the boxes, and on one that takes none of them, they are only imported.
             let place = dropPlace(point, for: files.kinds)
             let sources = place?.place.map { [DroppedSource("", isPhoto: $0.kind != "markdown")] } ?? []
-            let takes = place.flatMap { session.book?.plan(placing: sources, in: $0) } != nil
+            let takes = place.flatMap { session.book?.plan(placing: sources, in: $0.destination) } != nil
             outline(takes ? place : nil)
             return (files.operation(info.draggingSourceOperationMask, mode: DroppedFiles.mode(assets)), files.accepted)
         case .assets(let assets):
             let sources = placeable(assets)
-            guard let place = dropPlace(point, for: kinds(sources)), let plan = session.book?.plan(dropping: sources, at: place) else { return refuseDrag() }
+            guard let place = dropPlace(point, for: kinds(sources)), let plan = session.book?.plan(dropping: sources, at: place.destination) else { return refuseDrag() }
             outline(place)
             return (.copy, plan.count)
         case .content(let content):
@@ -102,23 +90,14 @@ extension BookWindowController: CanvasDropTarget {
         case .assets(let assets):
             let sources = placeable(assets)
             guard let place = dropPlace(point, for: kinds(sources)) else { return false }
-            let title = assets.first.map(title) ?? ""
-            placeDropped(place, from: before, editing) { book in
-                guard let plan = book.plan(dropping: sources, at: place) else { return nil }
-                let label = sources.count > 1 ? plan.words(of: sources.count, onCover: place.spread == coverID.text) : title + " placed" + (plan.boxes.first?.label.map { " in " + $0 } ?? "")
-                return (EditOperation.place(plan, on: ExactString(place.spread), page: place.page(in: book)), label)
-            }
+            let expected = dropSession?.book?.destinationSnapshot(at: place.destination, sourceCount: sources.count)
+            placeDropped(place, from: before) { [weak self] in try await $0.planPlacement(of: sources, at: place.destination, expecting: expected) { self?.title($0) ?? "" } }
         case .content(let content):
-            guard let place = dropPlace(point, for: [content.isPhoto ? "photo" : "markdown"]), let target = place.place, takes(content, at: place, nil) else { return false }
-            let kind = content.isPhoto ? AssetKind.photo : .text, name = title(DraggedAsset(kind: kind, id: content.source))
-            placeDropped(place, from: before, editing) { [weak self] book in
-                let from = ExactString(content.spread), side = content.page.flatMap(PageSide.init), to = ExactString(place.spread), box = ExactString(target.id)
-                // Something else may be there by now.
-                guard book.content(of: ExactString(content.box), on: from, page: side).source?.text == content.source else { return nil }
-                let page = place.page(in: book), there = book.content(of: box, on: to, page: page), isSet = target.kind == "set"
-                let other = isSet ? nil : there.source.flatMap { self?.title(DraggedAsset(kind: kind, id: $0.text)) }
-                return ([.drag(from: ExactString(content.box), of: from, page: side, to: box, isSet: isSet, of: to, page: page)],
-                        other.map { name + " and " + $0 + " swapped" } ?? name + " moved to " + (there.label ?? target.id))
+            guard let place = dropPlace(point, for: [content.isPhoto ? "photo" : "markdown"]), takes(content, at: place, nil) else { return false }
+            let source = DroppedSource(ExactString(content.source), isPhoto: content.isPhoto)
+            let expected = dropSession?.book?.destinationSnapshot(at: place.destination, sourceCount: 1)
+            placeDropped(place, from: before) { [weak self] in
+                try await $0.planMove(of: source, from: content.box, on: content.spread, page: content.page.flatMap(PageSide.init), to: place.destination, expecting: expected) { self?.title($0) ?? "" }
             }
         }
         return true
@@ -132,37 +111,24 @@ extension BookWindowController: CanvasDropTarget {
             return
         }
         revealSelection()
-        let page = selectedPage, sheet = ExactString(spread), editing = editing
+        let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }, destination = PlacementDestination(spread: spread, half: selectedPage ?? .left), editing = editing
         editing.begin { [weak self] in
-            // The user has been told.
-            if await editing.settlePage?() != nil { return }
             do {
-                let (book, snapshot) = try await editing.queue.book()
-                let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }.filter { book.lists($0.id) }
-                guard let plan = book.plan(dropping: sources, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil, box: nil) else { return QuietChecks.beep() }
-                let words = plan.words(of: sources.count, onCover: sheet == coverID)
-                guard plan.count > 0 else {
-                    self?.report(words + ".")
-                    return
-                }
-                guard await editing.edit(EditOperation.place(plan, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil), label: words, basedOn: snapshot.revision) else { return }
-                self?.report(words + ".")
-            } catch { editing.refuse(error.localizedDescription) }
+                guard let planned = try await editing.planPlacement(of: sources, at: destination), await editing.commit(planned) else { return }
+                self?.report(planned.label + ".")
+            } catch PlacementProblem.noPlace { QuietChecks.beep() } catch let problem as PlacementProblem { self?.report(problem.localizedDescription) } catch { editing.refuse(error.localizedDescription) }
         }
     }
 
-    /// One edit, worked out with the book as it is once the page has entered what it had open. The window then goes to the sheet, unless the user went elsewhere meanwhile.
-    private func placeDropped(_ place: DropPlace, from before: Int, _ editing: BookEditing, _ work: @escaping @MainActor (LiveBook) -> (operations: [EditOperation], label: String)?) {
+    /// One edit, planned and carried out as `ImageFlowOpenBook` does for every host. The window then goes to the sheet, unless the user went elsewhere meanwhile.
+    private func placeDropped(_ place: DropPlace, from before: Int, _ plan: @escaping @MainActor (BookEditing) async throws -> PlannedPlacement?) {
+        let editing = editing
         editing.begin { [weak self] in
-            // The user has been told.
-            if await editing.settlePage?() != nil { return }
             do {
-                let (book, snapshot) = try await editing.queue.book()
-                guard let (operations, label) = work(book) else { return editing.refuse("What you dropped was not placed: there is no room for it any more.") }
-                guard await editing.edit(operations, label: label, basedOn: snapshot.revision) else { return }
-                self?.report(label + ".")
+                guard let planned = try await plan(editing), await editing.commit(planned) else { return }
+                self?.report(planned.label + ".")
                 self?.show(place, unlessLeft: before)
-            } catch { editing.refuse(error.localizedDescription) }
+            } catch is PlacementProblem { editing.refuse("What you dropped was not placed: there is no room for it any more.") } catch { editing.refuse(error.localizedDescription) }
         }
     }
     private func show(_ place: DropPlace, unlessLeft before: Int) {
@@ -185,7 +151,7 @@ extension BookWindowController: CanvasDropTarget {
                 guard !paths.isEmpty else { throw BookEditing.SourceFailure(errorDescription: "The other app did not hand over the files.") }
             }
             // The original of a promised file is only here for a moment.
-            let done = try await editing.importFiles(paths, mode: promised == nil ? mode : "copy", dragged: photos, onto: place)
+            let done = try await editing.importFiles(paths, mode: promised == nil ? mode : "copy", dragged: photos, onto: place?.destination)
             if done.isPlaced, let place { self?.show(place, unlessLeft: before) } else { self?.importedSources = done.sources }
             return done.words
         }
@@ -224,7 +190,7 @@ extension BookWindowController: CanvasDropTarget {
         guard let target = place.place else { return false }
         let isSameState = place.spread == content.spread && place.place?.page == content.page
         if isSameState { return target.id != content.box }
-        return book?.plan(dropping: [DroppedSource(ExactString(content.source), isPhoto: content.isPhoto)], at: place) != nil || book == nil
+        return book?.plan(dropping: [DroppedSource(ExactString(content.source), isPhoto: content.isPhoto)], at: place.destination) != nil || book == nil
     }
 
     private func placeable(_ assets: [DraggedAsset]) -> [DroppedSource] {
@@ -235,6 +201,7 @@ extension BookWindowController: CanvasDropTarget {
     /// The first one goes into the box under the pointer.
     private func kinds(_ sources: [DroppedSource]) -> Set<String> { Set(sources.prefix(1).map { $0.isPhoto ? "photo" : "markdown" }) }
 
+    private func title(_ source: DroppedSource) -> String { title(DraggedAsset(kind: source.isPhoto ? .photo : .text, id: source.id.text)) }
     private func title(_ asset: DraggedAsset) -> String {
         switch asset.kind {
         case .photo: assets?.photos.first { $0.id == asset.id }?.title ?? "Photo"

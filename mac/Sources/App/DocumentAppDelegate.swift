@@ -146,34 +146,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 
     /// Fallback Undo/Redo for non-document windows (Settings, Welcome, Templates, sheets) when no book window is key/main.
-    @objc func undoBook(_ sender: Any?) {
-        guard let key = NSApp.keyWindow else { return QuietChecks.beep() }
-        if let text = key.firstResponder as? NSTextView {
-            text.breakUndoCoalescing()
-            if let manager = text.undoManager, manager.canUndo { manager.undo() } else { QuietChecks.beep() }
-        } else if let manager = key.undoManager, manager.canUndo {
-            manager.undo()
-        } else if !key.tryToPerform(Selector(("undo:")), with: sender) {
-            QuietChecks.beep()
-        }
-    }
-
-    @objc func redoBook(_ sender: Any?) {
-        guard let key = NSApp.keyWindow else { return QuietChecks.beep() }
-        if let text = key.firstResponder as? NSTextView {
-            if let manager = text.undoManager, manager.canRedo { manager.redo() } else { QuietChecks.beep() }
-        } else if let manager = key.undoManager, manager.canRedo {
-            manager.redo()
-        } else if !key.tryToPerform(Selector(("redo:")), with: sender) {
-            QuietChecks.beep()
-        }
-    }
+    @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.undo, sender) }
+    @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.redo, sender) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(checkForUpdates(_:)) { item.title = updates.state.isReady ? UpdatesState.Command.restart.rawValue : "Check for Updates…" }
-        guard item.action == #selector(undoBook(_:)) || item.action == #selector(redoBook(_:)) else { return true }
-        guard let key = NSApp.keyWindow else { return false }
-        return BookDocumentWindow.validateWindowUndo(key, item: item, isUndo: item.action == #selector(undoBook(_:)))
+        return UndoRouting.validate(item, UndoRouting.resolve(beside: NSApp.keyWindow)) ?? true
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }

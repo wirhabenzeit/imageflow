@@ -16,6 +16,9 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private var pane: SidePane { split.sidebar }
     private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
 
+    /// The sheets that the list has rows for.
+    private var listed: [String] = []
+
     /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
     private(set) var dirtyIDs = Set<String>()
 
@@ -36,13 +39,17 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         book.inspector.join(split.inspector)
 
         model.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
-        model.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
-        model.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
-        model.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
+        model.onMove = { [weak self] from, to in self?.perform("move", listed: from, target: to) }
+        model.onSwap = { [weak self] index in self?.perform("swap", listed: index) }
+        model.onAction = { [weak self] op, sheet in self?.perform(op, listed: sheet) }
         model.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
-        model.onGroupAction = { [weak self] op, ids in self?.book.editGroup(op, ids) }
+        model.onGroupAction = { [weak self] op, ids in
+            guard let self, let command = SpreadCommand(op), self.takes(command, on: ids) else { return }
+            self.book.editGroup(op, ids)
+        }
         model.onChangeLayout = { [weak self] sheet, definition in
-            self?.book.inspector.perform(definition: definition, sheet: sheet)
+            guard let self, let id = self.listedID(sheet), self.takes(.chooseLayout(definition), on: [id]), let index = self.state?.ids.firstIndex(of: id) else { return }
+            self.book.inspector.perform(definition: definition, sheet: index)
         }
         model.onHistory = { [weak self] op in
             guard let self else { return }
@@ -162,6 +169,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             guard let actions = self?.book.shownSheets?.selections.actions(for: ids) else { return .none }
             return SidebarSheetActions(add: false, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
         }
+        listed = state.ids
         model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
     }
 
@@ -173,9 +181,29 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.focusList()
     }
 
-    func perform(_ op: String, sheet: Int, target: Int? = nil) {
-        guard book.acceptsEdits, state != nil else { return }
+    /// What is asked for a sheet of the book as it is now.
+    func perform(_ op: String, sheet: Int, target: Int? = nil) { perform(op, on: state.flatMap { $0.ids.indices.contains(sheet) ? $0.ids[sheet] : nil }, target: target) }
+
+    /// The same for a row of the list, which may lag behind the book: until its pictures are placed it shows the sheets there were.
+    private func perform(_ op: String, listed row: Int, target: Int? = nil) { perform(op, on: listedID(row), target: target, listed: listed) }
+    private func listedID(_ row: Int) -> String? { listed.indices.contains(row) ? listed[row] : nil }
+
+    /// Every menu, key, drag and button about one spread ends here, and is asked again whether the book still takes it.
+    private func perform(_ op: String, on id: String?, target: Int?, listed: [String]? = nil) {
+        guard book.acceptsEdits, let state else { return }
+        // Undo, Redo and what this version has not are about no sheet.
+        guard let command = SpreadCommand(op, target: target) else { return book.edit(op, sheet: book.requested, target: book.requested) }
+        guard takes(command, on: id.map { [$0] } ?? [], listed: listed) else { return }
+        // The first spread of a book is behind none.
+        let sheet = id.flatMap { state.ids.firstIndex(of: $0) } ?? 0
         book.edit(op, sheet: sheet, target: target ?? sheet)
+    }
+    /// Otherwise the list goes back to what the book has.
+    private func takes(_ command: SpreadCommand, on ids: [String], listed: [String]? = nil) -> Bool {
+        if SpreadCommandRules.allows(command, on: ids, listed: listed, in: book.spreadContext) { return true }
+        sync()
+        QuietChecks.beep()
+        return false
     }
 
     func previewReady(_ index: Int) {

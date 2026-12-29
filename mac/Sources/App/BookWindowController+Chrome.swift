@@ -53,6 +53,9 @@ extension BookWindowController {
 }
 
 extension BookWindowController {
+    /// Undo and Redo in the toolbar may be about something else now (`UndoRouting`).
+    func historyChanged() { sidebar?.split.historyChanged() }
+
     /// Where the book of this window is.
     var folderOfDocument: URL? { (document as? NSDocument)?.fileURL }
 
