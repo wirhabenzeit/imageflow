@@ -242,21 +242,29 @@ final class BookDocument: NSDocument {
         }
     }
 
-    /// With `super` AppKit writes a new folder in the place of the book, and the session loses it.
+    /// Answers nil once the disk has every edit made before (docs/development/document-save-contract.md). With `super` AppKit writes a new folder in the place of the book, and the session loses it.
     override func save(to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
         guard operation == .saveOperation || operation == .autosaveInPlaceOperation, url == fileURL else { return completionHandler(AppKitRefusals.note()) }
         let session = session!, limit = setup.patience
         performAsynchronousFileAccess { done in
             Task { @MainActor in
                 // What was typed last is to be saved too.
-                await self.book?.textEditors.save()
+                let text = await self.saveTexts()
                 let problem = await SavingBook.save(settle: { await self.settle() }) {
                     let saved = try await session.save(within: limit)
                     if let date = saved.folderModified { self.fileModificationDate = date }
                 }
-                onRunLoop { done(); completionHandler(problem) }
+                onRunLoop { done(); completionHandler(problem ?? text) }
             }
         }
+    }
+    /// Saves what is typed in the windows of texts. The first that is not saved is told: its window says why, but may be behind this one. The book is saved all the same.
+    private func saveTexts() async -> Error? {
+        guard let editors = book?.textEditors else { return nil }
+        await editors.save()
+        // Not `isEdited`: what is typed meanwhile is saved next.
+        guard let left = editors.windows.values.map(\.model).first(where: { $0.status == .conflict || $0.status == .failed }) else { return nil }
+        return BookEditing.SourceFailure(errorDescription: "“\(left.name)” is not saved. Its window says why.")
     }
     override func autosave(withImplicitCancellability implicit: Bool, completionHandler: @escaping (Error?) -> Void) {
         // The session saves by itself.
@@ -272,11 +280,14 @@ final class BookDocument: NSDocument {
         guard let session else { return }
         Task { await session.checkOutside() }
     }
-    /// A program is about to read or write the folder and gets what is shown. AppKit would find no edits to save.
+    /// A program is about to read or write the folder and gets what is shown. AppKit would find no edits to save. An error refuses that program: only where the disk lacks an edit.
     override func savePresentedItemChanges(completionHandler: @escaping (Error?) -> Void) {
         guard let session else { return completionHandler(nil) }
         Task {
-            do { _ = try await session.save(within: 5); completionHandler(nil) } catch { completionHandler(error) }
+            do { _ = try await session.save(within: 5); completionHandler(nil) } catch BookError.closed, BookError.readOnly {
+                // There is nothing to save. The system asks a document until it is gone, which is after its session, and while quitting long after.
+                completionHandler(nil)
+            } catch { completionHandler(error) }
         }
     }
     /// The session takes its own turns with other programs. AppKit would read the book again when they are done.
@@ -388,6 +399,8 @@ final class BookDocument: NSDocument {
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
         addWindowController(book)
+        // AppKit does not ask for it here, and nothing may change for a minute in a session that had edits before it had this window.
+        book.setDocumentEdited(hasUnsavedEdits)
         showNameInWindow()
         if session.isReadOnly {
             book.bookWindow.subtitle = "Read-Only"

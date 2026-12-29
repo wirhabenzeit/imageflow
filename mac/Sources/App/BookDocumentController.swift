@@ -306,11 +306,16 @@ final class BookDocumentController: NSDocumentController {
         // Those that are closing already see to themselves, unless that is cancelled. No other closing begins from here on.
         let open = books.filter { $0.closing == nil }, closings = books.compactMap(\.closing).map { closing in { await closing.value } }
         var hasWaited = false
-        func goOn() async {
+        func closeEnded() {
             let ended = endedDuringQuit
             endedDuringQuit = []
             for document in ended where documents.contains(document) { document.close() }
-            for document in open where !ended.contains(where: { $0 === document }) { await document.closeWasCancelled() }
+        }
+        func goOn() async {
+            closeEnded()
+            for document in open where documents.contains(document) { await document.closeWasCancelled() }
+            // Those that ended meanwhile. Nobody closes them later.
+            closeEnded()
             isQuitting = false
             openWaiting()
         }
