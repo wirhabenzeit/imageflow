@@ -1,7 +1,7 @@
 import Foundation
 
 /// Whether a check drives the app, and what checks may change of it. All that is only for them asks here: a release build takes none of it, whatever the environment says.
-/// TestControl.swift, which obeys the commands of a check, is not even compiled into one.
+/// DocumentTestControl.swift, which obeys the commands of the external black-box checks, is not even compiled into one.
 public enum CheckMode {
     /// Set by the first line of main.swift, before anything asks. The app decides it (`IMAGEFLOW_RELEASE`, of `mac/build.sh --release` and of Xcode's Release configuration), not
     /// this package: Xcode builds packages for its Profile configuration as it does for Release.

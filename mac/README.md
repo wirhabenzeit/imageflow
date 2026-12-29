@@ -37,20 +37,22 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
 
 ### Checks
 
-`node mac/checks/run.mjs` runs the checks in `mac/checks` with the built app, up to four at a time, and `node mac/checks/run.mjs zoom sync` these two. The app stays in the background meanwhile:
-it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps is one: no view then scrolls by the wheel (`caffeinate -du` wakes it and keeps it awake).
+In-process tests of the running app live in `mac/Tests/AppTests` (`ImageFlowAppTests`, run via Xcode's `ImageFlowApp` test plan or `npm run test:mac:app`).
+
+`node mac/checks/run.mjs` runs the remaining external black-box checks in `mac/checks` (`no-node`, `sandbox`, `upgrade`, `release`) that inspect external processes, OS sandboxing, Sparkle self-replacement or the hardened release build. The app stays in the background meanwhile:
+it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps slows wheel-animation assertions (`caffeinate -du` wakes it and keeps it awake).
 
 A check that fails is run once more by itself. One that then passes is listed as `UNSTEADY`: the check needs work, or is to go. No check may take longer than five minutes.
 
-- **What a check is for:** what only the running app can show, such as windows, Chromium, processes, quitting and other programs. Rules of the book, its files, sync and the state of a view belong in the Swift tests.
+- **What a check is for:** what only an external process or the running app can show, such as windows, Chromium, OS sandboxing, Sparkle updates, quitting and other programs. Rules of the book, its files, sync and the state of a view belong in the Swift package tests; in-app UI, editor, asset, sync and agent flows belong in `ImageFlowAppTests`.
 - **No new test compares with the Electron app or runs its code.** What still has to be true of 1.0 is that its books and settings open here. The golden cases were recorded from the TypeScript rules and stay as cases of the book rules.
 - **What does not belong in a check:** each case of a rule (one edit of a kind is enough to see that edits arrive), and limits on how long something takes.
-- **A change of the app's window or its views** is not tested by the Swift tests alone: `npm run test:mac:quick`, before it is merged.
+- **A change of the app's window or its views** is not tested by the Swift package tests alone: run `ImageFlowAppTests` (`npm run test:mac:app`) or `npm run test:mac:quick` before it is merged.
 
 ### Release builds
 
 `mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`CheckMode.swift`; `#if !IMAGEFLOW_RELEASE` around whole files such as
-`TestControl.swift`). `mac/sign.mjs` signs it and `mac/release.mjs` packages it. `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens
+`DocumentTestControl.swift`). `mac/sign.mjs` signs it and `mac/release.mjs` packages it. `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens
 that app's books and settings. See [Releasing the native Mac app](../docs/development/native-release.md).
 
 **What only checks may do** asks `CheckMode`, not the environment, so that a release build cannot be told to do it.
@@ -2360,8 +2362,7 @@ exactly that the helper beside the running executable. It uses no other path of 
 ```sh
 swift test --package-path mac --filter AgentLinkTests
 swift test --package-path mac/AgentHelper    # fetches the SDK; CI does not run it
-node mac/checks/agents.mjs                   # the built app, its helper and a real MCP client
-node mac/checks/sync.mjs                     # two processes of the built app that sync through a folder
+npm run test:mac:app                         # AgentsAppTests, SyncAppTests and all other in-app tests
 ```
 
 ## How the pieces work together

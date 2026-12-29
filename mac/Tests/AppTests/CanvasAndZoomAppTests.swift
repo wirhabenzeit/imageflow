@@ -300,8 +300,8 @@ final class CanvasAndZoomAppTests: AppTestCase {
     func testTheLiveSheetIsSharpAtEveryZoomAndNeverOfAnotherScale() async throws {
         let book = try await settledBook(slowToScale()), canvas = book.canvas, browser = try XCTUnwrap(book.browser), scale = 2.0
         // A Retina display and a window that fills most of it, wherever the test runs.
-        TestControl.backingScale = scale
-        defer { TestControl.backingScale = nil }
+        EditorPresentation.backingScale = scale
+        defer { EditorPresentation.backingScale = nil }
         book.bookWindow.setFrame(NSRect(x: 0, y: 0, width: 1700, height: 1050), display: true)
         book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let size = try await book.evaluate("[innerWidth, innerHeight]", as: [Double].self), (width, height) = (size[0], size[1]), corner = (0.97, 0.94), green = "10c030"
