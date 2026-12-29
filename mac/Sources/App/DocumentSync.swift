@@ -32,7 +32,7 @@ final class DocumentSync {
     /// `opening`: what `AppSync.opening` gave.
     static func begin(_ app: AppSync, _ document: BookDocument, _ opening: SyncScheduler.Opening) async -> DocumentSync {
         let session = document.session!, pictures = document.editing.pictures.map { pictures in
-            pictures.forSync { [weak document] in await document?.book?.syncCover() }
+            AppSync.withTemplates(pictures.forSync { [weak document] in await document?.book?.syncCover() })
         }
         let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures))
         app.logger.names[id] = SyncLogger.bookID(in: await session.current.snapshot.folder)

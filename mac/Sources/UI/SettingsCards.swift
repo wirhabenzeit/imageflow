@@ -38,8 +38,9 @@ public struct LightroomFacts: Equatable, Sendable {
     }
 
     /// From the most pressing problem down: the app, the plugin, whether Lightroom runs, whether it loaded the plugin that is installed, and the catalog.
-    public var status: SourceStatus {
-        if !isInstalled, plugin == .missing { return .init(.off, "Not installed on this Mac") }
+    public var status: SourceStatus { status(on: .current) }
+    func status(on platform: PlatformCapabilities) -> SourceStatus {
+        if !isInstalled, plugin == .missing { return .init(.off, "Not installed on " + platform.deviceName) }
         if plugin == .missing { return .init(.attention, "Plugin not installed", .installPlugin) }
         if plugin == .outdated { return .init(.attention, "Plugin update available", .updatePlugin) }
         if let connected {
@@ -66,13 +67,14 @@ public struct LightroomFacts: Equatable, Sendable {
 
 extension SourceStatus {
     /// Of Apple Photos. `access`: as desktop/photos-library.ts names it.
-    public init(photos access: String) {
+    public init(photos access: String) { self.init(photos: access, on: .current) }
+    init(photos access: String, on platform: PlatformCapabilities) {
         switch access {
         case "authorized": self.init(.ok, "Allowed to read the Photos library")
         case "limited": self.init(.ok, "Allowed to read selected photos", .openSystemSettings)
         case "notDetermined": self.init(.attention, "Not asked yet", .allowPhotos)
         case "denied": self.init(.attention, "Not allowed to read the Photos library", .openSystemSettings)
-        case "restricted": self.init(.off, "Access is restricted on this Mac")
+        case "restricted": self.init(.off, "Access is restricted on " + platform.deviceName)
         case "unsupported-system": self.init(.off, "Needs macOS 15.2 or later")
         default: self.init(.off, "Not available in this build")
         }
@@ -128,13 +130,14 @@ public struct SyncStanding: Equatable, Sendable {
     public let text: String, isProblem: Bool, account: String?, wayOut: SyncWayOut?
 
     /// `problem`: why nothing syncs though a storage is chosen. `isConnected`: the storage could be reached; nil while it is being asked. `needsSignIn`, `hasNoRoom`: what a book said.
-    public init(_ setting: SyncSetting?, hasICloud: Bool, problem: String?, isConnected: Bool?, summary: SyncOverview.Summary, needsSignIn: Bool = false, hasNoRoom: Bool = false) {
+    public init(_ setting: SyncSetting?, hasICloud: Bool, problem: String?, isConnected: Bool?, summary: SyncOverview.Summary, needsSignIn: Bool = false, hasNoRoom: Bool = false,
+                on platform: PlatformCapabilities = .current) {
         let isCloud = setting == .iCloud
         func words() -> String {
             if let problem { return problem }
             guard setting != nil else { return hasICloud ? "Off" : "Off. iCloud sync requires a signed release of ImageFlow." }
             if needsSignIn { return "Sign in to iCloud in System Settings to sync." }
-            if hasNoRoom { return isCloud ? "Your iCloud storage is full. Changes that do not fit are saved on this Mac." : "The sync folder’s disk is full. Changes that do not fit are saved on this Mac." }
+            if hasNoRoom { return (isCloud ? "Your iCloud storage is full." : "The sync folder’s disk is full.") + " Changes that do not fit are saved on \(platform.deviceName)." }
             switch summary {
             case .unavailable: return "Connecting…"
             case .syncing: return "Syncing…"

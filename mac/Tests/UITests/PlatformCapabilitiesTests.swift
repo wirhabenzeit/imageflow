@@ -1,6 +1,9 @@
 #if os(macOS)
 import AppKit
 #endif
+@testable import ImageFlowBookCore
+@testable import ImageFlowSync
+import ImageFlowSyncSetup
 import SwiftUI
 import XCTest
 @testable import ImageFlowUI
@@ -31,6 +34,64 @@ final class PlatformCapabilitiesTests: XCTestCase {
         }
         XCTAssertEqual(WelcomeBook.Action.allCases.map { $0.title(on: .macOS) }, WelcomeBook.Action.allCases.map(\.rawValue))
         XCTAssertEqual(TemplatesState.Action.allCases.map { $0.title(on: .macOS) }, TemplatesState.Action.allCases.map(\.rawValue))
+    }
+
+    /// Of the questions, the inspector, Manage Assets, Synced Books and the cards of Settings.
+    private func otherWords(_ platform: PlatformCapabilities) -> [String] {
+        func copying(_ names: String...) -> String {
+            CopyQuestion(names.map { .init(key: "markdown:" + $0, name: $0, provider: "linked", isAvailable: false) }, on: platform).words?.detail ?? ""
+        }
+        func full(_ setting: SyncSetting) -> String { SyncStanding(setting, hasICloud: true, problem: nil, isConnected: true, summary: .idle, hasNoRoom: true, on: platform).text }
+        return [copying("a.md"), copying("a.md", "b.md"), platform.textIsCopy, platform.unusedFilesNote, ManageAssetsModel(platform: platform).platform.showInFileBrowser, platform.syncBook("Coast"),
+                LightroomFacts(isInstalled: false, isRunning: false, plugin: .missing).status(on: platform).text, SourceStatus(photos: "restricted", on: platform).text,
+                full(.iCloud), full(.folder(URL(fileURLWithPath: "/sync"))), platform.keepBothHelp]
+    }
+    func testTheOtherViewsNameTheDevice() {
+        let mac = [
+            "It no longer follows its original file: later edits there won’t reach the book. The book grows by the size of the originals. The original of “a.md” is not on this Mac: the book’s own copy of it is used, which may be older. Undo does not take this back.",
+            "They no longer follow their original files: later edits there won’t reach the book. The book grows by the size of the originals. The originals of “a.md”, “b.md” are not on this Mac: the book’s own copies of them are used, which may be older. Undo does not take this back.",
+            "The original is not on this Mac. The book keeps a copy of the text.",
+            "Left in the book by removed assets or undone imports. Nothing you can undo needs them. If the book is in a folder that other Macs change too, a file may have come before the book that uses it. Choose the files to move to the Trash.",
+            "Show in Finder", "Sync “Coast” on this Mac", "Not installed on this Mac", "Access is restricted on this Mac",
+            "Your iCloud storage is full. Changes that do not fit are saved on this Mac.", "The sync folder’s disk is full. Changes that do not fit are saved on this Mac.",
+            "Saves this Mac’s version as a book of its own beside this one, and goes on with the other Mac’s version here.",
+        ]
+        XCTAssertEqual(otherWords(.macOS), mac)
+        // Nothing else is said differently.
+        XCTAssertEqual(otherWords(.iPadOS), mac.map { text in
+            [("this Mac", "this iPad"), ("other Macs", "other devices"), ("other Mac", "other device"), ("Finder", "Files")].reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+        })
+        #if os(macOS)
+        // What is asked for without a platform is this one's.
+        XCTAssertEqual(LightroomFacts(isInstalled: false, isRunning: false, plugin: .missing).status.text, "Not installed on this Mac")
+        XCTAssertEqual(SourceStatus(photos: "restricted").text, "Access is restricted on this Mac")
+        #endif
+    }
+
+    func testTheSidesOfAConflict() {
+        let conflict = MergeConflict(id: "one", kind: .bookField, path: ["title"], location: "Title", label: "Title", localSummary: "Coast", remoteSummary: "Shore", winner: .local)
+        func state(_ platform: PlatformCapabilities?) -> ConflictSheetState {
+            let divergence = SyncDivergence(id: "d", title: "Coast", reason: .conflicts([conflict]), versions: [.init(id: "v", title: "Shore", savedAt: nil, mac: nil)], mac: nil, savedAt: nil, commonVersionAt: nil, suggestsCopy: false)
+            return platform.map { ConflictSheetState(ConflictChoices(divergence), isNew: false, platform: $0) } ?? ConflictSheetState(ConflictChoices(divergence), isNew: false)
+        }
+        let rest = ["Keep Both", "Cancel", "Merge & Sync"]
+        let mac = ["Keep This Mac Everywhere", "Use Other Mac Everywhere", "This Mac: Coast", "Other Mac: Shore", "Also save a backup copy of this Mac’s version"]
+        let pad = ["Keep This iPad Everywhere", "Use Other Device Everywhere", "This iPad: Coast", "Other Device: Shore", "Also save a backup copy of this iPad’s version"]
+        XCTAssertEqual(state(.macOS).buttonTitles, mac + rest)
+        XCTAssertEqual(state(.iPadOS).buttonTitles, pad + rest)
+        #if os(macOS)
+        XCTAssertEqual(state(nil).buttonTitles, mac + rest)
+        #endif
+        for (platform, titles, others) in [(PlatformCapabilities.macOS, mac, pad), (.iPadOS, pad, mac)] {
+            let state = state(platform)
+            XCTAssertEqual(state.chosenTitles, [titles[0], titles[2]])
+            XCTAssertTrue(state.press(title: titles[1]))
+            XCTAssertTrue(state.press(title: titles[4]))
+            XCTAssertEqual(state.chosenTitles, [titles[1], titles[3], titles[4]])
+            XCTAssertTrue(state.press(title: titles[2]))
+            XCTAssertEqual(state.chosenTitles, [titles[0], titles[2], titles[4]])
+            for title in others { XCTAssertFalse(state.press(title: title), title) }
+        }
     }
 
     func testWhatAnIPadDoesNotOffer() {

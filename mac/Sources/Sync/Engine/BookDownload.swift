@@ -48,6 +48,8 @@ public struct BookDownload: Sendable {
     ///
     /// Throws `SyncRemoteError.bookDeleted` for one that was deleted from sync, `BookError.stillThere` with its place when this Mac has the book, and `BookError.mayReturn` when that may
     /// be on a disk that is not connected.
+    ///
+    /// `previews`: with `PicturesWithTemplates` the compiled template of the version comes too, so that a device without a compiler can show the book at once.
     public func download(_ bookID: String, to folder: URL, previews: (any SyncPictures)? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws {
         guard !FileManager.default.fileExists(atPath: folder.path) else { throw Failure.nameTaken(folder) }
         let remoteID = try await remote.identity(), commits = try await remote.commits(bookID), tips = CommitHeader.tips(of: commits)
@@ -69,6 +71,7 @@ public struct BookDownload: Sendable {
         try await fetch(Set(files.values), of: bookID, to: own, progress)
         // They only make the photos visible at once, also without a network: the first sync gets what is missing.
         if let previews { await fetch(previews, of: blob, bookID) }
+        if let templates = (previews as? PicturesWithTemplates)?.templates { await fetchTemplateBundle(templates, of: files, bookID, from: own) }
 
         let made = PortableManifests.adopted(project: blob.project, photos: blob.photos, here: nil)
         let manifests = try BookSchema.load(project: JSONText.file(made.project), photos: JSONText.file(made.photos))
@@ -111,6 +114,12 @@ public struct BookDownload: Sendable {
                 next()
             }
         }
+    }
+    /// `files`: those of the version, by their path, which are in `folder` by their digest. A remote may lack the bundle or have it damaged, and the book is whole without it: then its first sync asks again.
+    private func fetchTemplateBundle(_ templates: TemplateTransfer, of files: [String: String], _ bookID: String, from folder: URL) async {
+        let prefix = "template/", template = Dictionary(uniqueKeysWithValues: files.filter { $0.key.hasPrefix(prefix) }.map { (String($0.key.dropFirst(prefix.count)), $0.value) })
+        guard !template.isEmpty, let hash = await templates.hash(of: template, { _, digest in try? Data(contentsOf: folder.appendingPathComponent(digest)) }) else { return }
+        try? await templates.fetch(hash, of: bookID, from: remote)
     }
     private func fetch(_ pictures: any SyncPictures, of blob: StateBlob, _ bookID: String) async {
         let wanted = await pictures.withoutPreview(Set(blob.previews.entries.map(\.key))).sorted()

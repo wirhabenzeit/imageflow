@@ -20,7 +20,7 @@ public final class AssetInspectorModel {
     }
     public struct Text: Equatable, Sendable {
         public let header: TextHeader, preview: MarkdownPreview, headings: Int
-        /// It is shown from the book's copy, as the original is not on this Mac.
+        /// It is shown from the book's copy, as the original is not on this device.
         public var isCopy = false
         public init(_ contents: String, dialect: String?) {
             header = TextHeader(contents, dialect: dialect)
@@ -180,7 +180,10 @@ public final class AssetField: Identifiable {
     public func discard() { typed = nil }
 }
 
+extension PlatformCapabilities { var textIsCopy: String { "The original is not on \(deviceName). The book keeps a copy of the text." } }
+
 public struct AssetInspectorView: View {
+    @Environment(\.platformCapabilities) private var platform
     let model: AssetInspectorModel
     @FocusState private var focus: String?
     public init(model: AssetInspectorModel) { self.model = model }
@@ -220,7 +223,7 @@ public struct AssetInspectorView: View {
             Text(item.name).font(.headline).lineLimit(3).textSelection(.enabled).help(item.path ?? item.fileName)
             Text(AssetFilter.sourceTitle(item.provider ?? "package") + (item.name == item.fileName ? "" : " · " + item.fileName)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(item.path ?? item.fileName)
             if item.isOutOfDate { note("Lightroom Classic has a newer version of this photo.", "arrow.triangle.2.circlepath", .secondary) }
-            else if model.isTextCopy { note("The original is not on this Mac. The book keeps a copy of the text.", "doc.on.doc", .secondary) }
+            else if model.isTextCopy { note(platform.textIsCopy, "doc.on.doc", .secondary) }
             else if let problem = item.problem { note(problem, item.isPending ? "clock" : "exclamationmark.triangle", model.isProblemMild ? .secondary : .red) }
         }
     }

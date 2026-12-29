@@ -80,9 +80,42 @@ final class BookPagesTests: XCTestCase {
         try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("index.html"))
         try Data("1".utf8).write(to: app.appendingPathComponent("assets/index-1.js"))
         let server = BookPageServer(app: app, files: PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions"))), store: PageStore(limit: 100, largest: 60, most: 4), origins: origins)
-        let book = try PageBook(content, id: given.string("id")!, scope: given.string("scope")!, files: OwnFiles())
+        let book = try PageBook(content, id: given.string("id")!, scope: given.string("scope")!, files: OwnFiles(), origins: server.origins)
         server.add(book)
         return (book, server, content, drawn.key)
+    }
+
+    /// Every address in what a page and the editor are told is one that the server of the same origins answers.
+    func testABookNamesTheAddressesOfItsServer() async throws {
+        func texts(_ value: JSON?) -> [String] {
+            if let object = value?.object { return object.entries.flatMap { texts($0.value) } }
+            if let items = value?.array?.items { return items.flatMap { texts($0) } }
+            return value?.string.map { [$0] } ?? []
+        }
+        let same = try open().content
+        XCTAssertEqual(try PageBook(same, id: "a", scope: "b", files: OwnFiles()).data, try PageBook(same, id: "a", scope: "b", files: OwnFiles(), origins: .current).data)
+        var paths: [[String]] = []
+        for origins in [PageOrigins.https, .app, try XCTUnwrap(PageOrigins(render: "imageflow-other://pages", editor: "imageflow-other://around"))] {
+            let (book, server, content, key) = try open(origins: origins)
+            let data = try XCTUnwrap(JSONParser.parse(book.data).object), summary = try XCTUnwrap(JSONParser.parse(book.summary).object), template = try XCTUnwrap(data.object("template"))
+            let named = [data["photos"], template["script"], template["css"], template["assets"], summary["photos"]].flatMap(texts).filter { $0.contains("/render/") }
+            XCTAssertGreaterThan(named.count, 4)
+            for address in named { XCTAssertTrue(address.hasPrefix(origins.render + "/render/"), address) }
+            for address in try [XCTUnwrap(template.string("script")), XCTUnwrap(template.string("css")), XCTUnwrap(data.object("photos")?.object("ph-file")?.string("src")), XCTUnwrap(summary.object("photos")?.string("ph-file"))] {
+                let answer = await server.answer(address)
+                XCTAssertEqual(answer?.status, 200, address)
+            }
+            for other in [PageOrigins.https, .app] where other != origins {
+                XCTAssertFalse((texts(.object(data)) + texts(.object(summary))).contains { $0.hasPrefix(other.render + "/") || $0.hasPrefix(other.editor + "/") })
+            }
+            // Of a template without a hash, by the book.
+            var own = content
+            own.template = PageTemplate(content.template.bundle, hash: nil)
+            let unnamed = try XCTUnwrap(JSONParser.parse(PageBook(own, id: "a", scope: "b", files: OwnFiles(), origins: origins).data).object)
+            XCTAssertEqual(unnamed.object("template")?.string("script"), origins.render + "/render/a/template/template.js")
+            paths.append(named.map { $0.dropFirst(origins.render.count).replacingOccurrences(of: key, with: "key") })
+        }
+        XCTAssertEqual(Set(paths).count, 1, "nothing else is different")
     }
 
     /// `awayOriginal` (src/away-originals.ts): a photo the sync record names and this Mac never had in that version.

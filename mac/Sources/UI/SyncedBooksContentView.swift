@@ -41,9 +41,12 @@ public final class SyncedBooksState {
     }
 }
 
+extension PlatformCapabilities { func syncBook(_ title: String) -> String { "Sync “\(title)” on \(deviceName)" } }
+
 /// Cross-platform SwiftUI view listing synced books on this device and in remote storage.
 public struct SyncedBooksContentView: View {
     @Bindable public var state: SyncedBooksState
+    @Environment(\.platformCapabilities) private var platform
     public init(state: SyncedBooksState) { self.state = state }
 
     public var body: some View {
@@ -159,11 +162,11 @@ public struct SyncedBooksContentView: View {
 
             Group {
                 if let isOn = row.isOn {
-                    Toggle("Sync “\(row.title)” on this Mac", isOn: Binding { isOn } set: { _ in state.toggleSync(for: row) })
+                    Toggle(platform.syncBook(row.title), isOn: Binding { isOn } set: { _ in state.toggleSync(for: row) })
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.mini)
-                        .accessibilityLabel("Sync “\(row.title)” on this Mac")
+                        .accessibilityLabel(platform.syncBook(row.title))
                 } else {
                     Color.clear.frame(width: 32, height: 1)
                 }

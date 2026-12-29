@@ -9,6 +9,7 @@ import ImageFlowSyncCloudKit
 import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
+import ImageFlowTemplateCompiler
 import ImageFlowUI
 import Network
 
@@ -241,13 +242,22 @@ final class AppSync {
     }
     var keepsAwake: Bool { activity != nil }
 
+    // MARK: Compiled templates
+
+    /// The pictures of one book, for its sync, with the compiled templates of this Mac: it sends what it has compiled, so that a device without a compiler can show the book. What another Mac has
+    /// compiled goes into the cache of `BookTemplate`, which takes it where the compiler is the same.
+    static func withTemplates(_ pictures: any SyncPictures) -> PicturesWithTemplates {
+        PicturesWithTemplates(pictures, templates: PrecompiledTemplateBundles(cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")),
+                                                                              compiler: EsbuildTemplateCompiler.inApp().fingerprint))
+    }
+
     // MARK: Books that are not open
 
     /// Where this Mac has a book, and how it syncs here.
     func known(_ bookID: String) async -> (folder: URL, record: SyncRecord)? { try? await BookSession.known(bookID, locations: locations(userData)) }
     /// Makes a book of one that only the storage has, which syncs from then on. What a download has brought that was cut off, the next one uses.
     func download(_ bookID: String, to folder: URL, progress: @escaping @Sendable (SyncProgress) async -> Void) async throws {
-        try await scheduler.download(bookID, to: folder, staging: userData.appendingPathComponent("sync-downloads", isDirectory: true), previews: pictures.map { AppPreviews($0.previews) }, progress: progress)
+        try await scheduler.download(bookID, to: folder, staging: userData.appendingPathComponent("sync-downloads", isDirectory: true), previews: pictures.map { Self.withTemplates(AppPreviews($0.previews)) }, progress: progress)
         try settings.note(BookPlace.canonical(folder), syncs: true)
     }
 
@@ -280,6 +290,6 @@ private enum ClosedBook {
         }
         guard let libraries else { return SyncableBook(session: session, pictures: nil) }
         let pictures = await AppPictures.following(session, in: libraries, facts: { await DocumentPictures.facts(in: place) }) { await DocumentPictures.place(of: $0) }
-        return SyncableBook(session: session, pictures: pictures)
+        return SyncableBook(session: session, pictures: AppSync.withTemplates(pictures))
     }
 }

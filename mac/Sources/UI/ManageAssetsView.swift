@@ -166,6 +166,12 @@ private struct AssetNameCell: View {
     }
 }
 
+extension PlatformCapabilities {
+    var unusedFilesNote: String {
+        "Left in the book by removed assets or undone imports. Nothing you can undo needs them. If the book is in a folder that other \(devicesName) change too, a file may have come before the book that uses it. Choose the files to move to the Trash."
+    }
+}
+
 /// The files the book does not use any more, which the user may move to the Trash.
 struct UnusedFilesView: View {
     @Bindable var model: ManageAssetsModel
@@ -174,7 +180,7 @@ struct UnusedFilesView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Files the Book No Longer Uses").font(.headline)
-                Text("Left in the book by removed assets or undone imports. Nothing you can undo needs them. If the book is in a folder that other Macs change too, a file may have come before the book that uses it. Choose the files to move to the Trash.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(model.platform.unusedFilesNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             List(model.unusedFiles) { file in
                 HStack {
@@ -183,7 +189,7 @@ struct UnusedFilesView: View {
                     }
                     Spacer()
                     Text(ManageAssetsModel.size([file])).foregroundStyle(.secondary).monospacedDigit()
-                    Button("Show in Finder", systemImage: "magnifyingglass") { model.onRevealUnused?(file.id) }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Show in Finder")
+                    Button(model.platform.showInFileBrowser, systemImage: "magnifyingglass") { model.onRevealUnused?(file.id) }.labelStyle(.iconOnly).buttonStyle(.borderless).help(model.platform.showInFileBrowser)
                 }
             }
             .frame(minHeight: 160)

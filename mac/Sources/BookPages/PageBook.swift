@@ -75,7 +75,8 @@ public final class PageBook: Sendable {
     private static let without = ["picker-components"]
 
     /// Not for the main thread. `scope` names the open book in the addresses of its photos, which stay the same from edit to edit. Throws what is wrong with the two files.
-    public init(_ content: PageContent, id: String, scope: String, files: OwnFiles) throws {
+    /// `origins`: those of the `BookPageServer` that answers for it, where its photos and its template are.
+    public init(_ content: PageContent, id: String, scope: String, files: OwnFiles, origins: PageOrigins = .current) throws {
         let isForPrint = content.originals != nil, book = content.book
         let manifests = try BookSchema.load(project: [UInt8](book.project), photos: [UInt8](book.photos))
         let sources = PageSources(manifests, content, files)
@@ -83,7 +84,7 @@ public final class PageBook: Sendable {
         isApart = isForPrint || content.isForCheck
         (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
         let project = JSONText.compact(Value(.object(manifests.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
-        let origin = BookPageServer.origin, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
+        let origin = origins.render, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
 
         var drawn: [String: PictureSource] = [:], photos: [(String, JSON)] = [], thumbs: [(String, JSON)] = [], keys: [(String, JSON)] = []
         var dates: [(String, JSON)] = [], sizes: [(String, JSON)] = [], provided: [(String, JSON)] = [], marks: [(String, JSON)] = []
@@ -111,7 +112,7 @@ public final class PageBook: Sendable {
         shown = Dictionary(photos) { $1 }
         awaited = Set(content.pictures.lazy.filter { $0.value.report.state == .pending }.map(\.key))
 
-        let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, base: base))
+        let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, origin: origin, base: base))
         self.sources = Data(statuses)
         data = Self.object([
             ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
@@ -143,10 +144,10 @@ public final class PageBook: Sendable {
         return Self.text(now) == Self.text(then)
     }
 
-    private static func template(_ template: PageTemplate, base: String) -> JSON {
+    private static func template(_ template: PageTemplate, origin: String, base: String) -> JSON {
         let bundle = template.bundle
         // Named by the template and not by the book: the pages of later books load the same module, styles and pictures.
-        let base = (template.hash.map { BookPageServer.origin + "/render/" + $0 } ?? base) + "/template/"
+        let base = (template.hash.map { origin + "/render/" + $0 } ?? base) + "/template/"
         func texts(_ all: [String: String]) -> JSON { .record(all.sorted { $0.key < $1.key }.map { ($0.key, .string($0.value)) }) }
         var fields: [(String, JSON)] = [("script", .string(base + "template.js"))]
         if bundle.files["template.css"] != nil { fields.append(("css", .string(base + "template.css"))) }
