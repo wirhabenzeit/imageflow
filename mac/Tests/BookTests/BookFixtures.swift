@@ -89,7 +89,8 @@ class BookTestCase: XCTestCase {
     // MARK: - Books
 
     /// The `bookId` of the book made last.
-    static var id = ""
+    static var id: String { get { lastID.value } set { lastID.value = newValue } }
+    private static let lastID = Box("")
 
     static func project(_ title: String, version: Int = 1, id: String? = BookTestCase.id) -> String {
         """
@@ -213,17 +214,22 @@ class BookTestCase: XCTestCase {
     func states(_ name: String) -> URL { local.appendingPathComponent(name) }
 
     /// What a crash leaves: the book and its state as they are now, as another book in places of their own.
-    func afterACrash(of folder: URL, id: String, number: Int) throws -> (URL, BookLocations) {
-        let copy = work.appendingPathComponent("crash-\(number).imageflow", isDirectory: true)
-        let books = local.appendingPathComponent("crash-\(number)")
-        try FileManager.default.copyItem(at: folder, to: copy)
-        try FileManager.default.copyItem(at: locations.books, to: books)
-        let places = BookLocations(books: books)
-        let state = try XCTUnwrap(try StateFolder(existing: BookClaim.url(id, places)))
-        var home = try XCTUnwrap(try BookHome.read(state))
-        (home.path, home.folder) = (copy.path, try FolderIdentity(copy.path))
-        try home.write(state.path)
-        return (copy, places)
+    var afterACrash: AfterACrash { AfterACrash(work: work, local: local, locations: locations) }
+    /// By itself, so that a probe can take it to the thread a save runs on.
+    struct AfterACrash {
+        let work: URL, local: URL, locations: BookLocations
+        func callAsFunction(of folder: URL, id: String, number: Int) throws -> (URL, BookLocations) {
+            let copy = work.appendingPathComponent("crash-\(number).imageflow", isDirectory: true)
+            let books = local.appendingPathComponent("crash-\(number)")
+            try FileManager.default.copyItem(at: folder, to: copy)
+            try FileManager.default.copyItem(at: locations.books, to: books)
+            let places = BookLocations(books: books)
+            let state = try XCTUnwrap(try StateFolder(existing: BookClaim.url(id, places)))
+            var home = try XCTUnwrap(try BookHome.read(state))
+            (home.path, home.folder) = (copy.path, try FolderIdentity(copy.path))
+            try home.write(state.path)
+            return (copy, places)
+        }
     }
 
     // MARK: - Files
@@ -235,7 +241,8 @@ class BookTestCase: XCTestCase {
         return try BookFiles.info(work.path + "/mode").st_mode & 0o777 == 0o400
     }
 
-    func text(_ folder: URL, _ path: String) -> String? {
+    func text(_ folder: URL, _ path: String) -> String? { Self.text(folder, path) }
+    static func text(_ folder: URL, _ path: String) -> String? {
         (try? Data(contentsOf: folder.appendingPathComponent(path))).map { String(decoding: $0, as: UTF8.self) }
     }
 
@@ -262,7 +269,8 @@ class BookTestCase: XCTestCase {
         } catch { XCTAssertEqual(error as? BookError, expected, "\(error)", file: file, line: line) }
     }
 
-    func error<T>(_ body: () async throws -> T) async -> BookError? {
+    func error<T>(_ body: () async throws -> T) async -> BookError? { await Self.error(body) }
+    static func error<T>(_ body: () async throws -> T) async -> BookError? {
         do { _ = try await body(); return nil } catch { return error as? BookError }
     }
 

@@ -23,7 +23,21 @@ final class BookDocumentController: NSDocumentController {
     var isOpening: Bool { !waiting.isEmpty || !opens.folders.isEmpty }
     private let opens = RunningOpens<BookDocument>()
     /// Requests from before the app was ready, or while it was quitting.
-    private var waiting: [(URL, Bool, Completion)] = []
+    private var waiting: [(url: URL, display: Bool, present: Bool, asks: Bool, completion: Completion)] = []
+    /// Of the books that are being opened, those that somebody asked for: only about these is the user asked what is to be done when one does not open.
+    private var asked: Set<URL> = []
+    /// Whether macOS may open the books again that were open when the app quit. Set before the app has finished launching, as macOS asks before that.
+    var restoresBooks = false
+    /// Only in a run of the user's own. A check, a separate --user-data profile, or a trial on copies or with settings/state of its own neither opens the user's books nor has its own opened by the next launch.
+    /// `iCloud`: the environment in the entitlements of this process. A build for testing iCloud has the ID of the installed app, and so its windows.
+    static func isOfUser(_ launch: DocumentLaunch, isCheck: Bool, iCloud: String?) -> Bool {
+        !isCheck && !launch.hasOwnFolder && launch.copies == nil && launch.state == nil && launch.settings == launch.userData && iCloud != "Development"
+    }
+    /// Documents whose sessions closed while quitting: kept visible until AppKit saves restorable window state on terminate, or closed if quitting is cancelled.
+    private var endedDuringQuit: [BookDocument] = []
+    func noteEndedDuringQuit(_ document: BookDocument) {
+        if !endedDuringQuit.contains(where: { $0 === document }) { endedDuringQuit.append(document) }
+    }
     private(set) var isQuitting = false
 
     var books: [BookDocument] { documents.compactMap { $0 as? BookDocument } }
@@ -40,13 +54,17 @@ final class BookDocumentController: NSDocumentController {
     private func openWaiting() {
         let requests = waiting
         waiting = []
-        for (url, display, completion) in requests { openDocument(withContentsOf: url, display: display, completionHandler: completion) }
+        for one in requests { open(one.url, display: one.display, present: one.present, asks: one.asks, one.completion) }
     }
 
     /// A folder is opened once: a request that comes while it is being opened joins that one. Not `super`, which reads the folder coordinated, while the
     /// session waits to write it coordinated, and fails after half a minute.
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping Completion) {
-        guard let setup, !isQuitting else { return waiting.append((url, display, completionHandler)) }
+        open(url, display: display, present: display, asks: true, completionHandler)
+    }
+    /// `present`: false while macOS restores a window so AppKit restores its frame and order before showing it. `asks`: the user may be asked about a book that does not open.
+    private func open(_ url: URL, display: Bool, present: Bool, asks: Bool, _ completionHandler: @escaping Completion) {
+        guard let setup, !isQuitting else { return waiting.append((url, display, present, asks, completionHandler)) }
         if TemplateArchive.isArchive(url) {
             completionHandler(nil, false, CocoaError(.userCancelled))
             return (NSApp.delegate as? DocumentAppDelegate)?.importTemplates([url]) ?? ()
@@ -55,7 +73,7 @@ final class BookDocumentController: NSDocumentController {
         if let busy = retitling[folder] {
             Task {
                 await busy.value
-                onRunLoop { self.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
+                onRunLoop { self.open(url, display: display, present: present, asks: asks, completionHandler) }
             }
             return
         }
@@ -63,18 +81,19 @@ final class BookDocumentController: NSDocumentController {
             // It may be closed or kept. The request is made again when that is settled.
             Task {
                 _ = await closing.value
-                onRunLoop { self.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
+                onRunLoop { self.open(url, display: display, present: present, asks: asks, completionHandler) }
             }
             return
         }
         if let open = document(for: folder) {
-            if display { self.show(open) }
+            if display { self.show(open, present: present) }
             return completionHandler(open, true, nil)
         }
+        if asks { asked.insert(folder) }
         let isFirst = opens.join(folder) { result, joined in
             switch result {
             case .success(let document):
-                if display { self.show(document) }
+                if display { self.show(document, present: present) }
                 completionHandler(document, joined, nil)
             case .failure(let error): completionHandler(nil, false, error)
             }
@@ -83,13 +102,19 @@ final class BookDocumentController: NSDocumentController {
         Task {
             let result: Result<BookDocument, Error>
             do { result = .success(try await openOrRepair(folder, setup)) } catch { result = .failure(error) }
-            onRunLoop { self.opens.finish(folder, result) }
+            onRunLoop {
+                self.asked.remove(folder)
+                self.opens.finish(folder, result)
+            }
         }
     }
 
-    private func show(_ document: NSDocument) {
-        if document.windowControllers.isEmpty { document.makeWindowControllers() }
-        document.showWindows()
+    private func show(_ document: NSDocument, present: Bool = true) {
+        if document.windowControllers.isEmpty {
+            if let book = document as? BookDocument { book.makeWindowControllers(present: present) }
+            else { document.makeWindowControllers() }
+        }
+        if present { document.showWindows() }
         onShow()
     }
 
@@ -129,7 +154,7 @@ final class BookDocumentController: NSDocumentController {
                 if let news = SyncQuestion.copied(place, asides: asides) { _ = await SyncRepairAlert.ask(news) }
                 return try await open(place, setup)
             } catch {
-                guard !isQuitting, let (question, choices) = SyncQuestion.repair(folder.deletingPathExtension().lastPathComponent, error) else { throw error }
+                guard !isQuitting, asked.contains(folder), let (question, choices) = SyncQuestion.repair(folder.deletingPathExtension().lastPathComponent, error) else { throw error }
                 let answer = await SyncRepairAlert.ask(question)
                 guard choices.indices.contains(answer) else { throw CocoaError(.userCancelled) }
                 next = choices[answer]
@@ -200,16 +225,42 @@ final class BookDocumentController: NSDocumentController {
         return false
     }
 
+    // MARK: - What macOS opens again
+
+    /// macOS asks this of a book window that was open when the app quit. Not `super`, which reads the folder. The window is handed to AppKit unpresented so AppKit restores its saved frame, screen and order before showing it.
+    override class func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder, completionHandler: @escaping (NSWindow?, Error?) -> Void) {
+        guard identifier == BookWindowState.window, let state = BookWindowState(state), let controller = shared as? BookDocumentController else {
+            return completionHandler(nil, CocoaError(.userCancelled))
+        }
+        guard controller.restoresBooks else { return completionHandler(nil, CocoaError(.userCancelled)) }
+        guard let url = state.resolvedBook() else {
+            Logs.app("A book that was open is not there any more, and is not opened again")
+            return completionHandler(nil, CocoaError(.fileNoSuchFile))
+        }
+        controller.reopen(url, display: true, present: false) { document, _, error in
+            guard let book = (document as? BookDocument)?.book else { return completionHandler(nil, error ?? CocoaError(.userCancelled)) }
+            book.restore(sheet: state.sheet)
+            completionHandler(book.bookWindow, nil)
+        }
+    }
+    override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool, completionHandler: @escaping Completion) {
+        reopen(url ?? contents, display: display, present: display, completionHandler)
+    }
+    /// Nobody has asked for this book just now: one that is gone, in the Trash or does not open is left out, without a word but in the log.
+    private func reopen(_ url: URL, display: Bool = true, present: Bool = true, _ completionHandler: @escaping Completion) {
+        guard restoresBooks else { return completionHandler(nil, false, CocoaError(.userCancelled)) }
+        guard let resolved = BookWindowState.existingFolder(url) else {
+            Logs.app("A book that was open is not there any more, and is not opened again")
+            return completionHandler(nil, false, CocoaError(.fileNoSuchFile))
+        }
+        open(resolved, display: display, present: present, asks: false) { document, wasOpen, error in
+            if let error { Logs.failed("A book that was open could not be opened again", error) }
+            completionHandler(document, wasOpen, error)
+        }
+    }
+
     // MARK: - What AppKit would open by itself
 
-    override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool, completionHandler: @escaping Completion) {
-        AppKitRefusals.note()
-        completionHandler(nil, false, CocoaError(.userCancelled))
-    }
-    override class func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder, completionHandler: @escaping (NSWindow?, Error?) -> Void) {
-        AppKitRefusals.note()
-        completionHandler(nil, CocoaError(.userCancelled))
-    }
     override func newDocument(_ sender: Any?) { AppKitRefusals.note() }
     override func openUntitledDocumentAndDisplay(_ display: Bool) throws -> NSDocument { throw AppKitRefusals.note() }
     override func makeUntitledDocument(ofType type: String) throws -> NSDocument { throw AppKitRefusals.note() }
@@ -256,7 +307,10 @@ final class BookDocumentController: NSDocumentController {
         let open = books.filter { $0.closing == nil }, closings = books.compactMap(\.closing).map { closing in { await closing.value } }
         var hasWaited = false
         func goOn() async {
-            for document in open { await document.closeWasCancelled() }
+            let ended = endedDuringQuit
+            endedDuringQuit = []
+            for document in ended where documents.contains(document) { document.close() }
+            for document in open where !ended.contains(where: { $0 === document }) { await document.closeWasCancelled() }
             isQuitting = false
             openWaiting()
         }

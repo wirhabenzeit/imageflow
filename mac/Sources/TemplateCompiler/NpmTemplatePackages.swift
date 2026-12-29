@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import ImageFlowBookCore
+import os
 
 /// Rebuilds a template's saved packages with the user's npm (`NpmInstaller`), the app's esbuild and its TypeScript: `rebuildTemplateDependencies` of the Electron
 /// app (desktop/dependency-install.ts and desktop/dependencies.ts), file for file. No code of a package runs.
@@ -48,26 +49,24 @@ public struct NpmTemplatePackages: TemplatePackages {
 
     // MARK: What the template imports
 
-    private final class Found: @unchecked Sendable { var names: Set<String> = [] }
-
     /// The packages that the template's own source imports, through its relative imports.
     func imports(of template: TemplateSnapshot) async throws -> [String] {
         var template = template
         // The bundle of before says nothing here, also when it is broken.
         template.files["vendor/manifest.json"] = nil
-        let build = try EsbuildBuild(template), found = Found()
+        let build = try EsbuildBuild(template), found = OSAllocatedUnfairLock(initialState: Set<String>())
         let response = try await compiler.build(build.request) { request in
             let path = request["path"].string
             switch request["command"].string {
             case "on-resolve" where request["kind"].string != "entry-point" && TemplateResolver.isBare(path):
-                if !["imageflow", "react", "react/jsx-runtime"].contains(path) { found.names.insert(path) }
+                if !["imageflow", "react", "react/jsx-runtime"].contains(path) { found.withLock { _ = $0.insert(path) } }
                 return .object(["id": .int(0), "path": .string(path), "external": .bool(true)])
             case "on-load" where path.hasSuffix(".css"): return .object(["id": .int(1), "contents": .bytes(Data()), "loader": .string("css")])
             default: return build.answer(request)
             }
         }
         try EsbuildBuild.check(response)
-        return found.names.sorted(by: utf16Precedes)
+        return found.withLock(\.self).sorted(by: utf16Precedes)
     }
 
     /// Fails clearly when a linked `file:` package names a file that does not exist, such as a `dist/` that was never built: no script runs that would build it.

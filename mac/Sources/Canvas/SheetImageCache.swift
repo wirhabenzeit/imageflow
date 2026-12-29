@@ -26,7 +26,7 @@ public final class SheetImageCache {
     private var totalCost = 0
     private var pending: Set<Key> = []
     /// Completions of further requests for a decode already in flight.
-    private var waiters: [Key: [() -> Void]] = [:]
+    private var waiters: [Key: [@MainActor () -> Void]] = [:]
     private var lastUse: [Key: Int] = [:]
     private var clock = 0
     /// Retained sheets per canvas view (or nil for legacy callers/tests) so multiple open book windows never evict each other.
@@ -138,7 +138,7 @@ public final class SheetImageCache {
 
     /// The cached image, or nil after starting a decode; `completion` then runs on the main actor when it is ready.
     @discardableResult
-    public func request(item: SheetItem, bucket: Int, completion: @escaping () -> Void) -> CGImage? {
+    public func request(item: SheetItem, bucket: Int, completion: @escaping @MainActor () -> Void) -> CGImage? {
         let key = Key(itemID: item.id, bucket: bucket)
         if let image = image(for: key) { return image }
         guard item.isReadable else { return nil }

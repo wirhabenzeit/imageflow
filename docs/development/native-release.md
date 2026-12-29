@@ -17,7 +17,7 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 
 | | Development (`mac/build.sh`) | Release (`mac/build.sh --release`) |
 |---|---|---|
-| Bundle ID | `ch.wirhabenzeit.imageflow.native` | `ch.wirhabenzeit.imageflow`, that of the Electron app; the helpers are `….helper`, `….helperGPU`, `….helperRenderer`, `….helperPlugin`, `….helperAlerts` |
+| Bundle ID | `ch.wirhabenzeit.imageflow.native` | `ch.wirhabenzeit.imageflow`, that of the Electron app; the helpers are `….helper`, `….helperGPU`, `….helperRenderer`, `….helperPlugin`, `….helperAlerts`, and the Quick Look thumbnail extension is `….thumbnail` |
 | Version | that of `package.json` | the same |
 | Build number (`CFBundleVersion`) | 1 | from the version: `major.minor.(patch × 1000 + n)`, n being N of `-beta.N`, and 999 for a final version. 1.1.0-beta.7 is 1.1.7, 1.1.0 is 1.1.999, 1.1.1-beta.1 is 1.1.1001. Other prereleases, which are never published, have 0 |
 | `.imageflow` books and templates | imported types, `Alternate` | exported types, `Owner`, with the document icons of the Electron app |
@@ -47,6 +47,7 @@ A development build differs in the second line only, where it has its own ID. An
 | … with the provisioning profile | also application and team ID, CloudKit in Production, push | sync over iCloud, as in the Electron app |
 | `ImageFlow Helper (Renderer)`, `(GPU)` | `cs.allow-jit` | they compile JavaScript and shaders |
 | `ImageFlow Helper`, `(Plugin)`, `(Alerts)` | none | they compile nothing |
+| `ImageFlowThumbnail.appex` | `app-sandbox` | Quick Look thumbnail extension that draws `.imageflow` book covers in Finder |
 | `esbuild`, `tsc`, `imageflow-mcp` | none | Go and Swift programs that compile nothing at run time |
 | Chromium's framework and its libraries, Sparkle's framework | none | libraries have none |
 | Sparkle's `Autoupdate` and `Updater.app` | none | they verify an update, put it in the place of the app and open it |
@@ -92,7 +93,7 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 | `ImageFlow-<version>-native-mac-arm64.zip` | updates |
 | `ImageFlow-<version>-native-mac-arm64.json` | the feed: the EdDSA signature, the build number and the oldest macOS of that ZIP |
 | `ImageFlow-<version>-native-arm64.dmg` | the first installation |
-| `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM` beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
+| `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM`, `ImageFlow Helper.dSYM`, and `ImageFlowThumbnail.appex.dSYM` beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
 
 `scripts/generate-update-feeds.mjs` makes these from them, and those of the Electron app as before:
 

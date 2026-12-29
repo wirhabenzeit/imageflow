@@ -36,7 +36,7 @@ private struct WrittenEntries {
         }
         guard Set(entries.map(\.key)).count == entries.count, entries.count == record.keys.count else { return nil }
     }
-    static let none = WrittenEntries()
+    static var none: WrittenEntries { WrittenEntries() }
     private init() {}
 
     static func text(_ lines: [Line]) -> String { String(decoding: Array(lines.joined(separator: [UInt8(ascii: "\n")])), as: UTF8.self) }

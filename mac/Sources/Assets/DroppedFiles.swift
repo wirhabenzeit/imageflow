@@ -63,7 +63,8 @@ public struct DroppedFiles {
         let queue = OperationQueue(), (written, writer) = AsyncStream<URL?>.makeStream()
         var expected = 0
         for promise in promises {
-            promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { file, error in writer.yield(error == nil ? file : nil) }
+            // `@Sendable`, as it is called on `queue`: a closure of the main actor would end the app there.
+            promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { @Sendable file, error in writer.yield(error == nil ? file : nil) }
             expected += max(1, promise.fileNames.count)
         }
         // An app that never answers does not keep the book waiting.

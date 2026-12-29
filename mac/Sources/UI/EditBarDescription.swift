@@ -2,8 +2,8 @@ import Foundation
 import ImageFlowBookCore
 
 /// The bar of an element's editor or of a popover, as the page describes it (`EditBar` of src/edit-bar.ts, ADR 0017).
-public struct EditBarDescription: Equatable {
-    public struct Option: Equatable {
+public struct EditBarDescription: Equatable, Sendable {
+    public struct Option: Equatable, Sendable {
         public let id: String
         public let label: String
         public let isEnabled: Bool
@@ -21,7 +21,7 @@ public struct EditBarDescription: Equatable {
         }
     }
 
-    public struct Field: Equatable {
+    public struct Field: Equatable, Sendable {
         public let id: String
         public let isEnabled: Bool
         public let field: InspectorModel.Field
@@ -33,7 +33,7 @@ public struct EditBarDescription: Equatable {
         }
     }
 
-    public indirect enum Item: Equatable {
+    public indirect enum Item: Equatable, Sendable {
         case label(id: String, String, tone: String?, hint: String?)
         case button(id: String, String, isEnabled: Bool, hint: String?)
         case menu(id: String, String, isEnabled: Bool, hint: String?, [Option])

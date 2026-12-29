@@ -91,9 +91,9 @@ final class NewSpreadTests: XCTestCase {
     }
     private func empty(_ name: String, opening: String? = nil) throws -> (LiveBook, Template) {
         let golden = try Golden.edits(of: name)
-        var project = try XCTUnwrap(JSONParser.parse(Data(golden.start.text("project").utf8)).object)
+        let project = try XCTUnwrap(JSONParser.parse(Data(golden.start.text("project").utf8)).object)
         project["spreads"] = .array(JArray([]))
-        var info = try XCTUnwrap(golden.start.content.object("template"))
+        let info = try XCTUnwrap(golden.start.content.object("template"))
         info["openingSpreads"] = try opening.map { try JSONParser.parse(Data($0.utf8)) }
         let template = try Template(.object(info))
         return (try LiveBook(project: JSONText.compact(.record(Record(project))), photos: Array(golden.start.text("photos").utf8), template: template, id: "00000000-0000-4000-8000-000000000001"), template)

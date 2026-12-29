@@ -41,7 +41,7 @@ final class LinkTests: XCTestCase {
             return AgentValue(books)
         })
         let link = place.link(self)
-        let call = Task { try await link.call("list_books", self.none, as: "Test") }
+        let call = Task { [none] in try await link.call("list_books", none, as: "Test") }
         try await eventually("it runs") { started.value == 1 }
         call.cancel()
         let problem = await failure { try await call.value }

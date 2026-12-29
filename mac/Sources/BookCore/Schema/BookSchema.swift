@@ -143,10 +143,10 @@ func inside<T>(_ path: String..., body: () throws -> T) throws -> T {
 // MARK: - Shapes
 
 /// Reads a value: throws when it is invalid, else returns what the parse makes of it.
-private typealias Shape = (JSON) throws -> JSON
+private typealias Shape = @Sendable (JSON) throws -> JSON
 
-private struct Field {
-    enum Missing { case refused, leftOut, becomes(() -> JSON) }
+private struct Field: Sendable {
+    enum Missing: Sendable { case refused, leftOut, becomes(@Sendable () -> JSON) }
     let key: String, shape: Shape, missing: Missing
     init(_ key: String, _ shape: @escaping Shape, missing: Missing = .refused) { self.key = key; self.shape = shape; self.missing = missing }
     static func optional(_ key: String, _ shape: @escaping Shape) -> Field { Field(key, shape, missing: .leftOut) }
@@ -185,7 +185,7 @@ private func list(_ item: @escaping Shape) -> Shape {
     }
 }
 /// A value that stays as it is when it passes the test.
-private func only(_ expected: String, _ test: @escaping (JSON) -> Bool) -> Shape {
+private func only(_ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> Shape {
     { value in
         guard test(value) else { throw DocumentError(expected) }
         return value

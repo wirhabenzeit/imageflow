@@ -7,8 +7,8 @@ import ImageFlowUI
 ///
 /// `version` only ever increases, and changes whenever anything else does, so a new state can be told from the one
 /// already applied.
-public struct EditBarState: Decodable, Equatable {
-    public enum Kind: String, Equatable {
+public struct EditBarState: Decodable, Equatable, Sendable {
+    public enum Kind: String, Equatable, Sendable {
         case none
         case crop
         case text
@@ -18,7 +18,7 @@ public struct EditBarState: Decodable, Equatable {
 
     /// How the photo's print resolution compares with the template's limits: fine, below the target (`warn`),
     /// or below the minimum (`low`).
-    public enum ResolutionStatus: String, Equatable {
+    public enum ResolutionStatus: String, Equatable, Sendable {
         case ok
         case warn
         case low

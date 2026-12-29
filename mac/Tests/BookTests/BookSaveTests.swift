@@ -34,7 +34,7 @@ final class BookSaveTests: BookTestCase {
             let new = expected(files, from: old)
             let crashes = Box<[(SaveStep, URL, BookLocations)]>([])
             let first = number
-            await session.setProbe { [self] step in
+            await session.setProbe { [afterACrash] step in
                 let (copy, places) = try afterACrash(of: folder, id: id, number: first + crashes.value.count)
                 crashes.value.append((step, copy, places))
             }
@@ -122,7 +122,7 @@ final class BookSaveTests: BookTestCase {
                         // In the last instant before the exchange, or when there is none, before the look at the file.
                         if let writes, swaps ? step == stop : step == .checked, !broken.value {
                             let file = folder.appendingPathComponent(writes)
-                            if swaps && stop == .exchanged(writes) { try self.displacedBecomes(theirs.value, in: folder, writes) } else {
+                            if swaps && stop == .exchanged(writes) { try Self.displacedBecomes(theirs.value, in: folder, writes) } else {
                                 try Data(theirs.value.utf8).write(to: file, options: .atomic)
                             }
                         }
@@ -156,10 +156,11 @@ final class BookSaveTests: BookTestCase {
     }
 
     /// As if another program had written the file just before it was exchanged: its version is in the staging file.
-    private func displacedBecomes(_ text: String, in folder: URL, _ path: String) throws {
+    private static func displacedBecomes(_ text: String, in folder: URL, _ path: String) throws {
         let old = path == "project.json" ? Self.project("Before") : "Hello\n"
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where BookPath.isStaging(name) {
-            if self.text(folder, name) == old { return try write(text, folder, name) }
+            let file = folder.appendingPathComponent(name)
+            if try Data(contentsOf: file) == Data(old.utf8) { return try Data(text.utf8).write(to: file, options: .atomic) }
         }
         XCTFail("nothing was displaced")
     }
@@ -193,10 +194,10 @@ final class BookSaveTests: BookTestCase {
         let session = try await open(folder)
         try await edit(session, files)
         let crash = Box<(URL, BookLocations)?>(nil)
-        await session.setProbe { [self] step in
+        await session.setProbe { [afterACrash] step in
             guard step == .exchanged("project.json") else { return }
             crash.value = try afterACrash(of: folder, id: id, number: 0)
-            try displacedBecomes("Theirs", in: crash.value!.0, "project.json")
+            try Self.displacedBecomes("Theirs", in: crash.value!.0, "project.json")
         }
         try await session.save()
         await session.close()
@@ -256,7 +257,7 @@ final class BookSaveTests: BookTestCase {
         let change = await session.current.outsideChange
         _ = try await session.resolve(try XCTUnwrap(change).id, keeping: .mine)
         let crashes = Box<[(URL, BookLocations)]>([])
-        await session.setProbe { [self] step in
+        await session.setProbe { [afterACrash] step in
             switch step {
             case .recorded, .replaced, .synced: crashes.value.append(try afterACrash(of: folder, id: id, number: crashes.value.count))
             default: break

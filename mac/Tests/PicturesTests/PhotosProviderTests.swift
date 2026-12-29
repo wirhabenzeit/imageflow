@@ -54,7 +54,7 @@ final class PhotosProviderTests: PicturesTestCase {
         XCTAssertEqual(all["p0"], .unavailable(PhotosProvider.gone))
 
         library.imageDelay = .seconds(120)
-        let staging = folder!, task = Task { await provider.previews(of: (1...9).map { self.reference($0) }, rendering: .fallback, staging: staging) { _, _ in } }
+        let staging = folder!, references = (1...9).map { reference($0) }, task = Task { await provider.previews(of: references, rendering: .fallback, staging: staging) { _, _ in } }
         await eventually("started") { library.imageRequests.count == 9 + PhotosProvider.previewsAtOnce }
         task.cancel()
         await task.value

@@ -1,6 +1,7 @@
 // The app as users get it: `mac/build.sh --release`, signed ad hoc with the hardened runtime and the entitlements of mac/entitlements (mac/sign.mjs).
 //
-// 1. The bundle: its ID, versions, icons and documents, nothing in the program of what only checks may do, and beside it the debug information of the app and Chromium's helpers.
+// 1. The bundle: its ID, versions, icons and documents, nothing in the program of what only checks may do, and beside it the debug information of the app, Chromium's helpers
+//    and the extension that draws the covers of books for the Finder.
 // 2. It runs, is given all that a check would give it, and takes none of it: no command, no folder, no switch of Chromium. The editor draws a sheet, and the agent helper answers and
 //    has the book checked, for which the template is compiled, its types are checked and its sheets are drawn.
 // 3. Nobody can tell a release build to export, so a development build signed in the same way opens a book and exports a proof.
@@ -15,12 +16,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
-import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
+import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey } from '../update-key.mjs';
 import { developmentDocuments, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
@@ -34,16 +35,17 @@ const there = (path) => stat(path).then(() => true, () => false);
 const running = new Set();
 
 /** A copy that macOS takes for neither ImageFlow nor a development build, signed again. */
-async function rehearsal(source, name, opensNone = false) {
+async function rehearsal(source, name, opensNone = false, { uiElement = true } = {}) {
   const app = join(work, name, 'ImageFlow.app');
   await mkdir(join(work, name));
   await cp(source, app, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
   const { CFBundleDocumentTypes, UTImportedTypeDeclarations } = plist('mac/Info.plist');
   // One for each: a release build does not start beside another app with its ID.
   const id = testId + '.' + name;
-  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true,
+  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, ...(uiElement ? { LSUIElement: true } : {}),
     ...opensNone ? developmentDocuments({ UTImportedTypeDeclarations }) : {} });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(id, suffix) });
+  setKeys(join(app, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { CFBundleIdentifier: thumbnailExtensionId(id) });
   await signApp(app);
   return app;
 }
@@ -64,6 +66,16 @@ async function inspect(app) {
     const helper = plist(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'));
     assert.deepEqual([helper.CFBundleIdentifier, helper.CFBundleVersion], [helperId(bundleId, suffix), buildNumber(version)]);
   }
+  const extension = join(app, 'Contents', thumbnailExtension), about = plist(join(extension, 'Contents/Info.plist'));
+  assert.deepEqual([about.CFBundleIdentifier, about.CFBundleShortVersionString, about.CFBundleVersion, about.LSMinimumSystemVersion], [thumbnailExtensionId(bundleId), version, buildNumber(version), '15.0']);
+  assert.deepEqual([about.NSExtension.NSExtensionPointIdentifier, about.NSExtension.NSExtensionPrincipalClass], ['com.apple.quicklook.thumbnail', 'ImageFlowThumbnail.ThumbnailProvider']);
+  assert.ok(about.NSExtension.NSExtensionAttributes.QLSupportedContentTypes.includes(bundleId + '.book'), 'The extension draws no covers of books');
+  const extensionProgram = join(extension, 'Contents/MacOS/ImageFlowThumbnail');
+  const extensionSymbols = execFileSync('xcrun', ['swift-demangle'], { input: execFileSync('nm', [extensionProgram], { encoding: 'utf8', maxBuffer: 1 << 24 }), encoding: 'utf8', maxBuffer: 1 << 24 });
+  assert.match(extensionSymbols, /ImageFlowThumbnail\.ThumbnailProvider\.provideThumbnail/, 'The thumbnail extension binary lacks ThumbnailProvider.provideThumbnail');
+  const extensionLibs = execFileSync('otool', ['-L', extensionProgram], { encoding: 'utf8' });
+  assert.match(extensionLibs, /QuickLookThumbnailing\.framework/, 'The thumbnail extension must link QuickLookThumbnailing');
+  assert.doesNotMatch(extensionLibs, /Chromium|Sparkle/, 'The thumbnail extension must not link Chromium or Sparkle');
   const program = join(app, 'Contents/MacOS/ImageFlow'), read = (tool, ...args) => execFileSync(tool, [...args, program], { encoding: 'utf8', maxBuffer: 1 << 29 });
   const names = read('nm').split('\n'), words = read('strings', '-a').split('\n');
   assert.ok(names.some((name) => name.includes('BookWindowController')), 'the program has its symbols');
@@ -85,6 +97,7 @@ async function inspect(app) {
     const symbols = join(dirname(app), 'ImageFlow Helper.dSYM');
     for (const suffix of helperSuffixes) same(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/MacOS/ImageFlow Helper' + suffix), symbols);
     assert.match(execFileSync('xcrun', ['dwarfdump', '--name', 'EnterSandbox', symbols], { encoding: 'utf8' }), /Helper\.mm/, 'The debug information of the helpers has no files and lines');
+    same(join(extension, 'Contents/MacOS/ImageFlowThumbnail'), join(dirname(app), 'ImageFlowThumbnail.appex.dSYM'));
   }
   console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks' + (signed ? '' : ', and the debug information is of its programs'));
 }
@@ -168,6 +181,73 @@ async function runRelease(app) {
   console.log('ok   the release build under the hardened runtime: ' + /^Launch: live sheet at .*$/m.exec(log)[0] + '; the agent helper answers, esbuild, tsc and Chromium work, and test commands do nothing');
 }
 
+/** Genuine quit-and-relaunch window restoration cycle on a rehearsal release build in an isolated HOME, plus verifying --user-data never reopens the user's books. */
+async function runRestoration(app) {
+  const place = join(work, 'restore'), home = join(place, 'home'), userData = join(home, 'Library/Application Support/ImageFlow');
+  const otherProfile = join(place, 'other-profile'), book = join(place, 'Restored.imageflow');
+  const id = plist(join(app, 'Contents/Info.plist')).CFBundleIdentifier;
+  const hostTraces = [join(homedir(), 'Library/Saved Application State', id + '.savedState'), join(homedir(), 'Library/Preferences', id + '.plist'), join(homedir(), 'Library/Caches', id)];
+  for (const folder of [home, userData, otherProfile]) await mkdir(folder, { recursive: true });
+  await cp('sample/starter', book, { recursive: true, filter: (path) => !path.endsWith('node_modules') });
+  await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
+  for (const folder of [userData, otherProfile]) await writeFile(join(folder, 'preferences.json'), JSON.stringify({ agentAccess: true }));
+
+  const start = (args) => {
+    const child = spawn(join(app, 'Contents/MacOS/ImageFlow'), ['-NSQuitAlwaysKeepsWindows', 'YES', ...args], { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe'] });
+    running.add(child);
+    let log = '', ended;
+    child.stderr.on('data', (data) => { log += data; });
+    child.on('exit', (code, signal) => { ended = { code, signal }; running.delete(child); });
+    const step = (what, read, seconds) => until(what, () => { assert.ok(!ended, 'The app ended: ' + JSON.stringify(ended) + '\n' + log.slice(-3000)); return read(); }, seconds, () => log);
+    const quitCleanly = async () => {
+      execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import("AppKit"); var a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${child.pid}); a && a.terminate;`]);
+      await until('the app quit cleanly', () => ended, 30, () => log);
+      assert.equal(ended.code, 0, 'expected clean exit code 0, got ' + JSON.stringify(ended) + '\n' + log.slice(-2000));
+    };
+    return { step, quitCleanly, log: () => log };
+  };
+  const openBooks = async (connection) => {
+    const client = await agent(join(app, 'Contents/Helpers/imageflow-mcp'), ['--connection', connection], { PATH: process.env.PATH, HOME: home });
+    try {
+      const answer = await client.ask('tools/call', { name: 'list_books', arguments: {} });
+      assert.notEqual(answer.isError, true, JSON.stringify(answer).slice(0, 1000));
+      return answer.structuredContent.projects;
+    } finally { client.close(); }
+  };
+
+  try {
+    // 1. First launch opens a book, then quits cleanly so macOS persists its window state.
+    const first = start(['--book', book]);
+    await first.step('initial launch drew the book', () => /^Launch: live sheet at/m.test(first.log()), 120);
+    const connection = join(userData, 'mcp-connection.json');
+    await first.step('initial launch listens to agents', () => there(connection), 20);
+    const initial = await openBooks(connection);
+    assert.equal(initial.length, 1, 'initial launch has 1 open book');
+    await first.quitCleanly();
+
+    // 2. Relaunch without --book: macOS restores the previously open book automatically.
+    const second = start([]);
+    await second.step('relaunch restored the book', () => /^Launch: live sheet at/m.test(second.log()), 120);
+    await second.step('relaunch listens to agents', () => there(connection), 20);
+    const restored = await openBooks(connection);
+    assert.equal(restored.length, 1, 'relaunch restored 1 book: ' + JSON.stringify(restored));
+    assert.equal(restored[0].folder, initial[0].folder);
+    await second.quitCleanly();
+
+    // 3. Launching with a separate --user-data profile must NOT reopen the user's restored books.
+    const isolated = start(['--user-data', otherProfile]);
+    const otherConnection = join(otherProfile, 'mcp-connection.json');
+    await isolated.step('isolated profile listens to agents', () => there(otherConnection), 20);
+    await sleep(1500);
+    const isolatedBooks = await openBooks(otherConnection);
+    assert.deepEqual(isolatedBooks, [], 'separate --user-data profile must not restore real books');
+    await isolated.quitCleanly();
+    console.log('ok   genuine quit-and-relaunch restored the open book, and --user-data stayed isolated');
+  } finally {
+    await Promise.all(hostTraces.map((path) => rm(path, { recursive: true, force: true })));
+  }
+}
+
 try {
   // With a throwaway key for updates: the owner's is needed only for a release that goes out.
   if (!signed && !process.argv.includes('--built')) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, SPARKLE_ED_PUBLIC_KEY: throwawayKey().publicKey } });
@@ -176,10 +256,10 @@ try {
     printReport(signed, await verifyApp(signed));
     await runRelease(signed);
   } else {
-    const [app, checkable] = await Promise.all([rehearsal(releaseApp, 'release'), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development', true)]);
+    const [app, restoreApp, checkable] = await Promise.all([rehearsal(releaseApp, 'release'), rehearsal(releaseApp, 'restore', false, { uiElement: false }), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development', true)]);
     printReport(app, await verifyApp(app));
     // Both have started before one fails: neither is left running.
-    const results = await Promise.allSettled([runRelease(app), withApp({ bundle: checkable }, async ({ book, ask, request, until: wait, settled, quit, log }) => {
+    const results = await Promise.allSettled([runRelease(app), runRestoration(restoreApp), withApp({ bundle: checkable }, async ({ book, ask, request, until: wait, settled, quit, log }) => {
       await settled();
       // It names no documents, as one that is signed for testing iCloud (mac/sign.mjs --development).
       const items = (await ask({ cmd: 'menus' })).menus.find(({ title }) => title === 'File').items;

@@ -196,7 +196,7 @@ final class AgentSyncTests: ScheduleTestCase {
         try await diverge()
         _ = try await resolve(dryRun: true)
         // The look succeeds, and what follows does not.
-        app.mac.store.step = { _, _ in if await self.resolver.isPending { throw SyncStoreError(.offline) } }
+        app.mac.store.step = { [resolver] _, _ in if await resolver!.isPending { throw SyncStoreError(.offline) } }
         let result = try await resolve(.remote)
         XCTAssertEqual(result.action, .deferred, result.notice)
         app.mac.store.step = { _, _ in }

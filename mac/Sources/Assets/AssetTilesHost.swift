@@ -75,7 +75,7 @@ final class AssetTilesHost: NSHostingView<AssetTilesView> {
         let whole = rect(of: tile), frame = whole.intersection(bounds)
         guard frame.width > 1, frame.height > 1 else { return nil }
         if case .photo(let model) = tile.content, let photo = model.image {
-            return (whole, NSImage(size: whole.size, flipped: false) { place in
+            return (whole, NSImage(size: whole.size, flipped: false) { @Sendable place in
                 NSBezierPath(roundedRect: place, xRadius: 6, yRadius: 6).addClip()
                 let size = CGSize(width: photo.width, height: photo.height), scale = max(place.width / size.width, place.height / size.height)
                 NSImage(cgImage: photo, size: size).draw(in: NSRect(x: place.midX - size.width * scale / 2, y: place.midY - size.height * scale / 2, width: size.width * scale, height: size.height * scale))

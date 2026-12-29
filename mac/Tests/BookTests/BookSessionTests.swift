@@ -229,7 +229,7 @@ final class BookSessionTests: BookTestCase {
         try await edit(session, ["project.json": Self.project("Committed")])
         let hanging = try command([:], hangs: true)
         let revision = await session.current.snapshot.revision
-        let given = Task { await self.error { try await session.apply(hanging, basedOn: revision) } }
+        let given = Task { await BookSessionTests.error { try await session.apply(hanging, basedOn: revision) } }
         try await until("the rules are asked") { asked.value == 1 }
         // Waits behind the edit, which it would include. After the limit what was committed is saved.
         let save = Task { try await session.save() }

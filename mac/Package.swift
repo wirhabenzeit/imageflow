@@ -27,7 +27,11 @@ let package = Package(
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),
         .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
-        .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources", sources: ["Canvas", "Sidebar", "Assets", "Inspector"]),
+        .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources",
+            exclude: ["AgentLink", "AgentTools", "Agents", "App", "AppSupport", "Book", "BookCore", "BookDocument", "BookPages", "BookRules", "BookTemplate", "Editing",
+                "Editor", "Library", "OpenBook", "Photos", "Pictures", "Protocol", "Sync", "SyncConnection", "SyncSchedule", "SyncSetup", "TemplateCompiler",
+                "ThumbnailExtension", "UI", "Updates"],
+            sources: ["Canvas", "Sidebar", "Assets", "Inspector"]),
         .target(name: "ImageFlowAppSupport", path: "Sources/AppSupport"),
         .target(name: "ImageFlowPictures", path: "Sources/Pictures"),
         .target(name: "ImageFlowBook", path: "Sources/Book"),
@@ -74,6 +78,5 @@ let package = Package(
         // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.
         .testTarget(name: "AppTests", path: "Tests/AppTests", exclude: ["ImageFlowApp.xctestplan"]),
     ],
-    // Tools version 6 would compile everything in the Swift 6 mode.
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

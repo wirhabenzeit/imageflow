@@ -90,7 +90,7 @@ import XCTest
         // If the run is stopped first, this must not go on, as it would make a zone again that is deleted.
         let parent = getppid()
         Thread.detachNewThread { while getppid() == parent { usleep(100_000) }; _exit(3) }
-        try await store(.open(), namespace).putIfAbsent(key, .file(file), sha256: nil) { done, total in if done < total ?? 0 { print("progress \(done)") } }
+        _ = try await store(.open(), namespace).putIfAbsent(key, .file(file), sha256: nil) { done, total in if done < total ?? 0 { print("progress \(done)") } }
         print("done")
     }
 

@@ -33,6 +33,8 @@ const known = [
   { path: /^Contents\/MacOS\/ImageFlow$/, bundle: '', entitlements: 'app', loadsChromium: true, why: 'Photos; with the profile also iCloud and push' },
   { path: /^Contents\/Frameworks\/ImageFlow Helper \((Renderer|GPU)\)\.app\//, entitlements: 'jit', loadsChromium: true, why: 'compiles JavaScript or shaders' },
   { path: /^Contents\/Frameworks\/ImageFlow Helper( \((Plugin|Alerts)\))?\.app\//, loadsChromium: true, why: 'network and other services: compiles nothing' },
+  { path: /^Contents\/PlugIns\/ImageFlowThumbnail\.appex\/Contents\/MacOS\/ImageFlowThumbnail$/, bundle: 'Contents/PlugIns/ImageFlowThumbnail.appex', entitlements: 'thumbnail-extension', loadsChromium: false,
+    why: 'renders book cover thumbnails in Finder, sandboxed' },
   { path: /^Contents\/Helpers\/imageflow-mcp$/, why: 'talks to the app over a socket' },
   { path: /^Contents\/Helpers\/(esbuild|tsc)$/, why: 'a Go program: compiles nothing at run time' },
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Chromium Embedded Framework$/, library: true, bundle: framework + '/Versions/A' },
@@ -43,7 +45,7 @@ const known = [
 ];
 
 const needed = ['Contents/MacOS/ImageFlow', ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`),
-  'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html',
+  'Contents/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail', 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html',
   ...['sheet-editor.js', 'sheet-editor.css', 'presentation-bridge.js'].map((name) => 'Contents/Resources/editor/' + name)];
 
 async function files(folder) {

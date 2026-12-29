@@ -117,7 +117,7 @@ final class AgentBookTests: AgentToolsTestCase {
                 try? await cancelled.answer()
             }
             let request = try await open.request("gone", title)
-            let call = Task { try await agent.apply(request, by: Self.caller) }
+            let call = Task { try await agent.apply(request, by: AgentBookTests.caller) }
             _ = try await soon("the question") { try? await asked.answer() }
             call.cancel()
             cancelled.end(.success(()))
@@ -139,7 +139,7 @@ final class AgentBookTests: AgentToolsTestCase {
         let open = try await open(), agent = open.agent, books = open.queue.follow()
         let first = await books.next()
         let request = try await open.request("kept", title)
-        let call = Task { try await agent.apply(request, by: Self.caller) }
+        let call = Task { try await agent.apply(request, by: AgentBookTests.caller) }
         let second = try await soon("the commit") { await books.next() }
         XCTAssertNotEqual(first?.revision, second?.revision)
         call.cancel()

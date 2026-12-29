@@ -7,12 +7,13 @@ import SwiftUI
 /// with a bounded in-memory cache so scrolling tables and lists do not re-decode from disk on every row appearance.
 public enum ThumbnailLoader {
     /// Which state of its file a picture is of.
-    private struct Stamp: Equatable { let changed: Date?, size: Int64? }
-    private final class Entry {
+    private struct Stamp: Equatable, Sendable { let changed: Date?, size: Int64? }
+    private final class Entry: Sendable {
         let image: CGImage, stamp: Stamp
         init(_ image: CGImage, _ stamp: Stamp) { (self.image, self.stamp) = (image, stamp) }
     }
-    private static let cache: NSCache<NSString, Entry> = {
+    /// Unsafe only to the compiler: an `NSCache` may be used from several threads at once, and what it holds here does not change.
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Entry> = {
         let cache = NSCache<NSString, Entry>()
         cache.countLimit = 256
         cache.totalCostLimit = 32 * 1024 * 1024

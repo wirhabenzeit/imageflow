@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { bundleId } from '../../scripts/mac-identity.mjs';
 import { createMacZip } from '../../scripts/mac-release-artifacts.mjs';
 import { nativeAppcast } from '../../src/update-feed.ts';
-import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
+import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
 import { signUpdate, throwawayKey } from '../update-key.mjs';
 import { launch } from './document-app.mjs';
@@ -59,6 +59,7 @@ async function make(app, version, { args, env }) {
   setKeys(join(app, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: id, SUPublicEDKey: key.publicKey, NSAppTransportSecurity: { NSAllowsLocalNetworking: true }, LSUIElement: true,
     CFBundleDocumentTypes: undefined, UTImportedTypeDeclarations: undefined });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { ...versions, CFBundleIdentifier: helperId(id, suffix) });
+  setKeys(join(app, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: thumbnailExtensionId(id) });
   await writeFile(join(app, 'Contents/Resources/update-fixture.json'), JSON.stringify({ base: base + '/updates', environment: env, arguments: args, state: report }));
   await signApp(app);
 }

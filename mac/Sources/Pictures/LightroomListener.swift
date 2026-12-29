@@ -474,7 +474,8 @@ struct HTTPHead {
 }
 
 /// One HTTP/1.1 connection of the plugin's, on the listener's queue: requests in turn, each answered before the next is read.
-final class LightroomConnectionHandler {
+/// Unchecked, since a serial queue guards it: the listener calls it on `queue`, and so does the connection.
+final class LightroomConnectionHandler: @unchecked Sendable {
     private enum Step {
         case head
         case body(HTTPHead, length: Int, refused: (Int, String)?)

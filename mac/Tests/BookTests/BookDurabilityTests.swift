@@ -348,7 +348,7 @@ final class BookDurabilityTests: BookTestCase {
         let now = await session.current.durability
         XCTAssertNotEqual(now.durable, edited.snapshot.revision, "said to be safe before it is")
         // The same for one that only waits for the save.
-        async let saving = error { try await session.save(within: 3) }
+        async let saving = Self.error { try await session.save(within: 3) }
         try await clock.sleeper(for: 3)
         clock.advance(3)
         let slow = await saving

@@ -3,7 +3,7 @@ import XCTest
 
 /// What a template declares and what follows from it, for every template of the repository and one that declares everything
 /// (Generator/template.ts): as the TypeScript helpers of src/ have it.
-final class TemplateTests: XCTestCase {
+@MainActor final class TemplateTests: XCTestCase {
     private static let files = Result { try read() }
     private func goldens() throws -> [Golden] { try Self.files.get() }
     private static func read() throws -> [Golden] {

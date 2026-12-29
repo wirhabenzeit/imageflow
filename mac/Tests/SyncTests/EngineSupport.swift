@@ -233,10 +233,10 @@ class EngineTestCase: XCTestCase {
     }
     /// Two versions on the remote, neither of which follows the other: `other` sends its edit in the moment before `one` does.
     func fork(_ one: Mac, _ other: Mac) async throws {
-        try await at(one, .before, "/snapshots/") {
+        try await at(one, .before, "/snapshots/") { [clock] in
             let sent = try await other.engine.sync()
             XCTAssertEqual(sent.pushed.count, 1)
-            self.clock.wait(1)
+            clock.wait(1)
         }
         try await one.engine.sync()
         one.store.step = { _, _ in }
@@ -266,7 +266,8 @@ class EngineTestCase: XCTestCase {
     }
 
     @discardableResult
-    func inSync(_ outcome: SyncOutcome, line: UInt = #line) throws -> SyncOutcome {
+    func inSync(_ outcome: SyncOutcome, line: UInt = #line) throws -> SyncOutcome { try Self.inSync(outcome, line: line) }
+    @discardableResult static func inSync(_ outcome: SyncOutcome, line: UInt = #line) throws -> SyncOutcome {
         guard case .inSync = outcome.result else { throw XCTestError(.failureWhileWaiting, userInfo: [NSLocalizedDescriptionKey: "line \(line): \(outcome.result)"]) }
         return outcome
     }

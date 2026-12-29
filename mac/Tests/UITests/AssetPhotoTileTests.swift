@@ -59,7 +59,7 @@ final class AssetPhotoTileTests: XCTestCase {
     /// A mark in one colour with what it lies on is a blank dot: then these look alike.
     func testEveryMarkLooksDifferent() throws {
         var seen: [String: Data] = [:]
-        let photos = (1...5).map { photo("\($0)", rating: $0) } + [photo("pick", flag: "pick"), photo("reject", flag: "reject")]
+        let photos = (1...5).map { (stars: Int) in photo("\(stars)", rating: stars) } + [photo("pick", flag: "pick"), photo("reject", flag: "reject")]
         for photo in photos {
             let renderer = ImageRenderer(content: AssetMarkChip(symbol: try XCTUnwrap(AssetPhotoBadges(photo, detail: AssetTileDetail()).mark), color: nil).frame(width: 30, height: 20))
             renderer.scale = 2

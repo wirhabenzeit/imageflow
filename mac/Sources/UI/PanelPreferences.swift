@@ -43,7 +43,7 @@ public enum PanelPreferences {
     }
 
     /// Checks write nothing to the user's settings. Flags still last while the app runs, so that a book they open again finds its own.
-    nonisolated(unsafe) private static var checked: [String: Bool] = [:]
+    private static var checked: [String: Bool] = [:]
 
     public static func flag(_ key: String) -> Bool { store?.bool(forKey: key) ?? checked[key] ?? false }
     /// Whether the user, or this app, ever set it.

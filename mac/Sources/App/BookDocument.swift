@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowOpenBook
@@ -155,6 +156,7 @@ final class BookDocument: NSDocument {
     private func nameChanged() {
         guard let folder = fileURL, noted?.title != title || noted?.folder != folder else { return }
         noted = (folder, title)
+        book?.bookWindow.invalidateRestorableState()
         for controller in windowControllers { controller.synchronizeWindowTitleWithDocumentName() }
         showNameInWindow()
         note(isOpening: false)
@@ -369,16 +371,20 @@ final class BookDocument: NSDocument {
     // MARK: - The window
 
     /// The window shows the book as the session has it, and the session alone writes it.
-    override func makeWindowControllers() {
+    override func makeWindowControllers() { makeWindowControllers(present: true) }
+    /// `present`: false while macOS restores a window, so AppKit restores its saved frame and order before showing it.
+    func makeWindowControllers(present: Bool) {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
+        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return self.present(error) }
         let book = BookWindowController(engine: setup.engine, directory: work, editing: editing)
         self.book = book
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-        // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
-        book.bookWindow.isRestorable = false
-        book.show()
+        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`. The windows of a check are never kept, whoever may open books again there.
+        book.bookWindow.identifier = BookWindowState.window
+        book.bookWindow.restorationClass = BookDocumentController.self
+        book.bookWindow.isRestorable = !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
+        book.show(present: present)
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
         addWindowController(book)
@@ -389,6 +395,11 @@ final class BookDocument: NSDocument {
         }
         LaunchClock.note("window")
     }
+
+    /// What macOS keeps is the window's (`BookWindowState`). `super` would keep a bookmark of the folder and what it believes of unsaved edits.
+    override func encodeRestorableState(with coder: NSCoder) {}
+    override func encodeRestorableState(with coder: NSCoder, backgroundQueue queue: OperationQueue) {}
+    override func restoreState(with coder: NSCoder) {}
 
     // MARK: - Closing
 
@@ -440,10 +451,13 @@ final class BookDocument: NSDocument {
         }
     }
 
-    /// The session has closed the book: for quitting, which may be cancelled for the sake of another book. The window goes with it.
+    /// The session has closed the book. While quitting, keep the window open until AppKit encodes restorable state on termination (closing it only if the quit is cancelled).
     private func sessionEnded() {
         guard closing == nil else { return }
         onRunLoop {
+            if let controller = NSDocumentController.shared as? BookDocumentController, controller.isQuitting {
+                return controller.noteEndedDuringQuit(self)
+            }
             if NSDocumentController.shared.documents.contains(self) { self.close() }
         }
     }

@@ -70,7 +70,7 @@ final class PackagesTests: XCTestCase {
     func testAnInstallationRunsNoScriptsAndIsReused() async throws {
         try npm()
         try write(["registry/one/index.js": "", "template/package.json": #"{"dependencies":{"one":"1.0.0"}}"#], in: work)
-        let installer = NpmInstaller(search: search()), template = work.appendingPathComponent("template")
+        let installer = NpmInstaller(search: search()), template = work.appendingPathComponent("template"), cache = cache
         // Two that ask at once share one.
         async let first = installer.install(template, cache: cache), second = installer.install(template, cache: cache)
         let both = try await [first, second]

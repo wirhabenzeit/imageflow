@@ -5,8 +5,8 @@ import XCTest
 
 /// The answers of tests/native-update-feed.test.ts, from the same file: a change of the rules on one side alone fails the other's tests.
 final class UpdateFeedTests: XCTestCase {
-    private static let vectors = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/update-feed.json"))) as! [String: Any]
-    private var vectors: [String: Any] { Self.vectors }
+    private static let file = try! Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/update-feed.json"))
+    private var vectors: [String: Any] { try! JSONSerialization.jsonObject(with: Self.file) as! [String: Any] }
 
     func testVersionsAreOrderedAndNumberedAsThere() throws {
         for pair in vectors["builds"] as! [[String]] { XCTAssertEqual(SemVer(pair[0])?.buildNumber, pair[1]) }

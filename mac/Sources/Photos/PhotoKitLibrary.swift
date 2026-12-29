@@ -25,7 +25,7 @@ import UniformTypeIdentifiers
 // Info.plist is killed by TCC when it asks for access, so `status` reports such a process as unsupported.
 
 /// A value that is resumed once, however many paths try.
-private final class Once<T>: @unchecked Sendable {
+private final class Once<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Error>?
 
@@ -619,7 +619,7 @@ final class CaptureOffsets: @unchecked Sendable {
         }
         lock.unlock()
         guard !todo.isEmpty else { return }
-        queue.async { [self] in
+        queue.async { [self, todo] in
             for asset in todo {
                 autoreleasepool {
                     // The original's own offset, else its place's (API-020).

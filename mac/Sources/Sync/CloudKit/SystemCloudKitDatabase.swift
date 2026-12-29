@@ -162,12 +162,12 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     // MARK: - Operations
 
     /// Adds an operation and waits for its end. `prepare` sets the block that CloudKit calls at the end to the function it is given.
-    private func run<Answer>(_ operation: CKDatabaseOperation, _ prepare: (@escaping (Result<Answer, any Error>) -> Void) -> Void) async throws -> Answer {
+    private func run<Answer: Sendable>(_ operation: CKDatabaseOperation, _ prepare: (@escaping @Sendable (Result<Answer, any Error>) -> Void) -> Void) async throws -> Answer {
         operation.qualityOfService = .userInitiated
         let isFinished = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let finish: (Result<Answer, any Error>) -> Void = { result in
+                let finish: @Sendable (Result<Answer, any Error>) -> Void = { result in
                     let isFirst: Bool = isFinished.withLock { isFinished in
                         defer { isFinished = true }
                         return !isFinished

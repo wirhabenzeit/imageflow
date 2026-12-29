@@ -61,15 +61,15 @@ public struct FormatOptionList: Equatable, Sendable {
 }
 
 /// What the Inspector, the book's settings and the section of a selected photo show: settings as `InspectorModel` describes them, and what is beside them.
-public struct InspectorForm: Equatable {
+public struct InspectorForm: Equatable, Sendable {
     /// Settings with the values that their conditions read.
-    public struct Settings: Equatable {
+    public struct Settings: Equatable, Sendable {
         public var items: [InspectorModel.Item] = []
         public var values = Record()
         public init(items: [InspectorModel.Item] = [], values: Record = Record()) { (self.items, self.values) = (items, values) }
         init(_ section: InspectorModel.Section) { self.init(items: section.items, values: section.values) }
     }
-    public struct SelectedPhoto: Equatable {
+    public struct SelectedPhoto: Equatable, Sendable {
         public struct Photo: Equatable, Sendable {
             public let id: String
             public let name: String

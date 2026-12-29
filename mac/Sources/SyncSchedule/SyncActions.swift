@@ -8,7 +8,7 @@ import ImageFlowSync
 extension SyncScheduler {
     /// `storage`: the one the user was asked about, if they were.
     /// `endsWithBook`: it is cancelled when the storage becomes another one, and as the book closes, if it takes too long then. Whoever asked gets a `CancellationError`.
-    private func perform<Answer: Sendable>(_ id: OpenBookID, on storage: SyncStorageID? = nil, cuttingOff: Bool = false, endsWithBook: Bool = false, _ body: @escaping (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
+    private func perform<Answer: Sendable>(_ id: OpenBookID, on storage: SyncStorageID? = nil, cuttingOff: Bool = false, endsWithBook: Bool = false, _ body: @escaping @Sendable (isolated SyncScheduler, Book, SyncEngine) async throws -> Answer) async throws -> Answer {
         if let storage { try check(storage) }
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
         guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
@@ -33,7 +33,7 @@ extension SyncScheduler {
             await run?.value
             try Task.checkCancellation()
             guard book.engine === engine else { throw CancellationError() }
-            return try await body(book, engine)
+            return try await body(self, book, engine)
         }
         if endsWithBook { book.asked[own] = Task { await withTaskCancellationHandler { _ = await task.result } onCancel: { task.cancel() } } }
         defer { book.asked[own] = nil }
@@ -41,14 +41,14 @@ extension SyncScheduler {
     }
     /// The same, for what ends like a sync.
     private func sync(_ id: OpenBookID, on storage: SyncStorageID? = nil, cuttingOff: Bool = false, _ body: @escaping @Sendable (SyncEngine) async throws -> SyncOutcome) async throws -> SyncOutcome {
-        try await perform(id, on: storage, cuttingOff: cuttingOff, endsWithBook: true) { book, engine in
+        try await perform(id, on: storage, cuttingOff: cuttingOff, endsWithBook: true) { scheduler, book, engine in
             do {
                 let outcome = try await body(engine)
                 guard book.engine === engine, !book.isClosing else { return outcome }
                 // It ends what had stopped the book, too.
                 book.plan.asked()
                 book.plan.wasDone()
-                self.take(outcome, book)
+                scheduler.take(outcome, book)
                 return outcome
             } catch {
                 // Its storage or its window has gone meanwhile, and nobody is to be told of what that broke.
@@ -142,7 +142,7 @@ extension SyncScheduler {
     }
     /// It does not any more, on this Mac. The book stays here and on the remote.
     public func turnOff(_ id: OpenBookID, on storage: SyncStorageID) async throws {
-        try await perform(id, on: storage, cuttingOff: true) { book, engine in
+        try await perform(id, on: storage, cuttingOff: true) { _, book, engine in
             do { try await engine.stop() } catch {
                 book.plan.wasCutOff()
                 throw error
@@ -197,7 +197,7 @@ extension SyncScheduler {
             throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "")
         }
         let own = UUID(), fetch = Task { [weak self] in
-            let show: @Sendable (SyncProgress) async -> Void = { progress in await self?.fetching(progress, id, own) }
+            let show: @Sendable (SyncProgress) async -> Void = { [weak self] progress in await self?.fetching(progress, id, own) }
             return try await other == nil ? engine.fetchOriginals(of: photos, progress: show) : engine.fetchMissingOriginals(progress: show)
         }
         book.fetches[own] = fetch
@@ -225,7 +225,7 @@ extension SyncScheduler {
     /// Deletes the book from the remote, for every Mac, and turns its sync off here. `SyncEngineError.warningOutdated` when more would go by now than the user was told of: they are
     /// asked again. After `SyncRemoteError.deletionFailed(started: true)` it is called again to finish.
     public func deleteFromRemote(_ id: OpenBookID, after warning: SyncDeletionWarning, on storage: SyncStorageID) async throws {
-        try await perform(id, on: storage, cuttingOff: true) { book, engine in
+        try await perform(id, on: storage, cuttingOff: true) { _, book, engine in
             do { try await engine.deleteFromRemote(after: warning) } catch {
                 // The next sync says how it stands now.
                 book.plan.wasCutOff()

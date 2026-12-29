@@ -139,9 +139,9 @@ final class BookRecoveryTests: BookTestCase {
         try write("Old", folder, path)
         let session = try await open(folder), cuts = Box<[(URL, BookLocations)]>([])
         await session.setWay(.aside)
-        await session.setProbe { step in
+        await session.setProbe { [afterACrash] step in
             guard step == .looked(path) else { return }
-            cuts.value = try (1...3).map { try self.afterACrash(of: folder, id: id, number: $0) }
+            cuts.value = try (1...3).map { try afterACrash(of: folder, id: id, number: $0) }
         }
         try await edit(session, [path: "New"])
         try await session.save()
@@ -200,7 +200,7 @@ final class BookRecoveryTests: BookTestCase {
             let opening = BookFiles.$fault.withValue({ call, path in
                 if call == .open && path == folder.path { asked.value += 1 }
                 return nil
-            }) { Task { try await self.open(folder, access: access) } }
+            }) { Task { [locations] in try await BookSession.open(folder, locations: locations, rules: TestRules(), access: access, rulesPatience: 30, saving: .onRequest) } }
             // It is at the book, and now waits for its turn. If it did not, it would find no manifest and fail.
             try await until("it opens the folder") { asked.value > 0 }
             try await Task.sleep(nanoseconds: 100_000_000)

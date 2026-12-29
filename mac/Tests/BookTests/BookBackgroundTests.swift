@@ -14,6 +14,7 @@ final class BookBackgroundTests: BookTestCase {
             let session = try await open(folder, saving: clock.saving)
             let states = Listener(session.durability)
             let crashes = Box<[(save: Int, step: SaveStep, URL, BookLocations)]>([]), saves = Box(0)
+            let afterACrash = afterACrash
             @Sendable func crash(_ step: SaveStep) throws {
                 let (copy, places) = try afterACrash(of: folder, id: id, number: index * 1000 + crashes.value.count)
                 crashes.value.append((saves.value, step, copy, places))
@@ -71,14 +72,14 @@ final class BookBackgroundTests: BookTestCase {
         let folder = try makeBook(), id = Self.id, clock = ManualClock()
         let session = try await open(folder, saving: clock.saving)
         let crash = Box<(URL, BookLocations)?>(nil)
-        await session.setProbe { [self] in if $0 == .replaced("texts/intro.md") { crash.value = try afterACrash(of: folder, id: id, number: 0) } }
+        await session.setProbe { [afterACrash] in if $0 == .replaced("texts/intro.md") { crash.value = try afterACrash(of: folder, id: id, number: 0) } }
         let edited = try await edit(session, BookSaveTests.edits[2].files)
         await session.close()
         let (half, places) = try XCTUnwrap(crash.value)
         let state = try XCTUnwrap(try StateFolder(existing: BookClaim.url(id, places)))
         XCTAssertNotEqual(try BookDisk.read(half).documents, edited.snapshot.documents)
         let again = Box<[(SaveStep, URL, BookLocations)]>([])
-        let saver = BookSaver(folder: half.path, state: state) { [self] step in
+        let saver = BookSaver(folder: half.path, state: state) { [work = work!] step in
             // As `afterACrash`, of the crashed book.
             let copy = work.appendingPathComponent("again-\(again.value.count).imageflow", isDirectory: true)
             let books = places.books.deletingLastPathComponent().appendingPathComponent("again-\(again.value.count)")
@@ -236,7 +237,7 @@ final class BookBackgroundTests: BookTestCase {
         let folder = try makeBook(), rules = HeldRules()
         let session = try await open(folder, rules: rules, saving: ManualClock().timed(.onRequest))
         let opened = await session.current.snapshot
-        let edit = Task { try await session.apply(self.command([:], append: ["texts/intro.md": "Mine"]), basedOn: opened.revision) }
+        let command = try command([:], append: ["texts/intro.md": "Mine"]), edit = Task { try await session.apply(command, basedOn: opened.revision) }
         _ = try await rules.computing.next()
         try write(Self.project("Theirs"), folder, "project.json")
         let look = Task { await session.checkOutside() }

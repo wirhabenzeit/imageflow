@@ -80,7 +80,7 @@ public final class SidebarHeaderModel {
 public struct SidebarView: View {
     let model: SidebarModel
     /// What `SheetListModel.frame` is measured in.
-    static let space = "sidebar"
+    nonisolated static let space = "sidebar"
 
     public init(_ model: SidebarModel) { self.model = model }
 

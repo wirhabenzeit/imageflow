@@ -144,7 +144,7 @@ final class PageChannelTests: XCTestCase {
     func testRepliesFindTheirRequestsByID() {
         let (channel, page) = connected()
         let outcomes = Outcomes()
-        for text in ["1", "2", "3"] { channel.send(PageAsksPing(text: text), then: outcomes.take) }
+        for text in ["1", "2", "3"] { channel.send(PageAsksPing(text: text), then: { outcomes.take($0) }) }
         XCTAssertEqual((0..<3).map { page.text($0) }, ["1", "2", "3"])
         XCTAssertEqual(page.sent.map { $0.header["seq"] as? Int }, [1, 2, 3])
         page.say("\"type\":\"reply\",\"id\":\(page.id(1))", "{\"text\":\"two\"}")
@@ -180,7 +180,7 @@ final class PageChannelTests: XCTestCase {
             return PagePong(text: "for the old page")
         }
         channel.post(AppEventNote.self, PageNote(text: "state"))
-        channel.send(PageAsksPing(text: "old"), then: outcomes.take)
+        channel.send(PageAsksPing(text: "old"), then: { outcomes.take($0) })
         page.say("\"type\":\"request\",\"id\":1,\"kind\":\"ping\"", "{\"text\":\"\"}")
         await settle()
         let asked = page.id(1)
@@ -195,7 +195,7 @@ final class PageChannelTests: XCTestCase {
         // Greeted, told the present state, and nothing meant for the other.
         XCTAssertEqual(page.types, ["welcome", "event"])
         XCTAssertEqual(page.sent.map { $0.header["page"] as? String }, ["p2", "p2"])
-        channel.send(PageAsksPing(text: "new"), then: outcomes.take)
+        channel.send(PageAsksPing(text: "new"), then: { outcomes.take($0) })
         XCTAssertGreaterThan(page.id(2), asked)
         page.say("\"type\":\"reply\",\"id\":\(page.id(2))", "{\"text\":\"new\"}")
         XCTAssertEqual(outcomes.all, ["page-gone", "new"])
@@ -204,7 +204,7 @@ final class PageChannelTests: XCTestCase {
     func testARendererThatEndsWhileItIsAskedDoesNotHoldUpTheNext() {
         let (channel, page) = connected()
         let outcomes = Outcomes()
-        channel.send(PageAsksPing(text: ""), then: outcomes.take)
+        channel.send(PageAsksPing(text: ""), then: { outcomes.take($0) })
         page.silent = true
         channel.pageMayHaveChanged()
         channel.pageEnded()

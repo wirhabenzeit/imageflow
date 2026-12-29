@@ -49,14 +49,15 @@ extension SyncEngine {
         let commits = try await remote.commits(bookID), history = CommitHistory(commits.map(\.commit)), revision = try await localBook().revision
         let book = await session.current.snapshot, index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
         let here = Set((await pictures?.here().files ?? [:]).values.map(\.digest))
-        func isMissing(_ photo: String, _ photos: JObject) -> Bool {
-            PushedFacts.place(of: photos.object(photo)).map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
+        let places = Dictionary(uniqueKeysWithValues: index.keys.compactMap { photo in PushedFacts.place(of: index.object(photo)).map { (ExactString(photo), $0) } })
+        func isMissing(_ photo: String) -> Bool {
+            places[ExactString(photo)].map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
         }
 
         var last: StateBlob?
         if let synced {
             do { last = try await snapshot(synced.stateDigest, of: bookID) } catch is SyncFormatError { warning.isIncomplete = true }
-            warning.originalsNotHere = (last?.originals.keys ?? []).filter { isMissing($0, index) }.sorted()
+            warning.originalsNotHere = (last?.originals.keys ?? []).filter { isMissing($0) }.sorted()
         }
         let tips = CommitHeader.tips(of: commits)
         try await warning.look(for: commits, of: bookID, on: remote)
@@ -72,7 +73,7 @@ extension SyncEngine {
             for (photo, original) in blob.originals.entries where !here.contains(original.digest) {
                 // The file of this photo is that original, unless another Mac has replaced it since.
                 let isSame = last?.originals[photo]?.digest == original.digest
-                if isSame ? isMissing(photo, index) && !warning.originalsNotHere.contains(photo) : true { others.insert(photo) }
+                if isSame ? isMissing(photo) && !warning.originalsNotHere.contains(photo) : true { others.insert(photo) }
             }
         }
         warning.originalsOfVersions = others.sorted()

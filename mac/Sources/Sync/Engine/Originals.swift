@@ -151,9 +151,9 @@ extension SyncEngine {
     /// Returns those that are not done. `before` is asked now and then.
     func each<Item: Sendable>(_ items: [Item], progress: (@Sendable (SyncProgress) async -> Void)?, before: @escaping @Sendable () async throws -> Void = {},
                                       _ body: @escaping @Sendable (Item) async throws -> Void) async -> (left: [Item], because: (any Error)?) {
-        var waiting = items[...], left: [Item] = [], because: (any Error)?, isStopped = false, running = 0, done = 0, looked = ContinuousClock.now
         await progress?(SyncProgress(done: 0, total: items.count))
-        await withTaskGroup(of: (Item, (any Error)?).self) { group in
+        return await withTaskGroup(of: (Item, (any Error)?).self) { group in
+            var waiting = items[...], left: [Item] = [], because: (any Error)?, isStopped = false, running = 0, done = 0, looked = ContinuousClock.now
             func next() {
                 guard !isStopped, let item = waiting.popFirst() else { return }
                 running += 1
@@ -177,11 +177,11 @@ extension SyncEngine {
                 }
                 for _ in running..<max(running, 6) { next() }
             }
+            left += waiting
+            // Cancelled while the last ones came to a good end: what was not begun is lacking all the same.
+            if because == nil, !left.isEmpty { because = CancellationError() }
+            return (left, because)
         }
-        left += waiting
-        // Cancelled while the last ones came to a good end: what was not begun is lacking all the same.
-        if because == nil, !left.isEmpty { because = CancellationError() }
-        return (left, because)
     }
     private static func isForAll(_ error: any Error) -> Bool {
         if let error = error as? SyncStoreError { return error.isAccess || error.kind == .full }

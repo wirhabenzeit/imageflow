@@ -69,11 +69,24 @@ final class PlaceZones: @unchecked Sendable {
 
     /// Apple's geocoder: it needs the network and no permission. No test runs it.
     static let geocoder: Lookup = { latitude, longitude in
-        let geocoder = CLGeocoder()
-        return await withTaskCancellationHandler {
-            do { return try await geocoder.reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)).first?.timeZone.map(Answer.zone) ?? Answer.none }
-            catch let error as CLError where error.code == .geocodeFoundNoResult { return .none }
-            catch { return .unknown }
-        } onCancel: { geocoder.cancelGeocode() }
+        let request = await PlaceRequest()
+        return await withTaskCancellationHandler { await request.answer(latitude, longitude) } onCancel: { Task { @MainActor in request.cancel() } }
     }
+}
+
+/// One request to Apple's geocoder, which answers on the main thread and is asked and cancelled there too.
+@MainActor private final class PlaceRequest {
+    private let geocoder = CLGeocoder()
+
+    func answer(_ latitude: Double, _ longitude: Double) async -> PlaceZones.Answer {
+        // Cancelled before it began: `cancel` may have come already.
+        if Task.isCancelled { return .unknown }
+        return await withCheckedContinuation { waiting in
+            geocoder.reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)) { @Sendable found, error in
+                if let error { return waiting.resume(returning: (error as? CLError)?.code == .geocodeFoundNoResult ? .none : .unknown) }
+                waiting.resume(returning: found?.first?.timeZone.map(PlaceZones.Answer.zone) ?? PlaceZones.Answer.none)
+            }
+        }
+    }
+    func cancel() { geocoder.cancelGeocode() }
 }

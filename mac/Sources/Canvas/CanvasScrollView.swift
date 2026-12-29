@@ -40,7 +40,7 @@ public final class CanvasScrollView: NSScrollView {
     public private(set) var displayScale = DisplayScale.fallback
 
     private var isUpdatingLayout = false
-    private var observations: [NSObjectProtocol] = []
+    private var observations = Observations()
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -52,13 +52,9 @@ public final class CanvasScrollView: NSScrollView {
         configure()
     }
 
-    deinit {
-        observations.forEach(NotificationCenter.default.removeObserver)
-    }
-
     /// The grey around the sheets, as in Electron (`--canvas-surface` of src/theme.css). The system's colour for this is as light as a
     /// page on newer systems, so a page with a light background had no visible edge.
-    public static let surface = NSColor(name: nil) { appearance in
+    public static let surface = NSColor(name: nil) { @Sendable appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 0x1e / 255, green: 0x1e / 255, blue: 0x1e / 255, alpha: 1)
             : NSColor(srgbRed: 0xde / 255, green: 0xde / 255, blue: 0xde / 255, alpha: 1)
@@ -91,24 +87,19 @@ public final class CanvasScrollView: NSScrollView {
     }
 
     private func observeWindow(_ window: NSWindow?) {
-        let center = NotificationCenter.default
-        observations.forEach(center.removeObserver)
-        observations = [center.addObserver(forName: NSView.boundsDidChangeNotification, object: contentView, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.notifyViewportChange() }
-        }]
+        observations = Observations()
+        observations.add(NSView.boundsDidChangeNotification, of: contentView) { [weak self] in self?.notifyViewportChange() }
         displayScale = DisplayScale.of(window?.screen)
         guard let window else { return }
         let names: [Notification.Name] = [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
                                           NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification]
         for name in names {
-            observations.append(center.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    if name == NSWindow.didChangeScreenNotification, let self {
-                        self.displayScale = DisplayScale.of(self.window?.screen)
-                    }
-                    self?.notifyViewportChange()
+            observations.add(name, of: window) { [weak self] in
+                if name == NSWindow.didChangeScreenNotification, let self {
+                    self.displayScale = DisplayScale.of(self.window?.screen)
                 }
-            })
+                self?.notifyViewportChange()
+            }
         }
     }
 
@@ -319,4 +310,14 @@ public final class CanvasScrollView: NSScrollView {
         let visible = documentVisibleRect
         return visible.width > 0 && visible.height > 0 && visible.contains(frames[index])
     }
+}
+
+/// What a view hears of windows and views, which post on the main thread. It ends with the view it belongs to.
+private final class Observations {
+    private var tokens: [any NSObjectProtocol] = []
+
+    @MainActor func add(_ name: Notification.Name, of object: AnyObject, _ body: @escaping @MainActor () -> Void) {
+        tokens.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { _ in MainActor.assumeIsolated { body() } })
+    }
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }

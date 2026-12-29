@@ -20,7 +20,7 @@ final class LineChannel: @unchecked Sendable {
 
     /// `line` says whether to go on; if not, what still comes is thrown away until the other end has closed. `broken`: a line was too long. Both on the
     /// channel's thread. `closed` comes last, once, when the socket is closed and nothing is being written any more.
-    func start(line: @escaping ([UInt8]) -> Bool, broken: @escaping () -> Void, closed: @escaping () -> Void) {
+    func start(line: @escaping @Sendable ([UInt8]) -> Bool, broken: @escaping @Sendable () -> Void, closed: @escaping @Sendable () -> Void) {
         let thread = Thread {
             self.read(line, broken)
             // The other end may still be there: it can end its own half and never take what is written to it.

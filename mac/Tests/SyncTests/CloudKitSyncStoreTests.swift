@@ -278,9 +278,9 @@ final class CloudKitSyncStoreTests: XCTestCase {
                 withUnsafeCurrentTask { $0?.cancel() }
             }
         }
-        let download = Task { try await store.download(self.key("originals/there.jpg"), to: target) }
+        let download = Task { [key = key("originals/there.jpg")] in try await store.download(key, to: target) }
         do { _ = try await download.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        let upload = Task { try await store.putIfAbsent(self.key("originals/new.jpg"), .file(file)) }
+        let upload = Task { [key = key("originals/new.jpg")] in try await store.putIfAbsent(key, .file(file)) }
         do { _ = try await upload.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         XCTAssertEqual(seen.value.map(\.count), [3, 3], "there was a file in the middle of each")
         XCTAssertEqual(try files(in: folder), ["download.jpg", "original.jpg"])
@@ -295,7 +295,7 @@ final class CloudKitSyncStoreTests: XCTestCase {
         let (fake, store) = makeCloudKit(), folder = try scratch(), file = folder.appendingPathComponent("original.jpg")
         try large().write(to: file)
         await fake.configure { $0.onStored = { withUnsafeCurrentTask { $0?.cancel() } } }
-        let upload = Task { try await store.putIfAbsent(self.key("originals/a.jpg"), .file(file)) }
+        let upload = Task { [key = key("originals/a.jpg")] in try await store.putIfAbsent(key, .file(file)) }
         do { _ = try await upload.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         await fake.configure { $0.onStored = nil }
         let (kept, again) = (try await store.get(key("originals/a.jpg")), try await store.putIfAbsent(key("originals/a.jpg"), .file(file)))

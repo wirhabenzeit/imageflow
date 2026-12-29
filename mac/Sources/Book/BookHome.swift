@@ -61,7 +61,7 @@ struct FolderIdentity: Codable, Equatable, Sendable {
             connected = true
             var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
             if BookFiles.call(.look, point, { fsgetpath(&buffer, buffer.count, &mount.f_fsid, inode) >= 0 }) {
-                let found = String(cString: buffer)
+                let found = BookFiles.text(buffer)
                 if try isHere(found) { return Self.inTrash(found) ? .gone : .at(found) }
                 searched = true
             } else if errno == ENOENT { searched = true } else if BookFiles.isTransient(errno) { throw BookFiles.failure("Finding", point) }

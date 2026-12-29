@@ -111,7 +111,7 @@ final class EditingStress: EditingTestCase {
                 during.append(Task {
                     var answers: [EditAnswer] = []
                     for n in 0..<10 {
-                        answers.append(book.queue.submit(EditRequest(basedOn: start, edit: .operations([try Self.title("During \(n)")]), ifStale: .apply)))
+                        answers.append(book.queue.submit(EditRequest(basedOn: start, edit: .operations([try EditingStress.title("During \(n)")]), ifStale: .apply)))
                         if Bool.random() { await Task.yield() }
                     }
                     return answers

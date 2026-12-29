@@ -3,7 +3,7 @@ import Foundation
 // The sidebar's view of the book: spread IDs in order (the cover is ".cover"), what each may do, its labels, its quick
 // actions, the book facts the header shows, and history.
 
-public struct SidebarState: Equatable {
+public struct SidebarState: Equatable, Sendable {
     public let ids: [String]
     public let movable: [Bool]
     public let swappable: [Bool]
@@ -28,7 +28,7 @@ public struct SidebarState: Equatable {
     }
 }
 
-public struct SidebarSheetLabel: Equatable {
+public struct SidebarSheetLabel: Equatable, Sendable {
     public let pages: String
     public let name: String
 
@@ -38,7 +38,7 @@ public struct SidebarSheetLabel: Equatable {
     }
 }
 
-public struct SidebarSheetActions: Equatable {
+public struct SidebarSheetActions: Equatable, Sendable {
     public let add: Bool
     public let duplicate: Bool
     public let delete: Bool
@@ -58,8 +58,8 @@ public struct SidebarSheetActions: Equatable {
     }
 }
 
-public struct SidebarSheetLayouts: Equatable {
-    public struct Choice: Equatable {
+public struct SidebarSheetLayouts: Equatable, Sendable {
+    public struct Choice: Equatable, Sendable {
         public let id: String
         public let label: String
 
@@ -77,7 +77,7 @@ public struct SidebarSheetLayouts: Equatable {
     }
 }
 
-public struct SidebarBookInfo: Equatable {
+public struct SidebarBookInfo: Equatable, Sendable {
     public let title: String
     public let pages: Int
     public let spreads: Int

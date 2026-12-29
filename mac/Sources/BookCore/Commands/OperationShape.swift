@@ -2,8 +2,8 @@
 // whole before any of it runs. The first problem counts, in zod's words, because agents read them.
 
 /// Checks a value: what is wrong with it, or nil. A missing field is checked as nil.
-struct Check {
-    let problem: (JSON?) -> String?
+struct Check: Sendable {
+    let problem: @Sendable (JSON?) -> String?
 
     static let anything = Check { _ in nil }
     static let onlyTrue = Check { $0?.bool == true ? nil : "Invalid input: expected true" }
@@ -89,13 +89,13 @@ struct Check {
 }
 
 /// An object with these fields and no others, `z.strictObject`.
-struct OperationShape {
-    struct Field { let name: String, check: Check, isOptional: Bool }
+struct OperationShape: Sendable {
+    struct Field: Sendable { let name: String, check: Check, isOptional: Bool }
     let fields: [Field]
     /// What is wrong between fields that are fine by themselves.
-    let rule: (JObject) -> String?
+    let rule: @Sendable (JObject) -> String?
 
-    init(_ fields: [Field], rule: @escaping (JObject) -> String? = { _ in nil }) { self.fields = fields; self.rule = rule }
+    init(_ fields: [Field], rule: @escaping @Sendable (JObject) -> String? = { _ in nil }) { self.fields = fields; self.rule = rule }
 
     static func required(_ name: String, _ check: Check) -> Field { Field(name: name, check: check, isOptional: false) }
     static func optional(_ name: String, _ check: Check) -> Field { Field(name: name, check: check, isOptional: true) }
