@@ -1,4 +1,6 @@
 import CoreGraphics
+import Dispatch
+import ImageFlowUI
 
 /// Decoded layout preview tiles for the Inspector's Page Template picker, keyed by the spread's
 /// `previewKey`. One batch holds every tile of one spread, so a spread revisited finds its decoded
@@ -18,10 +20,17 @@ public final class LayoutPreviewCache {
     private var totalCost = 0
     /// Least-recently-used order of the cached `previewKey`s.
     private var order: [String] = []
+    private var memoryPressure: MemoryPressureWatch?
 
     init(capacity: Int = 32, maxCost: Int = 24 * 1024 * 1024) {
         self.capacity = max(1, capacity)
         self.maxCost = max(1, maxCost)
+        memoryPressure = MemoryPressureWatch { [weak self] in self?.relieve($0) }
+    }
+
+    /// Gives memory back: the older half of what the cache may hold on a warning, and everything when it is critical. The picker keeps the tiles it shows.
+    func relieve(_ pressure: DispatchSource.MemoryPressureEvent) {
+        if pressure.contains(.critical) { clear() } else { trim(spreads: capacity / 2, cost: maxCost / 2) }
     }
 
     public func clear() {
@@ -58,7 +67,12 @@ public final class LayoutPreviewCache {
         costs[previewKey] = cost
         totalCost += cost
         touch(previewKey)
-        while (order.count > capacity || totalCost > maxCost), order.count > 1 {
+        trim(spreads: capacity, cost: maxCost)
+    }
+
+    /// Drops the least recently used until no more than this is left, but never the last one.
+    private func trim(spreads: Int, cost: Int) {
+        while (order.count > spreads || totalCost > cost), order.count > 1 {
             let victim = order.removeFirst()
             batches.removeValue(forKey: victim)
             if let victimCost = costs.removeValue(forKey: victim) { totalCost -= victimCost }

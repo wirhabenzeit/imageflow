@@ -46,8 +46,8 @@ public final class SidebarThumbnailStore {
         qos: .userInitiated,
         attributes: .concurrent
     )
-    private let maxEntries = 128
-    private let maxCost = 48 * 1024 * 1024
+    private let maxEntries: Int
+    private let maxCost: Int
 
     private var images: [UUID: CGImage] = [:]
     private var costs: [UUID: Int] = [:]
@@ -56,6 +56,17 @@ public final class SidebarThumbnailStore {
     private var inFlight = Set<UUID>()
     private var waiters: [UUID: [(CGImage?) -> Void]] = [:]
     private var failed = Set<UUID>()
+    private var memoryPressure: MemoryPressureWatch?
+
+    init(maxEntries: Int = 128, maxCost: Int = 48 * 1024 * 1024) {
+        (self.maxEntries, self.maxCost) = (max(1, maxEntries), maxCost)
+        memoryPressure = MemoryPressureWatch { [weak self] in self?.relieve($0) }
+    }
+
+    /// Gives memory back: the older half of what the store may hold on a warning, and everything when it is critical. A tile keeps the picture it shows.
+    func relieve(_ pressure: DispatchSource.MemoryPressureEvent) {
+        if pressure.contains(.critical) { clear() } else { trim(entries: maxEntries / 2, cost: maxCost / 2) }
+    }
 
     public func evict(itemIDs: Set<UUID>) {
         guard !itemIDs.isEmpty else { return }
@@ -158,8 +169,12 @@ public final class SidebarThumbnailStore {
         costs[id] = cost
         totalCost += cost
         touch(id)
+        trim(entries: maxEntries, cost: maxCost)
+    }
 
-        while (recency.count > maxEntries || totalCost > maxCost), recency.count > 1 {
+    /// Drops the least recently used until no more than this is left, but never the last one.
+    private func trim(entries: Int, cost: Int) {
+        while (recency.count > entries || totalCost > cost), recency.count > 1 {
             let victim = recency.removeFirst()
             images.removeValue(forKey: victim)
             if let victimCost = costs.removeValue(forKey: victim) {
@@ -178,7 +193,8 @@ public final class SidebarThumbnailStore {
 
 /// The thumbnail sidebar: one row per sheet, with selection, keyboard navigation, drag to reorder and drag to swap pages.
 ///
-/// The view owns only its list, its header, the Book settings section and the quick-action row. Splitting,
+/// The view owns only its list, its header, the Book settings section and the quick-action row. The header is
+/// SwiftUI in a hosting view of its own, and the list lies below it, straight in this view. Splitting,
 /// hiding and document mutations belong to the parent, which receives callbacks and supplies fresh state
 /// through `update`.
 @MainActor
@@ -237,6 +253,17 @@ public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewD
     public let bookSettings = BookSettings()
     /// The book has no spreads, and New Spread adds its first.
     public var canStartBook = false { didSet { if canStartBook != oldValue { updateActions(selection: tableView.selectedRow) } } }
+    /// The book, its settings and the quick actions.
+    private lazy var headerHost = NSHostingController(rootView: SidebarHeaderHost(header: header, settings: bookSettings) { [weak self] unfolded in
+        if let unfolded { self?.unfolded = unfolded }
+        self?.needsLayout = true
+    })
+    /// How tall the header is, or will be once the Book settings are open or closed, and whether they are open in it.
+    private var headerHeight: CGFloat = 0
+    private var showedSettings = false
+    /// How much of the Book settings is unfolded, from 0 to 1, and how much taller they make the header, while they are on their way.
+    private var unfolded: CGFloat = 0
+    private var unfolding: CGFloat = 0
     /// The sheets, with what is drawn over them.
     private let listArea = SidebarListArea(frame: .zero)
     private let scrollView = SidebarScrollView(frame: .zero)
@@ -268,6 +295,8 @@ public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewD
         didSet {
             guard compact != oldValue else { return }
             header.isCompact = compact
+            // The rows are put back in the room the list has now.
+            needsLayout = true
             layoutSubtreeIfNeeded()
             let selection = validSelection() ?? -1
             reloadTablePreservingScroll(desiredSelection: selection, previousSelection: selection)
@@ -332,14 +361,12 @@ public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewD
         for view in [scrollView, emptyLabel, insertionIndicator] { listArea.addSubview(view) }
         listArea.onLayout = { [weak self] in self?.placeList() }
 
-        let area = listArea
-        let content = NSHostingView(rootView: SidebarView(header: header, settings: bookSettings) { SheetList(view: area) })
-        content.sizingOptions = []
+        // `layout` asks for its height and places it.
+        headerHost.sizingOptions = []
         // The pane has placed the sidebar below the toolbar already.
-        content.safeAreaRegions = []
-        content.frame = bounds
-        content.autoresizingMask = [.width, .height]
-        addSubview(content)
+        headerHost.safeAreaRegions = []
+        addSubview(headerHost.view)
+        addSubview(listArea)
 
         updateHeader()
         updateActions(selection: -1)
@@ -383,6 +410,22 @@ public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewD
         tableView.addTableColumn(column)
 
         scrollView.documentView = tableView
+    }
+
+    public override func layout() {
+        super.layout()
+        // Asked for here, so that the header and the list have their places in the same pass as the sidebar has its size.
+        let height = compact ? 0 : headerHost.sizeThatFits(in: NSSize(width: bounds.width, height: 0)).height.rounded(.up), isOpen = bookSettings.isOpen
+        if height != headerHeight {
+            unfolding = headerHeight > 0 && height > 0 && isOpen != showedSettings ? abs(height - headerHeight) : 0
+            (headerHeight, showedSettings) = (height, isOpen)
+        }
+        if unfolded == (isOpen ? 1 : 0) { unfolding = 0 }
+        // The list moves with the Book settings that unfold above it, and otherwise at once.
+        let above = (height + unfolding * (isOpen ? unfolded - 1 : unfolded)).rounded()
+        headerHost.view.isHidden = compact
+        headerHost.view.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        listArea.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - above))
     }
 
     private func placeList() {
@@ -521,7 +564,6 @@ public final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewD
     }
 
     public func focusList() {
-        needsLayout = true
         layoutSubtreeIfNeeded()
         if let row = validSelection(), !tableView.visibleRect.intersects(tableView.rect(ofRow: row)) {
             tableView.scrollRowToVisible(row)
@@ -1920,7 +1962,8 @@ private final class SidebarThumbnailView: NSView {
         wantsLayer = true
         clipsToBounds = false
         shadow = NSShadow()
-        layer?.shadowOpacity = 0.22
+        // The shadow's colour is a third of black by itself.
+        layer?.shadowOpacity = 1
         layer?.shadowRadius = 1.5
         layer?.shadowOffset = CGSize(width: 0, height: -0.5)
     }
@@ -2029,8 +2072,28 @@ private extension NSBezierPath {
     }
 }
 
-private struct SheetList: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
+/// The header at the top of its host, however tall that is. It tells when it needs another height, and with each frame of the animation how much of the Book settings is unfolded.
+private struct SidebarHeaderHost: View {
+    let header: SidebarHeaderModel
+    let settings: BookSettings
+    let changes: (_ unfolded: CGFloat?) -> Void
+
+    var body: some View {
+        SidebarHeaderView(header: header, settings: settings)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in changes(nil) }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .modifier(Unfolding(part: settings.isOpen ? 1 : 0, changes: changes))
+            // Plain colours, as those of the labels in the list.
+            .environment(\.backgroundMaterial, nil)
+    }
+}
+
+/// Goes along with the animation that opens or closes the Book settings; without one it is there at once.
+private struct Unfolding: ViewModifier, Animatable {
+    var part: CGFloat
+    let changes: (CGFloat?) -> Void
+    var animatableData: CGFloat { get { part } set { part = newValue } }
+
+    func body(content: Content) -> some View { content.onChange(of: part, initial: true) { _, part in changes(part) } }
 }

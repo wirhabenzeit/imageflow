@@ -76,21 +76,16 @@ public final class SidebarHeaderModel {
     }
 }
 
-/// The sidebar: the book, its settings, and a platform-provided list of sheets (`NSTableView` on macOS, SwiftUI/UIKit on iPadOS).
-public struct SidebarView<ListContent: View>: View {
+/// What stands above the sheets: the book, its settings, and what can be done with the selected sheet. A rail has none of it.
+public struct SidebarHeaderView: View {
     public let header: SidebarHeaderModel
     public let settings: BookSettings
-    @ViewBuilder public let list: () -> ListContent
 
-    public init(header: SidebarHeaderModel, settings: BookSettings, @ViewBuilder list: @escaping () -> ListContent) {
-        self.header = header
-        self.settings = settings
-        self.list = list
-    }
+    public init(header: SidebarHeaderModel, settings: BookSettings) { (self.header, self.settings) = (header, settings) }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            if !header.isCompact {
+        if !header.isCompact {
+            VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -106,6 +101,25 @@ public struct SidebarView<ListContent: View>: View {
                 }
                 Divider()
             }
+        }
+    }
+}
+
+/// The sidebar in SwiftUI: the header above a list of sheets that the platform provides. On the Mac `ThumbnailSidebar` stacks the two in AppKit instead, as its list is an `NSTableView`.
+public struct SidebarView<ListContent: View>: View {
+    public let header: SidebarHeaderModel
+    public let settings: BookSettings
+    @ViewBuilder public let list: () -> ListContent
+
+    public init(header: SidebarHeaderModel, settings: BookSettings, @ViewBuilder list: @escaping () -> ListContent) {
+        self.header = header
+        self.settings = settings
+        self.list = list
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            SidebarHeaderView(header: header, settings: settings)
             list()
         }
         // Plain colours, as those of the labels in the list.
