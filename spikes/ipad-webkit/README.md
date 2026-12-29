@@ -18,7 +18,7 @@ Measured in the iPad Simulator (iOS 27.0, Apple silicon) against Chrome 159; the
 | Requests that failed, 56 sheets | 0 |
 | `PUT` of a drawn picture | Text and bytes arrive whole (3 MB); a `Blob` arrives **empty**. `src/preview-picture.ts` sends bytes already |
 | `fetch`, images, styles, sockets, beacons, popups, `eval` to elsewhere | Nothing arrives, already by the content security policy alone; the rule list (`Wall`) is a second wall |
-| **WebRTC** | **Gets out**: 3 STUN packets per connection, past the policy and the rule list. [ADR 0006](../../docs/decisions/0006-template-capabilities.md) closes this in CEF with a preference WebKit does not have. Taking `RTC*` out of every frame before its scripts run: 0 packets in these tests, but **not enough**: a page that looks into a new `srcdoc` frame at once still finds them. The Mac app uses the private `_setPeerConnectionEnabled:`; an App Store app needs another answer |
+| **WebRTC** | **Gets out**: 3 STUN packets per connection, past the policy and the rule list. [ADR 0006](../../docs/decisions/0006-template-capabilities.md) closes this in CEF with a preference WebKit does not have. Taking `RTC*` out of every frame before its scripts run: 0 packets in these tests, but **not enough**: a page that looks into a new `srcdoc` frame at once still finds them. With an origin of its own for the page as well: 0 of 69 ways, with public API ([`webkit-isolation`](../webkit-isolation)) |
 
 ## Page channel
 
@@ -119,7 +119,7 @@ node run.mjs starter 3 && node table.mjs starter
 - A real iPad: speed, memory limits, ProMotion, Apple Pencil.
 - A hardware keyboard (arrows, Delete, Escape, ⌘B) and a trackpad: the device tool sends neither.
 - Dragging a photo in from the native side or another app, and the HTML5 drags in the page's popovers.
-- The template's own editors, Quick Look, the presentation, and hidden pages for checks. PDF is not part of the spike.
+- The template's own editors, Quick Look, the presentation, and hidden pages for checks. PDF is measured in [`webkit-print`](../webkit-print).
 - WebKit before iOS 27.0; the spike's minimum is 18.0.
 
 ## Running it

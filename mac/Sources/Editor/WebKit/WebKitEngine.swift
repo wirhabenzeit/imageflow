@@ -14,7 +14,6 @@ final class WebKitEngine: EditorEngine {
     /// The previews that are kept are those of this version (`PreviewCache`): macOS brings another one with an update.
     let name = "WebKit " + (Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
     let origins = PageOrigins.app
-    static var isAvailable: Bool { WebHiddenPages.isAvailable }
     private let chromium = CEFEngine()
 
     func start() throws { try chromium.start() }

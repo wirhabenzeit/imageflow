@@ -29,7 +29,15 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let request = task.request, id = ObjectIdentifier(task), method = request.httpMethod ?? "GET"
-        guard let url = request.url, ["GET", "PUT"].contains(method), mayAsk() else { return task.didFailWithError(URLError(.noPermissionsToReadFile)) }
+        guard let url = request.url, ["GET", "PUT", "OPTIONS"].contains(method), mayAsk() else { return task.didFailWithError(URLError(.noPermissionsToReadFile)) }
+        let isOfTemplate = url.scheme == "imageflow-render"
+        // Whether it may put a picture, a page of no origin asks first.
+        guard method != "OPTIONS" else {
+            guard isOfTemplate, let answer = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: WebPages.shared.merging(["access-control-allow-methods": "GET, PUT", "access-control-allow-headers": "content-type"]) { $1 })
+            else { return task.didFailWithError(URLError(.noPermissionsToReadFile)) }
+            task.didReceive(answer)
+            return task.didFinish()
+        }
         let upload = method == "PUT" ? HiddenPageUpload(data: Self.body(of: request), type: request.value(forHTTPHeaderField: "content-type") ?? "") : nil
         running[id] = Task { [answer] in
             let made = await Task.detached(priority: .userInitiated) { () -> (HTTPURLResponse, Data)? in
@@ -41,7 +49,7 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
                     guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return nil }
                     data = bytes
                 }
-                var headers = given.headers
+                var headers = isOfTemplate ? WebPages.apart(given.headers) : given.headers
                 headers["content-length"] = String(data.count)
                 return HTTPURLResponse(url: url, statusCode: given.status, httpVersion: "HTTP/1.1", headerFields: headers).map { ($0, data) }
             }.value
@@ -68,19 +76,22 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
 /// What the live page and the hidden pages have in common.
 @MainActor
 enum WebPages {
-    /// Neither a security policy nor a rule list governs WebRTC, which reaches any server over UDP, and WebKit's setting for it is not public. Taking its names out of each window by a
-    /// script (`prepare`) is not enough alone: a page has the window of a new frame before any script has run in it. Nil where this WebKit has no such setting: then no page of a
-    /// template is to be made (`isClosed`).
-    private static let withoutPeers: (@MainActor (WKPreferences) -> Void)? = {
-        let name = NSSelectorFromString("_setPeerConnectionEnabled:")
-        guard WKPreferences.instancesRespond(to: name), let method = WKPreferences.instanceMethod(for: name) else { return nil }
-        typealias Set = @convention(c) (WKPreferences, Selector, Bool) -> Void
-        return { unsafeBitCast(method, to: Set.self)($0, name, false) }
-    }()
-    static var isClosed: Bool { withoutPeers != nil }
+    /// Lets a page that has no origin read what it is answered.
+    nonisolated static let shared = ["access-control-allow-origin": "*"]
+    /// A page of a template has an origin that no other page shares, not even a frame that it makes itself.
+    ///
+    /// This keeps WebRTC from it, which reaches any server over UDP and which neither a security policy nor a rule list governs. `prepare` takes its names out of each window, but in a frame
+    /// that has just been made no script has run yet: a page that could reach into that window would find them there. Neither is enough alone (spikes/webkit-isolation).
+    nonisolated static func apart(_ headers: [String: String]) -> [String: String] {
+        var headers = headers.merging(shared) { $1 }
+        guard headers.first(where: { $0.key.lowercased() == "content-type" })?.value.hasPrefix("text/html") == true else { return headers }
+        let name = headers.keys.first { $0.lowercased() == "content-security-policy" } ?? "content-security-policy"
+        headers[name] = headers[name].map { $0 + ", sandbox allow-scripts" } ?? "sandbox allow-scripts"
+        return headers
+    }
 
     /// Runs before any script of a page, in each of its frames.
-    /// - The names of WebRTC go, should the setting ever do less than it says.
+    /// - The names of WebRTC go (`apart`).
     /// - A page starts no drag of the system: the app's own begin where the page says so (`PageEventCarrying`), and the embedded Chromium starts none either.
     private static let prepare = """
         for (const name of Object.getOwnPropertyNames(window)) if (/^(webkit)?RTC/.test(name)) delete window[name];
@@ -92,7 +103,6 @@ enum WebPages {
         for name in WebSchemes.names { configuration.setURLSchemeHandler(schemes, forURLScheme: name) }
         // Behind other windows and under a locked screen a page goes on drawing previews, and an edit goes on being saved.
         configuration.preferences.inactiveSchedulingPolicy = .none
-        withoutPeers?(configuration.preferences)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(WKUserScript(source: prepare, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         #if os(iOS)

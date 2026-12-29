@@ -143,6 +143,7 @@ function loadStyles(url?: string) {
   return new Promise<void>((resolve, reject) => {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
+    link.crossOrigin = 'anonymous';
     link.href = url;
     link.onload = () => resolve();
     link.onerror = () => reject(new Error('The template stylesheet could not be loaded.'));

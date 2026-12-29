@@ -122,7 +122,9 @@ final class WebPagesTests: XCTestCase {
         let view = try await open()
         let reply = await view.evaluate("""
             (async () => {
-              const has = (view) => ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel'].filter((name) => name in view || typeof view[name] !== 'undefined').length, found = [has(window)];
+              const has = (view) => { try { return names(view); } catch { return 'apart'; } };
+              const names = (view) => ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel'].filter((name) => name in view || typeof view[name] !== 'undefined').length;
+              const found = [has(window)];
               // At once, before anything of the frame has loaded.
               const blank = document.createElement('iframe');
               document.body.append(blank);
@@ -134,7 +136,7 @@ final class WebPagesTests: XCTestCase {
               return found.join();
             })()
             """, timeout: .seconds(10))
-        XCTAssertEqual(reply.value, "0,0,0", reply.message ?? "")
+        XCTAssertEqual(reply.value, "0,apart,apart", reply.message ?? "")
     }
 
     /// A site is `http` here only because the test has no certificate.
@@ -225,7 +227,7 @@ final class WebPagesTests: XCTestCase {
         let page = WebEditorPage(url: editor, frames: PageOrigins.app.render + "/", sites: nil, channel: channel, answer: { url, _ in
             let body = url == editor ? "<script>addEventListener('message', ({ data }) => { window.said = data; })</script><iframe src='\(Self.page)'></iframe>"
                 : "<script>webkit.messageHandlers.imageflow.postMessage('x'); const f = document.createElement('iframe'); f.srcdoc = '<p>a</p>'; "
-                + "f.onload = () => parent.postMessage([typeof window.__imageflowToApp, typeof RTCPeerConnection, typeof f.contentWindow.RTCPeerConnection].join(), '*'); document.documentElement.append(f)</script>"
+                + "f.onload = () => parent.postMessage([typeof window.__imageflowToApp, typeof RTCPeerConnection, (() => { try { return typeof f.contentWindow.RTCPeerConnection; } catch { return 'apart'; } })()].join(), '*'); document.documentElement.append(f)</script>"
             return HiddenPageResponse(status: 200, headers: ["content-type": "text/html"], body: Data(("<!doctype html>" + body).utf8))
         }, make: { WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), configuration: $0) })
         defer { page.close() }
@@ -234,7 +236,7 @@ final class WebPagesTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             said = try? await page.evaluate("window.said")
         }
-        XCTAssertEqual(said, "undefined,undefined,undefined")
+        XCTAssertEqual(said, "undefined,undefined,apart")
         XCTAssertEqual(channel.refused, 1)
         XCTAssertFalse(channel.isConnected)
         let value = try await page.evaluate("Promise.resolve({ a: 1 })")

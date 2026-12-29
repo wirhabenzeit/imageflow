@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { renderOrigin } from './desktop';
+import { renderOrigin, renderTarget } from './desktop';
 import type { TemplateInfo } from './desktop';
 import { scopeSpread } from './project';
 import type { PageSide, SpreadState, Values } from './project';
@@ -46,7 +46,7 @@ export function LayoutFamilyPicker({ project, template, spread, params, family, 
   const contextKey = JSON.stringify([current, page, params, disabled]);
   useEffect(() => {
     if (!ready) return;
-    frame.current?.contentWindow?.postMessage({ type: 'layout-picker-state', saved: current, document: params, readOnly: disabled }, renderOrigin);
+    frame.current?.contentWindow?.postMessage({ type: 'layout-picker-state', saved: current, document: params, readOnly: disabled }, renderTarget);
     if (applied.current === current) applied.current = undefined;
   }, [ready, contextKey]);
   const showing = useRef(onShowing);

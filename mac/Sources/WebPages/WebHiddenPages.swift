@@ -24,8 +24,6 @@ public final class WebHiddenPages: HiddenPageHost {
     private let stage: WebStage
     /// `stage`: that of the scene, or the window, whose book these pages draw.
     public init(on stage: WebStage) { self.stage = stage }
-    /// Whether the WebKit of this system can keep the code of a template from the network at all.
-    public static var isAvailable: Bool { WebPages.isClosed }
 
     public func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply {
         let id = request.page

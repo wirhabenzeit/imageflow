@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;width:800px;height:640px;background:#fff;font:11px -apple-system}
+.c{position:relative;float:left;width:190px;height:150px;margin:5px;background:linear-gradient(90deg,#e33,#3b3,#33e)}.c>i{position:absolute;inset:0 0 14px 0;display:block}.c>b{position:absolute;bottom:0;left:0;right:0;background:#fff;font-weight:400}</style>
+<div class=c><i style="background:linear-gradient(transparent,rgba(0,0,0,.6))"></i><b>gradient with alpha</b></div>
+<div class=c><i style="background:rgba(0,0,0,.4)"></i><b>flat colour with alpha</b></div>
+<div class=c><i style="background:#000;-webkit-mask-image:linear-gradient(transparent,rgba(0,0,0,.6));mask-image:linear-gradient(transparent,rgba(0,0,0,.6))"></i><b>black under an alpha mask</b></div>
+<div class=c><i style="background:radial-gradient(transparent,rgba(0,0,0,.7))"></i><b>radial with alpha</b></div>
+<div class=c><i style="background:#fff;opacity:.5"></i><b>opacity</b></div>
+<div class=c><i style="background:#fc0;mix-blend-mode:multiply"></i><b>multiply</b></div>
+<div class=c><i style="inset:30px;background:#fff;box-shadow:0 0 20px #000"></i><b>box shadow</b></div>
+<div class=c><i style="font:700 40px Georgia;color:#fff;text-shadow:0 3px 6px #000">Text</i><b>text shadow</b></div>
+<div class=c><i style="inset:30px;background:#fff;filter:blur(6px)"></i><b>filter blur</b></div>
+<div class=c style="border-radius:40px;overflow:hidden"><i></i><b>&emsp;&emsp;&emsp;rounded clip</b></div>
+<div class=c><i><svg width=190 height=136><defs><linearGradient id=g x2=0 y2=1><stop stop-opacity=0 /><stop offset=1 stop-opacity=.6 /></linearGradient></defs><rect width=190 height=136 fill="url(#g)"/></svg></i><b>SVG gradient with stop-opacity</b></div>
+<div class=c><i style="font:700 44px Georgia;color:transparent;background:linear-gradient(#fff,#000);-webkit-background-clip:text;background-clip:text">Text</i><b>background-clip: text</b></div>
+<div class=c><i id=p></i><b>PNG gradient with alpha</b></div>
+<script>const c=document.createElement('canvas');c.width=1;c.height=512;const x=c.getContext('2d'),g=x.createLinearGradient(0,0,0,512);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.6)');x.fillStyle=g;x.fillRect(0,0,1,512);p.style.background='url('+c.toDataURL()+') 0 0/100% 100%'</script>

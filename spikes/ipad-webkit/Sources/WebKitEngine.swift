@@ -30,6 +30,12 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let id = ObjectIdentifier(task), request = task.request, url = request.url!
         let method = request.httpMethod ?? "GET"
+        // A page of a template has an origin of its own (spikes/webkit-isolation), as in mac/Sources/WebPages/WebSchemes.swift.
+        let isOfTemplate = url.scheme == "imageflow-render", shared = ["access-control-allow-origin": "*"]
+        if method == "OPTIONS" {
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: shared.merging(["access-control-allow-methods": "GET, PUT", "access-control-allow-headers": "content-type"]) { $1 })!)
+            return task.didFinish()
+        }
         let upload = method == "PUT" ? HiddenPageUpload(data: Self.body(of: request), type: request.value(forHTTPHeaderField: "content-type") ?? "") : nil
         let begun = Date()
         running[id] = Task { [answer] in
@@ -42,6 +48,10 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
                 }
                 var headers = response.headers
                 headers["content-length"] = String(data.count)
+                if isOfTemplate {
+                    headers.merge(shared) { $1 }
+                    if headers["content-type"]?.hasPrefix("text/html") == true { headers["content-security-policy"] = (headers["content-security-policy"].map { $0 + ", " } ?? "") + "sandbox allow-scripts" }
+                }
                 return (HTTPURLResponse(url: url, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: headers)!, data)
             }.value
             guard running.removeValue(forKey: id) != nil else { return }
@@ -248,7 +258,15 @@ final class WebKitHiddenPages: HiddenPageHost {
         let reply = await view.evaluate(request.script, timeout: .milliseconds(request.timeoutMs))
         return (reply.value?.utf16.count ?? 0) > request.maxLength ? .tooLarge : reply
     }
-    func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply { .failed("Not part of the spike.") }
+    func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply {
+        #if os(macOS)
+        guard let print = Self.print, let view = pages[request.page] else { return .failed("Not part of this program.") }
+        do { try await print(view.web, request); return HiddenPageReply(value: "") } catch { return .failed(error.localizedDescription) }
+        #else
+        return .failed("Not part of the spike.")
+        #endif
+    }
+    static var print: (@MainActor (WKWebView, PrintHiddenPageRequest) async throws -> Void)?
     func close(_ page: String) { pages.removeValue(forKey: page)?.close() }
     func closeAll() { for page in Array(pages.keys) { close(page) } }
     func record() async -> [String: Any] { [:] }

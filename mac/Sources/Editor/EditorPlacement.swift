@@ -1,8 +1,8 @@
 import AppKit
 
-/// `webKit`: the user has books shown by it. Where the WebKit of this system cannot keep a template from the network, Chromium shows them all the same.
+/// `webKit`: the user has books shown by it.
 @MainActor
-func makeEditorEngine(webKit: Bool = false) -> any EditorEngine { webKit && WebKitEngine.isAvailable ? WebKitEngine() : CEFEngine() }
+func makeEditorEngine(webKit: Bool = false) -> any EditorEngine { webKit ? WebKitEngine() : CEFEngine() }
 
 extension BookWindowController {
     func prepareEditor(_ view: NSView, container: NSView, rect: CGRect) {

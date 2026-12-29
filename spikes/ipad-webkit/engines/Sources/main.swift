@@ -9,6 +9,12 @@ import WebKit
 extension CEFEngine {
     func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView? { nil }
     func presentationMoved(_ view: NSView, scale: CGFloat) {}
+    func fit(_ view: NSView, scale: CGFloat) {}
+    func setActive(_ view: NSView, _ active: Bool) {}
+    func focus(_ view: NSView) {}
+    func handlesWheel(_ view: NSView, _ event: NSEvent) -> Bool { false }
+    func endDrag(_ view: NSView) {}
+    func dismissPopup(_ view: NSView) {}
 }
 
 /// This process and every one it answers for: CEF's helpers are its children, WebKit's processes belong to launchd and are only its responsibility.
@@ -100,6 +106,8 @@ app.setActivationPolicy(.accessory)
     let book = try await SpikeBook.open(bookName, viewport: false, wall: true)
     result.times["book open, drawable"] = [ms(from)]
     fputs("\(ms(started)) open\n", stderr)
+    let more = Array(CommandLine.arguments.dropFirst(3))
+    if more.first == "print" { return try await printBook(book, to: URL(fileURLWithPath: more[1]), how: more.count > 2 ? more[2] : "pdf") }
     if let editor = book.editor { editor.web.frame = CGRect(origin: .zero, size: size); stage.addSubview(editor.web); live = editor.web }
     func inPage(_ script: String) async throws -> String? {
         if let engine { return try await engine.evaluate(live!, "(async () => { \(script) })()") }

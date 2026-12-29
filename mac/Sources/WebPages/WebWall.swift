@@ -5,7 +5,7 @@ import WebKit
 
 /// What a web view may load over the network: nothing but the sites that the template may reach. WebKit asks the app only for the app's own schemes, and has neither a request filter
 /// nor a proxy for one view as the embedded Chromium has; a content rule list is what it has below the pages' own security policies. It covers sockets, beacons and workers as well.
-/// WebRTC it does not cover: `WebPages.configuration` takes that away.
+/// WebRTC it does not cover: see `WebPages.apart`.
 @MainActor
 enum WebWall {
     private static var made: [String: WKContentRuleList] = [:]
@@ -20,7 +20,6 @@ enum WebWall {
     }
 
     static func rules(_ sites: [HiddenPageOrigin]) async throws -> WKContentRuleList {
-        guard WebPages.isClosed else { throw HiddenPageFailureText("This version of WebKit cannot keep a template from the network.") }
         let source = source(sites)
         if let known = made[source] { return known }
         let name = "imageflow-" + SHA256.hash(data: Data(source.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
