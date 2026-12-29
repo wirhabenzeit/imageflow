@@ -42,7 +42,7 @@ This is done: since #702 the Swift session was the default and the service was b
 
 ## Not part of this decision
 
-- Whether the iPad app can embed the editor page as it is. Only the document core is chosen with it in mind. (Measured since: it can, with a few changes; see [`spikes/ipad-webkit`](../../spikes/ipad-webkit/README.md).)
+- Whether the iPad app can embed the editor page as it is. Only the document core is chosen with it in mind.
 - Where templates are compiled once Node is gone (in Chromium, or ahead of time).
 - The channel between the page and the app (#542) beyond what item 2 requires of it.
 - Document versions in the title-bar menu. In-place saving is decided; Versions are left off for now, because they fail on exFAT volumes and restoring one replaces the book's folder.
