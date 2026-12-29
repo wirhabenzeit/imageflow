@@ -285,14 +285,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// so no marked node has to be drawn (`openEditor` of mac/web/sheet/lifecycle.ts).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
         guard let page = book.pageToCommand() else {
-            NSSound.beep()
+            QuietChecks.beep()
             return
         }
         // On the sheet the page shows, which may be newer than this inspector's state.
         page.send(PageAsksOpenEditor(editor: editor.id), timeout: Self.editorPatience) { [weak self] result in
             if case .success(let reply) = result, reply.opened { return }
             self?.book.report("\(editor.label) could not be opened on this sheet.")
-            NSSound.beep()
+            QuietChecks.beep()
         }
     }
 

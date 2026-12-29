@@ -162,4 +162,13 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
         XCTAssertEqual(coordinator.finishSucceeded(finish), [.openSheet(2)])
     }
+
+    func testEarlySelectionBeforeCanvasSheetsWaitsForAdvance() {
+        var coordinator = readyCoordinator()
+        XCTAssertEqual(coordinator.select(2, canOpen: false), [])
+        XCTAssertEqual(coordinator.requested, 2)
+        XCTAssertNil(coordinator.active)
+        XCTAssertEqual(coordinator.advance(), [.openSheet(2)])
+        XCTAssertEqual(coordinator.active, 2)
+    }
 }

@@ -305,7 +305,7 @@ extension DocumentAppDelegate {
     @objc func showTemplateGuide(_ sender: Any?) { openSite("templates/") }
     @objc func reportIssue(_ sender: Any?) { Outside.open(URL(string: "https://github.com/wirhabenzeit/imageflow/issues/new")!) }
     @objc func showAcknowledgements(_ sender: Any?) {
-        guard let file = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") else { return NSSound.beep() }
+        guard let file = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") else { return QuietChecks.beep() }
         Outside.open(file)
     }
 }
@@ -313,7 +313,7 @@ extension DocumentAppDelegate {
 /// The Book menu's commands about the selected spread, which the sidebar has for its row.
 extension BookWindowController {
     @objc func runSpreadCommand(_ sender: NSMenuItem) {
-        guard let op = sender.representedObject as? String, canRun(op) else { return NSSound.beep() }
+        guard let op = sender.representedObject as? String, canRun(op) else { return QuietChecks.beep() }
         // Several selected spreads are the list's to say.
         if sidebar.sheets.isGroup, op != "add" { return sidebar.model.run(op) }
         let sheet = requested

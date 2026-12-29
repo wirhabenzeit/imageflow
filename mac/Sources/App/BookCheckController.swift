@@ -119,7 +119,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     }
 
     private func go(to item: BookCheckRow.Item) {
-        guard let target = item.target, let index = book.sidebar.state?.ids.firstIndex(of: target) else { NSSound.beep(); return }
+        guard let target = item.target, let index = book.sidebar.state?.ids.firstIndex(of: target) else { QuietChecks.beep(); return }
         book.goToSheet(index)
         outline(item)
     }

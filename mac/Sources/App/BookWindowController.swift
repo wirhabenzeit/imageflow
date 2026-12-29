@@ -124,8 +124,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The book is being drawn for the first time.
     private var opening: Task<Void, Never>?
 
-    /// The embedded editor and its page (`BookWindowController+Page.swift` has what others ask of it).
-    lazy var editorBridge = EditorBridge(book: self)
+    /// The embedded editor and its page (`BookWindowController+Page.swift` conforms to `EditorHost`).
+    lazy var editorBridge = EditorBridge(
+        host: self, engine: engine, editing: editing, bookWindow: bookWindow,
+        canvas: canvas, editBar: editBar, statusBar: statusBar,
+        canvasColumn: canvasColumn, assetStripEdge: assetStripEdge
+    )
     /// Imports, repairs and changes of the book's assets (`BookWindowController+Assets.swift`, `+Photos` and `+LibraryImport` have what others ask of it).
     lazy var assetOperations = AssetOperationsController(book: self)
     /// The previews of the sheets and the tiles of the layout picker (`BookWindowController+Previews.swift` has what others ask of it).
@@ -269,7 +273,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
     func goToSheet(_ index: Int) {
         guard canvas.document.sheetFrames.indices.contains(index) else {
-            NSSound.beep()
+            QuietChecks.beep()
             return
         }
         select(index)

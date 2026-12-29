@@ -55,7 +55,7 @@ final class BookDocumentWindow: NSWindow {
                 if let manager = text.undoManager, isUndo ? manager.canUndo : manager.canRedo {
                     if isUndo { manager.undo() } else { manager.redo() }
                 } else {
-                    NSSound.beep()
+                    QuietChecks.beep()
                 }
                 return true
             }
@@ -73,12 +73,12 @@ final class BookDocumentWindow: NSWindow {
         if passOn(Selector(("undo:")), sender) { return }
         guard let typing else { document?.undo(); return }
         typing.breakUndoCoalescing()
-        if let manager = typing.undoManager, manager.canUndo { manager.undo() } else { NSSound.beep() }
+        if let manager = typing.undoManager, manager.canUndo { manager.undo() } else { QuietChecks.beep() }
     }
     @objc func redoBook(_ sender: Any?) {
         if passOn(Selector(("redo:")), sender) { return }
         guard let typing else { document?.redo(); return }
-        if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { NSSound.beep() }
+        if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { QuietChecks.beep() }
     }
 
     /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.

@@ -171,7 +171,7 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
             let place = await RecentBooks.places(of: [book])[id]
             onRunLoop {
                 // The user finds it in the Welcome window, and says there where it is.
-                guard let place else { NSSound.beep(); return (NSApp.delegate as? DocumentAppDelegate)?.showWelcome(nil) ?? () }
+                guard let place else { QuietChecks.beep(); return (NSApp.delegate as? DocumentAppDelegate)?.showWelcome(nil) ?? () }
                 let documents = NSDocumentController.shared
                 documents.openDocument(withContentsOf: place, display: true) { _, _, error in if let error { documents.presentError(error) } }
             }

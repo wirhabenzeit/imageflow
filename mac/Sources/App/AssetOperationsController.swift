@@ -35,7 +35,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     func importFiles(paths: [String], mode: String) {
         guard !paths.isEmpty else { return }
         guard book.acceptsEdits else {
-            NSSound.beep()
+            QuietChecks.beep()
             return
         }
         book.report("Importing files…")
@@ -333,7 +333,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     /// The menu's Locate…, for the strip's selection: one asset, or none to disable the item.
     func locateChosenAsset() {
         let selected = book.assetStrip.selectedIDs
-        guard selected.count == 1 else { NSSound.beep(); return }
+        guard selected.count == 1 else { QuietChecks.beep(); return }
         if let state = book.assets, let photo = state.photos.first(where: { $0.id == selected[0] }) {
             locateAsset(kind: .photo, id: photo.id)
         } else if let state = book.assets, let text = state.texts.first(where: { $0.id == selected[0] }) {

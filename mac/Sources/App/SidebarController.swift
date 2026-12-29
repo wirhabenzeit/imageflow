@@ -68,7 +68,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         guard book.acceptsEdits, let state,
               state.ids.indices.contains(book.requested) else {
             model.settings.revert()
-            NSSound.beep()
+            QuietChecks.beep()
             return
         }
         let editing = book.editing, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format

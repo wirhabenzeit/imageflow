@@ -57,7 +57,7 @@ final class BookJobs {
 
     /// Asks where to save a design proof and how (or uses `preset`, which a check passes), and makes it.
     func exportProof(to preset: URL? = nil) {
-        guard canExport(cover: false) else { NSSound.beep(); return }
+        guard canExport(cover: false) else { QuietChecks.beep(); return }
         let options = ProofOptionsState(proofChoices, hasCover: info?.hasCover == true)
         if let preset { return begin(proof: options, url: preset) }
         // The save panel is AppKit's, with SwiftUI's choices in it: the exporter of SwiftUI has no room for any.
@@ -103,7 +103,7 @@ final class BookJobs {
 
     /// Asks where to save (or uses `preset`, which a check passes) and starts the export.
     func export(cover: Bool = false, to preset: URL? = nil) {
-        guard canExport(cover: cover) else { NSSound.beep(); return }
+        guard canExport(cover: cover) else { QuietChecks.beep(); return }
         if let preset { begin(cover: cover, url: preset); return }
         let panel = savePanel(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "")
         panel.beginSheetModal(for: book.bookWindow) { [weak self] response in

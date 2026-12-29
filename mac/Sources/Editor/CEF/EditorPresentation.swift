@@ -5,6 +5,11 @@ import ImageFlowPageChannel
 /// scrolling and zoom. Only a resolution change requires a new Chromium paint.
 @MainActor
 final class EditorPresentation {
+    #if !IMAGEFLOW_RELEASE
+    /// Lets in-app zoom tests pin a Retina backing scale regardless of the host display.
+    static var backingScale: CGFloat?
+    #endif
+
     func handlePopupWheel(_ view: NSView, _ event: NSEvent) -> Bool {
         IFSurfaceHandleWheel(view, event)
     }
@@ -19,7 +24,7 @@ extension BookWindowController {
         #if IMAGEFLOW_RELEASE
         IFUpdateSurface(view, canvas.magnification * bookWindow.backingScaleFactor)
         #else
-        IFUpdateSurface(view, canvas.magnification * (TestControl.backingScale ?? bookWindow.backingScaleFactor))
+        IFUpdateSurface(view, canvas.magnification * (EditorPresentation.backingScale ?? bookWindow.backingScaleFactor))
         #endif
     }
 

@@ -8,7 +8,7 @@ import { createPageChannel, encodePageMessage, maxPageMessage, maxPageRequests, 
 import { appAsks, pageAsks, pageProtocolDocument, reservedKinds } from '../src/page-protocol';
 
 // The page's end of the message channel to the native app (src/page-channel.ts). The app's end has the same tests in
-// mac/Tests/CanvasTests/PageChannelTests.swift; mac/checks/page-channel.mjs runs both together in the app.
+// mac/Tests/CanvasTests/PageChannelTests.swift; mac/Tests/AppTests/PageChannelAndBoxesAppTests.swift runs both together in the app.
 
 type Message = PageMessageHeader & { payload: any };
 
