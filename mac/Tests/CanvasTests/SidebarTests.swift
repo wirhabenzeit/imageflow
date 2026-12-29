@@ -103,8 +103,9 @@ final class SidebarTests: XCTestCase {
         settle()
         let start = CGPoint(x: 60, y: list.layout.rows[1].art.maxY + 10)
         list.dragged(from: start, to: CGPoint(x: 60, y: list.viewport.height - 2))
-        let end = Date() + 2
-        while Date() < end {
+        // How far it gets in a second depends on how many frames the Mac draws: a step is never longer than that of a twentieth of a second.
+        let end = Date() + 15
+        while list.offset <= 500, Date() < end {
             RunLoop.main.run(until: Date() + 0.01)
             usleep(20_000)
         }
