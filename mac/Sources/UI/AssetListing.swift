@@ -190,22 +190,55 @@ public struct AssetPhotoGroup: Equatable {
     public var label: String { customLabel ?? day.flatMap(AssetListing.dayLabel) ?? "No date" }
 }
 
+/// What the search field asks for: every word appears in one of an asset's fields, ignoring case and diacritics.
+struct AssetSearch {
+    private struct Word {
+        let text: Substring
+        /// In lower case, if it is ASCII.
+        let ascii: [UInt8]?
+
+        init(_ text: Substring) {
+            self.text = text
+            ascii = text.utf8.allSatisfy { $0 < 0x80 } ? text.utf8.map(AssetSearch.lowercased) : nil
+        }
+
+        func isIn(_ field: String) -> Bool {
+            // Foundation's search takes most of the time of a keystroke. Between two ASCII texts it only ignores the case of A to Z, which the bytes tell as well.
+            if let ascii, let found = field.utf8.withContiguousStorageIfAvailable({ AssetSearch.find(ascii, in: $0) }), let found { return found }
+            return field.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+    private let words: [Word]
+
+    init(_ text: String) { words = text.split(whereSeparator: \.isWhitespace).map(Word.init) }
+
+    /// Its title and file name, then the caption and keywords its provider reported.
+    func matches(_ photo: PhotoAsset) -> Bool {
+        words.allSatisfy { word in
+            word.isIn(photo.title) || word.isIn(photo.fileName) || photo.caption.map(word.isIn) == true || photo.keywords?.contains(where: word.isIn) == true
+        }
+    }
+    func matches(_ text: TextAsset) -> Bool { words.allSatisfy { $0.isIn(text.title) || $0.isIn(text.fileName) || $0.isIn(text.excerpt) } }
+    func matches(_ file: FileAsset) -> Bool { words.allSatisfy { $0.isIn(file.fileName) } }
+
+    /// Whether `word` (ASCII in lower case, not empty) is in `field`; nil if that is not all ASCII.
+    private static func find(_ word: [UInt8], in field: UnsafeBufferPointer<UInt8>) -> Bool? {
+        guard field.allSatisfy({ $0 < 0x80 }) else { return nil }
+        guard field.count >= word.count else { return false }
+        return (0...field.count - word.count).contains { start in
+            word.indices.allSatisfy { lowercased(field[start + $0]) == word[$0] }
+        }
+    }
+    private static func lowercased(_ byte: UInt8) -> UInt8 { byte >= 0x41 && byte <= 0x5A ? byte | 0x20 : byte }
+}
+
 /// The strip's list logic without AppKit: what a tab shows under a search, a filter and the View settings,
 /// in the order its tiles appear. The comparisons follow src/photo-view.ts `orderedPhotos` and
 /// src/source-items.ts `orderedTexts`.
 public enum AssetListing {
-    /// Whether every word of `query` appears in one of `fields`, ignoring case and diacritics.
-    public static func matches(_ query: String, _ fields: [String]) -> Bool {
-        let words = query.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return true }
-        return words.allSatisfy { word in
-            fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
-    }
-
     public static func photos(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [PhotoAsset] {
-        let shown = state.photos.filter { filter.matches($0) && matches(search, searchFields($0)) }
-        return sorted(shown, by: view.photoSort)
+        let search = AssetSearch(search)
+        return sorted(state.photos, by: view.photoSort).filter { filter.matches($0) && search.matches($0) }
     }
 
     public enum Move: Equatable { case by(Int), first, last }
@@ -223,19 +256,14 @@ public enum AssetListing {
         return (extending ? now?.from ?? to : to, to)
     }
 
-    /// The fields a photo's search runs over: its title and file name, then the caption and keywords its
-    /// provider reported — the same every-word, case- and accent-insensitive rule as every other field.
-    public static func searchFields(_ photo: PhotoAsset) -> [String] {
-        var fields = [photo.title, photo.fileName]
-        if let caption = photo.caption { fields.append(caption) }
-        fields.append(contentsOf: photo.keywords ?? [])
-        return fields
+    public static func texts(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [TextAsset] {
+        let search = AssetSearch(search)
+        return sorted(state.texts, by: view.textSort).filter { filter.matches($0) && search.matches($0) }
     }
 
-    public static func texts(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [TextAsset] {
-        let shown = state.texts.filter { filter.matches($0) && matches(search, [$0.title, $0.fileName, $0.excerpt]) }
-        let indexed = shown.enumerated().map { ($0.offset, $0.element) }
-        switch view.textSort {
+    public static func sorted(_ texts: [TextAsset], by sort: AssetViewOptions.TextSort) -> [TextAsset] {
+        let indexed = texts.enumerated().map { ($0.offset, $0.element) }
+        switch sort {
         case .importOrder:
             return indexed.sorted { ($0.1.importIndex ?? $0.0) < ($1.1.importIndex ?? $1.0) }.map(\.1)
         case .name:
@@ -247,11 +275,9 @@ public enum AssetListing {
         }
     }
 
-    /// The Files tab's list: what its filter and search leave, in Finder's name order.
-    public static func files(_ state: AssetState, filter: AssetFilter, search: String) -> [FileAsset] {
-        state.fileList
-            .filter { filter.matches($0) && matches(search, [$0.fileName]) }
-            .sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
+    /// The Files tab's order: Finder's, by name.
+    public static func sorted(_ files: [FileAsset]) -> [FileAsset] {
+        files.sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
     }
 
     /// Import order is the stable fallback of every sort, as it is in the Electron strip.
@@ -333,16 +359,19 @@ public enum AssetListing {
     /// photo in strip order (so a hidden photo still holds its place in the day and the count), and each
     /// group keeps only the photos its filter and search show. Empty groups never appear.
     public static func groups(all: [PhotoAsset], shown: [PhotoAsset], view: AssetViewOptions) -> [AssetPhotoGroup] {
-        let formed: [AssetPhotoGroup]
-        switch view.grouping {
-        case .none, .day: formed = groupedByDay(all)
-        case .gap: formed = groupedByGap(all, minutes: view.gapMinutes)
-        }
         let visible = Set(shown.map(\.id))
-        return formed.map { group in
+        return runs(all, by: view.grouping, gapMinutes: view.gapMinutes).map { group in
             AssetPhotoGroup(day: group.day, photos: group.photos.filter { visible.contains($0.id) },
                             customLabel: group.customLabel, total: group.total)
         }.filter { !$0.photos.isEmpty }
+    }
+
+    /// The day or time-gap runs of photos in strip order.
+    static func runs(_ photos: [PhotoAsset], by grouping: AssetViewOptions.Grouping, gapMinutes: Int) -> [AssetPhotoGroup] {
+        switch grouping {
+        case .none, .day: groupedByDay(photos)
+        case .gap: groupedByGap(photos, minutes: gapMinutes)
+        }
     }
 
     // Wall times carry no zone: parse and format them in UTC so the clock reads as shot.
