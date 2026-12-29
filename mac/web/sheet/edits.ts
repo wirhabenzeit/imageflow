@@ -52,9 +52,12 @@ export function createEditQueue({ edits, channel, hostWindow }: Host) {
     /** Resolves when every edit is answered, those asked for meanwhile included. */
     async drain() {
       // An editor that closes saves what is typed in it as it goes, once the page has drawn itself without it.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      while (under) await last;
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // One that closes on the answer of an edit does the same, so the wait ends only when a turn brought nothing new.
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        while (under) await last;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } while (under);
     },
     /** A finish begins: only what the user does not know of yet is in its way. */
     forgetTold() { failures = failures.filter(({ told }) => !told); },

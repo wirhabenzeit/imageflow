@@ -1,7 +1,7 @@
 // The text of the sheet that is being typed: a node the template marked with a text parameter, or a photo's caption
 // (src/InlineTextEditor.tsx). The editor holds what it opened with. A change of the book that leaves its field alone
 // does not disturb it, and one of the field itself pauses it, with what was typed kept.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { InlineEditing } from '../../../src/BookFrame';
 import type { EditOperations, TemplateInfo } from '../../../src/desktop';
 import { targetKey } from '../../../src/edit-targets';
@@ -11,7 +11,7 @@ import { scopeSpread } from '../../../src/project';
 import type { Project, SpreadState } from '../../../src/project';
 import { fieldEdit, storedValue } from './actions';
 import type { EditQueue } from './edits';
-import { hasSheet, sheetOf } from './facts';
+import { sheetOf } from './facts';
 import { useNode } from './useNode';
 import { templateOf } from './view';
 import type { SheetView, Target } from './view';
@@ -42,11 +42,7 @@ export function useText(view: SheetView, queue: EditQueue) {
   const close = useCallback(() => setOpen(undefined), []);
   const { summary } = view.facts;
 
-  const spread = open?.held.spread.id;
   const { target, key } = useNode(view, open && { session: open.session, key: open.key, spread: open.held.spread.id });
-  // A sheet that left the book, by an Undo in the app, takes its editor along; what was typed is backed up.
-  const isGone = !!spread && !hasSheet(view.facts, spread);
-  useEffect(() => { if (isGone) setOpen(undefined); }, [isGone]);
 
   const contextOf = (at: Target): Context | undefined => {
     const state = sheetOf(view.facts, at.spread), template = templateOf(view, at.spread);

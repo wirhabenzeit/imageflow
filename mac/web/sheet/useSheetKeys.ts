@@ -36,8 +36,8 @@ export function useSheetKeys(host: SheetHost, { facts, template, spread }: Sheet
     // The window's commands for a spread are not the cover's; its arrows step off it.
     if (spread === coverInstance) return arrowKeys(event);
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); return; }
-    // Delete removes the open spread, as the Book menu's item does.
-    if (['Backspace', 'Delete'].includes(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.defaultPrevented) {
+    // Delete removes the open spread, as the Book menu's item does. A key held down removes no more than it was pressed for.
+    if (['Backspace', 'Delete'].includes(event.key) && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.defaultPrevented) {
       const target = event.target as HTMLElement;
       if (!target.closest('input, textarea, select, [contenteditable]') && target.closest('.canvas') &&
           !composingKey(event.nativeEvent) && runSpread('delete-spread')) event.preventDefault();

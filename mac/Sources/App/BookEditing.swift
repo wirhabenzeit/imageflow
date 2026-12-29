@@ -295,7 +295,9 @@ final class BookEditing: DocumentHistory {
             let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])),
                                                           label: label, ifStale: .applyIf(meant)))
             // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
+            // A caption that changed meanwhile is one: the newer one stays.
             if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
+                if let now = try await queue.book().0.photos[photo]?["caption"], now != .text(ExactString(request.before)) { return await answer(outcome) }
                 return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId + "-photo"), basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
             }
             return await answer(outcome)
