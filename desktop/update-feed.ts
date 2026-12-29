@@ -2,7 +2,8 @@ import semver from 'semver';
 import { nativeUpdateURL, parseNativeUpdate, parseUpdateRelease, runsNativeApp, selectHandover, selectUpdate } from '../src/update-feed';
 import type { UpdateChannel } from '../src/update-feed';
 
-declare const __IMAGEFLOW_UPDATE_TEST__: { baseURL: string; profile: string; book: string; debugPort: number } | null;
+declare const __IMAGEFLOW_UPDATE_TEST__: { baseURL: string; profile: string; book: string; debugPort: number;
+  /** Only for the rehearsal of the hand-over (mac/checks/handover.mjs): this native version counts as downloaded, and the check puts it in place instead of Squirrel. */ handover?: string } | null;
 // esbuild embeds this only in explicitly isolated upgrade fixtures. Production has no runtime URL override.
 export const updateTestConfiguration = typeof __IMAGEFLOW_UPDATE_TEST__ === 'undefined' ? null : __IMAGEFLOW_UPDATE_TEST__;
 
@@ -48,7 +49,7 @@ async function nativeRelease({ baseURL, channel, platform, installed, request }:
  * only repeat them. An Electron release above the native one does not count. Whatever is wrong with one feed, or takes longer than `patience`, leaves the check to the other.
  */
 export async function checkUpdateFeed(options: FeedCheck & { system: string; patience?: number;
-  /** Squirrel is about to be given a native release. */ handingOver?: () => void; log?: (text: string, error: unknown) => void }) {
+  /** Squirrel is about to be given a native release. */ handingOver?: (version: string) => void; log?: (text: string, error: unknown) => void }) {
   const { platform, system, native, current, handingOver, log, patience = 10000 } = options;
   // Server mode avoids Squirrel's numeric-string comparison, which orders 1.0.0-beta above 1.0.0.
   // SemVer/channel checks above decide eligibility; Squirrel verifies and installs the signed ZIP.
@@ -63,7 +64,7 @@ export async function checkUpdateFeed(options: FeedCheck & { system: string; pat
     const next = await Promise.race([nativeRelease(options, system), late]).catch((error) => { log?.('the native feed', error); });
     const before = next && await Promise.race([own, late]).catch((error) => { log?.('the feed, before the hand-over', error); });
     clearTimeout(timer);
-    if (next && !(before && semver.lt(before.version, next.version))) { handingOver?.(); install(next.url); return; }
+    if (next && !(before && semver.lt(before.version, next.version))) { handingOver?.(next.version); install(next.url); return; }
   }
   const release = await own;
   if (release) install(release.url); else current();

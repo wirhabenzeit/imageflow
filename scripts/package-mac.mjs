@@ -22,7 +22,7 @@ const { values } = parseArgs({ options: { release: { type: 'boolean', default: f
 const fixture = values['upgrade-fixture'] ? JSON.parse(await readFile(values['upgrade-fixture'], 'utf8')) : null;
 if (fixture && values.release) throw new Error('Upgrade fixtures cannot be release builds.');
 if (fixture && (!resolve(fixture.output).startsWith(join(root, '.build/upgrade-test/')) || !resolve(fixture.profile).startsWith(join(root, '.build/upgrade-test/')) ||
-    !/^https:\/\/127\.0\.0\.1:\d+\/updates$/.test(fixture.baseURL) || !/^9\.9\.(?:9(?:-beta\.[12])?|10)$/.test(fixture.version) || !resolve(fixture.book).startsWith(join(root, '.build/upgrade-test/')) || !Number.isInteger(fixture.debugPort) || fixture.debugPort < 1024 || fixture.debugPort > 65535)) throw new Error('Invalid isolated upgrade fixture.');
+    !/^https:\/\/127\.0\.0\.1:\d+\/updates$/.test(fixture.baseURL) || !/^9\.9\.(?:9(?:-beta\.[12])?|10)$/.test(fixture.version) || !resolve(fixture.book).startsWith(join(root, '.build/upgrade-test/')) || ![undefined, '9.9.10'].includes(fixture.handover) || !Number.isInteger(fixture.debugPort) || fixture.debugPort < 1024 || fixture.debugPort > 65535)) throw new Error('Invalid isolated upgrade fixture.');
 // Shown when ImageFlow first asks to read the Photos library (Apple Photos provider, ADR 0013).
 const photosUsage = 'ImageFlow links photos you drag in from Photos and reads them to show and print your books. It never changes your library.';
 const options = macBuildOptions({ arch: values.arch, release: values.release });
@@ -43,7 +43,7 @@ async function packageApp() {
     const books = join(staging, 'sample');
     await Promise.all([
       stageDesktop({ packaged: true, destination: source, version: fixture?.version ?? metadata.version,
-        updateTest: fixture ? { baseURL: fixture.baseURL, profile: fixture.profile, book: fixture.book, debugPort: fixture.debugPort } : null }),
+        updateTest: fixture ? { baseURL: fixture.baseURL, profile: fixture.profile, book: fixture.book, debugPort: fixture.debugPort, handover: fixture.handover } : null }),
       cp(sample, books, { recursive: true, filter: shippedSample }),
     ]);
     // New Book shows the built-in templates at once on first launch: their opening spreads ship pre-rendered.
