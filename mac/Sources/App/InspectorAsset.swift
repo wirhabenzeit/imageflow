@@ -9,7 +9,7 @@ final class InspectorAsset {
     private unowned let book: BookWindowController
     private let sections: InspectorSections
     private var model: AssetInspectorModel { sections.asset }
-    private var shown: (kind: AssetKind, id: String)?
+    private var shown: (kind: AssetKind, id: String)? { didSet { book.workspace.select(asset: shown.map { AssetItem.key($0.kind, $0.id) }) } }
     /// An answer that a later question has overtaken is not shown.
     private var asked = 0
 
@@ -28,7 +28,6 @@ final class InspectorAsset {
     func strip(selected ids: [String], _ kind: AssetKind) {
         guard ids.count == 1 else { return hide() }
         shown = (kind, ids[0])
-        sections.isAssetSelected = true
         book.inspector.pane.scroll(to: 0)
         refresh()
     }
@@ -37,7 +36,6 @@ final class InspectorAsset {
         guard shown != nil else { return }
         model.commitPending()
         (shown, asked) = (nil, asked + 1)
-        sections.isAssetSelected = false
         model.show(nil)
     }
     /// The assets are others, or the book can or cannot be edited now.

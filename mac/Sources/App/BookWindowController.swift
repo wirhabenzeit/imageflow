@@ -88,6 +88,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var isReadingAssets = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
+    /// The user has selected a sheet since the last edit was begun, and stays there whatever that edit is about.
+    var hasSelectedSinceEdit = false
+    /// The number of the last change of the book that was heard of.
+    var lastChange = 0
     /// The book opens on this sheet, if it still has it: nil once it is open.
     private var sheetToRestore: String?
     /// The canvas is to begin at the selected sheet, which may be far down.
@@ -118,9 +122,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let assetStripEdge = PanelEdgeView()
     /// While the strip's edge is dragged: its height before.
     private var assetStripBeforeDrag: CGFloat?
+    /// What this window shows of the book: sheets, the Inspector's subject and the panels.
+    let workspace: BookWorkspace
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
-    private(set) var assetsMode: PanelMode = .expanded
+    private(set) var assetsMode: PanelMode {
+        get { workspace.assetsMode }
+        set { if workspace.assetsMode != newValue { workspace.assetsMode = newValue } }
+    }
     /// The mode the status bar's toggle and ⌥⌘3 bring a hidden strip back to.
     private var assetsLastVisibleMode: PanelMode = .expanded
     var assetsVisible: Bool { assetsMode != .hidden }
@@ -144,7 +153,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The window that a command came from, which is to ask what it needs to know: Manage Assets or the book's own.
     var askingWindow: NSWindow { assetManager.flatMap { $0.asks ? $0.window : nil } ?? bookWindow }
     /// Observable workspace chrome state shared between the status bar and toolbar.
-    let chrome = BookChromeState()
+    let chrome: BookChromeState
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
     lazy var statusBar = StatusBarView(chrome: chrome)
@@ -207,6 +216,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.bookWindow = bookWindow
         self.engine = engine
         self.directory = directory
+        workspace = BookWorkspace()
+        chrome = BookChromeState(workspace: workspace)
         super.init(window: bookWindow)
         buildCanvasColumn()
         connectAssetStrip()
@@ -645,7 +656,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if moved {
             editorBridge.forgetSheets()
             // As the page does for a selected sheet that is gone: the sheet now in its place.
-            coordinator.sheetsChanged(selected: place(requested) ?? max(0, min(requested, next.ids.count - 1)), place: place)
+            workspace.show(sheetIDs: next.ids)
+            coordinator.sheetsChanged(selected: workspace.requestedIndex ?? max(0, min(requested, next.ids.count - 1)), place: place)
             bookWindow.invalidateRestorableState()
         }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })

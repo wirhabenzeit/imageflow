@@ -12,15 +12,17 @@ public final class InspectorSections {
     public let aside = KeptContents("inspector.keptCollapsed"), replaced = KeptContents("inspector.replacedCollapsed")
     /// The sidebar is a rail: the layouts alone, and signs for the contents.
     public var isCompact = false
+    /// Says what the Inspector is about.
+    public let workspace: BookWorkspace
     /// A photo's crop editor is open.
-    public var isPhotoSelected = false
+    public var isPhotoSelected: Bool { if case .photo = workspace.inspectorSubject { true } else { false } }
     /// An asset was selected last, and not a sheet.
-    public var isAssetSelected = false
+    public var isAssetSelected: Bool { if case .asset = workspace.inspectorSubject { true } else { false } }
 
-    public init() {}
+    public init(workspace: BookWorkspace? = nil) { self.workspace = workspace ?? BookWorkspace() }
 
     public var showsPhoto: Bool { isPhotoSelected && !isCompact }
-    public var showsAsset: Bool { isAssetSelected && !showsPhoto && !isCompact && asset.item != nil }
+    public var showsAsset: Bool { isAssetSelected && !isCompact && asset.item != nil }
     private var showsSheet: Bool { !showsPhoto && !showsAsset }
     public var showsContents: Bool { !contents.items.isEmpty && showsSheet }
     public var showsParameters: Bool { !isCompact && showsSheet && !parameters.isEmpty }

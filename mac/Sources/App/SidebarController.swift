@@ -14,7 +14,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     /// The panes of the window: this one, the canvas and the inspector's.
     let split: WorkspaceShell
     private var pane: SidePane { split.sidebar }
-    private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
+    private(set) var state: SidebarState? {
+        didSet {
+            book.workspace.show(sheetIDs: state?.ids ?? [])
+            book.chromeChanged()
+        }
+    }
 
     /// The sheets that the list has rows for.
     private var listed: [String] = []
@@ -38,7 +43,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         split.onDrag = { [weak self] in self?.book.panelsResized() }
         book.inspector.join(split.inspector)
 
-        model.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
+        model.onSelect = { [weak self] index in
+            guard let self else { return }
+            // Before the one of them that is shown, so that they stay together.
+            book.workspace.select(sheets.selection)
+            navigate(index, animated: true)
+        }
         model.onMove = { [weak self] from, to in self?.perform("move", listed: from, target: to) }
         model.onSwap = { [weak self] index in self?.perform("swap", listed: index) }
         model.onAction = { [weak self] op, sheet in self?.perform(op, listed: sheet) }
@@ -55,7 +65,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.perform(op, sheet: self.book.requested)
         }
-        // The Book settings section commits through the inspector's own edit path: one undoable step.
+        // A setting of the book is one of no sheet, and needs no Inspector.
         model.settings.onChangeParameter = { [weak self] target, value, basis in
             self?.commitBookSetting(target, value, basis)
         }
@@ -72,8 +82,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     /// The book's format from the Book settings' Format selector (Electron's changeFormat); a choice that could not run shows the format the book still has.
     private func commitFormat(_ format: String) {
-        guard book.acceptsEdits, let state,
-              state.ids.indices.contains(book.requested) else {
+        guard book.acceptsEdits else {
             model.settings.revert()
             QuietChecks.beep()
             return
@@ -87,16 +96,21 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
     }
 
-    /// A book setting from the sidebar's Book settings section: the inspector's own parameter edit, whose scope
-    /// is the document, so it saves as one undoable step exactly as the inspector's does.
-    private func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
-        guard book.acceptsEdits, book.inspector.inspectorSheet != nil else {
+    /// A setting of the whole book, as one step of Undo. It is about no sheet: whether the Inspector shows one yet does not matter.
+    func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
+        guard book.acceptsEdits else {
             // A commit that could not run must not keep showing the value nothing took.
             model.settings.revert()
             book.editing.refuse(InspectorController.notTaken)
             return
         }
-        book.inspector.perform(target, value: value, basis: basis)
+        let editing = book.editing, settings = model.settings
+        let label = (settings.state?.field(target.editPath)?.label ?? target.key.text) + " updated"
+        editing.begin { [weak book] in
+            if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: InspectorController.rule(for: basis, scope: target.scope)) { return }
+            settings.revert(target.editPath)
+            book?.refreshInspector()
+        }
     }
 
     /// The document sections of an inspector state the window received: the Book settings section shows the
@@ -171,6 +185,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
         listed = state.ids
         model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
+        // The list may have selected new copies together.
+        book.workspace.select(sheets.selection)
     }
 
     func navigate(_ index: Int, animated: Bool = false) {

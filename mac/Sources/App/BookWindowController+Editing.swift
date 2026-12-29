@@ -16,7 +16,9 @@ extension BookWindowController {
         editing.settlePage = { [weak self] in await self?.settlePage() }
         // Undo is of whatever came last, on any sheet, unless something is open on this one.
         editing.willEdit = { [weak self] operations in
-            guard let self, let spread = self.selectedSpread else { return }
+            guard let self else { return }
+            self.hasSelectedSinceEdit = false
+            guard let spread = self.selectedSpread else { return }
             if operations?.contains(where: { $0.isAbout(ExactString(spread)) }) ?? self.pageHasEditor { self.revealSelection() }
         }
         editing.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
@@ -41,7 +43,7 @@ extension BookWindowController {
         editing.panels.onNews = { [weak self] news in
             guard let self, !self.coordinator.isClosing else { return }
             if news == .template || news == .names { self.refreshSheets() }
-            if news == .template || news == .tiles { self.refreshLayouts() }
+            if news == .template || news == .tiles && self.inspector.needsLayoutsForTiles { self.refreshLayouts() }
             if news == .template || news == .marks { self.refreshInspector() }
         }
         editing.sites.ask = { [weak self] sites in
@@ -144,10 +146,13 @@ extension BookWindowController {
         sidebar.markDirty(sheets ?? Set(sidebar.state?.ids ?? []))
         refreshChrome()
         guard !coordinator.isClosing else { return }
-        refreshSheets()
-        refreshLayouts()
-        refreshInspector()
-        if concernsSources { refreshAssetsSoon() }
+        lastChange = number
+        // What is said of the selected sheet stays as it is after an edit of another one.
+        let scope = workspace.refreshScope(for: sheets, concernsSources: concernsSources)
+        if scope.sheets { refreshSheets() }
+        if scope.layouts { refreshLayouts() }
+        if scope.inspector { refreshInspector() }
+        if scope.assets { refreshAssetsSoon() }
         textEditors.refresh()
     }
 
@@ -166,7 +171,7 @@ extension BookWindowController {
         jobs.note(revision: nil, info: sheets.info)
         showSheetWidth()
         let ids = sheets.state.ids, isOther = ids != before.ids
-        if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number) { sheetToSelect = id }
+        if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number), !hasSelectedSinceEdit { sheetToSelect = id }
         if sheets.state != before {
             // The pass that draws the first preview has the sheets there were.
             if isOther, canvas.document.sheets.isEmpty || ids.isEmpty { previewTask?.cancel() }
@@ -182,8 +187,13 @@ extension BookWindowController {
         advance()
         if let id = sheetToSelect, let index = ids.firstIndex(of: id) {
             sheetToSelect = nil
+            // This is no choice of the user's: the next of several edits may select another sheet.
+            let hasSelected = hasSelectedSinceEdit
             sidebar.navigate(index, animated: true)
+            hasSelectedSinceEdit = hasSelected
         }
+        // With a change that is not heard of yet it is not known whether it concerns them.
+        if sheets.number <= lastChange { inspector.bookMoved(to: sheets.revision) }
         showEmptyBook()
     }
     /// A sheet that has no preview yet stands in the canvas with the size of the book's sheets.
@@ -210,7 +220,8 @@ extension BookWindowController {
             // The pass that draws the first preview is not begun again: pictures that come a moment after the book opened leave it mostly as it was.
             if previewTask != nil { changedBeforeShown = true } else if !ids.isEmpty { drawFirstPreviews() }
         } else if drawing.followsEdit { refreshPreviewsSoon() } else { drawOutdatedPreviews() }
-        if !drawing.followsEdit {
+        // An edit has had its panels read when it was heard of. With another template or other sites everything is.
+        if !drawing.followsEdit || workspace.refreshScope(for: drawing.redraw, concernsSources: false).inspector {
             refreshLayouts()
             refreshInspector()
         }
@@ -269,10 +280,10 @@ extension BookWindowController {
 
     func showLayouts(of sheet: String) {
         let panels = editing.panels
-        let turn = inspector.layoutsTurn.ask(), page = selectedPage
+        let reading = workspace.read(.layouts, of: sheet), page = selectedPage
         Task { [weak self] in
-            guard let answer = try? await panels.layouts(of: sheet, page: page), let self, let index = self.place(of: sheet), self.inspector.layoutsTurn.takes(turn) else { return }
-            self.inspector.applyLayouts(answer.state, for: index, revision: answer.revision)
+            guard let answer = try? await panels.layouts(of: sheet, page: page), let self, self.workspace.takes(reading) else { return }
+            self.inspector.applyLayouts(answer.state, revision: answer.revision)
         }
     }
     /// With the photo that is selected there, if there is one.
@@ -280,10 +291,10 @@ extension BookWindowController {
         let panels = editing.panels
         inspector.kept.show(sheet)
         let photo = inspector.selectedPlace(on: sheet)
-        let turn = inspector.inspectorTurn.ask(), page = selectedPage
+        let reading = workspace.read(.inspector, of: sheet), page = selectedPage
         Task { [weak self] in
-            guard let answer = try? await panels.inspector(of: sheet, page: page, photo: photo), let self, let index = self.place(of: sheet), self.inspector.inspectorTurn.takes(turn) else { return }
-            self.inspector.applyInspector(answer.state, for: index, revision: answer.revision.id)
+            guard let answer = try? await panels.inspector(of: sheet, page: page, photo: photo), let self, self.workspace.takes(reading) else { return }
+            self.inspector.applyInspector(answer.state, revision: answer.revision.id)
             self.sidebar.applyBookSettings(answer.state, revision: answer.revision.id)
         }
     }
@@ -314,12 +325,6 @@ extension BookWindowController {
             if self.assetsOutdated { self.refreshAssetsSoon() }
         }
     }
-    /// Only the sheet the user is on is worth showing.
-    private func place(of sheet: String) -> Int? {
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested), ids[requested] == sheet else { return nil }
-        return requested
-    }
-
     // MARK: Edits of the controls
 
     func refuseUnsupported() {
