@@ -81,10 +81,12 @@ final class BookDurabilityContractTests: BookTestCase {
         let saving = Task { try await session.save() }
         _ = try await gate.next()
         XCTAssertEqual([text(folder, "photos.json"), text(folder, "project.json")], ["{ \"two\": {} }\n", Self.project("Before")], "The save is half done")
-        let reading = Task {
+        let reading = Task { [folder, got] in
             try await offMain {
                 var problem: NSError?
-                NSFileCoordinator().coordinate(readingItemAt: folder, options: [], error: &problem) { url in got.value = ["photos.json", "project.json"].map { Self.text(url, $0) } }
+                NSFileCoordinator().coordinate(readingItemAt: folder, options: [], error: &problem) { url in
+                    got.value = ["photos.json", "project.json"].map { BookTestCase.text(url, $0) }
+                }
                 if let problem { throw problem }
             }
         }
