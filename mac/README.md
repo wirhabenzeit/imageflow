@@ -67,7 +67,7 @@ the real Sparkle. More in [Releasing the native Mac app](../docs/development/nat
 
 `mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` (Profile for the development build, Release for `--release`) into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. It also builds with the hosted runner's Xcode 26.6. Run `npm ci` and `npm run build` first. The app's target has
 `Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the
-project; everything else it uses comes from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
+project; `ImageFlowCEFHelper` builds Chromium's helper binary, `ImageFlowThumbnail` (`Sources/ThumbnailExtension`) builds the sandboxed Quick Look thumbnail extension embedded in `Contents/PlugIns/`, and everything else the app uses comes from `Package.swift` (Swift 6 language mode), as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
 the app as users get it, with the ID of the Electron app: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build. Only `mac/build.sh --release` makes the build that is shipped: it also sets `IMAGEFLOW_RELEASE` for the package's modules, which Xcode's own Release and Archive do not, so those contain the fake Photos library of the checks (unreachable, as a release reads none of the checks' variables, but there). **Profile**, which Product → Profile
 uses, is an optimized development build.
 
@@ -853,8 +853,8 @@ under way; not unsaved edits, which are only in memory until they are saved) is 
 AppKit never opens, saves, copies or reverts a book, and does not decide about quitting. What it calls goes to the session (the table under
 [Under an `NSDocument`](#under-an-nsdocument)); what it tries otherwise is refused and noted (`AppKitRefusals`), and the check wants no notes.
 
-- **Opening.** `BookDocumentController` opens a folder once: a second request for it, by any path, joins the first. Requests from before the app is ready, while
-  it quits or while the book is closing wait. Books that AppKit wants to bring back after a restart are refused.
+- **Opening and restoration.** `BookDocumentController` opens a folder once: a second request for it, by any path, joins the first. Requests from before the app is ready, while
+  it quits or while the book is closing wait. In normal user runs, open book windows save their book URL and selected sheet, and macOS window restoration (`restoreWindow` / `reopenDocument`) reopens them through `BookDocumentController`'s `BookSession` path (never `NSDocument`'s `super`); books that are missing or unreadable are skipped without an alert, and Welcome appears only if no book opened. Trial runs (`--copies`, custom settings, iCloud test builds, and automated checks) keep restoration off.
 - **Closing.** A book that cannot be saved asks in a sheet: Try Again, Save a Copy…, Don’t Save, Cancel. After a copy, an edit that is not in it is asked about again.
 - **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with

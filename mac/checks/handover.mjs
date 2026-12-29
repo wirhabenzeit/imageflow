@@ -23,7 +23,7 @@ import { run } from '../../scripts/verify-mac-signing.mjs';
 import { waitForPage, waitForProject } from '../../scripts/ui-actions.mjs';
 import { child, planFile, readPlan, work } from '../../scripts/upgrade-fixtures.mjs';
 import { nativeUpdateURL } from '../../src/update-feed.ts';
-import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
+import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
 
 const { values: { rehearsal } } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
@@ -60,6 +60,7 @@ async function makeNative() {
   const versions = { CFBundleShortVersionString: to, CFBundleVersion: buildNumber(to) };
   setKeys(join(next, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: id, LSUIElement: true, CFBundleDocumentTypes: undefined, UTImportedTypeDeclarations: undefined });
   for (const suffix of helperSuffixes) setKeys(join(next, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { ...versions, CFBundleIdentifier: helperId(id, suffix) });
+  setKeys(join(next, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: thumbnailExtensionId(id) });
   const home = join(work, 'home');
   await mkdir(home, { recursive: true });
   await writeFile(join(next, 'Contents/Resources/update-fixture.json'), JSON.stringify({ base: plan.baseURL + '/native', state,
