@@ -7,13 +7,16 @@ import UniformTypeIdentifiers
 /// The window of a book document. `NSWindow` answers `undo:` with an undo manager, before the document is asked; here the document is.
 ///
 /// While text is typed, in a native field or in the page, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back
-/// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the Edit menu uses `undoBook:` / `redoBook:` via the responder chain.
+/// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the Edit menu uses `undoBook:` / `redoBook:` via the responder chain. `UndoRouting` says what they are about.
 final class BookDocumentWindow: NSWindow {
     private var document: BookDocument? { windowController?.document as? BookDocument }
 
     /// A field is being typed in from here on, or not any more.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        defer { document?.sync?.focusChanged() }
+        defer {
+            document?.sync?.focusChanged()
+            document?.book?.historyChanged()
+        }
         return super.makeFirstResponder(responder)
     }
 
@@ -41,80 +44,18 @@ final class BookDocumentWindow: NSWindow {
         override func noResponder(for eventSelector: Selector) {}
     }
 
-    /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.
-    private var typing: NSTextView? { firstResponder as? NSTextView }
-
-    /// What the text of a sheet on this window, or of the page, does with `undo:` or `redo:`. False when no text is being typed there.
-    private func passOn(_ action: Selector, _ sender: Any?) -> Bool {
-        // Only as the main window: a command sent to a book while another book's window has the keys is for this book.
-        // The Book check's panel has no text of its own: there the command stays the book's.
-        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) {
-            if let text = key.firstResponder as? NSTextView {
-                let isUndo = action == Selector(("undo:"))
-                if isUndo { text.breakUndoCoalescing() }
-                if let manager = text.undoManager, isUndo ? manager.canUndo : manager.canRedo {
-                    if isUndo { manager.undo() } else { manager.redo() }
-                } else {
-                    QuietChecks.beep()
-                }
-                return true
-            }
-            return key.tryToPerform(action, with: sender)
-        }
-        guard typingInPage else { return false }
-        return NSApp.sendAction(action, to: firstResponder, from: sender)
-    }
-    private var typingInPage: Bool {
-        guard let book = document?.book, book.pageTyping, let browser = book.browser, let focus = firstResponder as? NSView else { return false }
-        return focus.isDescendant(of: browser)
-    }
-
-    @objc func undoBook(_ sender: Any?) {
-        if passOn(Selector(("undo:")), sender) { return }
-        guard let typing else { document?.undo(); return }
-        typing.breakUndoCoalescing()
-        if let manager = typing.undoManager, manager.canUndo { manager.undo() } else { QuietChecks.beep() }
-    }
-    @objc func redoBook(_ sender: Any?) {
-        if passOn(Selector(("redo:")), sender) { return }
-        guard let typing else { document?.redo(); return }
-        if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { QuietChecks.beep() }
-    }
+    @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(in: self).perform(.undo, sender) }
+    @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(in: self).perform(.redo, sender) }
 
     /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.
     @objc func delete(_ sender: Any?) { document?.book?.deleteSelectedSpread() }
-    private func offersDelete() -> Bool { document?.book.map { $0.sidebar.hasFocus && $0.canRun("delete") } ?? false }
+    private func offersDelete() -> Bool { document?.book.map { $0.sidebar.hasFocus && $0.allows(.delete) } ?? false }
 
-    private func isHistory(_ action: Selector?) -> Bool { action == #selector(undoBook(_:)) || action == #selector(redoBook(_:)) }
-    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(delete(_:)) { return offersDelete() }
-        return isHistory(item.action) ? offersHistory(item) : super.validateMenuItem(item)
+    private func offers(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        item.action == #selector(delete(_:)) ? offersDelete() : UndoRouting.validate(item, UndoRouting.resolve(in: self))
     }
-    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(delete(_:)) { return offersDelete() }
-        return isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
-    }
-    private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        let isUndo = item.action == #selector(undoBook(_:))
-        if typingInPage {
-            (item as? NSMenuItem)?.title = isUndo ? "Undo" : "Redo"
-            return true
-        }
-        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) {
-            return Self.validateWindowUndo(key, item: item, isUndo: isUndo)
-        }
-        guard let typing else { return document?.validateUserInterfaceItem(item) ?? false }
-        let manager = typing.undoManager
-        (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
-        return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
-    }
-
-    /// Validates Undo/Redo accurately against a non-document key window's active text view or undo manager.
-    static func validateWindowUndo(_ window: NSWindow, item: NSValidatedUserInterfaceItem, isUndo: Bool) -> Bool {
-        let manager = (window.firstResponder as? NSTextView)?.undoManager ?? window.undoManager
-        (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
-        return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
-    }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool { offers(item) ?? super.validateMenuItem(item) }
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { offers(item) ?? super.validateUserInterfaceItem(item) }
 }
 
 /// Asks on the book's window what is to become of edits that cannot be saved.

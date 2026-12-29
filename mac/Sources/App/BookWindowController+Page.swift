@@ -90,6 +90,17 @@ extension BookWindowController {
         if let name = names[key] { step(name) }
     }
 
+    // MARK: The selected spreads
+
+    /// The book as it is now, for `SpreadCommandRules`.
+    var spreadContext: SpreadCommandContext { .init(sidebar.state, acceptsEdits: acceptsEdits, groupActions: sidebar.model.groupActions) }
+
+    /// Whether the book takes this command now for the spread on show, or for all that are selected in the list. A new spread goes behind the one on show.
+    func allows(_ command: SpreadCommand) -> Bool {
+        let shown = sidebar.state.flatMap { $0.ids.indices.contains(requested) ? [$0.ids[requested]] : nil } ?? []
+        return SpreadCommandRules.allows(command, on: sidebar.sheets.isGroup && command != .newSpread ? Array(sidebar.sheets.selection) : shown, in: spreadContext)
+    }
+
     // MARK: Notices
 
     /// `isError`: words that the user was told already are not told again.
@@ -167,7 +178,10 @@ extension BookWindowController: EditorHost {
         refreshLayouts()
         refreshInspector()
     }
-    func editorWorkStateDidChange() { sync?.lookAtWork() }
+    func editorWorkStateDidChange() {
+        sync?.lookAtWork()
+        historyChanged()
+    }
     func editorEditBarDidChange(_ state: EditBarState) {
         previews.windowChanged()
         inspector?.updateEditBarState(state)

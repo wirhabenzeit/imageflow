@@ -365,6 +365,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         center.addObserver(self, selector: #selector(windowDidResize(_:)),
                            name: NSWindow.didResizeNotification, object: window)
 
+        for change in UndoRouting.changes { center.addObserver(self, selector: #selector(historyChanged), name: change, object: nil) }
+
         refreshState()
     }
 
@@ -642,8 +644,29 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
     // MARK: - State
 
-    private var canUndo: Bool { book.acceptsEdits && book.editing.canUndo }
-    private var canRedo: Bool { book.acceptsEdits && book.editing.canRedo }
+    /// `refreshHistory` is on its way.
+    private var historyDue = false
+
+    /// Undo or Redo may be about something else, or have another step. They are read once, after everything that changes with it: typing tells of itself several times a letter.
+    @objc func historyChanged() {
+        guard !historyDue else { return }
+        historyDue = true
+        DispatchQueue.main.async { [weak self, weak book] in
+            guard let self, book != nil else { return }
+            self.historyDue = false
+            self.refreshHistory()
+        }
+    }
+    /// As the Edit menu has them. An item of the toolbar is set only if it changes, since the toolbar is laid out again with it.
+    private func refreshHistory() {
+        let chrome = book.chrome, target = UndoRouting.resolve(in: book.bookWindow)
+        chrome.set(\.canUndo, target.allows(.undo))
+        chrome.set(\.canRedo, target.allows(.redo))
+        for (item, isEnabled, tip) in [(undoToolbarItem, chrome.canUndo, chrome.undoTooltip), (redoToolbarItem, chrome.canRedo, chrome.redoTooltip)] {
+            guard let item, item.isEnabled != isEnabled || item.toolTip != tip else { continue }
+            (item.isEnabled, item.toolTip) = (isEnabled, tip)
+        }
+    }
 
     func refreshState() {
         let canvas = book.canvas
@@ -654,8 +677,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         let canIn = zoom < canvas.maxMagnification - 0.001
 
         let chrome = book.chrome
-        chrome.set(\.canUndo, canUndo)
-        chrome.set(\.canRedo, canRedo)
+        refreshHistory()
         chrome.set(\.zoomLabel, label)
         chrome.set(\.isZoomFitted, fitted)
         chrome.set(\.zoomApproximate, canvas.displayScale.approximate)
@@ -677,10 +699,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
         placeSidebarButton()
         sidebarToolbarItem?.toolTip = chrome.sidebarTooltip
-        undoToolbarItem?.isEnabled = chrome.canUndo
-        undoToolbarItem?.toolTip = chrome.undoTooltip
-        redoToolbarItem?.isEnabled = chrome.canRedo
-        redoToolbarItem?.toolTip = chrome.redoTooltip
         zoomControl.update(label: label, fitted: fitted, tooltip: chrome.zoomTooltip, canOut: canOut, canIn: canIn)
         presentationToolbarItem?.isEnabled = chrome.canPresent
         presentationToolbarItem?.toolTip = chrome.presentationTooltip

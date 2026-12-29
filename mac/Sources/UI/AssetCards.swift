@@ -78,6 +78,9 @@ public final class AssetTextCardModel {
     public private(set) var words = AssetTextWords()
     public private(set) var canEdit = false
     public var isSelected = false
+    /// Place on Current Spread is among what VoiceOver, Switch Control and Voice Control offer for the tile.
+    public private(set) var canPlace = false
+    @ObservationIgnored private var onPlace: (() -> Void)?
     @ObservationIgnored public let parts = AssetCardParts()
     @ObservationIgnored private var onEdit: (() -> Void)?
 
@@ -92,6 +95,12 @@ public final class AssetTextCardModel {
         if isSelected != self.isSelected { self.isSelected = isSelected }
     }
     public func edit() { onEdit?() }
+    /// `action`: what a drag onto the sheet on show would do; nil where nothing can be placed.
+    public func offerPlacing(_ action: (() -> Void)?) {
+        onPlace = action
+        if canPlace != (action != nil) { canPlace = action != nil }
+    }
+    public func place() { onPlace?() }
 }
 
 @MainActor @Observable
@@ -193,6 +202,7 @@ private struct AssetTextFace: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words.label)
         .accessibilityAddTraits(model.isSelected ? .isSelected : [])
+        .placeAction(model.canPlace, model.place)
     }
 }
 

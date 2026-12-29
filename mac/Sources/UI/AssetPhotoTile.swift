@@ -74,6 +74,9 @@ public final class AssetPhotoTileModel {
     public private(set) var image: CGImage?
     public private(set) var loadState = LoadState.loading
     public var isSelected = false
+    /// Place on Current Spread is among what VoiceOver, Switch Control and Voice Control offer for the tile.
+    public private(set) var canPlace = false
+    @ObservationIgnored private var onPlace: (() -> Void)?
 
     @ObservationIgnored private(set) var photo: PhotoAsset?
     @ObservationIgnored private var isLarge = false
@@ -93,6 +96,13 @@ public final class AssetPhotoTileModel {
         if isSelected != self.isSelected { self.isSelected = isSelected }
         if !(detail.isLarge && sharpen(photo)) { load(photo, isOther: isOther) }
     }
+
+    /// `action`: what a drag onto the sheet on show would do; nil where nothing can be placed.
+    public func offerPlacing(_ action: (() -> Void)?) {
+        onPlace = action
+        if canPlace != (action != nil) { canPlace = action != nil }
+    }
+    public func place() { onPlace?() }
 
     private func set(_ image: CGImage?, _ state: LoadState) {
         if image !== self.image { self.image = image }
@@ -172,6 +182,7 @@ public struct AssetPhotoTile: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(badges.label)
             .accessibilityAddTraits(model.isSelected ? [.isImage, .isSelected] : .isImage)
+            .placeAction(model.canPlace, model.place)
     }
 }
 
@@ -216,6 +227,10 @@ struct AssetTileRing: View {
 }
 
 extension View {
+    /// A photo or a text is placed without a drag. The Mac has ↩ and the context menu for it besides.
+    func placeAction(_ isOffered: Bool, _ place: @escaping () -> Void) -> some View {
+        accessibilityActions { if isOffered { Button("Place on Current Spread", action: place) } }
+    }
     /// What lies in a tile grows with the text size the reader chose as far as the tile has room for it: a tile is as tall as the strip, whatever that size is.
     func compactTextSize() -> some View { dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
     /// A square mark of this size, larger where text is.
