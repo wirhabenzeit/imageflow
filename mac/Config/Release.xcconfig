@@ -1,0 +1,13 @@
+// The app as users get it, with the ID of the Electron app: only for mac/build.sh --release (see "Xcode" in mac/README.md).
+#include "Base.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+GCC_OPTIMIZATION_LEVEL = 2
+SWIFT_COMPILATION_MODE = wholemodule
+SWIFT_OPTIMIZATION_LEVEL = -O
+
+// Leaves out what is only for checks (CheckMode.swift), and tells mac/bundle.sh which app this is.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_RELEASE
+GCC_PREPROCESSOR_DEFINITIONS = IMAGEFLOW_RELEASE=1
+IMAGEFLOW_CONFIGURATION = release

@@ -1,0 +1,9 @@
+// For Xcode alone: Run and Test.
+#include "Base.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native
+DEBUG_INFORMATION_FORMAT = dwarf
+ENABLE_TESTABILITY = YES
+GCC_OPTIMIZATION_LEVEL = 0
+ONLY_ACTIVE_ARCH = YES
+SWIFT_OPTIMIZATION_LEVEL = -Onone

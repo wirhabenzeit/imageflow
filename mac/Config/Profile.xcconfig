@@ -1,0 +1,8 @@
+// The development build of mac/build.sh, and Product › Profile: optimized as a release is, with the ID of a development build.
+#include "Base.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+GCC_OPTIMIZATION_LEVEL = 2
+SWIFT_COMPILATION_MODE = wholemodule
+SWIFT_OPTIMIZATION_LEVEL = -O

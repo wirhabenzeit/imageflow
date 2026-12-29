@@ -11,11 +11,12 @@ final class AssetTilesTests: XCTestCase {
     private var strip: AssetStripView!
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: 900, height: AssetStripView.stripHeight))
         window.contentView?.addSubview(strip)
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         window.orderBack(nil)
     }
     override func tearDown() async throws { window.close() }

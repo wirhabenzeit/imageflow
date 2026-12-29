@@ -1,0 +1,27 @@
+// The settings of mac/ImageFlow.xcodeproj that all its configurations share. Debug, Profile and Release.xcconfig include this and add what is theirs; the project
+// itself takes one of them for each configuration, and its targets inherit it. A target sets only what is not as in the app. The modules of Package.swift read none of it.
+
+SDKROOT = macosx
+MACOSX_DEPLOYMENT_TARGET = 15.0
+ARCHS = arm64
+MARKETING_VERSION = 1.0
+
+SWIFT_VERSION = 5.0
+CLANG_CXX_LANGUAGE_STANDARD = c++20
+CLANG_ENABLE_OBJC_ARC = YES
+ALWAYS_SEARCH_USER_PATHS = NO
+
+// mac/sign.mjs signs, and the script phases write into .build.
+CODE_SIGNING_ALLOWED = NO
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
+// The app. mac/bundle.sh puts CEF and Sparkle where these look for them.
+PRODUCT_NAME = ImageFlow
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = Info.plist
+COMBINE_HIDPI_IMAGES = YES
+SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h
+HEADER_SEARCH_PATHS = $(SRCROOT)/../.build/cef
+FRAMEWORK_SEARCH_PATHS = $(SRCROOT)/../.build/cef/Release $(SRCROOT)/../.build/sparkle
+LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks
+OTHER_LDFLAGS = -framework "Chromium Embedded Framework" -framework Sparkle -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++

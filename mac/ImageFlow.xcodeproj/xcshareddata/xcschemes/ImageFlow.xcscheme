@@ -6,7 +6,34 @@
       </BuildActionEntries>
    </BuildAction>
    <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
-      <Testables/>
+      <TestPlans>
+         <TestPlanReference reference="container:ImageFlow.xctestplan" default="YES"/>
+         <TestPlanReference reference="container:Tests/AppTests/ImageFlowApp.xctestplan"/>
+      </TestPlans>
+      <Testables>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000079" BuildableName="ImageFlowAppTests.xctest" BlueprintName="ImageFlowAppTests" ReferencedContainer="container:ImageFlow.xcodeproj"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="UITests" BuildableName="UITests" BlueprintName="UITests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="UpdatesTests" BuildableName="UpdatesTests" BlueprintName="UpdatesTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="CanvasTests" BuildableName="CanvasTests" BlueprintName="CanvasTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PhotosTests" BuildableName="PhotosTests" BlueprintName="PhotosTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="DocumentTests" BuildableName="DocumentTests" BlueprintName="DocumentTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="NavigationTests" BuildableName="NavigationTests" BlueprintName="NavigationTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PicturesTests" BuildableName="PicturesTests" BlueprintName="PicturesTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookTests" BuildableName="BookTests" BlueprintName="BookTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookCoreTests" BuildableName="BookCoreTests" BlueprintName="BookCoreTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookRulesTests" BuildableName="BookRulesTests" BlueprintName="BookRulesTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookDocumentTests" BuildableName="BookDocumentTests" BlueprintName="BookDocumentTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="EditingTests" BuildableName="EditingTests" BlueprintName="EditingTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookTemplateTests" BuildableName="BookTemplateTests" BlueprintName="BookTemplateTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="LibraryTests" BuildableName="LibraryTests" BlueprintName="LibraryTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BookPagesTests" BuildableName="BookPagesTests" BlueprintName="BookPagesTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TemplateCompilerTests" BuildableName="TemplateCompilerTests" BlueprintName="TemplateCompilerTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="SyncTests" BuildableName="SyncTests" BlueprintName="SyncTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AgentsTests" BuildableName="AgentsTests" BlueprintName="AgentsTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AgentToolsTests" BuildableName="AgentToolsTests" BlueprintName="AgentToolsTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AgentLinkTests" BuildableName="AgentLinkTests" BlueprintName="AgentLinkTests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="OpenBookTests" BuildableName="OpenBookTests" BlueprintName="OpenBookTests" ReferencedContainer="container:"/></TestableReference>
+      </Testables>
    </TestAction>
    <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="NO" debugServiceExtension="internal" allowLocationSimulation="YES">
       <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000012" BuildableName="ImageFlow.app" BlueprintName="ImageFlow" ReferencedContainer="container:ImageFlow.xcodeproj"/></BuildableProductRunnable>
