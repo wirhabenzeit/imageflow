@@ -55,21 +55,6 @@ public protocol SyncTemplateBundles: Sendable {
     func keep(encoded: Data, templateHash: String) throws -> Bool
 }
 
-/// The pictures of a book together with its compiled templates. An engine that is given these syncs both; with any other `SyncPictures` it leaves compiled templates alone.
-///
-/// What it has learned of the book and the remote it keeps, so one is made for each open book, and not for each sync.
-public struct PicturesWithTemplates: SyncPictures {
-    private let pictures: any SyncPictures
-    let templates: TemplateTransfer
-    public init(_ pictures: any SyncPictures, templates: any SyncTemplateBundles) { (self.pictures, self.templates) = (pictures, TemplateTransfer(templates)) }
-
-    public func here() async -> SyncPicturesHere { await pictures.here() }
-    public func preview(of digest: String) async -> SyncPreview? { await pictures.preview(of: digest) }
-    public func keep(_ preview: SyncPreview, of digest: String) async { await pictures.keep(preview, of: digest) }
-    public func withoutPreview(_ digests: Set<String>) async -> Set<String> { await pictures.withoutPreview(digests) }
-    public func unreadable(_ linked: [String: String]) async -> Set<String> { await pictures.unreadable(linked) }
-}
-
 /// Sends the compiled template of a book to the remote, or gets it from there. The remote has one for each hash; who comes first stores it.
 actor TemplateTransfer {
     private let bundles: any SyncTemplateBundles

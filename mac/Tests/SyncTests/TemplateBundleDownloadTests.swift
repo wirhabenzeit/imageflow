@@ -19,7 +19,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
         let clock = clock
         var options = SyncEngine.Options(mac: mac.name)
         options.now = { clock.now }
-        return SyncEngine(mac.session, mac.remote, pictures: PicturesWithTemplates(mac.pictures, templates: bundles), options: options)
+        return SyncEngine(mac.session, mac.remote, pictures: mac.pictures, templates: bundles, options: options)
     }
     /// A Mac whose book is on the remote, with its compiled template if there is a `script`.
     private func remoteBook(_ script: String? = "compiled") async throws -> Mac {
@@ -32,8 +32,8 @@ final class TemplateBundleDownloadTests: EngineTestCase {
         try await inSync(engine(mac, own).start())
         return mac
     }
-    private func download(over store: any SyncStore, _ pictures: any SyncPictures) async throws {
-        try await BookDownload(from: SyncRemote(store), locations: BookLocations(books: work.appendingPathComponent("iPad/state")), staging: staging).download(Self.bookID, to: place, previews: pictures)
+    private func download(over store: any SyncStore, _ pictures: any SyncPictures, templates: (any SyncTemplateBundles)? = nil) async throws {
+        try await BookDownload(from: SyncRemote(store), locations: BookLocations(books: work.appendingPathComponent("iPad/state")), staging: staging).download(Self.bookID, to: place, previews: pictures, templates: templates)
     }
     /// Over a store without a key index, as a folder is, and over one with, as iCloud is.
     private func overEachStore(_ body: () async throws -> Void) async throws {
@@ -52,7 +52,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
             watched.step = { moment, request in
                 if moment == .after, request.contains("/bundles/") { wasThere.change { $0 = FileManager.default.fileExists(atPath: place.path) } }
             }
-            try await download(over: watched, PicturesWithTemplates(TestPictures(), templates: pad))
+            try await download(over: watched, TestPictures(), templates: pad)
             XCTAssertEqual(wasThere.value, false, "whoever opens the book finds its bundle")
             XCTAssertEqual(try hash(place), try hash(mac.folder))
             XCTAssertEqual(try script(pad), "compiled")
@@ -73,7 +73,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
     func testAMacTakesTheBundleOfTheSameCompiler() async throws {
         _ = try await remoteBook()
         let same = bundles("iPad", compiler: "one")
-        try await download(over: store, PicturesWithTemplates(TestPictures(), templates: same))
+        try await download(over: store, TestPictures(), templates: same)
         XCTAssertEqual(try script(same), "compiled")
         let other = bundles("iPad", compiler: "two")
         XCTAssertNil(try script(other))
@@ -83,7 +83,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
     func testARemoteWithoutABundleGivesTheBookAllTheSame() async throws {
         try await overEachStore {
             let mac = try await remoteBook(nil), pad = bundles("iPad"), watched = WatchedStore(store)
-            try await download(over: watched, PicturesWithTemplates(TestPictures(), templates: pad))
+            try await download(over: watched, TestPictures(), templates: pad)
             XCTAssertNil(try script(pad))
             if store.features.contains(.changes) { XCTAssertEqual(asked(watched), [], "the index says that there is none") }
             let opened = try await self.mac("iPad", place)
@@ -98,7 +98,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
             try await overEachStore {
                 let mac = try await remoteBook(nil), pad = bundles("iPad")
                 try await store.putIfAbsent(BlobKey.templateBundle(Self.bookID, templateHash: hash(mac.folder)).key, .bytes(Data(bytes)))
-                try await download(over: store, PicturesWithTemplates(TestPictures(), templates: pad))
+                try await download(over: store, TestPictures(), templates: pad)
                 XCTAssertNil(try script(pad))
                 XCTAssertFalse(try pad.hasBundle(of: hash(place)))
             }
@@ -111,7 +111,7 @@ final class TemplateBundleDownloadTests: EngineTestCase {
             _ = try await remoteBook()
             let pad = bundles("iPad"), watched = WatchedStore(store)
             watched.step = { _, request in if request.contains("/bundles/") { throw SyncStoreError(.offline) } }
-            try await download(over: watched, PicturesWithTemplates(TestPictures(), templates: pad))
+            try await download(over: watched, TestPictures(), templates: pad)
             XCTAssertEqual(asked(watched).count, 1)
             XCTAssertNil(try script(pad))
             let opened = try await self.mac("iPad", place)

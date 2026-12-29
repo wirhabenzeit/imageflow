@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageFlowBookCore
 
@@ -145,6 +146,9 @@ extension SyncRemote {
         }
         let covers = Set(commits.compactMap(\.coverDigest))
         left.removeAll { $0.blob.folder == .covers && $0.blob.digest.map(covers.contains) != false }
+        // Only compiled template bundles of the latest versions stay; older ones are derived caches that can be rebuilt from content.
+        let tips = Set(CommitHeader.tips(of: commits).map(\.stateDigest))
+        var activeTemplates: Set<String> = []
         // Mostly nothing is left here, and no snapshot has to be read. Else the latest come first, which name the most.
         var known = Set(commits.map(\.stateDigest)), read: Set<String> = []
         for commit in commits.sorted(by: { $0.createdAt > $1.createdAt }) where !left.isEmpty && read.insert(commit.stateDigest).inserted {
@@ -152,7 +156,13 @@ extension SyncRemote {
             guard let snapshot = try await snapshot(commit.stateDigest, of: bookID) else { throw LeftAlone(why: .incomplete) }
             let named = Named(snapshot)
             left.removeAll { named.has($0.blob) }
+            if tips.contains(commit.stateDigest), left.contains(where: { $0.blob.folder == .bundles }) {
+                if let hash = try await templateHash(of: snapshot.content, in: bookID) { activeTemplates.insert(hash) }
+            }
             known.formUnion(snapshot.content.entries.compactMap(\.value.string))
+        }
+        if !activeTemplates.isEmpty {
+            left.removeAll { $0.blob.folder == .bundles && activeTemplates.contains(String($0.blob.name.prefix(64))) }
         }
         guard !left.isEmpty else { return [] }
         // A push stores its snapshot before its commit, which may be under way for long.
@@ -165,8 +175,30 @@ extension SyncRemote {
             guard let snapshot = try await snapshot(digest, of: bookID) else { continue }
             let named = Named(snapshot)
             left.removeAll { named.has($0.blob) }
+            if left.contains(where: { $0.blob.folder == .bundles }), let hash = try await templateHash(of: snapshot.content, in: bookID) {
+                left.removeAll { $0.blob.folder == .bundles && String($0.blob.name.prefix(64)) == hash }
+            }
         }
         return left.map(\.entry)
+    }
+    /// The `TemplateFiles.templateHash` of a snapshot's `template/` files, computed from their content blobs. Throws `.incomplete` if any template file cannot be read.
+    private func templateHash(of content: JObject, in bookID: String) async throws -> String? {
+        let prefix = "template/"
+        var files: [(path: String, digest: String)] = []
+        for (path, value) in content.entries where path.hasPrefix(prefix) {
+            guard let digest = value.string else { continue }
+            files.append((String(path.dropFirst(prefix.count)), digest))
+        }
+        guard files.contains(where: { $0.path == "index.tsx" }) else { return nil }
+        files.sort { $0.path.utf16.lexicographicallyPrecedes($1.path.utf16) }
+        var hash = SHA256()
+        for (path, digest) in files {
+            try Task.checkCancellation()
+            guard let bytes = try await blob(.content(bookID, digest: digest)) else { throw LeftAlone(why: .incomplete) }
+            hash.update(data: Data((path + "\0" + String(bytes.count) + "\0").utf8))
+            hash.update(data: bytes)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     /// nil when it is not there, or is no snapshot.
     private func snapshot(_ digest: String, of bookID: String) async throws -> StateBlob? {

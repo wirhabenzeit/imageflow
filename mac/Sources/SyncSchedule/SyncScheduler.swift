@@ -45,8 +45,10 @@ public protocol SyncSignals: Sendable {
 
 /// A book that was opened, with what the app knows of its pictures. The session has rules with `stagedStates`: without them it cannot finish a pull that was cut off.
 public struct SyncableBook: Sendable {
-    public let session: BookSession, pictures: (any SyncPictures)?
-    public init(session: BookSession, pictures: (any SyncPictures)?) { (self.session, self.pictures) = (session, pictures) }
+    public let session: BookSession, pictures: (any SyncPictures)?, templates: (any SyncTemplateBundles)?
+    public init(session: BookSession, pictures: (any SyncPictures)?, templates: (any SyncTemplateBundles)? = nil) {
+        (self.session, self.pictures, self.templates) = (session, pictures, templates)
+    }
 }
 
 public enum SyncScheduleError: Error, Equatable, LocalizedError {
@@ -132,7 +134,7 @@ public actor SyncScheduler {
             options.movesOriginals = movesOriginals
             // Without a window nobody has anything open.
             if !movesOriginals { options.patience = patience }
-            return SyncEngine(book.session, remote, pictures: book.pictures, options: options)
+            return SyncEngine(book.session, remote, pictures: book.pictures, templates: book.templates, options: options)
         }
     }
 

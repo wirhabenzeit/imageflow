@@ -27,7 +27,7 @@ final class TemplateBundleSyncTests: EngineTestCase {
         let cache = TemplateBundleCache(folder: work.appendingPathComponent(mac.name + "/templates")), bundles = PrecompiledTemplateBundles(cache: cache, compiler: compiler), clock = clock
         var options = SyncEngine.Options(mac: mac.name)
         options.now = { clock.now }
-        return Device(mac: mac, bundles: bundles, engine: SyncEngine(mac.session, mac.remote, pictures: PicturesWithTemplates(mac.pictures, templates: bundles), options: options))
+        return Device(mac: mac, bundles: bundles, engine: SyncEngine(mac.session, mac.remote, pictures: mac.pictures, templates: bundles, options: options))
     }
     /// A Mac that compiles and an iPad that does not, with the same book, of which nothing was compiled yet.
     private func devices() async throws -> (Device, Device) {
@@ -50,7 +50,7 @@ final class TemplateBundleSyncTests: EngineTestCase {
         }
     }
 
-    func testAPushSendsTheBundleBeforeItsCommitAndOnce() async throws {
+    func testAPushSendsTheBundleAfterItsCommitAndOnce() async throws {
         try await overEachStore {
             let (mac, _) = try await devices()
             try await change("export default 2;\n", on: mac)
@@ -60,7 +60,7 @@ final class TemplateBundleSyncTests: EngineTestCase {
             XCTAssertEqual(pushed.pushed.count, 1)
             let requests = mac.mac.store.requests(), sent = try requests.firstIndex(of: "put " + key(mac))
             let commit = requests.firstIndex { $0.hasPrefix("put ") && $0.contains("/snapshots/") || $0 == "batch 2" }
-            XCTAssertLessThan(try XCTUnwrap(sent), try XCTUnwrap(commit), "\(requests)")
+            XCTAssertGreaterThan(try XCTUnwrap(sent), try XCTUnwrap(commit), "bundle upload runs after the commit so edits are not delayed: \(requests)")
             let there = try await store.get(key(mac))
             XCTAssertEqual(there, try mac.bundles.encodedBundle(of: mac.hash()))
 
@@ -196,16 +196,29 @@ final class TemplateBundleSyncTests: EngineTestCase {
         }
     }
 
-    func testCleanUpLeavesBundlesAndDeletingTheBookDoesNot() async throws {
+    func testCleanUpKeepsActiveBundleAndRemovesSupersededBundles() async throws {
         let (mac, _) = try await devices()
-        try mac.compile()
+        try mac.compile("first")
         try await inSync(mac.engine.sync())
-        // More than a week ago.
+        let oldKey = try key(mac)
+        // Edit the template so a second bundle is uploaded and the first is superseded.
+        try await change("export default 2;\n", on: mac)
+        try mac.compile("second")
+        try await inSync(mac.engine.sync())
+        let activeKey = try key(mac)
+        XCTAssertNotEqual(oldKey, activeKey)
+        // More than a week ago: Clean Up sweeps the superseded bundle and keeps the active tip's bundle.
         let later = WatchedStore(store)
         later.age = 30 * 24 * 60 * 60
-        let plan = try await SyncRemote(later).planCleanUp()
+        let remote = SyncRemote(later)
+        let plan = try await remote.planCleanUp()
         XCTAssertEqual(plan.skipped, [:])
-        XCTAssertFalse(plan.books.flatMap(\.objects).contains { $0.key.contains("/bundles/") })
+        let plannedBundles = plan.books.flatMap(\.objects).map(\.key).filter { $0.contains("/bundles/") }
+        XCTAssertEqual(plannedBundles, [oldKey])
+        _ = try await remote.cleanUp(plan)
+        let afterCleanUp = try await remoteBundles()
+        XCTAssertEqual(afterCleanUp, [activeKey])
+        // Deleting the book removes the remaining active bundle as well.
         try await SyncRemote(store).deleteBook(Self.bookID)
         let left = try await remoteBundles()
         XCTAssertEqual(left, [])
@@ -216,7 +229,7 @@ final class TemplateBundleSyncTests: EngineTestCase {
         XCTAssertEqual(key.key, "books/\(Self.bookID)/bundles/\(hash)-v1.templatebundle")
         XCTAssertEqual(BlobKey(key.key), key)
         XCTAssertNil(key.digest)
-        XCTAssertFalse(key.isSweepable)
+        XCTAssertTrue(key.isSweepable)
         XCTAssertTrue(StoreKey.isValid(key.key))
         for other in ["books/\(Self.bookID)/bundles/\(hash)", "books/\(Self.bookID)/bundles/\(hash)-v2.templatebundle", "books/x/bundles/\(hash)-v1.templatebundle",
                       "others/\(Self.bookID)/bundles/\(hash)-v1.templatebundle", "books/\(Self.bookID)/content/\(hash)-v1.templatebundle"] { XCTAssertNil(BlobKey(other), other) }

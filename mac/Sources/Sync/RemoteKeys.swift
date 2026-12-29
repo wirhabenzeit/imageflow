@@ -43,7 +43,6 @@ public struct BlobKey: Hashable, Sendable, CustomStringConvertible {
 
     /// The same blob in another book.
     public func inBook(_ other: String) throws -> BlobKey { try BlobKey(checking: "books/\(other)/\(folder.rawValue)/\(name)") }
-    /// What Clean Up may delete: originals, previews and covers, never a snapshot or other content. Nor a compiled template, which no snapshot names: an iPad cannot make
-    /// it again, and the Mac that could may be away.
-    public var isSweepable: Bool { folder != .content && folder != .bundles }
+    /// What Clean Up may delete: originals, previews, covers and compiled template bundles no active version uses, never a snapshot or other content.
+    public var isSweepable: Bool { folder != .content }
 }

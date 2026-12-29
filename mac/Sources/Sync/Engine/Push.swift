@@ -36,8 +36,6 @@ extension SyncEngine {
         let header = try CommitHeader(commitID: UUID().uuidString.lowercased(), bookID: local.id, parents: tips.prefix(16).map(\.commitID), bookStateRevision: local.revision,
                                       createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: cover)
         let record = made.record(header, local, synced)
-        // Before the commit, so that an iPad which takes the version in can show it at once.
-        await syncTemplateBundle(local.state.content, local, fetches: false)
         try Task.checkCancellation()
         try await send(header, made.bytes, record, remoteID, synced, &outcome)
         remember(made.blob, made.digest)
@@ -250,7 +248,7 @@ extension SyncEngine {
     /// The compiled template of a version, with these `content` files, goes up if this device has it, and comes down if not. It is derived: without it the book is whole, so nothing here stops a
     /// sync or is told as its error, and the next one tries again.
     func syncTemplateBundle(_ content: JObject, _ local: LocalBook, staging: URL? = nil, fetches: Bool = true) async {
-        guard let templates = (pictures as? PicturesWithTemplates)?.templates else { return }
+        guard let templates else { return }
         let folder = "template/", place = local.saved.folder.appendingPathComponent(folder)
         var files: [String: String] = [:]
         for (path, digest) in content.entries where path.hasPrefix(folder) { files[String(path.dropFirst(folder.count))] = digest.string }

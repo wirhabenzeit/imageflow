@@ -119,6 +119,9 @@ jobs:
       # optimizer that a release is built with.
       - name: Compile the app
         run: bash mac/build.sh
+      # The in-app tests sit behind `#if canImport(ImageFlow)` and are skipped by `swift test`, so compile them here on every PR.
+      - name: Compile the in-app tests
+        run: xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
 
   desktop:
     needs: changes
