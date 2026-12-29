@@ -3,8 +3,10 @@ import ImageFlowBookCore
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
+import os
 
 /// `app.log`: how the app starts and quits, step by step, and what went wrong; `sync.log`: how each sync ended and how long it took. Both in ~/Library/Logs/ImageFlow, or in the home of a check.
+/// The same lines are in the system's log, by category, for Console.app and `log stream --predicate 'subsystem == "<bundle ID>"'`. What may name a file of the user is private there.
 @MainActor
 enum Logs {
     static let folder = OtherApps.home.appendingPathComponent("Library/Logs/ImageFlow", isDirectory: true)
@@ -13,21 +15,46 @@ enum Logs {
     /// A check without a home of its own leaves none behind.
     private static let isOn = !BookJobs.automated || CheckMode.environment["IMAGEFLOW_TEST_HOME"]?.isEmpty == false
 
-    static func app(_ text: String) { if isOn { app.note(text) } }
-    /// `book`: the start of its ID.
-    static func sync(_ kind: String, _ detail: String, book: String? = nil) { if isOn { sync.note(kind + " " + (book.map { String($0.prefix(8)) } ?? "-") + " " + detail) } }
-    static func failed(_ what: String, _ error: any Error) {
-        app(what + ": " + LogFile.words(of: error))
-        fputs(what + ": " + error.localizedDescription + "\n", stderr)
+    private static let subsystem = Bundle.main.bundleIdentifier ?? "ch.wirhabenzeit.imageflow"
+    private static let appSystem = Logger(subsystem: subsystem, category: "app")
+    private static let launchSystem = Logger(subsystem: subsystem, category: "launch")
+    private static let syncSystem = Logger(subsystem: subsystem, category: "sync")
+
+    static func app(_ text: String) {
+        guard isOn else { return }
+        app.note(text)
+        appSystem.notice("\(text, privacy: .private)")
     }
+    /// A step of starting or quitting, in `app.log`. It names nothing of the user.
+    static func launch(_ text: String) {
+        guard isOn else { return }
+        app.note(text)
+        launchSystem.notice("\(text, privacy: .public)")
+    }
+    /// `book`: the start of its ID.
+    static func sync(_ kind: String, _ detail: String, book: String? = nil) {
+        guard isOn else { return }
+        let line = kind + " " + (book.map { String($0.prefix(8)) } ?? "-") + " " + detail
+        sync.note(line)
+        syncSystem.notice("\(line, privacy: .public)")
+    }
+    static func failed(_ what: String, _ error: any Error) {
+        tell(what + ": " + error.localizedDescription)
+        guard isOn else { return }
+        let known = error as NSError
+        app.note(what + ": " + LogFile.words(of: error))
+        appSystem.error("\(what, privacy: .public): \(known.domain, privacy: .public) \(known.code) \(known.localizedDescription, privacy: .private)")
+    }
+    /// For whoever started a development build in a terminal, or as a check, which shows it when it fails. Nobody reads that of a release.
+    nonisolated static func tell(_ text: String) { if !CheckMode.isRelease { fputs(text + "\n", stderr) } }
     static func finish() { for log in [app, sync] { log.finish() } }
 
     /// A step that never ends is the last line of the log.
     static func step<Value>(_ name: String, _ run: () async -> Value) async -> Value {
         let start = ContinuousClock.now
-        app(name + " …")
+        launch(name + " …")
         let value = await run()
-        app(name + " done in " + seconds(since: start))
+        launch(name + " done in " + seconds(since: start))
         return value
     }
     static func seconds(since start: ContinuousClock.Instant) -> String { (Double((ContinuousClock.now - start) / .milliseconds(1)) / 1000).formatted(.number.precision(.fractionLength(2)).locale(Locale(identifier: "en_US_POSIX"))) + "s" }
@@ -96,7 +123,7 @@ extension NativeSettings {
     /// Those of this app: what is wrong with the file is in `app.log`.
     static func ofApp(_ folder: URL) -> NativeSettings {
         NativeSettings(userData: folder) { problem in
-            fputs(problem + "\n", stderr)
+            Logs.tell(problem)
             Task { @MainActor in Logs.app(problem) }
         }
     }
