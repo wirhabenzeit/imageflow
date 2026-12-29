@@ -8,23 +8,45 @@ struct Npm: Equatable, Sendable {
     var command: URL
     var path: String
 
-    /// Where it is looked for: the rules of `findNpm` in desktop/dependency-install.ts.
+    /// Where it is looked for: as `findNpm` in desktop/dependency-install.ts does, but without an interactive shell. What the user's `.zshrc` does would be done in the
+    /// name of this app, whose permissions macOS then asks for, and may wait for an answer. nvm and fnm are mostly set up there, so their folders are looked in directly.
     struct Search: Sendable {
         var environment = ProcessInfo.processInfo.environment
-        var common = ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/.volta/bin", NSHomeDirectory() + "/.local/bin", "/usr/bin"]
+        var common = Search.usual(home: NSHomeDirectory(), environment: ProcessInfo.processInfo.environment)
         var shellTimeLimit = 8.0
 
-        /// Blocks: the user's shell may take seconds to start.
+        /// Blocks: the user's shell, which is asked last, may take seconds to start.
         func find() -> Npm? {
-            look(in: environment["PATH"] ?? "") ?? look(in: shellPath()) ?? look(in: common.joined(separator: ":"))
+            look(in: environment["PATH"] ?? "") ?? look(in: common.joined(separator: ":")) ?? look(in: shellPath())
+        }
+
+        /// Version managers come first, as they do in a terminal: whoever has one uses it.
+        static func usual(home: String, environment: [String: String]) -> [String] {
+            func folder(_ variable: String) -> [String] { environment[variable].flatMap { $0.hasPrefix("/") ? [$0] : nil } ?? [] }
+            let nvm = (folder("NVM_DIR") + [home + "/.nvm"]).compactMap(nvmDefault)
+            let fnm = (folder("FNM_DIR") + [home + "/.local/share/fnm", home + "/Library/Application Support/fnm", home + "/.fnm"]).map { $0 + "/aliases/default/bin" }
+            return nvm + fnm + [home + "/.volta/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/usr/bin"]
+        }
+        /// The Node that nvm gives a new terminal, or else its newest.
+        private static func nvmDefault(_ nvm: String) -> String? {
+            let versions = ((try? FileManager.default.contentsOfDirectory(atPath: nvm + "/versions/node")) ?? [])
+                .filter { FileManager.default.isExecutableFile(atPath: nvm + "/versions/node/" + $0 + "/bin/npm") }.sorted { $0.compare($1, options: .numeric) == .orderedAscending }
+            // An alias may name another one: default → lts/* → lts/krypton → v24.13.1.
+            var name = "default"
+            for _ in 0..<8 {
+                guard let next = try? String(contentsOfFile: nvm + "/alias/" + name, encoding: .utf8) else { break }
+                name = next.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let wanted = name.hasPrefix("v") ? name : "v" + name
+            return (versions.last { $0 == wanted || $0.hasPrefix(wanted + ".") } ?? versions.last).map { nvm + "/versions/node/" + $0 + "/bin" }
         }
         private func look(in path: String) -> Npm? {
             path.split(separator: ":").map { $0 + "/npm" }.first { FileManager.default.isExecutableFile(atPath: $0) }.map { Npm(command: URL(fileURLWithPath: $0), path: path) }
         }
-        /// Apps opened from the Finder get a minimal PATH; the user's shell knows where npm is (Homebrew, nvm, Volta, fnm…).
+        /// Apps opened from the Finder get a minimal PATH; the user's login shell may know of a place that is not a usual one.
         private func shellPath() -> String {
             let shell = environment["SHELL"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? "/bin/zsh", mark = "__IMAGEFLOW_PATH__"
-            let program = ExternalProgram(executable: URL(fileURLWithPath: shell), arguments: ["-ilc", #"printf "\n\#(mark)%s\#(mark)" "$PATH""#],
+            let program = ExternalProgram(executable: URL(fileURLWithPath: shell), arguments: ["-lc", #"printf "\n\#(mark)%s\#(mark)" "$PATH""#],
                                           environment: environment, timeLimit: shellTimeLimit)
             // What the user's own startup files print comes before.
             let parts = ((try? program.run())?.printed).map { String(decoding: $0, as: UTF8.self).components(separatedBy: mark) } ?? []
