@@ -20,7 +20,7 @@ final class WebKitEngine: EditorEngine {
     func start() throws { try chromium.start() }
     func stop() { chromium.stop() }
     func makeHiddenPages() -> HiddenPageHost { chromium.makeHiddenPages() }
-    func makePreviewPages() -> HiddenPageHost? { WebHiddenPages() }
+    func makePreviewPages() -> HiddenPageHost? { WebHiddenPages(on: WebStage()) }
     /// Over whichever pages the source has: those of the library's templates are Chromium's.
     func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer { try await chromium.makePreviewRenderer(window: window, source: source) }
 

@@ -21,7 +21,9 @@ public final class WebHiddenPages: HiddenPageHost {
     /// Pages closed by name. A close can overtake its own open, which then must not make the page.
     private var closed: Set<String> = []
     private var stopped = false
-    public init() {}
+    private let stage: WebStage
+    /// `stage`: that of the scene, or the window, whose book these pages draw.
+    public init(on stage: WebStage) { self.stage = stage }
     /// Whether the WebKit of this system can keep the code of a template from the network at all.
     public static var isAvailable: Bool { WebPages.isClosed }
 
@@ -33,7 +35,7 @@ public final class WebHiddenPages: HiddenPageHost {
         guard pages.values.filter({ !$0.isView }).count < Self.maxPages else { return .failed("Too many hidden pages are open.") }
         guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [], sites: sites, appSchemes: WebSchemes.names) else { return .failed("No hidden page is made for this address.") }
         let limits = HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength), began = ContinuousClock.now
-        let page = make(id, rule, CGSize(width: 1200, height: 900), scale: 1, maxRequests: HiddenPageRule.requestLimit(request.maxRequests), isView: false) { try await load($0, $1) }
+        guard let page = make(id, rule, CGSize(width: 1200, height: 900), scale: 1, maxRequests: HiddenPageRule.requestLimit(request.maxRequests), isView: false, { try await load($0, $1) }) else { return .closed }
         do { try await page.loaded(timeout: limits.timeout) } catch { return (error as? HiddenPageFailure)?.reply ?? .failed(error.localizedDescription) }
         return await page.evaluate(request.script, timeout: limits.timeout - began.duration(to: .now), maxLength: limits.maxLength)
     }
@@ -50,8 +52,9 @@ public final class WebHiddenPages: HiddenPageHost {
         // As many as a book's render asks for (`CEFHiddenPages.openView`).
         return make(id, rule, viewport, scale: scale, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true, answer ?? { try await load($0, $1) })
     }
-    private func make(_ id: String, _ rule: HiddenPageRule, _ size: CGSize, scale: Double, maxRequests: Int, isView: Bool, _ answer: @escaping WebAnswer) -> WebHiddenPage {
-        let page = WebHiddenPage(rule, size, scale: scale, maxRequests: maxRequests, isView: isView, answer) { [weak self] in self?.close(id) }
+    private func make(_ id: String, _ rule: HiddenPageRule, _ size: CGSize, scale: Double, maxRequests: Int, isView: Bool, _ answer: @escaping WebAnswer) -> WebHiddenPage? {
+        guard stage.isOpen else { return nil }
+        let page = WebHiddenPage(rule, size, scale: scale, maxRequests: maxRequests, isView: isView, on: stage, answer) { [weak self] in self?.close(id) }
         pages[id] = page
         sites?.follow { [weak page] in
             guard let page, !page.isGone else { return false }
@@ -86,7 +89,7 @@ final class WebHiddenPage: NSObject, HiddenView, WKNavigationDelegate, WKUIDeleg
     private final class Count { var left: Int; init(_ left: Int) { self.left = left } }
     private let maxRequests: Int, requests: Count
 
-    init(_ rule: HiddenPageRule, _ size: CGSize, scale: Double, maxRequests: Int, isView: Bool, _ answer: @escaping WebAnswer, onEnd: @escaping () -> Void) {
+    init(_ rule: HiddenPageRule, _ size: CGSize, scale: Double, maxRequests: Int, isView: Bool, on stage: WebStage, _ answer: @escaping WebAnswer, onEnd: @escaping () -> Void) {
         (self.rule, self.scale, self.isView, self.onEnd, self.maxRequests) = (rule, scale, isView, onEnd, maxRequests)
         let requests = Count(maxRequests)
         self.requests = requests
@@ -99,7 +102,7 @@ final class WebHiddenPage: NSObject, HiddenView, WKNavigationDelegate, WKUIDeleg
         gate = WebGate(web.configuration.userContentController) { rule.reachable }
         web.navigationDelegate = self
         web.uiDelegate = self
-        WebStage.add(web)
+        stage.add(web)
         starting = Task { [weak self] in
             do { try await self?.gate.close() } catch { self?.end(.failed(error.localizedDescription)); return }
             guard let self, self.gone == nil else { return }
@@ -207,24 +210,29 @@ private final class Backstage: NSWindow {
 }
 #endif
 
-/// Where the hidden pages are: WebKit pictures nothing that is in no window.
+/// Where hidden pages are: WebKit pictures nothing that is in no window. Each scene of an iPad app, and each book of the Mac app, has one of its own and hands it to its pages, so
+/// that they come and go with what they are drawn for. Nothing here is the whole app's.
 @MainActor
-enum WebStage {
+public final class WebStage {
     #if os(macOS)
-    private static let window: NSWindow = {
-        let window = Backstage(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 900), styleMask: [], backing: .buffered, defer: true)
+    private let window: NSWindow
+    public init() {
+        window = Backstage(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 900), styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
-        return window
-    }()
-    static func add(_ web: WKWebView) { window.contentView?.addSubview(web) }
+    }
+    var isOpen: Bool { true }
+    func add(_ web: WKWebView) { window.contentView?.addSubview(web) }
     #else
-    /// The scene's window, behind all that it shows. Set by the app.
-    static weak var view: UIView?
-    static func add(_ web: WKWebView) { view?.insertSubview(web, at: 0) }
+    /// The scene's: its pages lie behind all that it shows.
+    private weak var view: UIView?
+    /// `view`: one that is in the window of the scene for as long as the book is shown. The scene closes the pages with `closeAll` when it goes.
+    public init(behind view: UIView) { self.view = view }
+    /// Not once the scene is gone, or before it is there: a page would wait for ever.
+    var isOpen: Bool { view?.window != nil }
+    func add(_ web: WKWebView) { view?.insertSubview(web, at: 0) }
     #endif
 }
 #if os(iOS)
 private extension WKWebView { func setFrameSize(_ size: CGSize) { frame.size = size } }
-extension WebHiddenPages { public static var stage: UIView? { get { WebStage.view } set { WebStage.view = newValue } } }
 #endif

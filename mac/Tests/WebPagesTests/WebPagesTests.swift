@@ -59,7 +59,7 @@ private final class KeyWindow: NSWindow {
 final class WebPagesTests: XCTestCase {
     private static let page = PageOrigins.app.render + "/render/book"
     private var host: WebHiddenPages!
-    override func setUp() async throws { host = WebHiddenPages() }
+    override func setUp() async throws { host = WebHiddenPages(on: WebStage()) }
     override func tearDown() async throws { host.closeAll() }
 
     /// No security policy comes with it, so that only what is under the pages is left to refuse something.
@@ -73,6 +73,18 @@ final class WebPagesTests: XCTestCase {
         let view = try XCTUnwrap(host.openView(name, url: Self.page, network: network, viewport: size, scale: scale, load: { _, _ in throw CancellationError() }, answer: answer ?? document(body)))
         try await view.loaded(timeout: .seconds(20))
         return view
+    }
+
+    /// As of two windows, or of two scenes: neither knows of the other's.
+    func testThePagesOfOneBookDoNotGoWithThoseOfAnother() async throws {
+        let other = WebHiddenPages(on: WebStage())
+        let here = try await open("a", "here"), there = try XCTUnwrap(other.openView("a", url: Self.page, network: [], viewport: CGSize(width: 400, height: 300), scale: 1, load: { _, _ in throw CancellationError() }, answer: document("there")))
+        try await there.loaded(timeout: .seconds(20))
+        other.closeAll()
+        XCTAssertTrue(there.isGone)
+        XCTAssertFalse(here.isGone)
+        let drawn = await here.evaluate("new Promise((done) => requestAnimationFrame(() => done(document.body.textContent)))", timeout: .seconds(10))
+        XCTAssertEqual(drawn, HiddenPageReply(value: "here"), "It still gets frames")
     }
 
     // MARK: Out of a page
