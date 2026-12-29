@@ -289,10 +289,15 @@ public actor BookSession {
             handle = try FolderHandle(folder)
             identity = try FolderIdentity(path)
             if access == .edit {
-                let result = try Coordinated().write(folder) { url in
+                let result = try Coordinated().write(folder) { [identity] url in
+                    // Only read, and asked again below: a folder that is no book gets no lock file either. One whose manifests are aside is a
+                    // book, and they are put back once the lock is held.
+                    if try !BookSaver.isManifestAside(url.path) { try Self.checkIsBook(url.path) }
                     var claim = BookClaim(url.path, locations)
                     // Before manifests are put back and a pull is finished: the Electron bridge may have the book.
                     try claim.hold()
+                    // The one that `handle` follows.
+                    try claim.checkHolds(identity)
                     // Here, since a save of another session may be under way until now.
                     if try BookSaver.isManifestAside(url.path) {
                         try BookFiles.checkWritable(url.path)
@@ -331,7 +336,7 @@ public actor BookSession {
             }
         }
 
-        /// Before anything is written for it anywhere: a folder that is no book gets no state folder.
+        /// Before anything is written for it anywhere: a folder that is no book gets no state folder and no lock file.
         private static func checkIsBook(_ path: String) throws {
             for name in [BookPath.project, BookPath.photos] where try BookFiles.infoIfPresent(path + "/" + name) == nil {
                 throw BookError.notABook("Missing book file: \(name).")
@@ -1460,8 +1465,11 @@ public actor BookSession {
         let (handle, identity, found, held) = try await offMain {
             if !confirmed, case .unknown = try old.place(lastSeen: last.path) { throw BookError.mayReturn(last) }
             // Another folder, so another lock across the apps: the old one goes when this one is held.
-            let held = isWriter ? try FileLock.acrossApps(place.path, locations) : nil
-            return (try FolderHandle(place), try FolderIdentity(place.path), try coordination.read(place) { try BookDisk.read($0) }, held)
+            let identity = try FolderIdentity(place.path), held = isWriter ? try FileLock.acrossApps(identity, locations) : nil
+            let (handle, found) = (try FolderHandle(place), try coordination.read(place) { try BookDisk.read($0) })
+            // Still the one that is locked, as in `BookClaim.checkHolds`.
+            guard try FolderIdentity(place.path).isSameFolder(identity) else { throw BookError.busy }
+            return (handle, identity, found, held)
         }
         let sizes = { (disk: BookDisk) in disk.resources.mapValues(\.size) }
         let changed = Self.differing(found.documents, disk.documents).union(Self.differing(sizes(found), sizes(disk)))

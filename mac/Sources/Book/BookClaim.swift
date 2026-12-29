@@ -76,15 +76,29 @@ struct BookClaim: Sendable {
         // The older app looks for this lock only after taking its own, and so does this one: whichever came second in
         // a race sees the other. Read anew, since its state folder may be minutes or moments old.
         guard try !ElectronState(folder, locations).isOpen(folder) else { throw BookError.alreadyOpen }
+        // The folder as it was after the book had been read.
+        try checkHolds(result.home.folder)
         return result
     }
 
     /// Takes the lock of the folder that the Electron bridge takes too, if this claim has not yet. Before anything of the
     /// book is finished or put back, since the bridge may be at just that; so the session calls it ahead of the claim.
     mutating func hold() throws {
-        if acrossApps == nil { acrossApps = try FileLock.acrossApps(folder, locations) }
+        if acrossApps == nil {
+            let identity = try FolderIdentity(folder)
+            (acrossApps, held) = (try FileLock.acrossApps(identity, locations), identity)
+        }
+        try checkHolds(try FolderIdentity(folder))
     }
     private var acrossApps: FileLock?
+    /// The folder that `acrossApps` is of.
+    private var held: FolderIdentity?
+
+    /// Refuses a folder that another program, which does not coordinate, has put in the place of the one whose lock is held: the other app could have
+    /// that one open. Nothing is wrong with it, so the next try takes its own lock.
+    func checkHolds(_ identity: FolderIdentity) throws {
+        guard held?.isSameFolder(identity) == true else { throw BookError.busy }
+    }
 
     private mutating func claim() throws -> Result {
         try BookFiles.checkWritable(folder)

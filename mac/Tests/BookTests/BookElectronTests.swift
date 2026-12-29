@@ -107,12 +107,16 @@ final class BookElectronTests: BookTestCase {
                 if kind == .noID { try leaveState(book, sync: Self.remote) } else { try leaveState(book, sync: Self.remote, Self.synced(first)) }
                 let before = try contents(book)
                 let count = Box(0)
-                var claim = BookClaim(book.path, locations) { _ in
-                    defer { count.value += 1 }
-                    if count.value == stop { throw Injected() }
-                }
                 var stopped = false
-                do { _ = try claim.settle() } catch is Injected { stopped = true }
+                do {
+                    // Made in here: it goes with the interruption, as in `BookSession.open` and as with the process. While it lives it holds the
+                    // lock across the apps, and the book is rightly refused.
+                    var claim = BookClaim(book.path, locations) { _ in
+                        defer { count.value += 1 }
+                        if count.value == stop { throw Injected() }
+                    }
+                    _ = try claim.settle()
+                } catch is Injected { stopped = true }
                 let id = try await visit(book).id, state = try stateFolder(id)
                 XCTAssertEqual(id == first, kind == .same, "\(kind) \(stop)")
                 XCTAssertEqual(text(state, "history/ledger.jsonl"), line)

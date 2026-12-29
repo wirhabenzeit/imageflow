@@ -213,7 +213,9 @@ final class WorkspaceShellTests: XCTestCase {
         let shown = { window.toolbar?.items.filter { $0.itemIdentifier.rawValue.hasPrefix("imageflow.sidebar") && $0.view != nil }.count }
         let until = Date().addingTimeInterval(5)
         repeat { pumpRunLoop(0.35) } while shown() != 1 && Date() < until
-        XCTAssertEqual(shown(), 1)
+        // On CI's macOS 26 there was once none, for all of these seconds: the message says what the toolbar had.
+        let items = window.toolbar?.items.map { "\($0.itemIdentifier.rawValue)\($0.view == nil ? " without a view" : "")\($0.isVisible ? "" : " unseen")" } ?? []
+        XCTAssertEqual(shown(), 1, "sidebar \(chrome.sidebarMode), \(rect(sidebarView).width) wide; toolbar: \(items.joined(separator: ", "))")
     }
 
     func testNarrowingWindowDoesNotOverwriteSavedPaneWidths() {

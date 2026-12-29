@@ -28,8 +28,10 @@ class BookDownloadTests: EngineTestCase {
     /// What lies beside the place of the book, and the state of books.
     private func leftovers() throws -> [String] {
         let beside = try files(in: place.deletingLastPathComponent()).filter { !["downloads", "state"].contains($0) }
-        return beside + ((try? files(in: locations.books)) ?? []).filter { $0 != "claims.lock" }
+        return beside + ((try? files(in: locations.books)) ?? []).filter { !["claims.lock", "writers"].contains($0) }
     }
+    /// The locks across both apps (BridgeLock.swift): one file for each folder that was opened for editing, which stays.
+    private func writerLocks() throws -> [String] { try files(in: locations.books.appendingPathComponent("writers")) }
 
     func testABookOfTheListBecomesASyncedBook() async throws {
         let one = try await remoteBook()
@@ -113,6 +115,7 @@ class BookDownloadTests: EngineTestCase {
                 try await DownloadedBook.$probe.withValue({ if $0 == moment { throw DownloadedBook.Abandoned() } }) { try await download() }
             }
             XCTAssertEqual(FileManager.default.fileExists(atPath: place.path), moment == .named, "\(moment)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: locations.books.appendingPathComponent("writers").path), "a download opens no book, and leaves no lock")
         }
         // The state still says that the book is being made, as the crash came right after it got its name.
         let third = try await mac("Third", place), question = await third.session.question
@@ -120,6 +123,7 @@ class BookDownloadTests: EngineTestCase {
         let quiet = try await inSync(third.engine.sync())
         XCTAssertEqual(quiet.pulled + quiet.pushed, [])
         XCTAssertEqual(try leftovers(), ["Coast.imageflow", Self.bookID], "each try has cleared away what the last left")
+        XCTAssertEqual(try writerLocks().count, 1, "the lock of the book that is open")
         try await third.title("Goes on")
         try await inSync(third.engine.sync())
         try await inSync(one.engine.sync())
