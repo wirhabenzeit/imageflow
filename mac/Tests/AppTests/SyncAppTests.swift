@@ -77,7 +77,7 @@ final class SyncAppTests: AppTestCase {
         try await startSyncing(document)
         XCTAssertGreaterThanOrEqual(versions(), 1)
         XCTAssertEqual(try offered(window), [true, false, true])
-        XCTAssertEqual(book.statusBar.syncTitle, "In sync")
+        try await wait(for: "status bar shows In sync") { book.statusBar.syncTitle == "In sync" }
         XCTAssertEqual(try kept()["syncedBooks"] as? [String], [folder.path], "The next launch syncs it, too")
 
         // The first version may be sent before the cover is drawn.

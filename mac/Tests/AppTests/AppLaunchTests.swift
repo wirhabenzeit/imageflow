@@ -11,6 +11,13 @@ final class AppLaunchTests: XCTestCase {
     }
 
     private func welcome() throws -> NSWindow {
+        if !NSApp.windows.contains(where: { $0.title == "Welcome to ImageFlow" && $0.isVisible }),
+           let windowMenu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Window" })?.submenu,
+           let item = windowMenu.items.first(where: { $0.title == "Welcome to ImageFlow" }),
+           let action = item.action {
+            // An earlier test class in the same app process may have closed the startup Welcome window in tearDown.
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
         let end = Date().addingTimeInterval(20)
         while true {
             if let window = NSApp.windows.first(where: { $0.title == "Welcome to ImageFlow" && $0.isVisible }) { return window }

@@ -47,6 +47,7 @@ final class BookMenusAppTests: AppTestCase {
             try bar.choose("Book", title)
             try await wait(for: what) { isSo() && book.canRun("add") }
         }
+        try await wait(for: "the sheets on the canvas") { book.canvas.document.sheetFrames.count > 2 }
         book.goToSheet(0)
         XCTAssertFalse(try bar.offers("Book", "Move Up"), "The first sheet cannot go up")
         book.goToSheet(2)

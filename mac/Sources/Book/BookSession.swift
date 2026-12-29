@@ -1124,6 +1124,7 @@ public actor BookSession {
         await lookAtNames()
         watcher = nil
         lock = nil
+        handle.close()
         hold(false)
         LiveSessions.shared.remove(self)
         report.end()

@@ -74,11 +74,13 @@ public struct DocumentCoordinator {
     }
 
     /// A selection from the canvas or sidebar. Further selections during a pending command only update `requested`.
-    public mutating func select(_ index: Int) -> [Effect] {
+    /// When `canOpen` is false (e.g., before the canvas has laid out its sheets), the selection is recorded without
+    /// attempting to open the editor yet; the caller invokes `advance()` once sheets are ready.
+    public mutating func select(_ index: Int, canOpen: Bool = true) -> [Effect] {
         guard !closing else { return [] }
         requested = index
         awaitingSelection = false
-        return advance()
+        return canOpen ? advance() : []
     }
 
     /// Takes the next step towards the requested state: finish the live sheet, or open the requested one. Does nothing

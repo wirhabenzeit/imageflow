@@ -29,6 +29,7 @@ class AppTestCase: XCTestCase {
         guard let folder else { return }
         for document in controller.books { try await close(document) }
         for window in [delegate.settings.window, delegate.newBooks.window, delegate.library.window, delegate.welcome.window] { window?.close() }
+        delegate.settings.select(.general)
         for book in delegate.recents.books where book.folder.path.hasPrefix(folder.path + "/") { delegate.recents.remove(book.id) }
         XCTAssertFalse(NSApp.isActive, "The app took the keyboard from somebody")
         XCTAssertEqual(NSApp.windows.filter { $0.isVisible && $0.attachedSheet != nil }.map(\.title), [], "A question is left")

@@ -1,28 +1,41 @@
 import Foundation
+import os
 
 /// The open book folder itself, whatever its path becomes: a rename or a move on the same volume keeps the inode, and
 /// the system says where it is now.
 final class FolderHandle: @unchecked Sendable {
-    private let file: Int32
+    private let file: OSAllocatedUnfairLock<Int32>
     private let device: dev_t
     private let inode: UInt64
 
     init(_ folder: URL) throws {
         // O_EVTONLY does not keep the volume from being ejected.
-        file = try BookFiles.opened(folder.path, O_EVTONLY | O_DIRECTORY)
+        let fd = try BookFiles.opened(folder.path, O_EVTONLY | O_DIRECTORY)
         let info: stat
-        do { info = try BookFiles.info(of: file, folder.path) } catch {
-            Darwin.close(file)
+        do { info = try BookFiles.info(of: fd, folder.path) } catch {
+            Darwin.close(fd)
             throw error
         }
+        file = OSAllocatedUnfairLock(initialState: fd)
         (device, inode) = (info.st_dev, info.st_ino)
     }
 
-    deinit { Darwin.close(file) }
+    func close() {
+        let fd = file.withLock { fd -> Int32 in
+            let old = fd
+            fd = -1
+            return old
+        }
+        if fd >= 0 { Darwin.close(fd) }
+    }
+
+    deinit { close() }
 
     /// `missing` only when it is; not when the system could not say.
     func currentURL() throws -> URL {
-        guard let path = try BookFiles.place(of: file, "the book") else { throw BookError.missing }
+        let fd = file.withLock { $0 }
+        guard fd >= 0 else { throw BookError.missing }
+        guard let path = try BookFiles.place(of: fd, "the book") else { throw BookError.missing }
         guard let info = try BookFiles.answer({ try BookFiles.info(path) }), info.st_dev == device, info.st_ino == inode else { throw BookError.missing }
         return URL(fileURLWithPath: path, isDirectory: true)
     }

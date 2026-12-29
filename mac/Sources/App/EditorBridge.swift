@@ -167,7 +167,7 @@ final class EditorBridge {
             selectedSide = nil
         }
         let previous = coordinator.requested
-        let effects = coordinator.select(index)
+        let effects = coordinator.select(index, canOpen: !coordinator.hasSheets || !canvas.document.sheets.isEmpty)
         if coordinator.requested == index {
             if canvas.document.selection != index { canvas.document.selection = index }
             book.selectionMoved()
