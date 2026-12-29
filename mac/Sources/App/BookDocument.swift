@@ -73,7 +73,13 @@ final class BookDocument: NSDocument {
         return madeAgentSync
     }
     private var madeAgentSync: AgentSync?
-    private(set) var book: BookWindowController?
+    /// The windows that show the book, in the order in which they were made. All edit it by the one `editing`, and each shows its own part of it (`BookWorkspace`). The book is open until the last
+    /// one is closed.
+    private(set) var books: [BookWindowController] = []
+    /// The one that a command of the book is for: the one in front, else the first.
+    var book: BookWindowController? { books.first { $0.bookWindow.isMainWindow } ?? books.first }
+    /// Whether something is open in one of them that is not in the book yet.
+    var isUserAtWork: Bool { books.contains(where: \.isUserAtWork) }
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
     private(set) var problem: BookError?
@@ -139,8 +145,10 @@ final class BookDocument: NSDocument {
         // Else AppKit takes the session's saves for changes by another program.
         if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
         for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
-        book?.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-        book?.refreshChrome()
+        for book in books {
+            book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
+            book.refreshChrome()
+        }
     }
 
     private func readTitle(_ current: BookState) async {
@@ -156,16 +164,18 @@ final class BookDocument: NSDocument {
     private func nameChanged() {
         guard let folder = fileURL, noted?.title != title || noted?.folder != folder else { return }
         noted = (folder, title)
-        book?.bookWindow.invalidateRestorableState()
+        for book in books { book.bookWindow.invalidateRestorableState() }
         for controller in windowControllers { controller.synchronizeWindowTitleWithDocumentName() }
         showNameInWindow()
         note(isOpening: false)
     }
     private func showNameInWindow() {
-        guard let header = book?.sidebar.model.header else { return }
-        (header.fileName, header.canRename, header.isReadOnly) = (fileStem, !session.isReadOnly, session.isReadOnly)
-        book?.assetStrip.isReadOnly = session.isReadOnly
-        header.rename = { [weak self] in self?.retitle($0) }
+        for book in books {
+            let header = book.sidebar.model.header
+            (header.fileName, header.canRename, header.isReadOnly) = (fileStem, !session.isReadOnly, session.isReadOnly)
+            book.assetStrip.isReadOnly = session.isReadOnly
+            header.rename = { [weak self] in self?.retitle($0) }
+        }
     }
     /// For Open Recent and Welcome.
     func note(isOpening: Bool) {
@@ -184,14 +194,17 @@ final class BookDocument: NSDocument {
     private func conflictEnded() {
         // Not whatever sheet is there, which may be a question of another kind that this one waits behind.
         guard let sheet = versionAlert?.window else { return }
-        book?.bookWindow.endSheet(sheet)
+        sheet.sheetParent?.endSheet(sheet)
     }
 
-    /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
-    func settle() async -> Bool { await book?.settle() == nil }
+    /// Has the book take what is being typed in its windows. False when that did not go in one of them, as the user has been told; the others are not asked then.
+    func settle() async -> Bool {
+        for book in books { guard await book.settle() == nil else { return false } }
+        return true
+    }
     /// The same before the book closes, with the texts that are open in windows of their own.
     func settleToClose() async -> Bool {
-        if let book { guard await book.textEditors.settle() else { return false } }
+        for book in books { guard await book.textEditors.settle() else { return false } }
         return await settle()
     }
 
@@ -260,10 +273,9 @@ final class BookDocument: NSDocument {
     }
     /// Saves what is typed in the windows of texts. The first that is not saved is told: its window says why, but may be behind this one. The book is saved all the same.
     private func saveTexts() async -> Error? {
-        guard let editors = book?.textEditors else { return nil }
-        await editors.save()
+        for book in books { await book.textEditors.save() }
         // Not `isEdited`: what is typed meanwhile is saved next.
-        guard let left = editors.windows.values.map(\.model).first(where: { $0.status == .conflict || $0.status == .failed }) else { return nil }
+        guard let left = books.flatMap(\.textEditors.windows.values).map(\.model).first(where: { $0.status == .conflict || $0.status == .failed }) else { return nil }
         return BookEditing.SourceFailure(errorDescription: "“\(left.name)” is not saved. Its window says why.")
     }
     override func autosave(withImplicitCancellability implicit: Bool, completionHandler: @escaping (Error?) -> Void) {
@@ -382,19 +394,24 @@ final class BookDocument: NSDocument {
     // MARK: - The window
 
     /// The window shows the book as the session has it, and the session alone writes it.
-    override func makeWindowControllers() { makeWindowControllers(present: true) }
+    override func makeWindowControllers() { makeWindow() }
+    /// Opens a window of the book, beside those that it may have. nil if that could not be, which the user has been told.
     /// `present`: false while macOS restores a window, so AppKit restores its saved frame and order before showing it.
-    func makeWindowControllers(present: Bool) {
+    @discardableResult
+    func makeWindow(present: Bool = true) -> BookWindowController? {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return self.present(error) }
-        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing)
-        self.book = book
+        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch {
+            self.present(error)
+            return nil
+        }
+        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing), isFirst = books.isEmpty
+        books.append(book)
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`. The windows of a check are never kept, whoever may open books again there.
+        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`, which knows one window of a book. The windows of a check are never kept, whoever may open books again there.
         book.bookWindow.identifier = BookWindowState.window
         book.bookWindow.restorationClass = BookDocumentController.self
-        book.bookWindow.isRestorable = !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
+        book.bookWindow.isRestorable = isFirst && !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
         book.show(present: present)
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
@@ -407,7 +424,35 @@ final class BookDocument: NSDocument {
             book.report("This book is open for reading only. " + (BookError.readOnly.recoverySuggestion ?? ""))
         }
         LaunchClock.note("window")
+        return book
     }
+
+    /// One of several windows goes, and the book stays open in the others. What was entered in it is taken first, as when the book closes: AppKit asks that only of the last window.
+    override func shouldCloseWindowController(_ windowController: NSWindowController, delegate: Any?, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard books.count > 1, closing == nil, let book = windowController as? BookWindowController else {
+            return super.shouldCloseWindowController(windowController, delegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        }
+        let delegate = delegate as AnyObject
+        Task {
+            book.bookPresentation?.end()
+            var may = await book.textEditors.settle()
+            if may { may = await book.settle() == nil }
+            if may, book.jobs.exporting { may = await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.bookWindow) == 0 || !book.jobs.exporting }
+            if !may { book.textEditors.unlock() }
+            onRunLoop { [may] in
+                // The others were closed meanwhile: now it is the book that closes.
+                if may, self.books.count == 1 { return self.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+                IFInvokeBoolDelegateCallback(delegate, selector, self, may, contextInfo)
+            }
+        }
+    }
+    /// AppKit takes a window that was closed from the document. While the document itself closes, `close` sees to all of them.
+    override func removeWindowController(_ windowController: NSWindowController) {
+        super.removeWindowController(windowController)
+        guard !isClosingAll, books.count > 1, let at = books.firstIndex(where: { $0 === windowController }) else { return }
+        books.remove(at: at).closeWithDocument()
+    }
+    private var isClosingAll = false
 
     /// What macOS keeps is the window's (`BookWindowState`). `super` would keep a bookmark of the folder and what it believes of unsaved edits.
     override func encodeRestorableState(with coder: NSCoder) {}
@@ -424,7 +469,7 @@ final class BookDocument: NSDocument {
     var takesInput = true
     func closeWasCancelled() async {
         takesInput = true
-        book?.textEditors.unlock()
+        for book in books { book.textEditors.unlock() }
         await sync?.closeWasCancelled()
     }
 
@@ -436,10 +481,10 @@ final class BookDocument: NSDocument {
         }
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
         // It would cover what the user may be asked.
-        book?.bookPresentation?.end()
+        for book in books { book.bookPresentation?.end() }
         let (session, limit) = (session!, setup.patience)
         let task = Task {
-            if let book, book.jobs.exporting, await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
+            if let book = books.first(where: { $0.jobs.exporting }), await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
             // Before the session refuses edits: the page may have one to make.
             var may = await ClosingBooks.prepare(settle: { isLast in
                 if isLast { self.takesInput = false }
@@ -477,10 +522,13 @@ final class BookDocument: NSDocument {
 
     override func close() {
         for task in following { task.cancel() }
-        if let window = book?.bookWindow { for sheet in window.sheets { window.endSheet(sheet) } }
+        isClosingAll = true
+        for window in books.map(\.bookWindow) { for sheet in window.sheets { window.endSheet(sheet) } }
         super.close()
-        if let book { book.closeWithDocument() } else { editing.end() }
-        book = nil
+        for book in books { book.closeWithDocument() }
+        books = []
+        // The last of what shows the book is gone.
+        editing.end()
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
         // opened or the app quits.
         let (session, sync) = (session!, sync)

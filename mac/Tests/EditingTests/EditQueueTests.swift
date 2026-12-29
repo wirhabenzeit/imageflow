@@ -427,10 +427,25 @@ final class EditQueueTests: EditingTestCase {
         try await beside([onCoast], format, [crop], stale, "a crop on a spread")
         try await beside([jacket, place], square, [cover], stale, "a crop on the jacket")
         try await beside([], format, [title], stale, "the title")
-        try await beside([], heading("coast", "By the agent"), [format], stale, "a format, after another sheet changed")
+        try await beside([], square, [format], stale, "a format, after another one")
+        // A format is one of the whole book and changes nothing on a sheet.
+        try await beside([], heading("coast", "By the agent"), [format], nil, "a format, after a sheet changed")
         // Without them the crop is fine.
         try await beside([onCoast], count(6), [crop], nil, "a crop beside another sheet")
         try await beside([jacket, place], count(6), [cover], nil, "a crop on the jacket beside a sheet")
+    }
+
+    /// What a control of the book's settings is refused for, and what not: only another value of the same setting, or another format, came between.
+    func testASettingOfTheBookIsRefusedOnlyForTheSameSetting() async throws {
+        let stale = EditRefusal.stale, size = { EditOperation.setParameter(ParameterAddress(sheet: nil, key: "textSize"), to: .number($0)) }
+        let other = EditOperation.setParameter(ParameterAddress(sheet: nil, key: "ratio"), to: .number(0.25))
+        try await beside([], size(12), [size(13)], stale, "the same setting")
+        try await beside([], size(12), [other], nil, "another setting")
+        try await beside([], other, [size(13)], nil, "the other way round")
+        try await beside([], heading("coast", "By the agent"), [size(13)], nil, "a sheet")
+        try await beside([], title, [size(13)], nil, "the title")
+        try await beside([], .selectFormat("landscape"), [size(13)], stale, "another format")
+        try await beside([], size(12), [.selectFormat("landscape")], nil, "a format, after a setting")
     }
 
     // MARK: The follower

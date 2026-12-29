@@ -196,7 +196,7 @@ public struct InspectorModel: Equatable, Sendable {
 
     public func section(_ id: String) -> Section? { sections.first { sameBytes($0.id, id) } }
     /// The template's editors of document parameters, by what they are called.
-    public var documentEditors: [(id: String, label: String)] { sections.compactMap { section in section.editor.flatMap { $0.kind == .document ? ($0.id, section.title) : nil } } }
+    public var documentEditors: [(id: String, label: String)] { sections.documentEditors }
 
     /// `matches`: whether a control with this condition shows.
     public static func meets(_ when: ControlCondition?, _ values: Record) -> Bool {

@@ -84,7 +84,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
         }
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
-        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
+        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { for book in document.books { book.chromeChanged() } } }
         agents.start()
         updates.start()
         #if !IMAGEFLOW_RELEASE
@@ -242,7 +242,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationWillTerminate(_ notification: Notification) {
         agents?.stop()
-        for document in controller.books { document.book?.tearDown() }
+        for document in controller.books { for book in document.books { book.tearDown() } }
         pictures?.stop()
         engine.stop()
         Logs.launch("quit")

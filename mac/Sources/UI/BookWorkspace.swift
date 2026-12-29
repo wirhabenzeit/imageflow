@@ -1,0 +1,194 @@
+import ImageFlowBookCore
+import Observation
+
+/// What the Inspector is about.
+public enum InspectorSubject: Equatable, Sendable {
+    /// The sheet that is selected; nil in a book without any.
+    case sheet(String?)
+    /// A photo whose crop editor is open on the canvas.
+    case photo(spread: String, page: String?, box: String)
+    /// The one asset that is selected in the strip.
+    case asset(AssetItem.ID)
+}
+
+/// What a change of the book makes out of date in one window.
+public struct WorkspaceRefreshScope: Equatable, Sendable {
+    /// The list of sheets, with what can be done with each.
+    public var sheets: Bool
+    public var layouts: Bool
+    public var inspector: Bool
+    /// The settings of the whole book, which are about no sheet.
+    public var bookSettings: Bool
+    public var assets: Bool
+
+    public init(sheets: Bool, layouts: Bool, inspector: Bool, bookSettings: Bool, assets: Bool) {
+        (self.sheets, self.layouts, self.inspector, self.bookSettings, self.assets) = (sheets, layouts, inspector, bookSettings, assets)
+    }
+}
+
+/// A panel that is read from the book.
+public enum WorkspacePanel: Hashable, Sendable, CaseIterable {
+    /// About the requested sheet, or the page of it that is selected.
+    case layouts, inspector
+    /// About the whole book, whatever is selected and also without any sheet.
+    case bookSettings
+
+    var isAboutSelection: Bool { self != .bookSettings }
+}
+
+/// One reading of a panel. Its answer is shown only if the workspace still takes it.
+public struct WorkspaceReading: Equatable, Sendable {
+    public let panel: WorkspacePanel, sheet: String?, page: PageSide?
+    /// Which selection it was asked for (`BookWorkspace.selectionGeneration`).
+    let selectionGeneration: Int
+    let turn: Int
+}
+
+/// What one window (or scene) of a book shows of it: which sheets are requested, live and selected, what the Inspector is about, and how the panels show.
+/// The book, its edits and its Undo are the session's, which several workspaces can share; none of them knows of another.
+///
+/// Sheets are kept by their IDs. An index is worked out from `sheetIDs` when it is asked for, so it cannot be one from before the sheets were ordered anew.
+@MainActor @Observable
+public final class BookWorkspace {
+    public init() {}
+
+    // MARK: - Sheets
+
+    /// The sheets of the book in their order, the cover (".cover") among them.
+    public private(set) var sheetIDs: [String] = []
+    /// The one that the user asked for last. The canvas, the sidebar and the Inspector are about it.
+    public private(set) var requestedSheetID: String?
+    /// The page of it that the panels are about, on a sheet whose pages have a layout each; nil on any other.
+    public private(set) var requestedPage: PageSide?
+    /// The one that the live editor holds or is opening. Behind `requestedSheetID` while the editor finishes another.
+    public private(set) var activeSheetID: String?
+    /// All that are selected, the requested one among them.
+    public private(set) var selectedSheetIDs: Set<String> = []
+
+    public func index(of sheet: String?) -> Int? { sheet.flatMap { sheetIDs.firstIndex(of: $0) } }
+    public var requestedIndex: Int? { index(of: requestedSheetID) }
+    public var activeIndex: Int? { index(of: activeSheetID) }
+    /// In the order of the book.
+    public var selectedIndices: [Int] { sheetIDs.indices.filter { selectedSheetIDs.contains(sheetIDs[$0]) } }
+
+    /// The book has these sheets now. What is requested, live and selected stays so wherever it is now. For a requested sheet that is gone comes the one in its place,
+    /// or the last.
+    public func show(sheetIDs next: [String]) {
+        guard next != sheetIDs else { return }
+        selecting {
+            let place = requestedIndex, known = Set(next)
+            sheetIDs = next
+            if let place, let requestedSheetID, !known.contains(requestedSheetID) { goTo(next.isEmpty ? nil : next[min(place, next.count - 1)]) }
+            if let activeSheetID, !known.contains(activeSheetID) { self.activeSheetID = nil }
+            if let selectedPhoto, !known.contains(selectedPhoto.spread) { self.selectedPhoto = nil }
+            set(\.selectedSheetIDs, selectedSheetIDs.intersection(known))
+            includeRequested()
+        }
+    }
+
+    /// Another sheet is asked for. Of several that are selected it is shown among them; any other is selected alone. A sheet that the book has not is none.
+    public func request(_ sheet: String?) {
+        selecting {
+            goTo(index(of: sheet) == nil ? nil : sheet)
+            includeRequested()
+        }
+    }
+    /// Another page of the requested sheet is selected, or the sheet has one layout for both now (nil). Said after the sheet: a newly requested one begins without.
+    public func request(page: PageSide?) { selecting { set(\.requestedPage, requestedSheetID == nil ? nil : page) } }
+    private func goTo(_ sheet: String?) {
+        guard sheet != requestedSheetID else { return }
+        (requestedSheetID, requestedPage) = (sheet, nil)
+    }
+    private func includeRequested() {
+        guard let requestedSheetID else { return set(\.selectedSheetIDs, []) }
+        if !selectedSheetIDs.contains(requestedSheetID) { selectedSheetIDs = [requestedSheetID] }
+    }
+    /// These are selected together. The requested one is said by `request`, before or after.
+    public func select(_ sheets: Set<String>) { set(\.selectedSheetIDs, sheets.intersection(sheetIDs)) }
+
+    /// The state machine behind the live editor counts sheets by their places in `sheetIDs`.
+    public func follow(requested: Int, active: Int?) {
+        func sheet(_ index: Int?) -> String? { index.flatMap { sheetIDs.indices.contains($0) ? sheetIDs[$0] : nil } }
+        request(sheet(requested))
+        set(\.activeSheetID, sheet(active))
+    }
+
+    // MARK: - The Inspector
+
+    /// The box of a photo on a sheet.
+    public struct Photo: Equatable, Sendable {
+        public let spread: String, page: String?, box: String
+        public init(spread: String, page: String?, box: String) { (self.spread, self.page, self.box) = (spread, page, box) }
+    }
+    public private(set) var selectedPhoto: Photo?
+    public private(set) var selectedAsset: AssetItem.ID?
+
+    /// An open photo comes before an asset, which shows again once the photo is closed; without either it is the requested sheet.
+    public var inspectorSubject: InspectorSubject {
+        if let selectedPhoto { return .photo(spread: selectedPhoto.spread, page: selectedPhoto.page, box: selectedPhoto.box) }
+        return selectedAsset.map(InspectorSubject.asset) ?? .sheet(requestedSheetID)
+    }
+    /// nil: the crop editor is closed.
+    public func select(photo: Photo?) { selecting { set(\.selectedPhoto, photo) } }
+    /// nil: the user is at a sheet again.
+    public func select(asset: AssetItem.ID?) { selecting { set(\.selectedAsset, asset) } }
+
+    /// Counts what the panels were about: another sheet, page, photo or asset is another selection, and so is the same one when the user comes back to it.
+    @ObservationIgnored public private(set) var selectionGeneration = 0
+    private struct Selection: Equatable { let sheet: String?, page: PageSide?, subject: InspectorSubject }
+    private var selection: Selection { Selection(sheet: requestedSheetID, page: requestedPage, subject: inspectorSubject) }
+    private func selecting(_ change: () -> Void) {
+        let before = selection
+        change()
+        if selection != before { selectionGeneration += 1 }
+    }
+
+    // MARK: - The panels
+
+    // Where AppKit has the panes, they are set through those (`SidePane`, `BookWindowController.setAssetsMode`), which move them too.
+    public var sidebarMode = PanelMode.expanded
+    public var assetsMode = PanelMode.expanded
+    public var inspectorMode = PanelMode.expanded
+
+    // MARK: - What is read anew
+
+    /// `changedSheets`: those that a change of the book may have made different, nil for all. The list of sheets also says what can be undone, so every change concerns it.
+    /// A change of which sheets there are is seen once they are listed (`show(sheetIDs:)`).
+    public func refreshScope(for changedSheets: Set<String>?, concernsSources: Bool) -> WorkspaceRefreshScope {
+        let inspected = [requestedSheetID, selectedPhoto?.spread].compactMap(\.self)
+        let isConcerned = changedSheets.map { !$0.isDisjoint(with: inspected) || requestedSheetID == nil } ?? true
+        return WorkspaceRefreshScope(sheets: true, layouts: isConcerned, inspector: isConcerned, bookSettings: changedSheets == nil, assets: concernsSources)
+    }
+
+    /// Answers may overtake each other.
+    @ObservationIgnored private var asked: [WorkspacePanel: Int] = [:]
+    @ObservationIgnored private var taken: [WorkspacePanel: Int] = [:]
+
+    /// A panel is about to be read, for this sheet and this page of it. The settings of the book are of neither.
+    public func read(_ panel: WorkspacePanel, of sheet: String? = nil, page: PageSide? = nil) -> WorkspaceReading {
+        asked[panel, default: 0] += 1
+        return WorkspaceReading(panel: panel, sheet: sheet, page: page, selectionGeneration: selectionGeneration, turn: asked[panel]!)
+    }
+    /// Whether the answer is to be shown. Not if a later reading has been answered, nor if the user has selected something else since it was asked for, even if they are back by now:
+    /// what they come back to is read again, and an answer of before may be of an older book. One that is only not the newest for the same selection is shown, or a slider that is dragged
+    /// would show nothing until it rests.
+    public func takes(_ reading: WorkspaceReading) -> Bool {
+        if reading.panel.isAboutSelection {
+            guard reading.selectionGeneration == selectionGeneration, isAbout(reading.sheet, page: reading.page) else { return false }
+        }
+        guard reading.turn > taken[reading.panel, default: 0] else { return false }
+        taken[reading.panel] = reading.turn
+        return true
+    }
+    /// Whether this is the place that is requested now: what a panel still shows of another one is not to be edited.
+    public func isAbout(_ sheet: String?, page: PageSide?) -> Bool { sheet == requestedSheetID && page == requestedPage }
+    /// How often a panel has been read.
+    public func readings(of panel: WorkspacePanel) -> Int { asked[panel, default: 0] }
+    /// The newest reading has been answered: the panel shows every change that it was read for.
+    public func isSettled(_ panel: WorkspacePanel) -> Bool { asked[panel] == taken[panel] }
+
+    /// Only what is another is told to the views.
+    private func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<BookWorkspace, Value>, _ value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+}

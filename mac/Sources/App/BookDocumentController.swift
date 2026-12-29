@@ -43,7 +43,7 @@ final class BookDocumentController: NSDocumentController {
     var books: [BookDocument] { documents.compactMap { $0 as? BookDocument } }
     /// The book that the user worked in last, also while another app is in front.
     var frontBook: BookDocument? {
-        currentDocument as? BookDocument ?? NSApp.orderedWindows.lazy.compactMap { window in self.books.first { $0.book?.bookWindow === window } }.first ?? books.last
+        currentDocument as? BookDocument ?? NSApp.orderedWindows.lazy.compactMap { window in self.books.first { $0.books.contains { $0.bookWindow === window } } }.first ?? books.last
     }
 
     /// The app is ready: opens what was asked for.
@@ -111,7 +111,7 @@ final class BookDocumentController: NSDocumentController {
 
     private func show(_ document: NSDocument, present: Bool = true) {
         if document.windowControllers.isEmpty {
-            if let book = document as? BookDocument { book.makeWindowControllers(present: present) }
+            if let book = document as? BookDocument { book.makeWindow(present: present) }
             else { document.makeWindowControllers() }
         }
         if present { document.showWindows() }
@@ -297,7 +297,7 @@ final class BookDocumentController: NSDocumentController {
     /// were asked for meanwhile. The windows of books that were closed all the same go by themselves (`BookDocument.sessionEnded`).
     func quit() async -> Bool {
         for document in books {
-            guard document.closing == nil, let book = document.book, book.jobs.exporting else { continue }
+            guard document.closing == nil, let book = document.books.first(where: { $0.jobs.exporting }) else { continue }
             if await SyncQuestion.exporting(document.shownTitle, quits: true).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
         }
         await keepCovers()

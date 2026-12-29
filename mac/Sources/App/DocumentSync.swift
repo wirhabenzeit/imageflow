@@ -59,7 +59,7 @@ final class DocumentSync {
     private func show(_ next: BookSyncStatus) async {
         status = next
         if let syncs = SyncWords.syncs(next.state) { await note(syncs) }
-        document?.book?.syncChanged()
+        for book in document?.books ?? [] { book.syncChanged() }
         if case .diverged = next.state {
             if !hasToldOfDivergence { document?.book?.report("Sync paused: this book changed on two Macs. Edits are saved locally until you click “Changed on two Macs” to merge.") }
             hasToldOfDivergence = true
@@ -350,7 +350,7 @@ final class DocumentSync {
 
     /// Holds back synced versions while something is open in the window that is not in the book yet. Called whenever that may have changed.
     func lookAtWork() {
-        guard document?.book?.isUserAtWork == true || field.holds(at: Self.now) else {
+        guard document?.isUserAtWork == true || field.holds(at: Self.now) else {
             guard work != nil else { return }
             work?.end()
             work = nil
@@ -365,7 +365,7 @@ final class DocumentSync {
     func holdBack() async {
         let end = Self.now + 10
         lookAtWork()
-        while work == nil, document?.book?.isUserAtWork == true, Self.now < end {
+        while work == nil, document?.isUserAtWork == true, Self.now < end {
             try? await Task.sleep(for: .milliseconds(50))
             lookAtWork()
         }
@@ -378,7 +378,7 @@ final class DocumentSync {
         lookAtField()
     }
     private func typed(in editor: NSTextView) {
-        guard let window = document?.book?.bookWindow, editor.window === window, window.firstResponder === editor else { return }
+        guard let window = editor.window, document?.books.contains(where: { $0.bookWindow === window }) == true, window.firstResponder === editor else { return }
         field.typed(editor.string, at: Self.now)
         lookAtField()
     }

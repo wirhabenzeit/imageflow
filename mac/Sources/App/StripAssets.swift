@@ -21,7 +21,15 @@ final class StripAssets {
 
     init(_ queue: EditQueue, _ pictures: DocumentPictures?) {
         (self.queue, self.pictures) = (queue, pictures)
-        pictures?.onStripChange = { [weak self] in self?.onChange?() }
+        var observer = PicturesObserver()
+        observer.onStripChange = { [weak self] in self?.onChange?() }
+        observation = pictures?.observe(observer)
+    }
+    private var observation: ObservationToken?
+    /// The window goes.
+    func end() {
+        observation?.cancel()
+        onChange = nil
     }
     /// The template's layouts or page numbers are others.
     func templateChanged() { onChange?() }

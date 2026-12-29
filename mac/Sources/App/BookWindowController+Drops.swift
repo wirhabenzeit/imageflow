@@ -112,7 +112,7 @@ extension BookWindowController: CanvasDropTarget {
         }
         revealSelection()
         let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }, destination = PlacementDestination(spread: spread, half: selectedPage ?? .left), editing = editing
-        editing.begin { [weak self] in
+        begin { [weak self] in
             do {
                 guard let planned = try await editing.planPlacement(of: sources, at: destination), await editing.commit(planned) else { return }
                 self?.report(planned.label + ".")
@@ -123,7 +123,7 @@ extension BookWindowController: CanvasDropTarget {
     /// One edit, planned and carried out as `ImageFlowOpenBook` does for every host. The window then goes to the sheet, unless the user went elsewhere meanwhile.
     private func placeDropped(_ place: DropPlace, from before: Int, _ plan: @escaping @MainActor (BookEditing) async throws -> PlannedPlacement?) {
         let editing = editing
-        editing.begin { [weak self] in
+        begin { [weak self] in
             do {
                 guard let planned = try await plan(editing), await editing.commit(planned) else { return }
                 self?.report(planned.label + ".")

@@ -7,24 +7,38 @@ import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// The drawings of the book the app edits: after each change of it, or of what else its pages show, it has new pages made (`SwiftPages`) and tells the window where
-/// each sheet is drawn, and the live page that there is another book. The page hears of an edit before that, by itself (`BookEditing`).
+/// What a window is told of the drawings of its book (`LocalDrawings.observe`).
 @MainActor
-public final class LocalDrawings {
+public struct DrawingObserver {
     public var onDrawing: ((ShownDrawing) -> Void)?
-    /// The newest drawing.
-    public private(set) var drawing: ShownDrawing?
-    /// The live page is to have this book, unless it has it already.
-    public var onBook: ((AppBookChanged) -> Void)?
+    /// The tiles of the layout picker can be drawn from the book as it is.
+    public var onTiles: (() -> Void)?
     /// Why the book is not drawn as it is, for the user.
     public var onProblem: ((String) -> Void)?
     /// The book is drawn again after `onProblem` had this to say of it: a broken template that is mended.
     public var onMended: ((String) -> Void)?
+
+    public init() {}
+}
+
+/// The drawings of the book the app edits: after each change of it, or of what else its pages show, it has new pages made (`SwiftPages`) and tells the window where
+/// each sheet is drawn, and the live page that there is another book. The page hears of an edit before that, by itself (`BookEditing`).
+@MainActor
+public final class LocalDrawings {
+    private let observers = Observers<DrawingObserver>()
+    /// Attaches a window. Each is told of every drawing, until its token is cancelled or gone.
+    public func observe(_ observer: DrawingObserver) -> ObservationToken {
+        // What the others were told before this one came still holds.
+        if let refused { observer.onProblem?(refused) }
+        return observers.add(observer)
+    }
+    /// The newest drawing.
+    public private(set) var drawing: ShownDrawing?
+    /// The live page is to have this book, unless it has it already.
+    public var onBook: ((AppBookChanged) -> Void)?
     /// Returns when the page has been told of this book. A whole book that came before the change itself would load the page again, and take the open crop and
     /// the edits that wait in the page with it.
     public var pageHas: ((_ number: Int) async -> Void)?
-    /// The tiles of the layout picker can be drawn from the book as it is.
-    public var onTiles: (() -> Void)?
 
     private let session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?, pages: SwiftPages
     private var following: [Task<Void, Never>] = []
@@ -57,8 +71,17 @@ public final class LocalDrawings {
 
     // MARK: Opening
 
-    /// Draws the book for the first time. Throws why that cannot be; another change of the book may mend it.
+    private var opening: Task<Void, Error>?
+    /// Draws the book for the first time, for all of its windows. Throws why that cannot be; another change of the book may mend it, so it can be asked for again. One that comes when the book is drawn
+    /// has `drawing` at once.
     public func open() async throws {
+        guard !isOpen else { return }
+        let task = opening ?? Task { try await openFirst() }
+        opening = task
+        defer { if opening == task { opening = nil } }
+        try await task.value
+    }
+    private func openFirst() async throws {
         let books = queue.follow()
         guard let first = await books.next() else { throw BookError.closed }
         heard = first.number
@@ -80,11 +103,12 @@ public final class LocalDrawings {
         lookAtTemplate()
         look()
     }
-    /// The window is closed.
+    /// The book is closed.
     public func stop() {
         (isOpen, isEnded) = (false, true)
         for task in following { task.cancel() }
         following = []
+        observers.removeAll()
         settle()
     }
 
@@ -131,7 +155,7 @@ public final class LocalDrawings {
             }
             isMaking = false
             settle()
-            onTiles?()
+            observers.each { $0.onTiles?() }
         }
     }
     private func draw() async {
@@ -159,7 +183,7 @@ public final class LocalDrawings {
         take(next, isEdit: next.number > before.number && shown.isEmpty, redraw: redraw)
         if isOther || refused != nil { lookAtTemplate() }
         onBook?(AppBookChanged(id: next.id, order: next.number))
-        if let drawing { onDrawing?(drawing) }
+        if let drawing { observers.each { $0.onDrawing?(drawing) } }
         settle()
     }
     private func take(_ book: PageBook, isEdit: Bool = false, redraw: Set<String>? = nil) {
@@ -200,14 +224,14 @@ public final class LocalDrawings {
             if let words { return refuse(words) }
             if let refused {
                 self.refused = nil
-                onMended?(refused)
+                observers.each { $0.onMended?(refused) }
             }
         }
     }
     private func refuse(_ words: String) {
         guard refused != words else { return }
         refused = words
-        onProblem?(words)
+        observers.each { $0.onProblem?(words) }
     }
 
     /// What the Book check says of a template that cannot be compiled or whose declarations cannot be read. Nil when they can be.

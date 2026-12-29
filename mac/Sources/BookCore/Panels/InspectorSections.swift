@@ -6,8 +6,7 @@ extension LiveBook {
     /// `onPage`: the settings of the layout that are edited on the page itself (`Layout.settings(markedBy:)`), which are left out
     /// of its section. `photos` is asked about the photos on the sheet only.
     public func inspector(of selection: InspectorSelection, onPage: [String] = [], photos: (ExactString) -> InspectorModel.PhotoFacts? = { _ in nil }) -> InspectorModel {
-        let shown = InspectedState(selection, in: self), template = context.template
-        let documentValues = template.parameters.resolved(parameters)
+        let shown = InspectedState(selection, in: self), template = context.template, book = bookSettings()
         var sections: [InspectorModel.Section] = []
         func add(_ id: String, _ kind: InspectorModel.Section.Kind, _ title: String, _ items: [InspectorModel.Item], _ values: Record, _ editor: InspectorModel.Section.Editor? = nil) {
             if !items.isEmpty { sections.append(.init(id: id, kind: kind, title: title, items: items, values: values, editor: editor)) }
@@ -38,15 +37,7 @@ extension LiveBook {
             add("marked", .marked, "On the page", marked, Record())
         }
 
-        let owned = Set(template.editorOwnedParameters.map(ExactString.init))
-        add("document", .document, "Book settings", template.controls.items(for: template.parameters, documentValues) { key in
-            owned.contains(ExactString(key)) ? nil : ParameterAddress(sheet: nil, key: ExactString(key))
-        }, documentValues)
-
-        for (id, editor) in template.editors.entries {
-            add("document-editor:" + id, .editorFallback, editor.label ?? id, template.parameters.plainItems(editor.parameters, documentValues) { ParameterAddress(sheet: nil, key: $0) },
-                documentValues, .init(kind: .document, id: id))
-        }
+        sections += book.sections
         if case .element(let id) = selection.owner, let layout = shown.layout, let element = layout.elements[id.text], let editor = element.editor {
             let own = element.parameters.resolved(shown.parameters(of: selection.owner)), ofLayout = layout.parameters.resolved(shown.parameters(of: .layout))
             // Of a key that is in both, the element's value counts.
@@ -57,7 +48,7 @@ extension LiveBook {
                 element.parameters.plainItems(editor.parameters, own) { shown.address(selection.owner, $0.text) } + layout.parameters.plainItems(editor.layoutParameters, ofLayout) { shown.address(.layout, $0.text) },
                 values, .init(kind: .element, id: id.text))
         }
-        return InspectorModel(place: shown.place, family: shown.family(template), sections: sections, contents: contents(of: shown, photos), formats: InspectorModel.Formats(template, chosen: chosenFormat),
+        return InspectorModel(place: shown.place, family: shown.family(template), sections: sections, contents: contents(of: shown, photos), formats: book.formats,
                               selectedPhoto: selectedPhoto(selection.owner, of: shown, photos))
     }
 }
@@ -165,7 +156,7 @@ private extension InspectorModel.Field {
     }
 }
 
-private extension Optional where Wrapped == [ControlItem] {
+extension Optional where Wrapped == [ControlItem] {
     /// `controlTree`: the controls as they are arranged; one for each parameter if nothing is said of it. Those without an address are left
     /// out, and so is a group that has none left.
     func items(for parameters: OrderedMap<Parameter>, _ values: Record, bar: [String]? = nil, address: (String) -> ParameterAddress?) -> [InspectorModel.Item] {
@@ -185,7 +176,7 @@ private extension Optional where Wrapped == [ControlItem] {
         return items(self ?? parameters.keys.map { .parameter($0, label: nil, description: nil, when: nil) })
     }
 }
-private extension OrderedMap where Value == Parameter {
+extension OrderedMap where Value == Parameter {
     /// `plainFields`: a control for each of these parameters, not arranged.
     func plainItems(_ keys: [String], _ values: Record, address: (ExactString) -> ParameterAddress) -> [InspectorModel.Item] {
         unique(keys.map(ExactString.init)).compactMap { key in self[key.text].map { .field(.init(address(key), $0, values[key] ?? $0.defaultValue)) } }

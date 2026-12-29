@@ -75,9 +75,15 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// The typed document window owned by this window controller (also exposed via `NSWindowController.window`).
     let bookWindow: BookDocumentWindow
-    private var isTornDown = false
+    private var isTornDown = false, isClosed = false
     /// Edits the book. The `NSDocument` that owns the window saves it.
     let editing: BookEditing
+    /// This window among those that show the book: what it asks for is done in its name (`BookEditing.origin`).
+    var observation: ObservationToken!
+    /// Of the book's drawings, pictures and sites.
+    var otherObservations: [ObservationToken] = []
+    /// The edits that this window makes to the settings of the whole book.
+    private(set) lazy var bookSettings = BookSettingEdits(editing)
     /// The changes that are not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
     var changesToShow: [(number: Int, sheets: Set<String>?)] = []
     /// The book whose sheets the sidebar lists.
@@ -88,6 +94,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var isReadingAssets = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
+    /// The user has selected a sheet since the last edit was begun, and stays there whatever that edit is about.
+    var hasSelectedSinceEdit = false
+    /// The number of the last change of the book that was heard of.
+    var lastChange = 0
     /// The book opens on this sheet, if it still has it: nil once it is open.
     private var sheetToRestore: String?
     /// The canvas is to begin at the selected sheet, which may be far down.
@@ -118,9 +128,18 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let assetStripEdge = PanelEdgeView()
     /// While the strip's edge is dragged: its height before.
     private var assetStripBeforeDrag: CGFloat?
+    /// What this window shows of the book: sheets, the Inspector's subject and the panels.
+    let workspace: BookWorkspace
+    /// Panel data (sheets, layouts, inspector) owned by this window rather than by portable `BookEditing`.
+    let panels: SwiftPanels
+    /// Asset strip data owned by this window rather than by portable `BookEditing`.
+    let assetSource: StripAssets
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
-    private(set) var assetsMode: PanelMode = .expanded
+    private(set) var assetsMode: PanelMode {
+        get { workspace.assetsMode }
+        set { if workspace.assetsMode != newValue { workspace.assetsMode = newValue } }
+    }
     /// The mode the status bar's toggle and ⌥⌘3 bring a hidden strip back to.
     private var assetsLastVisibleMode: PanelMode = .expanded
     var assetsVisible: Bool { assetsMode != .hidden }
@@ -144,7 +163,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The window that a command came from, which is to ask what it needs to know: Manage Assets or the book's own.
     var askingWindow: NSWindow { assetManager.flatMap { $0.asks ? $0.window : nil } ?? bookWindow }
     /// Observable workspace chrome state shared between the status bar and toolbar.
-    let chrome = BookChromeState()
+    let chrome: BookChromeState
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
     lazy var statusBar = StatusBarView(chrome: chrome)
@@ -207,6 +226,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.bookWindow = bookWindow
         self.engine = engine
         self.directory = directory
+        workspace = BookWorkspace()
+        panels = SwiftPanels(editing.queue, editing.pictures, editing.declarations, editing.sites, editing.drawings)
+        panels.isReadOnly = editing.session.isReadOnly
+        assetSource = StripAssets(editing.queue, editing.pictures)
+        chrome = BookChromeState(workspace: workspace)
         super.init(window: bookWindow)
         buildCanvasColumn()
         connectAssetStrip()
@@ -586,14 +610,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows the book. One that cannot be drawn, because its template does not compile, is tried again after each change.
     private func openBook() {
-        opening = Task { [weak self, editing] in
+        opening = Task { [weak self, editing, panels] in
             var changes = editing.session.updates.makeAsyncIterator()
             _ = await changes.next()
             while !Task.isCancelled {
                 do {
                     try await editing.drawings.open()
-                    let sheets = try? await editing.panels.sheets(), snapshot = await editing.session.current.snapshot
-                    guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = editing.panels.drawing else { return }
+                    let sheets = try? await panels.sheets(), snapshot = await editing.session.current.snapshot
+                    guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = panels.drawing else { return }
                     self.startFailure = nil
                     self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
                     let info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
@@ -645,7 +669,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if moved {
             editorBridge.forgetSheets()
             // As the page does for a selected sheet that is gone: the sheet now in its place.
-            coordinator.sheetsChanged(selected: place(requested) ?? max(0, min(requested, next.ids.count - 1)), place: place)
+            workspace.show(sheetIDs: next.ids)
+            coordinator.sheetsChanged(selected: workspace.requestedIndex ?? max(0, min(requested, next.ids.count - 1)), place: place)
             bookWindow.invalidateRestorableState()
         }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
@@ -828,10 +853,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         editorBridge.end()
     }
 
-    /// The document of the window is closed, and the app goes on with others: ends what belongs to this window. The document has saved
-    /// the book before.
+    /// The window is closed, with its document or while the book stays open in another window: ends what belongs to this window, and nothing of the book itself (`BookDocument.close`). What was
+    /// entered here is in the book. Safe to call again.
     func closeWithDocument() {
+        guard !isClosed else { return }
+        isClosed = true
         coordinator.beginClosing()
+        disconnectEditing()
         opening?.cancel()
         bookPresentation?.end()
         textEditors.end()
@@ -839,7 +867,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         jobs.end()
         check.close()
         canvasShows.end()
-        editing.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
         editorBridge.closePageChannel()
@@ -849,8 +876,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.document.sheets = []
         SheetImageCache.shared.evict(itemIDs: sheetIDs, owner: ObjectIdentifier(canvas.document))
         SidebarThumbnailStore.shared.evict(itemIDs: sheetIDs)
-        let openBooks = (NSDocumentController.shared as? BookDocumentController)?.books.filter { $0.book !== self }.count ?? 0
-        if openBooks == 0 {
+        let hasOthers = (NSDocumentController.shared as? BookDocumentController)?.books.contains { $0.books.contains { $0 !== self } } == true
+        if !hasOthers {
             SheetImageCache.shared.clear()
             SidebarThumbnailStore.shared.clear()
             AssetThumbnailCache.shared.clear()

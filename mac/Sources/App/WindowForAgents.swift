@@ -14,7 +14,13 @@ final class WindowForAgents: AgentWindow {
     init(_ document: BookDocument) { self.document = document }
 
     func state() async -> WindowState {
-        guard let document, let book = document.book else { return .free }
+        guard let document else { return .free }
+        // The book is free if all of its windows are.
+        for book in document.books { if let state = state(of: book, document) { return state } }
+        return .free
+    }
+    /// nil: nothing is open in it.
+    private func state(of book: BookWindowController, _ document: BookDocument) -> WindowState? {
         // First: the user's edits on their way were chosen in the book as it is, also those of an editor that is still open.
         // One whose answer did not reach the page is among them: whether the book has it is not known. The page goes on asking.
         if let change = book.pageUnconfirmed { return .busy("confirming the change “" + change + "”") }
@@ -29,7 +35,7 @@ final class WindowForAgents: AgentWindow {
             let sections = inspector.sections
             return .editing(OpenEditor(label: "Inspector", field: inspector.uncommittedParameter?.field.label ?? sections.photo.uncommittedEdit?.field.label ?? sections.asset.uncommitted?.field.label))
         }
-        return .free
+        return nil
     }
 
     func originals(of book: BookSnapshot) async -> RulesContext {

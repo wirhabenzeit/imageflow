@@ -43,16 +43,16 @@ extension BookEditing {
         defer {
             copying = nil
             isCopying = false
-            onCopied?(nil)
+            tellCopied(nil)
             try? FileManager.default.removeItem(at: folder)
         }
         try await settleForSources()
         // A text that cannot be saved is better known before a long copying than after it.
-        try await settleTexts?(keys.map(Self.texts), false)
+        try await settleTexts(keys.map(Self.texts), holds: false)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in
-            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { [weak self] done, total in Task { @MainActor [weak self] in if let self, self.copying === turn { self.onCopied?((done, total, .preparing)) } } }
+            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { [weak self] done, total in Task { @MainActor [weak self] in if let self, self.copying === turn { self.tellCopied((done, total, .preparing)) } } }
         }
         guard !turn.isCancelled else { return nil }
         // The window asks before it copies (`unreachable`): these went away since.
@@ -74,12 +74,12 @@ extension BookEditing {
             guard !turn.isCancelled else { throw CancellationError() }
         }
         isCopying = true
-        onCopied?((0, files.count, .copying))
-        defer { releaseTexts?() }
+        tellCopied((0, files.count, .copying))
+        defer { releaseTexts() }
         do {
             try await copy(photos, after: 0)
             // Nothing is typed into these texts from here until the book has the copies.
-            try await settleTexts?(Self.texts(copies.items.map(\.key)), true)
+            try await settleTexts(Self.texts(copies.items.map(\.key)), holds: true)
             try await copy(others, after: photos.count)
             let words = try await list(copies.items.map(\.key), of: book, .copied(zip(copies.items, files).map { ($0.kind.list, $0.id, $1.path, $0.provided) })) { [session] in
                 if await session.areCurrent(others) { return true }
@@ -122,6 +122,7 @@ extension BookEditing {
     // MARK: Originals found without the user
 
     /// Originals of linked texts and files that got another name in their folder, or were found in a folder that the user chose before. No step of Undo, and nothing that keeps the user from working.
+    @discardableResult
     public func follow(_ found: [FoundOriginal]) async -> Int {
         guard !found.isEmpty else { return 0 }
         let now = await session.current.snapshot, places = OpenBookPictures.places(project: now.project, photos: now.photos)

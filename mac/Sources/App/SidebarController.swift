@@ -14,7 +14,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     /// The panes of the window: this one, the canvas and the inspector's.
     let split: WorkspaceShell
     private var pane: SidePane { split.sidebar }
-    private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
+    private(set) var state: SidebarState? {
+        didSet {
+            book.workspace.show(sheetIDs: state?.ids ?? [])
+            book.chromeChanged()
+        }
+    }
 
     /// The sheets that the list has rows for.
     private var listed: [String] = []
@@ -38,7 +43,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         split.onDrag = { [weak self] in self?.book.panelsResized() }
         book.inspector.join(split.inspector)
 
-        model.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
+        model.onSelect = { [weak self] index in
+            guard let self else { return }
+            // Before the one of them that is shown, so that they stay together.
+            book.workspace.select(sheets.selection)
+            navigate(index, animated: true)
+        }
         model.onMove = { [weak self] from, to in self?.perform("move", listed: from, target: to) }
         model.onSwap = { [weak self] index in self?.perform("swap", listed: index) }
         model.onAction = { [weak self] op, sheet in self?.perform(op, listed: sheet) }
@@ -55,7 +65,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.perform(op, sheet: self.book.requested)
         }
-        // The Book settings section commits through the inspector's own edit path: one undoable step.
+        // A setting of the book is one of no sheet, and needs no Inspector.
         model.settings.onChangeParameter = { [weak self] target, value, basis in
             self?.commitBookSetting(target, value, basis)
         }
@@ -72,35 +82,39 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     /// The book's format from the Book settings' Format selector (Electron's changeFormat); a choice that could not run shows the format the book still has.
     private func commitFormat(_ format: String) {
-        guard book.acceptsEdits, let state,
-              state.ids.indices.contains(book.requested) else {
+        guard book.acceptsEdits else {
             model.settings.revert()
             QuietChecks.beep()
             return
         }
-        let editing = book.editing, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
+        let edits = book.bookSettings, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
         let shown = settings.basis?.book
-        editing.begin {
-            // As any setting of the whole book, it is the same one in any book.
-            if await editing.edit([.selectFormat(ExactString(format))], label: "Format changed to " + label, basedOn: shown, ifStale: .apply) { return }
+        book.begin { [weak book] in
+            if await edits.select(format: format, label: "Format changed to " + label, shown: shown) { return }
             settings.revert()
+            book?.refreshBookSettings()
         }
     }
 
-    /// A book setting from the sidebar's Book settings section: the inspector's own parameter edit, whose scope
-    /// is the document, so it saves as one undoable step exactly as the inspector's does.
-    private func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
-        guard book.acceptsEdits, book.inspector.inspectorSheet != nil else {
+    /// A setting of the whole book, as one step of Undo. It is about no sheet: whether the Inspector shows one yet does not matter. `basis`: what its control showed. If the setting has another
+    /// value since, whoever set it, the edit is refused (`BookSettingEdits`), and the control shows that value.
+    func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
+        guard book.acceptsEdits else {
             // A commit that could not run must not keep showing the value nothing took.
             model.settings.revert()
-            book.editing.refuse(InspectorController.notTaken)
+            book.refuse(InspectorController.notTaken)
             return
         }
-        book.inspector.perform(target, value: value, basis: basis)
+        let edits = book.bookSettings, settings = model.settings
+        let label = (settings.state?.field(target.editPath)?.label ?? target.key.text) + " updated"
+        book.begin { [weak book] in
+            if await edits.set(target, to: value, label: label, shown: basis?.book) { return }
+            settings.revert(target.editPath)
+            book?.refreshBookSettings()
+        }
     }
 
-    /// The document sections of an inspector state the window received: the Book settings section shows the
-    /// same document parameters the inspector does, whichever sheet the state describes.
+    /// The settings of the whole book, as the window has read them (`BookWindowController.refreshBookSettings`). They are about no sheet.
     func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
         // As in the Inspector: controls that go enter what they hold back first.
         if !model.settings.keepsControls(for: state) { model.settings.commitPending() }
@@ -171,6 +185,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
         listed = state.ids
         model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
+        // The list may have selected new copies together.
+        book.workspace.select(sheets.selection)
     }
 
     func navigate(_ index: Int, animated: Bool = false) {

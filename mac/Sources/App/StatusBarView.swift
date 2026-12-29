@@ -113,9 +113,6 @@ final class StatusBarView: NSView {
         let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
 
-        if chrome.assetsMode != book.assetsMode { chrome.assetsMode = book.assetsMode }
-        if chrome.sidebarMode != book.sidebar.mode { chrome.sidebarMode = book.sidebar.mode }
-        if chrome.inspectorMode != book.inspector.mode { chrome.inspectorMode = book.inspector.mode }
         if chrome.isFocusMode != book.isFocusMode { chrome.isFocusMode = book.isFocusMode }
         if chrome.isBusy != busy { chrome.isBusy = busy }
         let activeTask = task.map {

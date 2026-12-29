@@ -12,53 +12,9 @@ import XCTest
 
 /// Photos and texts are placed, and that is undone and repeated, by a host without a window, a compiler or a browser, as an iPad would be: it has the template as it was compiled elsewhere.
 @MainActor
-final class BookEditingPlacementTests: XCTestCase {
-    private var work = URL(fileURLWithPath: "/"), sessions: [BookSession] = [], hosts: [BookEditing] = []
-    private var folder: URL { work.appendingPathComponent("Book.imageflow", isDirectory: true) }
-    private var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
-
-    /// The book `lists` of the edit goldens: `empty`, `full`, `pages` and `half` (each two pages), `old` and `dropped`, with the layouts `wide` and `page`, which have the photo box `hero`,
-    /// the text box `body` and the photo set `strip`.
-    override func setUp() async throws {
-        work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-placement-" + UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
-        let golden = try Self.golden(), template = folder.appendingPathComponent("template", isDirectory: true)
-        for place in [template, builtIn, folder.appendingPathComponent("texts", isDirectory: true)] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
-        try Data(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8).write(to: folder.appendingPathComponent("project.json"))
-        try Data(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8).write(to: folder.appendingPathComponent("photos.json"))
-        try Data("export default {};\n".utf8).write(to: template.appendingPathComponent("index.tsx"))
-        for text in ["arrival", "notebook", "return"] { try Data("A text.\n".utf8).write(to: folder.appendingPathComponent("texts/" + text + ".md")) }
-        let hash = try XCTUnwrap(TemplateSnapshot(folder: template).templateHash), bundle = TemplateBundle(files: ["template.js": Data("compiled elsewhere".utf8)], urls: [:], pictureScopes: [:], warnings: [])
-        try bundle.encoded(templateHash: hash, compiler: "a Mac’s").write(to: builtIn.appendingPathComponent(hash + ".templatebundle"))
-    }
-    override func tearDown() async throws {
-        for host in hosts { host.end() }
-        for session in sessions { await session.abandon(within: 5) }
-        (hosts, sessions) = ([], [])
-        try FileManager.default.removeItem(at: work)
-    }
-
-    private static func golden() throws -> JObject {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/lists/book.json")
-        return try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
-    }
-    private func open() async throws -> BookEditing {
-        let template = try XCTUnwrap(Self.golden().object("template"))
-        let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
-        let rules = SwiftBookRules(template: declared), pages = NoPages()
-        var saving = BookSaving.onRequest
-        saving.watches = false
-        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, saving: saving)
-        sessions.append(session)
-        let compiled = BookTemplate(session, compiler: nil, cache: TemplateBundleCache(folder: work.appendingPathComponent("cache", isDirectory: true)), builtIn: builtIn)
-        let editing = BookEditing(session, BookParts(rules: rules, declarations: TemplatePages(pages), pages: pages), template: compiled,
-                                  syntheticPhotos: work.appendingPathComponent("synthetic", isDirectory: true), isCopy: false, pictures: nil, facts: nil)
-        hosts.append(editing)
-        return editing
-    }
-
+final class BookEditingPlacementTests: OpenBookTestCase {
     // MARK: What the book has
 
-    private func book(_ editing: BookEditing) async throws -> LiveBook { try await editing.queue.book().book }
     private func source(_ box: String, on spread: String, _ editing: BookEditing, _ page: PageSide? = nil) async throws -> String? {
         try await book(editing).content(of: ExactString(box), on: ExactString(spread), page: page).source?.text
     }
@@ -80,17 +36,6 @@ final class BookEditingPlacementTests: XCTestCase {
     private func edit(_ operation: EditOperation, _ editing: BookEditing) async throws {
         let outcome = await editing.queue.request(EditRequest(basedOn: BookRevision(id: ""), edit: .operations([operation]), ifStale: .apply))
         guard case .applied = outcome else { return XCTFail("\(outcome)") }
-    }
-    /// Another program, or sync, gives the book other spreads: the session takes them in without the queue.
-    private func changeOutside(_ editing: BookEditing, _ change: (inout [[String: Any]]) -> Void) async throws {
-        let file = folder.appendingPathComponent("project.json"), before = await editing.session.current.snapshot.revision
-        var project = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]), spreads = try XCTUnwrap(project["spreads"] as? [[String: Any]])
-        change(&spreads)
-        project["spreads"] = spreads
-        try JSONSerialization.data(withJSONObject: project).write(to: file, options: .atomic)
-        await editing.session.checkOutside()
-        let after = await editing.session.current.snapshot.revision
-        XCTAssertNotEqual(before, after, "the change from outside was taken in")
     }
     private func expectRefused(_ planned: PlannedPlacement, _ editing: BookEditing, _ what: String, _ line: UInt = #line) async {
         let before = await project(editing), count = editing.refusals.count, steps = await history(editing)
@@ -215,7 +160,8 @@ final class BookEditingPlacementTests: XCTestCase {
         let full = await problem([DroppedSource("return", isPhoto: false)], PlacementDestination(spread: "full"))
         XCTAssertEqual(full, .noRoom("There are no empty matching boxes in the spread"))
         // What the page keeps open is entered first, or nothing is placed.
-        editing.settlePage = { "The text is too long." }
+        let page = editing.observe(settling: { "The text is too long." })
+        defer { page.cancel() }
         let kept = try await editing.planPlacement(of: [photo("light")], at: hero("empty"))
         XCTAssertNil(kept)
     }
@@ -294,14 +240,15 @@ final class BookEditingPlacementTests: XCTestCase {
     func testPlacementDuringSettlementDoesNotOverwriteConcurrentEdit() async throws {
         let editing = try await open()
         var ran = false
-        editing.settlePage = { [editing] in
+        let page = editing.observe(settling: { [editing] in
             guard !ran else { return nil }
             ran = true
             // Intervening edit enters `EditQueue` directly (as an agent or page edit does) while the drop awaits settlement.
             let rev = await editing.session.current.snapshot.revision
             _ = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([.placePhoto("shore", in: "hero", of: "empty", page: nil)]), label: "Intervening"))
             return nil
-        }
+        })
+        defer { page.cancel() }
         do {
             _ = try await editing.planPlacement(of: [photo("light")], at: hero("empty"))
             XCTFail("Expected PlacementProblem.noPlace when destination changed during settlement")
@@ -341,14 +288,15 @@ final class BookEditingPlacementTests: XCTestCase {
             let editing = try await open()
             let before = try await book(editing).boxContent(of: "hero", on: "full", page: nil)
             var ran = false
-            editing.settlePage = { [editing] in
+            let page = editing.observe(settling: { [editing] in
                 guard !ran else { return nil }
                 ran = true
                 let rev = await editing.session.current.snapshot.revision
                 let outcome = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([op]), label: "Intervening " + name))
                 guard case .applied = outcome else { XCTFail("Expected \(name) edit to apply: \(outcome)"); return nil }
                 return nil
-            }
+            })
+            defer { page.cancel() }
             do {
                 _ = try await editing.planPlacement(of: [photo("light")], at: hero("full"))
                 XCTFail("Expected PlacementProblem.noPlace when concurrent \(name) landed during settlement")
@@ -372,14 +320,15 @@ final class BookEditingPlacementTests: XCTestCase {
         do {
             let editing = try await open()
             var ran = false
-            editing.settlePage = { [editing] in
+            let page = editing.observe(settling: { [editing] in
                 guard !ran else { return nil }
                 ran = true
                 let rev = await editing.session.current.snapshot.revision
                 let outcome = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([concurrentInsert]), label: "Concurrent set insert"))
                 guard case .applied = outcome else { XCTFail("Expected concurrent insert to apply: \(outcome)"); return nil }
                 return nil
-            }
+            })
+            defer { page.cancel() }
             do {
                 _ = try await editing.planPlacement(of: [photo("light"), photo("shore")], at: strip)
                 XCTFail("Expected PlacementProblem.noPlace when photo set changed during settlement")
@@ -404,18 +353,4 @@ final class BookEditingPlacementTests: XCTestCase {
             editing.end()
         }
     }
-}
-
-/// A host without a browser: what a page would say of the template is never asked for, as the rules have it already.
-@MainActor
-private final class NoPages: HiddenPageHost {
-    var printFolder: String?, sites: ReachableSites?
-    private let none = HiddenPageReply(failure: "unavailable", message: "There is no browser.")
-    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply { none }
-    func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply { none }
-    func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply { none }
-    func close(_ page: String) {}
-    func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double, load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? { nil }
-    func closeAll() {}
-    func record() async -> [String: Any] { [:] }
 }

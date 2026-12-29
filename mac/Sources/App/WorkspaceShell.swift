@@ -16,7 +16,7 @@ enum PanelMotion {
 }
 
 /// One side pane ("sidebar" or "inspector") backed directly by an AppKit `NSSplitViewItem` and coordinated with
-/// `PanelPreferences` and `BookChromeState`.
+/// `PanelPreferences`, `BookWorkspace` (its mode) and `BookChromeState`.
 @MainActor
 final class SidePane {
     let widths: ClosedRange<CGFloat>
@@ -27,7 +27,12 @@ final class SidePane {
     weak var splitItem: NSSplitViewItem?
     weak var splitView: NSSplitView?
 
-    private(set) var mode = PanelMode.expanded
+    /// The workspace has it, for all that show or ask for it.
+    private(set) var mode: PanelMode {
+        get { chrome[keyPath: modeOfPane] }
+        set { chrome.set(modeOfPane, newValue) }
+    }
+    private var modeOfPane: ReferenceWritableKeyPath<BookChromeState, PanelMode> { isLeading ? \.sidebarMode : \.inspectorMode }
     private var lastVisibleMode = PanelMode.expanded
     private(set) var savedWidth: CGFloat
     /// True while a programmatic mode/visibility change (including its animation) is in flight,
@@ -177,11 +182,9 @@ final class SidePane {
         if isLeading {
             chrome.set(\.sidebarLastVisibleMode, lastVisibleMode)
             chrome.set(\.sidebarSavedWidth, savedWidth)
-            chrome.set(\.sidebarMode, mode)
         } else {
             chrome.set(\.inspectorLastVisibleMode, lastVisibleMode)
             chrome.set(\.inspectorSavedWidth, savedWidth)
-            chrome.set(\.inspectorMode, mode)
         }
     }
 }

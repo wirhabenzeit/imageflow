@@ -84,9 +84,11 @@ public final class BookChromeState {
 
     // MARK: - Workspace & toolbar chrome state
 
-    public var sidebarMode: PanelMode = .expanded
-    public var inspectorMode: PanelMode = .expanded
-    public var assetsMode: PanelMode = .expanded
+    /// Has the modes of the panels, which the bars only show.
+    public let workspace: BookWorkspace
+    public var sidebarMode: PanelMode { get { workspace.sidebarMode } set { workspace.sidebarMode = newValue } }
+    public var inspectorMode: PanelMode { get { workspace.inspectorMode } set { workspace.inspectorMode = newValue } }
+    public var assetsMode: PanelMode { get { workspace.assetsMode } set { workspace.assetsMode = newValue } }
     public var isFocusMode = false
 
     public var sidebarSavedWidth: CGFloat = 220
@@ -142,7 +144,7 @@ public final class BookChromeState {
     @ObservationIgnored public var onShowSyncSettings: () -> Void = {}
     @ObservationIgnored public var onStopSyncing: () -> Void = {}
 
-    public init() {}
+    public init(workspace: BookWorkspace? = nil) { self.workspace = workspace ?? BookWorkspace() }
 
     // MARK: - Derived strings & availability
 

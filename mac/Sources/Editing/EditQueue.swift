@@ -34,6 +34,13 @@ public final class EditQueue: @unchecked Sendable {
     /// The last books that edits met or left, the newest last (`StaleRule.applyBeside`). The session's history keeps their files anyway.
     private var books: [BookSnapshot] = []
     func known(_ revision: BookRevision) -> BookSnapshot? { lock.withLock { books.last { $0.revision == revision } } }
+    /// Whether the first of these books is an older one than the second. False if one of them is not among those that can be compared.
+    public func isKnown(_ revision: BookRevision, before later: BookRevision) -> Bool {
+        lock.withLock {
+            guard let first = books.firstIndex(where: { $0.revision == revision }), let second = books.firstIndex(where: { $0.revision == later }) else { return false }
+            return first < second
+        }
+    }
     private func remember(_ commit: BookCommit) {
         lock.withLock {
             for book in [commit.before, commit.snapshot] where !books.contains(where: { $0.revision == book.revision }) { books.append(book) }

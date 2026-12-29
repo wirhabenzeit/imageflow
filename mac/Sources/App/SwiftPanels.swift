@@ -40,8 +40,17 @@ final class SwiftPanels: BookPanels {
 
     init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
         (self.queue, self.pictures, self.declarations, self.sites, self.drawings) = (queue, pictures, declarations, sites, drawings)
-        drawings.onTiles = { [weak self] in self?.onNews?(.tiles) }
-        drawings.onDrawing = { [weak self] in self?.onDrawing?($0) }
+        var observer = DrawingObserver()
+        observer.onTiles = { [weak self] in self?.onNews?(.tiles) }
+        observer.onDrawing = { [weak self] in self?.onDrawing?($0) }
+        observation = drawings.observe(observer)
+    }
+
+    private var observation: ObservationToken?
+    /// The window goes: it is told of no more drawings.
+    func end() {
+        observation?.cancel()
+        (onDrawing, onNews) = (nil, nil)
     }
 
     private var template: String { declarations.bundle?.lastPathComponent ?? "" }
@@ -149,9 +158,23 @@ final class SwiftPanels: BookPanels {
             let fields = book.inspector(of: InspectorSelection(sheet: sheet, page: page, edits: .only(marked.flatMap(\.edits)))).sections.filter { [.marked, .box, .element].contains($0.kind) }.flatMap(\.items.fields)
             texts = marked.compactMap { InspectorContentItem($0, fields: fields, page: page?.rawValue) }
         }
-        // Only a setting that names a file asks for them.
-        let files = model.sections.contains { $0.items.fields.contains(where: \.parameter.namesFile) } ? book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path) } : []
-        return InspectorForm(model, readOnly: snapshot.bookID == nil, texts: texts, files: files)
+        return InspectorForm(model, readOnly: snapshot.bookID == nil, texts: texts, files: files(for: model.sections, of: book))
+    }
+    /// Only a setting that names a file asks for them.
+    nonisolated private static func files(for sections: [InspectorModel.Section], of book: LiveBook) -> [InspectorForm.File] {
+        guard sections.contains(where: { $0.items.fields.contains(where: \.parameter.namesFile) }) else { return [] }
+        return book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path) }
+    }
+
+    // MARK: The settings of the book
+
+    func bookSettings() async throws -> PanelAnswer<InspectorForm> {
+        let (book, snapshot) = try await queue.book()
+        return PanelAnswer(state: await Self.bookSettings(book, readOnly: isReadOnly || snapshot.bookID == nil), revision: snapshot.revision)
+    }
+    nonisolated private static func bookSettings(_ book: LiveBook, readOnly: Bool) async -> InspectorForm {
+        let model = book.bookSettings()
+        return InspectorForm(model, readOnly: readOnly, files: files(for: model.sections, of: book))
     }
 }
 

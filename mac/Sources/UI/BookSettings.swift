@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// The settings of the whole book, in the sidebar: the format when the template offers several, then the book's parameters, and a button for each editor of
-/// the template that is for the whole book. They are those of the form that the Inspector shows for the selected sheet; a setting of the book never depends on which that is.
+/// the template that is for the whole book. They are read from the book by themselves (`LiveBook.bookSettings`), whatever sheet is selected, and in a book without sheets.
 @MainActor @Observable
 public final class BookSettings {
     /// Called with (parameter, value, what the control showed) when the user commits one book setting.

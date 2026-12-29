@@ -43,7 +43,7 @@ extension BookEditing {
         isCopying = true
         defer {
             isCopying = false
-            onCopied?(nil)
+            tellCopied(nil)
         }
         try await session.copyIn(copies) { [weak self] done in Task { @MainActor in self?.copied(done, of: copies.count) } }
         let added = found.files.map { file in
@@ -67,7 +67,7 @@ extension BookEditing {
         }
     }
 
-    func copied(_ done: Int, of total: Int) { if isCopying { onCopied?((done, total, copying == nil ? .importing : .copying)) } }
+    func copied(_ done: Int, of total: Int) { if isCopying { tellCopied((done, total, copying == nil ? .importing : .copying)) } }
     /// Has files that are imported from now on copied into the book, or left where they are.
     public func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? "copy" : "link"), label: "Import policy changed") }
 
@@ -158,7 +158,7 @@ extension BookEditing {
         guard parts.count == 2, let kind = FileSource.Kind(rawValue: parts[0]) else { return nil }
         return (kind, parts[1])
     }
-    func settleForSources() async throws { if let problem = await settlePage?() { throw SourceFailure(errorDescription: problem) } }
+    func settleForSources() async throws { if let problem = await settlePages() { throw SourceFailure(errorDescription: problem) } }
     func say(_ operation: EditOperation, label: String) async throws -> String { try await say([operation], label: label).joined(separator: " ") }
     private func say(_ operations: [EditOperation], label: String, ifStale: EditRequest.StaleRule = .apply) async throws -> [String] {
         // It names all it is about, so it means the same in a book that has moved on.

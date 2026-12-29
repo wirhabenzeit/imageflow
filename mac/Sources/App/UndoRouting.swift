@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookDocument
+import ImageFlowOpenBook
 
 enum UndoStep {
     case undo, redo
@@ -18,8 +19,8 @@ enum UndoTarget {
     case text(NSTextView)
     /// A window beside the book, without a text that is being typed.
     case window(NSWindow)
-    /// The edits of the book.
-    case book(BookDocument)
+    /// The edits of the book, asked for in this window of it.
+    case book(BookDocument, BookWindowController?)
     case nothing
 
     private var manager: UndoManager? {
@@ -38,7 +39,7 @@ enum UndoTarget {
         switch self {
         case .page: true
         case .text, .window: (step == .undo ? manager?.canUndo : manager?.canRedo) ?? false
-        case .book(let document): offer(step, document).isEnabled
+        case .book(let document, _): offer(step, document).isEnabled
         case .nothing: false
         }
     }
@@ -46,7 +47,7 @@ enum UndoTarget {
     func title(_ step: UndoStep) -> String {
         switch self {
         case .text, .window: (step == .undo ? manager?.undoMenuItemTitle : manager?.redoMenuItemTitle) ?? step.name
-        case .book(let document): offer(step, document).title ?? step.name
+        case .book(let document, _): offer(step, document).title ?? step.name
         case .page, .nothing: step.name
         }
     }
@@ -58,7 +59,7 @@ enum UndoTarget {
         switch self {
         case .page(let responder): if !NSApp.sendAction(step.selector, to: responder, from: sender) { QuietChecks.beep() }
         case .text, .window: if step == .undo { manager?.undo() } else { manager?.redo() }
-        case .book(let document): if step == .undo { document.undo() } else { document.redo() }
+        case .book(let document, let window): BookEditing.$origin.withValue(window?.observation) { if step == .undo { document.undo() } else { document.redo() } }
         case .nothing: break
         }
     }
@@ -71,11 +72,12 @@ enum UndoRouting {
         // Only as the main window: a command sent to a book while another book's window has the keys is for this book.
         // The Book check's panel has no text of its own: there the command stays the book's.
         if window.isMainWindow, let key = NSApp.keyWindow, key !== window, !(key is BookCheckPanel) { return resolve(beside: key) }
-        guard let document = window.windowController?.document as? BookDocument else { return .nothing }
-        if let page = textOnPage(window, document.book) { return .page(page) }
+        let book = window.windowController as? BookWindowController
+        guard let document = book?.document as? BookDocument else { return .nothing }
+        if let page = textOnPage(window, book) { return .page(page) }
         // A text view has no `undo:` of its own, the window acts for it.
         if let text = window.firstResponder as? NSTextView { return .text(text) }
-        return .book(document)
+        return .book(document, book)
     }
 
     /// For a window that is none of a book: a sheet, Manage Assets, Settings.

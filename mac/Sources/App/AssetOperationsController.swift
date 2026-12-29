@@ -134,7 +134,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     func importPicked(_ locals: [String]) {
         guard let libraries = editing.pictures?.libraries else { return book.refuseUnsupported() }
         book.report("Importing \(locals.count) photo\(locals.count == 1 ? "" : "s")…")
-        editing.begin { [weak book, editing] in
+        book.begin { [weak book, editing] in
             do {
                 let photos = try await libraries.named(picked: locals)
                 guard let book else { return }
@@ -296,7 +296,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     }
 
     private func add(_ photos: [LibraryPhoto]) {
-        editing.begin { [weak self, editing] in
+        book.begin { [weak self, editing] in
             if let words = await editing.add(photos) { self?.book.report(words) }
         }
     }
@@ -508,7 +508,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     /// Runs such a change and tells the user what came of it.
     func changeSources(_ work: @escaping @MainActor (BookEditing) async throws -> String) {
-        editing.begin { [weak self, editing] in
+        book.begin { [weak self, editing] in
             do { editing.sourceWords = try await work(editing); self?.book.report(editing.sourceWords) } catch { editing.refuse(error.localizedDescription) }
         }
     }

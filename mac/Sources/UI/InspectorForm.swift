@@ -58,6 +58,9 @@ public struct FormatOptionList: Equatable, Sendable {
     public init(current: String, missing: String? = nil, options: [Option]) {
         (self.current, self.missing, self.options) = (current, missing, options)
     }
+    init(_ formats: InspectorModel.Formats) {
+        self.init(current: formats.current, missing: formats.isMissing ? formats.current : nil, options: formats.options.entries.map { .init(id: $0.key, label: $0.value) })
+    }
 }
 
 /// What the Inspector, the book's settings and the section of a selected photo show: settings as `InspectorModel` describes them, and what is beside them.
@@ -125,9 +128,7 @@ public struct InspectorForm: Equatable, Sendable {
         if let own = model.section("layout") { sheet = Settings(own) }
         if let own = model.section("document") { book = Settings(own) }
         contents = texts + model.contents.map { InspectorContentItem($0, page: place.page?.rawValue) }
-        formats = model.formats.map { formats in
-            FormatOptionList(current: formats.current, missing: formats.isMissing ? formats.current : nil, options: formats.options.entries.map { .init(id: $0.key, label: $0.value) })
-        }
+        formats = model.formats.map(FormatOptionList.init)
         documentEditors = model.documentEditors.map { DocumentEditorChoice(id: $0.id, label: $0.label) }
         selectedPhoto = model.selectedPhoto.map { photo in
             let own = "box:" + photo.box.text
@@ -136,6 +137,14 @@ public struct InspectorForm: Equatable, Sendable {
                                  caption: photo.photo?.caption.map { .init(text: $0, printed: photo.printsCaption) },
                                  own: model.section(own).map(Settings.init) ?? Settings(), attached: others.map(Settings.init))
         }
+    }
+
+    /// The settings of the whole book alone, which are about no sheet.
+    public init(_ model: BookSettingsModel, readOnly: Bool, files: [File]? = []) {
+        (self.readOnly, self.files) = (readOnly, files)
+        if let own = model.settings { book = Settings(own) }
+        formats = model.formats.map(FormatOptionList.init)
+        documentEditors = model.documentEditors.map { DocumentEditorChoice(id: $0.id, label: $0.label) }
     }
 
     /// What the controls show, in the book with this revision.
