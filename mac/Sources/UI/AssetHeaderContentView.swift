@@ -1,3 +1,4 @@
+import ImageFlowBookCore
 import SwiftUI
 
 /// The Asset panel's header bar in cross-platform SwiftUI: tabs, search field, active filter chips,
@@ -320,14 +321,17 @@ private extension View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { report($0) }
     }
 
+    /// `ideal`: the width the control has where nothing squeezes it, from a copy that is not drawn. Only the checks ask for it (`isCut`), so there is no copy otherwise.
     func measureBarControl(_ key: String, in space: String, geometry: @escaping (CGRect) -> Void, ideal: @escaping (CGFloat) -> Void) -> some View {
         self
             .measureBar(in: space, geometry)
-            .background(
-                self.fixedSize()
-                    .hidden()
-                    .allowsHitTesting(false)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ideal($0) }
-            )
+            .background {
+                if CheckMode.isOn {
+                    self.fixedSize()
+                        .hidden()
+                        .allowsHitTesting(false)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ideal($0) }
+                }
+            }
     }
 }

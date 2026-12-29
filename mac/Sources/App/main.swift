@@ -39,7 +39,7 @@ private func yieldToOtherInstance() {
         alert.informativeText = "Two copies cannot work with your books at the same time. Quit the other one, then open this one again."
             + (path.map { "\n\nThe other copy is at \($0)." } ?? "")
         alert.addButton(withTitle: "Quit")
-        application.activate(ignoringOtherApps: true)
+        application.activate()
         alert.runModal()
         exit(1)
     }
@@ -83,7 +83,7 @@ do { try documentLaunch.refuseFoldersOfUser(inICloud: CloudKitEntitlements.ofThi
         application.setActivationPolicy(.regular)
         (alert.messageText, alert.informativeText) = ("This copy of ImageFlow is only for testing iCloud.", error.localizedDescription)
         alert.addButton(withTitle: "Quit")
-        application.activate(ignoringOtherApps: true)
+        application.activate()
         alert.runModal()
     }
     exit(2)
@@ -106,7 +106,7 @@ if let startFailure {
             let alert = NSAlert()
             alert.messageText = "ImageFlow cannot start."
             alert.informativeText = startFailure
-            application.activate(ignoringOtherApps: true)
+            application.activate()
             alert.runModal()
         }
     }

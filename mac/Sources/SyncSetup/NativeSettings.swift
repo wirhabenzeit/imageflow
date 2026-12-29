@@ -1,16 +1,20 @@
 import Foundation
+import os
 
 /// What the user has chosen in this app: `preferences.json` in ImageFlow's folder. The Electron app had settings of its own beside it (`settings.json`), which the first start reads.
 /// Builds before 1.2.0-beta.1 called the file `native-settings.json`: one of those is taken over under the new name.
 ///
-/// Read anew each time and written whole, so what this version does not know of stays in it. A file that is no JSON object is put aside before another is written, and
+/// Its content is kept in memory for as long as the file is the same on the disk, so what something else writes there is seen at once. All settings of one file share that, and
+/// change it one after the other. It is written whole, so what this version does not know of stays in it. A file that is no JSON object is put aside before another is written, and
 /// one that cannot be read is not written over.
 public struct NativeSettings: Sendable {
     public let file: URL
     private let onProblem: @Sendable (String) -> Void
+    private let shared: SettingsFile
     /// `onProblem`: is told, for the log, when the file was put aside or not written.
     public init(userData: URL, onProblem: @escaping @Sendable (String) -> Void = { fputs($0 + "\n", stderr) }) {
         (file, self.onProblem) = (userData.appendingPathComponent("preferences.json"), onProblem)
+        shared = SettingsFile.at(file)
         Self.adopt(userData.appendingPathComponent("native-settings.json"), as: file)
     }
 
@@ -22,17 +26,22 @@ public struct NativeSettings: Sendable {
 
     public struct Unreadable: LocalizedError { public let errorDescription: String? = "ImageFlow cannot read its settings, so it did not change them." }
 
-    private static func object(_ data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+    fileprivate static func object(_ data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
     /// What the file says; nothing if it says nothing that can be read.
-    public func read() -> [String: Any] { (try? Data(contentsOf: file)).flatMap(Self.object) ?? [:] }
-    /// The only way in which the file is written.
+    public func read() -> [String: Any] { shared.read() }
+    /// The only way in which the file is written. `change` gets what the file says now, and no other change comes between; it must not itself call `update`.
     public func update(_ change: (inout [String: Any]) -> Void) throws {
+        var problem: String?
+        defer { if let problem { onProblem(problem) } }
+        try shared.writing.withLockUnchecked { try write(change, &problem) }
+    }
+    private func write(_ change: (inout [String: Any]) -> Void, _ problem: inout String?) throws {
         let files = FileManager.default
         var values: [String: Any] = [:], aside: URL?
         // Also a link that leads nowhere is a file that cannot be read.
         if (try? files.attributesOfItem(atPath: file.path)) != nil {
             guard let data = try? Data(contentsOf: file) else {
-                onProblem("preferences.json cannot be read, and is not written over")
+                problem = "preferences.json cannot be read, and is not written over"
                 throw Unreadable()
             }
             if let object = Self.object(data) { values = object } else {
@@ -51,7 +60,7 @@ public struct NativeSettings: Sendable {
         try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let aside {
             try files.moveItem(at: file, to: aside)
-            onProblem("preferences.json is damaged: it is kept as " + aside.lastPathComponent + ", and the settings start anew")
+            problem = "preferences.json is damaged: it is kept as " + aside.lastPathComponent + ", and the settings start anew"
         }
         do { try data.write(to: file, options: .atomic) } catch {
             // Otherwise the app would take this for its first start.
@@ -71,11 +80,16 @@ public struct NativeSettings: Sendable {
     /// Where books sync to; nil while sync is off, as it is until the user turns it on.
     public var sync: SyncSetting? { SyncSetting(json: read()["sync"]) }
     public func set(sync: SyncSetting?) throws {
-        if let before = self.sync, before != sync { try write(([before] + formerSync.filter { $0 != before }).prefix(Self.mostFormer).map(\.json), for: "formerSync") }
-        try write(sync?.json, for: "sync")
+        try update { values in
+            if let before = SyncSetting(json: values["sync"]), before != sync {
+                values["formerSync"] = ([before] + Self.formerSync(values).filter { $0 != before }).prefix(Self.mostFormer).map(\.json)
+            }
+            values["sync"] = sync?.json
+        }
     }
     /// Those before, the last one first: books may have originals there that this Mac does not have.
-    public var formerSync: [SyncSetting] { (read()["formerSync"] as? [Any] ?? []).compactMap(SyncSetting.init(json:)) }
+    public var formerSync: [SyncSetting] { Self.formerSync(read()) }
+    private static func formerSync(_ values: [String: Any]) -> [SyncSetting] { (values["formerSync"] as? [Any] ?? []).compactMap(SyncSetting.init(json:)) }
     static let mostFormer = 5
 
     /// Whether books sync by themselves, and whether their originals are downloaded without being asked for. On until the user turns it off.
@@ -90,11 +104,59 @@ public struct NativeSettings: Sendable {
     static let mostBooks = 100
     /// `was`: the folder it had before, if it was moved.
     public func note(_ book: URL, syncs: Bool, was: URL? = nil) throws {
+        func noted(_ before: [String]) -> [String] {
+            var books = before.filter { $0 != was?.path || was == book }
+            if !syncs { books.removeAll { $0 == book.path } } else if !books.contains(book.path) { books.insert(book.path, at: 0) }
+            return Array(books.prefix(Self.mostBooks))
+        }
         let before = syncedBooks.map(\.path)
-        var books = before.filter { $0 != was?.path || was == book }
-        if !syncs { books.removeAll { $0 == book.path } } else if !books.contains(book.path) { books.insert(book.path, at: 0) }
-        books = Array(books.prefix(Self.mostBooks))
-        if books != before { try write(books, for: "syncedBooks") }
+        guard noted(before) != before else { return }
+        // Another book may have been noted since.
+        try update { $0["syncedBooks"] = noted(($0["syncedBooks"] as? [String] ?? []).map { URL(fileURLWithPath: $0, isDirectory: true).path }) }
+    }
+}
+
+/// One `preferences.json`, for all `NativeSettings` of it.
+private final class SettingsFile: Sendable {
+    /// Which file it is and when it was last written. The time of its last change of any kind is in it, too: it moves when the content is written with an old date, or the file becomes unreadable.
+    private struct Stamp: Equatable {
+        let device: dev_t, inode: ino_t, size: off_t, modified: [Int], changed: [Int]
+        /// Of the file a link leads to; nil if there is none.
+        init?(_ path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            (device, inode, size) = (info.st_dev, info.st_ino, info.st_size)
+            (modified, changed) = ([info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec], [info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec])
+        }
+    }
+    private static let all = OSAllocatedUnfairLock<[String: SettingsFile]>(initialState: [:])
+    static func at(_ file: URL) -> SettingsFile {
+        let file = file.standardizedFileURL
+        return all.withLock { all in
+            if let known = all[file.path] { return known }
+            let new = SettingsFile(file)
+            all[file.path] = new
+            return new
+        }
+    }
+
+    private let file: URL
+    /// Held from reading the file until it is written. Not the one of the cache, so a change can read settings.
+    let writing = OSAllocatedUnfairLock()
+    private let cache = OSAllocatedUnfairLock<(stamp: Stamp, values: [String: Any])?>(uncheckedState: nil)
+    private init(_ file: URL) { self.file = file }
+
+    func read() -> [String: Any] {
+        cache.withLockUnchecked { cache in
+            guard let stamp = Stamp(file.path) else { cache = nil; return [:] }
+            if let cache, cache.stamp == stamp { return cache.values }
+            cache = nil
+            guard let data = try? Data(contentsOf: file) else { return [:] }
+            let values = NativeSettings.object(data) ?? [:]
+            // Not if it was written meanwhile: this may be a part of it.
+            if Stamp(file.path) == stamp { cache = (stamp, values) }
+            return values
+        }
     }
 }
 

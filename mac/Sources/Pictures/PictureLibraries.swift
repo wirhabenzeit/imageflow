@@ -112,7 +112,7 @@ public final class PictureLibraries: @unchecked Sendable {
     public func showInPhotos(_ photos: [(cloud: String, local: String?)]) async throws -> (url: URL, words: String?) {
         func failure(_ text: String) -> SourceProblem { SourceProblem(text) }
         guard let first = photos.first else { throw failure("Choose photos from Photos.") }
-        guard photosSource.status == "authorized" else { throw failure("ImageFlow may not read the Photos library. Allow it in Settings › Sources.") }
+        guard photosSource.status == "authorized" || photosSource.status == "limited" else { throw failure("ImageFlow may not read the Photos library. Allow it in Settings › Sources.") }
         var local = first.local
         if let known = local, try await photosSource.rows([known]).first.flatMap({ $0 }) == nil { local = nil }
         if local == nil { local = try await photosSource.localIdentifiers([first.cloud]).first.flatMap { $0 } }

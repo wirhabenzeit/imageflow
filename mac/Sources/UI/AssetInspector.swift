@@ -41,8 +41,6 @@ public final class AssetInspectorModel {
     public private(set) var details: Details = .file
     public private(set) var fields: [AssetField] = []
     public private(set) var isEnabled = true
-    public private(set) var thumbnail: CGImage?
-    @ObservationIgnored private var thumbnailPath: String?
     @ObservationIgnored public var onGoTo: ((Int) -> Void)?
     @ObservationIgnored public var onAction: ((Action, AssetItem) -> Void)?
     /// The photo's ID, the field and what it holds; nil has its library's count again.
@@ -73,10 +71,6 @@ public final class AssetInspectorModel {
             }
             for field in fields { field.show(own: photo.own[field.key], provided: photo.provided[field.key]) }
         } else if !fields.isEmpty { fields = [] }
-        if next?.thumbnailPath != thumbnailPath {
-            thumbnailPath = next?.thumbnailPath
-            thumbnail = thumbnailPath.flatMap(ThumbnailLoader.load(contentsOfFile:))
-        }
     }
     public func commitPending() { for field in fields { field.commit() } }
     /// What is typed and not in the book.
@@ -236,8 +230,9 @@ public struct AssetInspectorView: View {
     @ViewBuilder private func preview(_ item: AssetItem) -> some View {
         if item.kind == .photo {
             Button { model.act(.quickLook) } label: {
-                Group {
-                    if let image = model.thumbnail { Image(decorative: image, scale: 2).resizable().scaledToFit() }
+                // Enough for the width of the Inspector, and the 240 points that the preview is high at most, on a Retina screen.
+                ThumbnailReader(path: item.thumbnailPath, maxPixelSize: 720) { image in
+                    if let image { Image(decorative: image, scale: 2).resizable().scaledToFit() }
                     else { ZStack { Rectangle().fill(.quaternary.opacity(0.6)); Image(systemName: "photo").font(.title).foregroundStyle(.secondary) }.aspectRatio(1.5, contentMode: .fit) }
                 }
                 .clipShape(.rect(cornerRadius: 5))

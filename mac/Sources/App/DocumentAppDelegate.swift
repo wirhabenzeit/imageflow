@@ -46,7 +46,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchClock.note("app")
-        Logs.app("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
+        Logs.launch("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
         let settings = NativeSettings.ofApp(launch.settings)
         // Without them the app starts with its own.
         do {
@@ -92,7 +92,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     /// Photos that the user sent from Lightroom Classic go into the book in front; without one the user chooses it.
     func take(_ sent: LightroomSent) {
         guard !controller.isQuitting else { return }
-        if !BookJobs.automated { NSApp.activate(ignoringOtherApps: true) }
+        if !BookJobs.automated { NSApp.activate() }
         if let book = controller.frontBook?.book {
             book.bookWindow.makeKeyAndOrderFront(nil)
             return book.take(sent: sent)
@@ -219,7 +219,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
             let quits = await Logs.step("quit: closing \(controller.books.count) books") { await controller.quit() }
             // What is left goes on with the next launch.
-            if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.app("quit: cancelled") }
+            if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.launch("quit: cancelled") }
             if !quits { updates.quitWasCancelled() } else if updates.holdsQuit { await Logs.step("quit: the update") { await updates.finishQuit() } }
             isTerminating = quits
             sender.reply(toApplicationShouldTerminate: quits)
@@ -262,7 +262,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         for document in controller.books { document.book?.tearDown() }
         pictures?.stop()
         engine.stop()
-        Logs.app("quit")
+        Logs.launch("quit")
         Logs.finish()
         if options.isOwnWork { try? FileManager.default.removeItem(at: options.work) }
     }

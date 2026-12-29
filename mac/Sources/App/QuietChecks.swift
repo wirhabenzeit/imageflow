@@ -30,6 +30,6 @@ enum QuietChecks {
     }
 
     static func activate() {
-        if !isOn { NSApp.activate(ignoringOtherApps: true) }
+        if !isOn { NSApp.activate() }
     }
 }

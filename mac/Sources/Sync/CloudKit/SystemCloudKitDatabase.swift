@@ -9,8 +9,8 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     let database: CKDatabase
 
     /// Throws `unavailable` when this build has no entitlements for CloudKit. There is no other way to make one: a `CKContainer` without them ends the process.
-    public static func open() throws -> SystemCloudKitDatabase {
-        guard let entitlements = CloudKitEntitlements.ofThisProcess() else { throw CloudKitFailure("notEntitled").storeError }
+    public static func open(entitlements: CloudKitEntitlements? = .ofThisProcess()) throws -> SystemCloudKitDatabase {
+        guard let entitlements, entitlements.mayBeUsed else { throw CloudKitFailure("notEntitled").storeError }
         return SystemCloudKitDatabase(entitlements)
     }
     private init(_ entitlements: CloudKitEntitlements) {

@@ -83,29 +83,40 @@ jobs:
           path: |
             mac/.build
             mac/AgentHelper/.build
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
           # Also the build of another version of the packages: SwiftPM builds again what differs.
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-
       # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
       - run: swift --version && xcrun --show-sdk-version
       - run: swift test --package-path mac
       # The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
       - run: swift test --package-path mac/AgentHelper
-      # The package has four files of the app itself (mac/Package.swift): its windows and the editor are compiled by this alone, with the compiler and the
-      # optimizer that a release is built with. Without the editor's page and the signed parts, which a development build does without.
-      - name: Cache what the app is built with
+      # What mac/bundle.sh downloads and verifies, unpacked. The version is in that file, and it gets another one itself if these are not of it.
+      - name: Cache CEF and Sparkle
         uses: actions/cache@v5
         with:
           path: |
-            .build/cef.tar.bz2
-            .build/sparkle-*.tar.xz
-            .build/mac-agent-helper
-          key: ${{ runner.os }}-${{ runner.arch }}-app-${{ hashFiles('mac/bundle.sh') }}-${{ github.sha }}
+            .build/cef
+            .build/sparkle
+          key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-${{ hashFiles('mac/bundle.sh') }}-
-            ${{ runner.os }}-${{ runner.arch }}-app-
+            ${{ runner.os }}-${{ runner.arch }}-app-sdks-
+      - name: Cache the build of the app
+        uses: actions/cache@v5
+        with:
+          path: |
+            .build/xcode
+            .build/mac-agent-helper
+          key: ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-app-build-
+      # The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
+      - run: npm run build
+      # The package has four files of the app itself (mac/Package.swift): its windows and the editor are compiled by this alone, with the compiler and the
+      # optimizer that a release is built with.
       - name: Compile the app
         run: bash mac/build.sh
 

@@ -20,7 +20,6 @@ import UniformTypeIdentifiers
 @MainActor
 final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
     let engine: EditorEngine
-    let previewCache: PreviewCache
     /// Where the canvas reads its previews from. Removed with the app's temporary folder.
     let directory: URL
 
@@ -75,7 +74,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) var pageNote = ""
     /// Whether the user is editing in the page, as `reportEditing` last said.
     private(set) var isEditingInPage = false
-    private(set) var editBarState: EditBarState = .none
+    private(set) var editBarState: EditBarState = .none { didSet { previews.windowChanged() } }
     /// The compact or hidden strip's height, and the one an expanded strip is dragged to: less than a window's own size, so that a
     /// small window shortens the strip and not the strip the window.
     private var assetStripHeight: NSLayoutConstraint!
@@ -144,7 +143,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) var sidebar: SidebarController!
     /// The right-hand inspector pane: the layout picker with the parameter inspector below it.
     private(set) var inspector: InspectorController!
-    var coordinator = DocumentCoordinator() { didSet { chromeChanged() } }
+    var coordinator = DocumentCoordinator() { didSet { chromeChanged(); previews.windowChanged() } }
     /// `refreshChrome` is on its way (`chromeChanged`).
     var chromeDue = false
 
@@ -194,42 +193,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
     var queuedClick: CGPoint?
 
-    var previewTask: Task<Void, Never>? { didSet { chromeChanged() } }
-    /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
-    var previewPass: PreviewPass?
-    /// The sheets, by ID, whose preview lacks a picture that its template draws, or shows that one failed: not one to keep for the next launch.
-    var lackingPreviews: Set<String> = []
+    /// The previews of the sheets and the tiles of the layout picker (`BookWindowController+Previews.swift` has what others ask of it).
+    lazy var previews = PreviewPipeline(book: self)
     var captureTask: Task<Void, Never>?
-    /// The sheet whose preview file a capture wrote after the pass wrote one last.
-    var capturedSheet: Int?
-    /// Serial off-main writer for this window's preview files and immediate cache hard-links.
-    let previewWriter = PreviewFileWriter()
-    /// Monotonic per-file write tokens assigned synchronously on the main actor in FIFO submission order.
-    var previewWriteTokens: [URL: Int] = [:]
-    /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
-    /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
-    var previewGeneration = 0
-    var previewURLs: [String] = []
-    /// The book was drawn again while the pass that shows the first sheet was drawing it. That sheet is shown all the
-    /// same, and `previewURLs` are newer than the pass has.
-    var changedBeforeShown = false
     /// The book revision in the latest render URLs.
     var currentRevision: String?
-
-    /// The layout picker's batch render, one at a time: the newest state supersedes any running one. The
-    /// generation numbers them, so a cancelled batch cannot clear the reference of its replacement.
-    var layoutRenderTask: Task<Void, Never>?
-    var layoutRenderGeneration = 0
-    /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
-    var renderingLayoutKey: String? { didSet { chromeChanged() } }
-    /// Times the picker's tiles from the last choice of a sheet.
-    var tileClock: TileClock?
-    /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.
-    var layoutPreviewRenderer: PreviewRenderer?
-    /// Whether the tiles of the sheet on show are being drawn for the first time: the previews of other sheets wait for that.
-    var layoutPreviewBusy = false
-    /// The picker's tiles render at most this many pixels along their longest edge (still >= 2x Retina at max inspector width).
-    static let layoutTilePixelWidth = 320
 
     /// `directory` is the window's own, and goes with it.
     init(engine: EditorEngine, directory: URL, editing: BookEditing) {
@@ -240,7 +208,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.bookWindow = bookWindow
         self.engine = engine
         self.directory = directory
-        previewCache = PreviewCache(engine: engine.name)
         super.init(window: bookWindow)
         buildCanvasColumn()
         connectAssetStrip()
@@ -883,6 +850,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         bookWindow.title = "ImageFlow"
         let split = sidebar.split
         bookWindow.minSize = NSSize(width: split.minimumWidth, height: 440)
+        restoreWindowSize()
         bookWindow.delegate = self
         statusBar.begin(of: self)
         split.attach(to: bookWindow)
@@ -953,6 +921,19 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         report("Rendering previews…")
         openBook()
+    }
+
+    /// The window opens as large as the user made the last one, as far as the screen has room for it.
+    private func restoreWindowSize() {
+        guard let saved = PanelPreferences.windowSize else { return }
+        let least = bookWindow.minSize, room = (bookWindow.screen ?? .main)?.visibleFrame.size ?? saved
+        bookWindow.setContentSize(NSSize(width: max(least.width, min(saved.width, room.width)), height: max(least.height, min(saved.height, room.height))))
+    }
+
+    /// Only a size that the user dragged the window to is one to remember, not that of a full screen.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard notification.object as? NSWindow === bookWindow, !bookWindow.styleMask.contains(.fullScreen) else { return }
+        PanelPreferences.windowSize = bookWindow.contentRect(forFrameRect: bookWindow.frame).size
     }
 
     func showItems(_ items: [SheetItem]) {
@@ -1055,6 +1036,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// A scroll never selects a sheet: a click, the list and the keys do. The live editor stays on its sheet, also out of view.
     private func viewportChanged() {
+        previews.windowChanged()
         placeBrowser()
         editBar.availableWidth = canvas.frame.width - 24
         // Not with every step of a scroll: setting the toolbar's items lays it out again, which costs more than the scroll.
@@ -1088,7 +1070,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func select(_ index: Int) {
         if index != coordinator.requested {
             forgetQueued()
-            abandonLayoutPreviewBatch()
+            previews.abandonLayoutPreviewBatch()
             tileClock = TileClock(sheet: index)
             selectedSide = nil
         }
@@ -1378,29 +1360,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 guard !self.coordinator.isClosing else { cancelled = true; return }
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
                 if live.pictures != .drawing || self.sidebar.isPreviewOwed(index) {
-                    let file = self.previewFile(index)
-                    self.capturedSheet = index
-                    let token = self.beginPreviewWrite(for: file)
-                    let item = try await self.previewWriter.write(live.png, places: places, to: file)
-                    try Task.checkCancellation()
-                    guard !self.coordinator.isClosing else { cancelled = true; return }
-                    if self.isLatestPreviewWrite(token, for: file) {
-                        await self.prepareReplacement(item, at: index)
-                        try Task.checkCancellation()
-                        guard !self.coordinator.isClosing else { cancelled = true; return }
-                        if self.isLatestPreviewWrite(token, for: file) {
-                            self.canvas.document.sheets[index] = item
-                            self.note(live.pictures, of: index)
-                            if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
-                            self.canvas.document.displayIfNeeded()
-                        }
-                    }
+                    try await self.previews.install(live, places: places, at: index)
                 }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
                 // sheet, so the handoff completes without waiting for them.
                 // Not under a book that is older than the picture.
-                if live.pictures == .drawn, self.changesToShow.isEmpty { self.storeInCache(live.png, places: places, index: index, previewURL: preview) }
+                if live.pictures == .drawn, self.changesToShow.isEmpty { self.previews.storeInCache(live.png, places: places, index: index, previewURL: preview) }
             } catch {
                 if !Task.isCancelled && !self.coordinator.isClosing {
                     fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
@@ -1409,7 +1375,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             }
             fputs("preview spread \(index + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
             guard !cancelled, !self.coordinator.isClosing else { return }
-            if self.sidebar.isPreviewOwed(index) { self.drawOwedPictures(index) }
+            if self.sidebar.isPreviewOwed(index) { self.previews.drawOwedPictures(index) }
             self.finishEndedUI()
             self.perform(self.coordinator.completeCapture())
         }
@@ -1533,7 +1499,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if mode == .hidden, let responder = bookWindow.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
             bookWindow.makeFirstResponder(canvas)
         }
-        PanelPreferences.save("assets", mode: mode)
+        PanelPreferences.save("assets", mode: mode, persists: remembersPanels)
         if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
         refreshChrome()
     }
@@ -1606,135 +1572,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         showInspector(of: ids[requested])
     }
 
-    /// Renders the layout previews of the sheet the picker shows: one batch page, every choice's tile. The
-    /// newest state supersedes any batch still rendering; the decode runs off the main thread and its tiles
-    /// paint without reloading the picker.
-    ///
-    /// The tiles of a sheet the user has just chosen come at once, before the previews of other sheets, and without the pictures that the
-    /// template would have to draw for them (`<RenderedImage>`: a map from network tiles takes seconds). Once nothing else is
-    /// going on, they are drawn again with these; by then the editor has mostly drawn the sheet's own.
-    func renderLayoutPreviews(_ state: LayoutsState, sheet: Int) {
-        layoutRenderGeneration += 1
-        let token = layoutRenderGeneration
-        let key = state.previewKey
-        renderingLayoutKey = key
-        // After an edit there is no choice of a sheet to count from.
-        let isChosen = tileClock.map { !$0.isDone } ?? false
-        if LayoutPreviewCache.shared.cached(for: key) == nil {
-            if !isChosen { tileClock = TileClock(sheet: sheet) }
-            tileClock?.mark("asked")
-        }
-        layoutRenderTask?.cancel()
-        // The batch this one replaces holds the previews up no more: this one may itself wait for them.
-        layoutPreviewBusy = false
-        layoutRenderTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if token == self.layoutRenderGeneration {
-                    self.layoutRenderTask = nil
-                    self.layoutPreviewBusy = false
-                    self.renderingLayoutKey = nil
-                }
-            }
-            do {
-                let cache = LayoutPreviewCache.shared
-                if cache.cached(for: key) == nil {
-                    // Not after every key press.
-                    if !isChosen { try await self.waitUntilQuiet(on: sheet, afterPreviews: false) }
-                    try Task.checkCancellation()
-                    self.layoutPreviewBusy = true
-                    self.tileClock?.mark("begun")
-                    try await self.drawLayoutPreviews(state, waitForPictures: false)
-                    self.layoutPreviewBusy = false
-                }
-                if cache.isOwed(key) {
-                    try await self.waitUntilQuiet(on: sheet, afterPreviews: true)
-                    try await self.drawLayoutPreviews(state, waitForPictures: true)
-                }
-            } catch {
-                if !(error is CancellationError) && !Task.isCancelled && !self.coordinator.isClosing {
-                    fputs("Layout previews failed: \(error.localizedDescription)\n", stderr)
-                }
-            }
-        }
-    }
-
-    /// Draws one batch and shows it. A batch the picker has already moved past (the user switched sheets) is ignored there.
-    private func drawLayoutPreviews(_ state: LayoutsState, waitForPictures: Bool) async throws {
-        let batch = try await renderLayoutBatch(state.batchRenderURL, waitForPictures: waitForPictures)
-        try Task.checkCancellation()
-        tileClock?.mark("pictured")
-        let images = LayoutPreviewCache.shared.storeImages(batch.images, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
-        inspector.layoutPicker.applyImages(images, for: state.previewKey)
-        tileClock?.finish(cached: false, page: batch.times)
-    }
-
-    /// Returns when the book has settled on this sheet and nothing is being opened, saved or typed for a moment, so that drawing
-    /// maps for the tiles never competes with a handoff or a key press (the same hold Electron's book view gives its previews).
-    private func waitUntilQuiet(on sheet: Int, afterPreviews: Bool) async throws {
-        var quietSince: TimeInterval?
-        let settle: TimeInterval = !afterPreviews && layoutPreviewRenderer == nil ? 0.15 : 0.5
-        while true {
-            try Task.checkCancellation()
-            if coordinator.isClosing || requested != sheet { throw CancellationError() }
-            let now = ProcessInfo.processInfo.systemUptime
-            let idle = pending == nil && !(afterPreviews && previewTask != nil) && active == requested
-                && editBarState.kind == .none
-            if idle {
-                if quietSince == nil { quietSince = now }
-                if now - (quietSince ?? now) >= settle { return }
-            } else {
-                quietSince = nil
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-    }
-
-    /// One batch page through the picker's own preview renderer, created on demand and shared by every batch.
-    /// A shutdown between creation and use closes the fresh renderer instead of leaking it.
-    private func renderLayoutBatch(_ url: String, waitForPictures: Bool) async throws -> PreviewBatchResult {
-        try Task.checkCancellation()
-        guard !coordinator.isClosing else { throw CancellationError() }
-        if let renderer = layoutPreviewRenderer {
-            return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
-        }
-        let renderer = try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages)
-        if Task.isCancelled || coordinator.isClosing {
-            await renderer.close()
-            throw CancellationError()
-        }
-        layoutPreviewRenderer = renderer
-        // Picturing them takes the graphics process a tenth of a second, which the sheet that is being opened would wait for.
-        renderer.beforePictured = { [weak self] in
-            let end = ProcessInfo.processInfo.systemUptime + 0.4
-            while let self, self.pending != nil || self.active != self.requested, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < end { try? await Task.sleep(for: .milliseconds(8)) }
-        }
-        return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
-    }
-
-    /// Abandons the batch being drawn, if there is one. Its page stays for the next one: loading a page takes longer than what is left of a batch, and one
-    /// that waits for maps is told to stop (`pngBatch`).
-    private func abandonLayoutPreviewBatch() {
-        layoutRenderGeneration += 1
-        layoutRenderTask?.cancel()
-        layoutRenderTask = nil
-        layoutPreviewBusy = false
-        renderingLayoutKey = nil
-    }
-
-    /// Closes the picker's preview renderer, if it ever needed one. Fire-and-forget on purpose: both engines'
-    /// renderers stop their in-flight work without waiting, so nothing the shutdown waits on can hang here.
-    func closeLayoutPreviewRenderer() {
-        layoutRenderGeneration += 1
-        layoutRenderTask?.cancel()
-        layoutRenderTask = nil
-        layoutPreviewBusy = false
-        renderingLayoutKey = nil
-        guard let renderer = layoutPreviewRenderer else { return }
-        layoutPreviewRenderer = nil
-        Task { @MainActor in await renderer.close() }
-    }
-
     /// The editor viewport's CSS point under a screen point, when the pointer is over the live editor: the
     /// browser must be at least half-opaque (it sits at 0.01 while it prepares a sheet) and the point inside
     /// it. CSS y grows from the top, so an unflipped view's AppKit y, measured from the bottom, flips.
@@ -1769,9 +1606,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
-        previewTask?.cancel()
+        previews.end()
         captureTask?.cancel()
-        closeLayoutPreviewRenderer()
         removeEventMonitors()
     }
 
@@ -1803,6 +1639,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             SidebarThumbnailStore.shared.clear()
             AssetThumbnailCache.shared.clear()
             AssetThumbnailCache.large.clear()
+            ThumbnailLoader.clearCache()
             LayoutPreviewCache.shared.clear()
         }
         Task { [directory] in try? FileManager.default.removeItem(at: directory) }

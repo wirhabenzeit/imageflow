@@ -8,7 +8,7 @@ import ImageFlowEditing
 /// `check_book`, and what the other tools say of the drawn book (`check_book` in desktop/authoring-service.ts, desktop/check.ts).
 extension AgentBook {
     /// What a check of the whole book as it is saved found, while that and what else its pages show stay the same.
-    struct Baseline { let revision: String, looks: Int, report: Value, checks: AgentChecks, findings: [AgentDiagnostic] }
+    struct Baseline { let revision: String, looks: Int, report: Record, checks: AgentChecks, findings: [AgentDiagnostic] }
 
     public func check(_ asked: CheckBookArguments, by client: AgentCaller) async throws -> CheckBookResult {
         if asked.isByPageNumber, asked.expectedRevision == nil { throw AgentFailure("REVISION_REQUIRED", "Page-number previews require expectedRevision; spread IDs can be used without it.") }
@@ -95,25 +95,15 @@ extension AgentBook {
     private func drawn(_ asked: CheckBookArguments, _ book: BookSnapshot, _ draft: EditReport?, _ revision: String) async throws -> BookCheck.Outcome {
         guard let looks = await window.looks() else { throw AgentFailure.closed }
         let known = baseline.flatMap { $0.revision == revision && $0.looks == looks ? $0 : nil }
-        var request = Record()
-        for (key, value) in [("preview", try asked.preview.map { try AgentValue(encoding: $0) }), ("inspect", try asked.inspect.map { try AgentValue(encoding: $0) }),
-                             ("fixtures", try asked.fixtures.map { try AgentValue(encoding: $0) }), ("cover", asked.cover ? AgentValue(.bool(true)) : nil),
-                             ("include", asked.include.map { AgentValue(.list($0.map { .text(ExactString($0.rawValue)) })) }),
-                             ("includeTemplate", asked.includeTemplate == true ? AgentValue(.bool(true)) : nil)] as [(ExactString, AgentValue?)] {
-            if let value { request.set(key, value.value) }
-        }
         let facts = await window.originals(of: book).facts
         let originals = facts.isEmpty ? nil : try JSONParser.parse(facts).object?.object("originals").map(Record.init)
-        let sizes = AgentFailure.record((originals?.entries ?? []).filter { $0.value != .null }.map { ($0.key, $0.value) })
-        let plan = draft.map { report in
-            let references = AgentFailure.record(report.references.map { (ExactString($0.name), Value.text(ExactString($0.spread))) })
-            return Value.record(Record(["references": .record(references), "summary": .record(Record(["applied": .bool(true), "affectedSpreads": .list(report.affectedSpreads.map { .text(ExactString($0)) })]))]))
-        }
-        let outcome = try await BookCheck(script: CheckScript(reference.checks), window: window, book: book)
-            .run([("request", Value.record(request).data), ("draft", plan?.data), ("baseline", asked.fixtures == nil ? nil : known?.report.data), ("sizes", Value.record(sizes).data)])
+        func json(_ asked: (some Encodable)?) throws -> Record? { try asked.flatMap { try AgentValue(encoding: $0).value.record } }
+        let call = BookCheck.Call(preview: try json(asked.preview), inspect: try json(asked.inspect), fixtures: try json(asked.fixtures), cover: asked.cover, include: Set((asked.include ?? []).map { ExactString($0.rawValue) }),
+                                  includesTemplate: asked.includeTemplate == true, draft: draft.map(BookCheck.Draft.init), baseline: known?.report, sizes: originals ?? Record())
+        let outcome = try await BookCheck(window: window, book: book).run(call)
         // What was drawn is what the pages show only if that stayed the same meanwhile.
         if let report = outcome.baseline, let findings = outcome.findings, await window.looks() == looks {
-            baseline = Baseline(revision: revision, looks: looks, report: report, checks: try AgentValue(report.record?["checks"] ?? .null).decoded(), findings: try AgentValue(findings).decoded())
+            baseline = Baseline(revision: revision, looks: looks, report: report, checks: try AgentValue(report["checks"] ?? .null).decoded(), findings: try AgentValue(.list(findings)).decoded())
         }
         return outcome
     }
@@ -168,5 +158,10 @@ extension CheckBookResult.Draft {
     init(_ report: EditReport) {
         self.init(applied: true, changes: report.messages, unchanged: report.unchanged.isEmpty ? nil : report.unchanged, affectedSpreads: report.affectedSpreads, renumbered: report.renumbered,
                   references: AgentMap(report.references.map { ($0.name, $0.spread) }), reflow: report.reflow, affectedCover: report.affectsCover)
+    }
+}
+private extension BookCheck.Draft {
+    init(_ report: EditReport) {
+        self.init(references: AgentFailure.record(report.references.map { (ExactString($0.name), .text(ExactString($0.spread))) }), affectedSpreads: report.affectedSpreads)
     }
 }

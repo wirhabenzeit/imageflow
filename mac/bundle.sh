@@ -1,6 +1,5 @@
 #!/bin/bash
-# What the app's bundle has beside its program, for mac/build.sh, which sources this, and for the script phases of
-# mac/ImageFlow.xcodeproj, which run it:
+# What the app's bundle has beside its program. The script phases of mac/ImageFlow.xcodeproj run this, in Xcode and in mac/build.sh, which builds that project:
 #   bundle.sh sdk                      what the program is compiled with: CEF and Sparkle, downloaded and verified into .build/cef and .build/sparkle on first use
 #   bundle.sh bundle CONTENTS SCRATCH  everything else, into the Contents folder of an app
 # IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
@@ -22,8 +21,13 @@ generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
-  # What the editor page and the app's JavaScriptCore run (mac/web).
-  if [[ -d node_modules/esbuild ]]; then node mac/web/build.mjs; fi
+}
+# What the editor page runs (mac/web). Of `bundle` and not of `sdk`: only the app's own target has IMAGEFLOW_CONFIGURATION, and a release has no handle for checks in the page.
+web_code() {
+  local options=()
+  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then options=(--release); fi
+  if [[ ! -d node_modules/esbuild ]]; then lacks "mac/bundle.sh: the code of the editor page is not built anew (no node_modules/esbuild; run npm ci)"; return; fi
+  node mac/web/build.mjs ${options[@]+"${options[@]}"}
 }
 # The program that compiles templates (mac/Sources/TemplateCompiler), as npm ci installed it: the binary the Electron app ships too.
 # The Swift side speaks the protocol of one version of it, so another one is not put into the app.
@@ -103,7 +107,7 @@ lightroom_plugin() {
 # The program agents start (mac/AgentHelper), what it and the app offer them, and the skills it serves.
 agent_helper() {
   # $1 Contents folder
-  local package=mac/AgentHelper built=.build/mac-agent-helper name
+  local package=mac/AgentHelper built=.build/mac-agent-helper name names
   # Exactly the versions in its Package.resolved. The first build fetches them.
   swift build -c release --package-path "$package" --scratch-path "$built" --product imageflow-mcp --force-resolved-versions
   mkdir -p "$1/Helpers" "$1/Resources"
@@ -114,22 +118,17 @@ agent_helper() {
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
   # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
   cp resources/extension-icon.png "$1/Resources/agents/"
-  # What check_book has of the Electron app (mac/web/agent-checks.ts).
-  cp mac/web/agent-checks.generated.js "$1/Resources/agents/agent-checks.js"
   cp -R skills "$1/Resources/skills"
-  # Of the packages the MCP target of the SDK names.
-  for name in swift-sdk swift-log swift-crypto swift-system Yams; do
+  # Of every package that it is resolved with. SwiftPM names a checkout by the end of its address; the folder of checkouts itself may still have packages of an earlier version.
+  names="$(sed -n 's/.*"location" : ".*\/\([^/"]*\)".*/\1/p' "$package/Package.resolved" | sed 's/\.git$//')"
+  if [[ -z "$names" ]]; then echo "mac/bundle.sh: no packages found in $package/Package.resolved" >&2; exit 1; fi
+  for name in $names; do
     mkdir -p "$1/Resources/licenses/$name"
-    find "$built/checkouts/$name" -maxdepth 1 \( -iname 'license*' -o -iname 'notice*' \) -exec cp {} "$1/Resources/licenses/$name" \;
+    find "$built/checkouts/$name" -maxdepth 1 \( -iname 'license*' -o -iname 'licence*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cp {} "$1/Resources/licenses/$name" \;
+    if [[ -z "$(ls "$1/Resources/licenses/$name")" ]]; then echo "mac/bundle.sh: the package $name has no licence" >&2; exit 1; fi
   done
   # Built into Yams, which does not have its licence.
   cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
-}
-# The app's own is mac/Info.plist, whose variables Xcode fills in by itself. Which app it is, and its version, is in `identity`.
-app_plist() {
-  # $1 Contents folder
-  sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; ' \
-    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' mac/Info.plist > "$1/Info.plist"
 }
 # Chromium runs its processes in five apps of its own, all with one program.
 helpers() {
@@ -259,6 +258,7 @@ bundle() {
   template_compiler "$1"
   type_checker "$1"
   lightroom_plugin "$1"
+  web_code
   editor_app "$1"
   own_templates "$1"
   starters "$1"

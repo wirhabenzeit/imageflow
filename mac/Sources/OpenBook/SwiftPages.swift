@@ -8,12 +8,20 @@ import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
+extension Bundle {
+    /// A file or folder that the build puts into the app: in `Contents/Resources` on a Mac, beside the program on an iPad.
+    func appResource(_ path: String, isDirectory: Bool = false) -> URL {
+        let resources = resourceURL ?? bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        return resources.appendingPathComponent(path, isDirectory: isDirectory).absoluteURL
+    }
+}
+
 /// The pages of an open book as the app answers them: the book as it is now, made anew after each change.
 @MainActor
 public final class SwiftPages {
     /// What the pages of all books keep of their maps.
     private static let store = PageStore()
-    public static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
+    public static let editor = Bundle.main.appResource("editor", isDirectory: true)
 
     /// Where the photos of a book that a check makes up are (`IMAGEFLOW_PREVIEW_CACHE` in a check).
     private let synthetic: URL

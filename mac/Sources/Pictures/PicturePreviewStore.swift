@@ -21,6 +21,16 @@ final class PicturePreviewStore: Sendable {
     init(folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder.realPath ?? folder
+        Self.excludeFromBackup(self.folder)
+    }
+
+    /// What comes again needs no backup, and Application Support is backed up. The folder stays where the Electron app has it. A volume that cannot keep the mark is no failure.
+    private static func excludeFromBackup(_ folder: URL) {
+        var folder = folder
+        guard (try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup != true else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
 
     private func file(_ digest: String, _ type: String) -> URL { folder.appendingPathComponent(digest + "-preview-v1." + type) }

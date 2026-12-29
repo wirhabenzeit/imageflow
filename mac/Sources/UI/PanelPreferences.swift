@@ -21,13 +21,25 @@ public enum PanelPreferences {
         return CGFloat(value)
     }
 
-    /// Set while Focus Mode hides the panels: their hidden modes are not the layout the next launch should open in.
-    public static var suspended = false
-
-    public static func save(_ panel: String, mode: PanelMode, size: CGFloat? = nil) {
-        guard !suspended else { return }
+    /// `persists`: false for a window in Focus Mode, which hides its panels: those modes are not the layout the next window should open in.
+    /// Each window says so for itself.
+    public static func save(_ panel: String, mode: PanelMode, size: CGFloat? = nil, persists: Bool) {
+        guard persists else { return }
         store?.set(mode.rawValue, forKey: "panels.\(panel).mode")
         if let size { store?.set(Double(size), forKey: "panels.\(panel).size") }
+    }
+
+    /// The size the user gave a book's window last, for the next one. nil before that, and in a check.
+    public static var windowSize: CGSize? {
+        get {
+            guard let width = store?.object(forKey: "window.width") as? Double, let height = store?.object(forKey: "window.height") as? Double,
+                  width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+            return CGSize(width: width, height: height)
+        }
+        set {
+            store?.set(newValue.map { Double($0.width) }, forKey: "window.width")
+            store?.set(newValue.map { Double($0.height) }, forKey: "window.height")
+        }
     }
 
     /// Checks write nothing to the user's settings. Flags still last while the app runs, so that a book they open again finds its own.

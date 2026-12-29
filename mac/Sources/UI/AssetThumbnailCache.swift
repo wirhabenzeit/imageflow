@@ -2,6 +2,26 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+/// Tells a cache on the main actor that the system runs short of memory, as long as it is kept.
+public final class MemoryPressureWatch {
+    private let source: any DispatchSourceMemoryPressure
+
+    /// `relieve` gets `.warning` or `.critical`.
+    @MainActor
+    public init(_ relieve: @escaping @MainActor (DispatchSource.MemoryPressureEvent) -> Void) {
+        source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak source] in
+            MainActor.assumeIsolated {
+                guard let source else { return }
+                relieve(source.data.contains(.critical) ? .critical : .warning)
+            }
+        }
+        source.activate()
+    }
+
+    deinit { source.cancel() }
+}
+
 /// Downsampled asset thumbnails for the asset strip, decoded off the main thread with ImageIO.
 ///
 /// Bounded LRU keyed by file path: the strip's tiles are small, so a few hundred decoded thumbnails are
@@ -32,10 +52,17 @@ public final class AssetThumbnailCache {
     private var waiters: [String: [(CGImage?) -> Void]] = [:]
     /// Paths whose decode failed, bounded so a file that appears later is retried.
     private var failed = Set<String>()
+    private var memoryPressure: MemoryPressureWatch?
 
     init(maxEntries: Int = 160, maxPixelSize: Int = 280, maxCost: Int = 48 * 1024 * 1024) {
         (self.maxPixelSize, self.maxCost) = (maxPixelSize, maxCost)
         self.maxEntries = max(1, maxEntries)
+        memoryPressure = MemoryPressureWatch { [weak self] in self?.relieve($0) }
+    }
+
+    /// Gives memory back: the older half of what the cache may hold on a warning, and everything when it is critical. A tile keeps the picture it shows.
+    func relieve(_ pressure: DispatchSource.MemoryPressureEvent) {
+        if pressure.contains(.critical) { clear() } else { trim(entries: maxEntries / 2, cost: maxCost / 2) }
     }
 
     public func clear() {
@@ -115,7 +142,12 @@ public final class AssetThumbnailCache {
         totalCost += cost
         touch(path)
 
-        while (recency.count > maxEntries || totalCost > maxCost), recency.count > 1 {
+        trim(entries: maxEntries, cost: maxCost)
+    }
+
+    /// Drops the least recently used until no more than this is left, but never the last one.
+    private func trim(entries: Int, cost: Int) {
+        while (recency.count > entries || totalCost > cost), recency.count > 1 {
             let victim = recency.removeFirst()
             images.removeValue(forKey: victim)
             if let victimCost = costs.removeValue(forKey: victim) {

@@ -108,7 +108,7 @@ public struct AssetHeaderGeometry: Equatable {
     public var importButton: CGRect = .zero
     public var chips: [String: CGRect] = [:]
     /// Unconstrained natural width of each control (keyed by control name or `"Chip:<id>"`), so `controls()`
-    /// can honestly report `isCut` whenever a control is squeezed below its natural width.
+    /// can honestly report `isCut` whenever a control is squeezed below its natural width. Only in the checks.
     public var idealWidths: [String: CGFloat] = [:]
     public var leadingWidth: CGFloat = 0
     public var trailingWidth: CGFloat = 0
@@ -190,7 +190,11 @@ public final class AssetHeaderState {
     @ObservationIgnored public var onNewText: (() -> Void)?
     @ObservationIgnored public var onLocateFolder: (() -> Void)?
     @ObservationIgnored public var onCopyFiles: (() -> Void)?
-    @ObservationIgnored public var onManage: (() -> Void)?
+    @ObservationIgnored public var onManage: (() -> Void)? {
+        didSet { if hasManageAction != (onManage != nil) { hasManageAction = onManage != nil } }
+    }
+    /// Whether there is `onManage`, which itself is not observed.
+    public private(set) var hasManageAction = false
     @ObservationIgnored public var onImport: (() -> Void)?
 
     public init(_ list: AssetStripModel) {
@@ -213,7 +217,7 @@ public final class AssetHeaderState {
     public var showsViewMenu: Bool { activeTab != .file }
     public var showsNewText: Bool { activeTab == .text }
     /// The files have no other order or grouping; the menu there is for what is done with all of them.
-    public var showsFilesMenu: Bool { activeTab == .file && onManage != nil }
+    public var showsFilesMenu: Bool { activeTab == .file && hasManageAction }
     public var copyFilesTitle: String { outsideFiles == 1 ? "Copy 1 File into Book…" : "Copy All \(outsideFiles) Files into Book…" }
 
     public var searchFieldWidth: CGFloat {
