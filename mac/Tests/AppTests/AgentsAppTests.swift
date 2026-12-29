@@ -775,7 +775,7 @@ private extension AgentsAppTests {
             // With previews of an earlier test the page is the last to have the sheet: a click before that is for the one before.
             guard book.inspector.sections.parameters.state.spreadId == spread, !StatusBarView.workInProgress(book), book.pending == nil, book.active == book.requested,
                   let page = book.browser, page.alphaValue == 1, page.layer?.contents != nil, book.previewTask == nil, book.canvas.document.sheets.allSatisfy(\.isReadable) else { return false }
-            return try await evaluate(book, "String(Boolean(window.__imageflowSheetTest))").contains("true")
+            return try await evaluate(book, "document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.spread ?? ''") == spread
         }
     }
     func evaluate(_ book: BookWindowController, _ script: String) async throws -> String { try await book.engine.evaluate(XCTUnwrap(book.browser), script) ?? "" }
