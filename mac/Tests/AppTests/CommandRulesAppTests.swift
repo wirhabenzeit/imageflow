@@ -175,6 +175,25 @@ final class CommandRulesAppTests: AppTestCase {
         XCTAssertEqual(menuRepairs(), [false, false, false], "Menu bar Assets repair items disable after recovery")
         locate.fire()
         XCTAssertEqual(located, ["hiker"], "The menu was open while the photo came back")
+
+        // When a photo and a text share the same ID, menu validation and execution must use (kind, id) rather than colliding.
+        var photos = shown.photos
+        guard let index = photos.firstIndex(where: { $0.id == "hiker" }) else { return XCTFail("No such photo") }
+        (photos[index].sourceState, photos[index].sourcePending, photos[index].repairs) = ("unreadable", nil, ["locate", "locate-folder"])
+        let sameIDText = TextAsset(id: "hiker", title: "Same ID text", fileName: "hiker.md", excerpt: "", words: 0, originalPath: nil, usage: "", unused: true, provider: "linked", sourceState: "available", sourceProblem: nil, repairs: ["locate", "locate-folder"])
+        book.apply(assets: AssetState(photos: photos, texts: shown.texts + [sameIDText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+        strip.model.setTab(.photo)
+        strip.select(ids: ["hiker"])
+        XCTAssertEqual(menuRepairs(), [true, true, true], "Shared ID on another asset kind must not disable Locate… for the selected photo")
+
+        // Flip: photo is available, text with the same ID is unreadable; selecting the text on the Texts tab enables Locate….
+        photos[index].sourceState = "available"
+        var brokenText = sameIDText
+        brokenText.sourceState = "missing"
+        book.apply(assets: AssetState(photos: photos, texts: shown.texts + [brokenText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+        strip.model.setTab(.text)
+        strip.select(ids: ["hiker"])
+        XCTAssertEqual(menuRepairs(), [true, true, true], "Selecting the broken text with a shared photo ID must enable Locate…")
     }
 
     /// ↩, VoiceOver and a drop do the same edit, each one step of Undo.

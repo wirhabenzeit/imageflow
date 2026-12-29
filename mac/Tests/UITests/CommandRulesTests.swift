@@ -196,4 +196,39 @@ final class CommandRulesTests: XCTestCase {
         XCTAssertEqual(SpreadCommand("move", target: 3), .move(to: 3))
         XCTAssertEqual([SpreadCommand("move"), SpreadCommand("undo"), SpreadCommand("")], [nil, nil, nil])
     }
+
+    @MainActor
+    func testSidebarDeleteSpreadMenuCapturesSpreadIDAcrossInterveningRemovalAndReorder() throws {
+        func sheets(_ ids: [String]) -> ([SheetItem], SidebarState) {
+            let items = ids.map { SheetItem(url: URL(fileURLWithPath: "/tmp/\($0).png")) }
+            let acts = ids.map { _ in SidebarSheetActions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true) }
+            let state = SidebarState(ids: ids, movable: ids.map { _ in true }, swappable: ids.map { _ in false }, canUndo: false, canRedo: false, actions: acts)
+            return (items, state)
+        }
+        let model = SidebarModel()
+        var ran: [(String, Int)] = []
+        model.onAction = { ran.append(($0, $1)) }
+
+        let (initialItems, initialState) = sheets(["a", "b", "c"])
+        model.update(items: initialItems, state: initialState, selection: 0)
+        let menu = try XCTUnwrap(model.menu(for: 0))
+        guard case .item(_, _, _, let deleteA) = menu.last else { return XCTFail("Expected Delete Spread item") }
+
+        // Remove A while the context menu is open; B becomes selected at index 0.
+        let (afterRemovalItems, afterRemovalState) = sheets(["b", "c"])
+        model.update(items: afterRemovalItems, state: afterRemovalState, selection: 0)
+        deleteA()
+        XCTAssertTrue(ran.isEmpty, "Deleting removed spread A must not delete spread B")
+
+        // If A was reordered from index 0 to index 2 instead of removed, the captured menu still targets A at index 2.
+        model.update(items: initialItems, state: initialState, selection: 0)
+        let menu2 = try XCTUnwrap(model.menu(for: 0))
+        guard case .item(_, _, _, let deleteA2) = menu2.last else { return XCTFail("Expected Delete Spread item") }
+        let (reorderedItems, reorderedState) = sheets(["b", "c", "a"])
+        model.update(items: reorderedItems, state: reorderedState, selection: 0)
+        deleteA2()
+        XCTAssertEqual(ran.count, 1)
+        XCTAssertEqual(ran.first?.0, "delete")
+        XCTAssertEqual(ran.first?.1, 2, "Must delete A at its new index 2, not B at index 0")
+    }
 }

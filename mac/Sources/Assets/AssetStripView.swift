@@ -331,6 +331,8 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// The selected asset shown first in the strip.
     public var selectedID: String? { tiles.selected.first?.id }
     public var selectedIDs: [String] { tiles.selected.map(\.id) }
+    /// The selected assets with their kind, since photos, texts and files may share an ID.
+    public var selectedKeys: [AssetTilesModel.Key] { tiles.selected.map { AssetTilesModel.Key($0.kind, $0.id) } }
     /// The shown assets' IDs in strip order, for checks.
     public var displayedIDs: [String] { model.sections.flatMap { $0.assets.map(\.id) } }
 

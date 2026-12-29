@@ -167,7 +167,7 @@ final class BookEditingPlacementTests: XCTestCase {
     /// Place on Current Spread, and a drop beside the boxes: each into a box of its kind, what is left over into the set.
     func testSeveralAssetsArePlacedInOneStep() async throws {
         let editing = try await open(), before = await project(editing)
-        let planned = try await plan([photo("segla"), photo("shore"), DroppedSource("arrival", isPhoto: false), photo("no longer there")], PlacementDestination(spread: "empty"), editing)
+        let planned = try await plan([photo("segla"), photo("shore"), DroppedSource("arrival", isPhoto: false)], PlacementDestination(spread: "empty"), editing)
         XCTAssertEqual(planned.label, "Placed 3 of 3 assets")
         let isPlaced = await editing.commit(planned)
         XCTAssertTrue(isPlaced, editing.refusals.words)
@@ -288,6 +288,47 @@ final class BookEditingPlacementTests: XCTestCase {
         await step(editing) { $0.undo() }
         let undone = try await source("hero", on: "empty", editing), kept = try await source("hero", on: "full", editing)
         XCTAssertEqual([undone, kept], [nil, "shore"])
+    }
+
+    /// A concurrent edit landing while `settlePage` is awaiting must not be silently overwritten.
+    func testPlacementDuringSettlementDoesNotOverwriteConcurrentEdit() async throws {
+        let editing = try await open()
+        var ran = false
+        editing.settlePage = { [editing] in
+            guard !ran else { return nil }
+            ran = true
+            // Intervening edit enters `EditQueue` directly (as an agent or page edit does) while the drop awaits settlement.
+            let rev = await editing.session.current.snapshot.revision
+            _ = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([.placePhoto("shore", in: "hero", of: "empty", page: nil)]), label: "Intervening"))
+            return nil
+        }
+        do {
+            _ = try await editing.planPlacement(of: [photo("light")], at: hero("empty"))
+            XCTFail("Expected PlacementProblem.noPlace when destination changed during settlement")
+        } catch let problem as PlacementProblem {
+            XCTAssertEqual(problem, .noPlace)
+        }
+        let held = try await source("hero", on: "empty", editing)
+        XCTAssertEqual(held, "shore", "Intervening edit must remain intact")
+        await editing.session.abandon(within: 5)
+        editing.end()
+    }
+
+    /// A multi-photo drop must fail cleanly when one of the photos is missing, never silently substituting the next photo.
+    func testMultiPhotoDropDoesNotSilentlySubstituteMissingPhoto() async throws {
+        let editing = try await open()
+        for destination in [hero("empty"), PlacementDestination(spread: "empty")] {
+            do {
+                _ = try await editing.planPlacement(of: [photo("removed-photo"), photo("light")], at: destination)
+                XCTFail("Expected PlacementProblem.sourcesGone when a dropped photo is missing")
+            } catch let problem as PlacementProblem {
+                XCTAssertEqual(problem, .sourcesGone)
+            }
+        }
+        let held = try await source("hero", on: "empty", editing)
+        XCTAssertNil(held, "No fallback photo may be substituted into the target box")
+        await editing.session.abandon(within: 5)
+        editing.end()
     }
 }
 
