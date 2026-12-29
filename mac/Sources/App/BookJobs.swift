@@ -141,8 +141,6 @@ final class BookJobs {
     }
     private var isWithdrawn = false
 
-    /// The code of the Electron app that says what an export found.
-    private let words = CheckScript(Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/agents/agent-checks.js"))
     /// The question on show, whether to save a PDF with problems.
     let question = ExportQuestion()
     /// Nobody would answer in most checks: the PDF is saved then.
@@ -153,7 +151,7 @@ final class BookJobs {
         phase = .reviewing
         progress = nil
         let list: String
-        do { list = try await words.exportErrors(JSONEncoder().encode(errors)) } catch { list = errors.map(\.message).joined(separator: "\n") }
+        do { list = try ExportReport.exportErrors(JSONEncoder().encode(errors)) } catch { list = errors.map(\.message).joined(separator: "\n") }
         return await question.ask(ExportQuestionState(problems: list, isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.bookWindow)
     }
 
@@ -215,7 +213,7 @@ final class BookJobs {
             book.refreshChrome()
             try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
             await saved(found)
-            let words = try? await words.exportFound(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), isProof: kind == .proof)
+            let words = try? ExportReport.exportFound(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), isProof: kind == .proof)
             lastOutcome = "saved:" + place.path
             finish(notice + (words ?? Self.counts(found.errors.count, found.warnings.count)))
         } catch {
@@ -227,7 +225,7 @@ final class BookJobs {
     /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
     /// types, which stay as the last check had them; where that was of another book, a check follows.
     private func printed(_ found: PrintedBook.Finished, of state: String, _ book: Data, _ editing: BookEditing) async {
-        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), book: book),
+        guard let all = try? await ExportReport.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), book: book),
               let issues = try? SwiftPages.findings(in: all.diagnostics), let rows = try? JSONDecoder().decode([BookCheckRow].self, from: all.panel) else { return }
         let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state) : nil
         let kept = (before?.report.issues ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
