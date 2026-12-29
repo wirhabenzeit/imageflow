@@ -305,7 +305,13 @@ final class WebPagesTests: XCTestCase {
         defer { view.page.close(); window.close() }
         var lines: Set<String> = [], sizes: Set<String> = [], report: [String] = []
         // As the canvas has them: neither the sheet nor the zoom is a whole number of points.
-        for (width, scale) in [(600, 0.31), (600, 0.77), (600, 1), (607.37, 1.37), (1103.9, 1), (1103.9, 1.2), (571.6, 2), (600.4, 3.3), (600, 5.9)] as [(CGFloat, CGFloat)] {
+        var zooms: [(CGFloat, CGFloat)] = [(600, 0.31), (600, 0.77), (600, 1), (607.37, 1.37), (1103.9, 1), (1103.9, 1.2), (571.6, 2), (600.4, 3.3), (600, 5.9)]
+        // And where the page is not zoomed out but its picture is shrunk, as before macOS 27 (`leastZoom`), which a newer Mac would not try.
+        let least = WebSheetView.leastZoom, shrunk = least < 1 ? zooms.prefix(3) : []
+        defer { WebSheetView.leastZoom = least }
+        zooms += shrunk
+        for (at, (width, scale)) in zooms.enumerated() {
+            if at == zooms.count - shrunk.count { WebSheetView.leastZoom = 1 }
             view.frame.size = NSSize(width: width, height: width * 0.50397)
             view.fit(scale: scale)
             XCTAssertEqual(view.bounds.width, 1200, accuracy: 0.01)
@@ -321,7 +327,7 @@ final class WebPagesTests: XCTestCase {
             // In whole points, cut off.
             XCTAssertEqual(height + 0.5, 604, accuracy: view.slack + 0.5)
             lines.insert(parts[3])
-            report.append("\(width) × \(scale): " + parts.joined(separator: "|"))
+            report.append("\(width) × \(scale)\(WebSheetView.leastZoom == least ? "" : ", shrunk"): " + parts.joined(separator: "|"))
         }
         XCTAssertEqual(sizes, ["1200, 1200"], report.joined(separator: "\n"))
         XCTAssertEqual(lines.count, 1, report.joined(separator: "\n"))

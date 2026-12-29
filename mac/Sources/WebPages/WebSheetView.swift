@@ -21,6 +21,9 @@ public final class WebSheetView: NSView {
     public private(set) var density: CGFloat = 2
     /// The largest side of the web view, in points of the screen: beyond, the sheet is stretched.
     private static let longest: CGFloat = 6000
+    /// The least zoom of the page. Before macOS 27 WebKit draws no letter smaller than 9 points of the web view, whatever the zoom of its page: the letters of a sheet that was zoomed
+    /// out were larger than its boxes allow, and its lines broke at other words. There the page is never smaller than it is laid out, and the view shrinks its picture.
+    static var leastZoom: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 ? 1 : 0
 
     public init(frame: NSRect, url: String, frames: String?, sites: ReachableSites?, channel: PageChannel, answer: @escaping @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?) {
         super.init(frame: frame)
@@ -40,7 +43,7 @@ public final class WebSheetView: NSView {
         let backing = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let layout = fillsWindow ? NSSize(width: floor(frame.width), height: floor(frame.height)) : NSSize(width: 1200, height: floor(1200 * frame.height / frame.width + 1e-6))
         density = scale * frame.width / layout.width
-        wanted = min(density / backing, Self.longest / max(layout.width, layout.height))
+        wanted = max(Self.leastZoom, min(density / backing, Self.longest / max(layout.width, layout.height)))
         // A new frame has scaled the bounds that were set before, and scaling back leaves a trace.
         func isLayout(_ size: NSSize) -> Bool { abs(size.width - layout.width) < 0.01 && abs(size.height - layout.height) < 0.01 }
         let isOther = !isLayout(bounds.size) || !isLayout(lens.frame.size)
