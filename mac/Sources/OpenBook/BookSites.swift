@@ -3,6 +3,17 @@ import ImageFlowBook
 import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
+/// What a window does for the sites of its book (`BookSites.observe`).
+@MainActor
+public struct SitesObserver {
+    /// Shows the question, and is true if the user trusts the book.
+    public var ask: (([String]) async -> Bool)?
+    /// A word for the user, who is not asked.
+    public var onNotice: ((String) -> Void)?
+
+    public init() {}
+}
+
 /// Which sites the template of an open book may reach (ADR 0006). `TemplateGate` decides, from what the template declares and what the user allowed this book on this Mac; this
 /// reads both, asks the user and has the session keep the answer. The pages are made with what came of it.
 @MainActor
@@ -13,12 +24,14 @@ public final class BookSites {
     public private(set) var allowed: [String] = []
     public var isAllowed: Bool { !allowed.isEmpty }
 
-    /// Shows the question, and is true if the user trusts the book.
-    public var ask: (([String]) async -> Bool)? { didSet { lookSoon() } }
+    private let observers = Observers<SitesObserver>()
+    /// Attaches a window, until its token is cancelled or gone.
+    public func observe(_ observer: SitesObserver) -> ObservationToken {
+        defer { lookSoon() }
+        return observers.add(observer)
+    }
     /// `allowed` is another one.
     public var onChange: (() -> Void)?
-    /// A word for the user, who is not asked.
-    public var onNotice: ((String) -> Void)?
 
     /// The hashes of the templates that ImageFlow ships or has shipped, which `build.sh` puts into the app.
     nonisolated private static let own: Set<String> = {
@@ -57,6 +70,7 @@ public final class BookSites {
         isEnded = true
         following?.cancel()
         looking?.cancel()
+        observers.removeAll()
     }
 
     /// The user trusts the book no longer. It reaches nothing from here on, and they are asked again when it is opened the next time, or its template is another one.
@@ -104,7 +118,7 @@ public final class BookSites {
         reachable.set(allowed)
         if isOther { onChange?() }
         if !step.record.isEmpty { await keep(step.record, step.recordHash) }
-        if let notice = step.notice { onNotice?(notice) }
+        if let notice = step.notice { observers.each { $0.onNotice?(notice) } }
         if let template, !step.question.isEmpty { question(step.question, template) }
     }
 
@@ -115,12 +129,17 @@ public final class BookSites {
         return TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
     }
 
-    /// The book does not wait for the answer. One question at a time: what comes meanwhile is looked at after it.
+    /// The book does not wait for the answer. One question at a time: what comes meanwhile is looked at after it. One window asks. If it closes before the user has answered, that was no
+    /// answer, and another one asks.
     private func question(_ sites: [String], _ template: TemplateSites) {
-        guard let ask, !isAsking else { return }
+        guard !observers.isEmpty, !isAsking else { return }
         isAsking = true
         Task {
-            let isTrusted = await ask(sites)
+            var isTrusted = false
+            while !isEnded, let window = observers.first {
+                isTrusted = await observers.first { await $0.ask?(sites) } ?? false
+                if window.isActive || isTrusted { break }
+            }
             isAsking = false
             guard !isEnded else { return }
             if isTrusted { await keep(sites, template.hash) } else { gate.decline(template) }

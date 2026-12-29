@@ -87,34 +87,34 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             QuietChecks.beep()
             return
         }
-        let editing = book.editing, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
+        let edits = book.bookSettings, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
         let shown = settings.basis?.book
-        editing.begin {
-            // As any setting of the whole book, it is the same one in any book.
-            if await editing.edit([.selectFormat(ExactString(format))], label: "Format changed to " + label, basedOn: shown, ifStale: .apply) { return }
+        book.begin { [weak book] in
+            if await edits.select(format: format, label: "Format changed to " + label, shown: shown) { return }
             settings.revert()
+            book?.refreshBookSettings()
         }
     }
 
-    /// A setting of the whole book, as one step of Undo. It is about no sheet: whether the Inspector shows one yet does not matter.
+    /// A setting of the whole book, as one step of Undo. It is about no sheet: whether the Inspector shows one yet does not matter. `basis`: what its control showed. If the setting has another
+    /// value since, whoever set it, the edit is refused (`BookSettingEdits`), and the control shows that value.
     func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
         guard book.acceptsEdits else {
             // A commit that could not run must not keep showing the value nothing took.
             model.settings.revert()
-            book.editing.refuse(InspectorController.notTaken)
+            book.refuse(InspectorController.notTaken)
             return
         }
-        let editing = book.editing, settings = model.settings
+        let edits = book.bookSettings, settings = model.settings
         let label = (settings.state?.field(target.editPath)?.label ?? target.key.text) + " updated"
-        editing.begin { [weak book] in
-            if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: InspectorController.rule(for: basis, scope: target.scope)) { return }
+        book.begin { [weak book] in
+            if await edits.set(target, to: value, label: label, shown: basis?.book) { return }
             settings.revert(target.editPath)
-            book?.refreshInspector()
+            book?.refreshBookSettings()
         }
     }
 
-    /// The document sections of an inspector state the window received: the Book settings section shows the
-    /// same document parameters the inspector does, whichever sheet the state describes.
+    /// The settings of the whole book, as the window has read them (`BookWindowController.refreshBookSettings`). They are about no sheet.
     func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
         // As in the Inspector: controls that go enter what they hold back first.
         if !model.settings.keepsControls(for: state) { model.settings.commitPending() }

@@ -9,7 +9,12 @@ final class InspectorAsset {
     private unowned let book: BookWindowController
     private let sections: InspectorSections
     private var model: AssetInspectorModel { sections.asset }
-    private var shown: (kind: AssetKind, id: String)? { didSet { book.workspace.select(asset: shown.map { AssetItem.key($0.kind, $0.id) }) } }
+    private var shown: (kind: AssetKind, id: String)? {
+        didSet {
+            book.workspace.select(asset: shown.map { AssetItem.key($0.kind, $0.id) })
+            book.readUnsettledPanels()
+        }
+    }
     /// An answer that a later question has overtaken is not shown.
     private var asked = 0
 
@@ -56,10 +61,10 @@ final class InspectorAsset {
         let editing = book.editing
         guard book.acceptsEdits else {
             ifRefused()
-            book.editing.refuse(InspectorController.notTaken)
+            book.refuse(InspectorController.notTaken)
             return
         }
-        editing.begin { [weak self] in
+        book.begin { [weak self] in
             // It names its asset, and means the same whatever else is changed.
             if await !editing.edit(operations, label: label, basedOn: nil, ifStale: .apply) { ifRefused() }
             self?.refresh()

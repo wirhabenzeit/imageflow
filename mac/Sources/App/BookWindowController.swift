@@ -75,9 +75,15 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// The typed document window owned by this window controller (also exposed via `NSWindowController.window`).
     let bookWindow: BookDocumentWindow
-    private var isTornDown = false
+    private var isTornDown = false, isClosed = false
     /// Edits the book. The `NSDocument` that owns the window saves it.
     let editing: BookEditing
+    /// This window among those that show the book: what it asks for is done in its name (`BookEditing.origin`).
+    var observation: ObservationToken!
+    /// Of the book's drawings, pictures and sites.
+    var otherObservations: [ObservationToken] = []
+    /// The edits that this window makes to the settings of the whole book.
+    private(set) lazy var bookSettings = BookSettingEdits(editing)
     /// The changes that are not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
     var changesToShow: [(number: Int, sheets: Set<String>?)] = []
     /// The book whose sheets the sidebar lists.
@@ -847,10 +853,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         editorBridge.end()
     }
 
-    /// The document of the window is closed, and the app goes on with others: ends what belongs to this window. The document has saved
-    /// the book before.
+    /// The window is closed, with its document or while the book stays open in another window: ends what belongs to this window, and nothing of the book itself (`BookDocument.close`). What was
+    /// entered here is in the book. Safe to call again.
     func closeWithDocument() {
+        guard !isClosed else { return }
+        isClosed = true
         coordinator.beginClosing()
+        disconnectEditing()
         opening?.cancel()
         bookPresentation?.end()
         textEditors.end()
@@ -858,7 +867,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         jobs.end()
         check.close()
         canvasShows.end()
-        editing.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
         editorBridge.closePageChannel()
@@ -868,8 +876,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.document.sheets = []
         SheetImageCache.shared.evict(itemIDs: sheetIDs, owner: ObjectIdentifier(canvas.document))
         SidebarThumbnailStore.shared.evict(itemIDs: sheetIDs)
-        let openBooks = (NSDocumentController.shared as? BookDocumentController)?.books.filter { $0.book !== self }.count ?? 0
-        if openBooks == 0 {
+        let hasOthers = (NSDocumentController.shared as? BookDocumentController)?.books.contains { $0.books.contains { $0 !== self } } == true
+        if !hasOthers {
             SheetImageCache.shared.clear()
             SidebarThumbnailStore.shared.clear()
             AssetThumbnailCache.shared.clear()

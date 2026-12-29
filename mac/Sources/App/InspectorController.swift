@@ -22,6 +22,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private var side: SidePane!
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
     private(set) var stateSheet: String?
+    /// The page of it, if its pages have a layout each.
+    private var statePage: PageSide?
     /// The files of the book, for a setting that names one.
     private(set) var files: [InspectorForm.File] = []
     /// Of which book the picker's state is.
@@ -38,7 +40,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let attached: [String]
     }
     private var photoSelection: PhotoSelection? {
-        didSet { book.workspace.select(photo: photoSelection.map { .init(spread: $0.spread, page: $0.page, box: $0.box) }) }
+        didSet {
+            book.workspace.select(photo: photoSelection.map { .init(spread: $0.spread, page: $0.page, box: $0.box) })
+            // With a photo the Inspector is read for it all the same (`updateEditBarState`).
+            if photoSelection == nil { book.readUnsettledPanels() }
+        }
     }
     private var selectedPhotoState: InspectorForm?
     /// Whether the selected-photo section is active (a crop editor is open on the canvas).
@@ -142,7 +148,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Applies a state reply for the requested sheet: cached previews paint at once, and a spread the cache cannot answer
     /// asks the book for a fresh batch — unless that very batch is already rendering.
     func applyLayouts(_ state: LayoutsState, revision: BookRevision? = nil) {
-        stateSheet = state.spreadId
+        (stateSheet, statePage) = (state.spreadId, state.page.flatMap(PageSide.init))
         layoutsRevision = revision
         let hasBatch = !state.previewKey.isEmpty && !state.batchRenderURL.isEmpty && !state.choices.isEmpty
         layoutsPreviewKey = hasBatch ? state.previewKey : nil
@@ -207,13 +213,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// The book is another one, in which all that the panels show is the same: they were not read again. What is chosen there from now on is meant for this book.
     /// An edit is refused once the book it was chosen against is too long ago to be compared with the one there is (`EditQueue.known`).
     func bookMoved(to revision: BookRevision) {
-        let workspace = book.workspace
-        if stateSheet == workspace.requestedSheetID, stateSheet != nil, workspace.isSettled(.layouts) { layoutsRevision = revision }
+        let workspace = book.workspace, settings = book.sidebar.model.settings
+        if workspace.isSettled(.bookSettings), let state = settings.state, settings.basis?.book != revision { settings.apply(state, revision: revision.id) }
+        if stateSheet != nil, workspace.isAbout(stateSheet, page: statePage), workspace.isSettled(.layouts) { layoutsRevision = revision }
         guard inspectorSheet == workspace.requestedSheetID, inspectorSheet != nil, workspace.isSettled(.inspector), sections.parameters.basis?.book != revision else { return }
         sections.parameters.apply(sections.parameters.state, revision: revision.id)
         if let selectedPhotoState { sections.photo.apply(selectedPhotoState, revision: revision.id) }
-        let settings = book.sidebar.model.settings
-        if let state = settings.state { settings.apply(state, revision: revision.id) }
     }
 
     /// Tracks the crop editor's published state: an open crop editor names its box (and attached edit paths), which
@@ -246,7 +251,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// The book has no sheet left: nothing of the last one stays to be changed.
     func showNoSheet() {
-        (stateSheet, inspectorSheet, inspectorState, layoutsRevision, layoutsPreviewKey) = (nil, nil, nil, nil, nil)
+        (stateSheet, statePage, inspectorSheet, inspectorState, layoutsRevision, layoutsPreviewKey) = (nil, nil, nil, nil, nil, nil)
         tilesAreDue = false
         photoSelection = nil
         selectedPhotoState = nil
@@ -260,8 +265,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Shows what the book has, after a choice that it did not take.
     func showBook() {
         sections.parameters.apply(sections.parameters.state, revision: sections.parameters.basis?.revision)
-        book.refreshLayouts()
-        book.refreshInspector()
+        book.refreshSheetPanels()
+        book.refreshBookSettings()
     }
 
     /// Rebuilds the photo picker when the asset strip's photos change.
@@ -314,8 +319,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A choice clicked in the picker: the sheet's layout switches.
     func perform(_ definition: String) {
         let state = layoutPicker.state
-        // Another sheet is chosen, whose layouts are not on show yet.
-        guard stateSheet == book.workspace.requestedSheetID else { return }
+        // Another sheet or page is chosen, whose layouts are not on show yet.
+        guard book.workspace.isAbout(stateSheet, page: statePage) else { return }
         change(.layout(definition: definition), spread: state.spreadId, page: state.page)
     }
 
@@ -368,9 +373,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// What the user chose in the form is of the sheet it shows.
     private func change(_ operations: [EditOperation], label: String) {
         let editing = book.editing
-        guard book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.editing.refuse(Self.notTaken) }
+        guard book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.refuse(Self.notTaken) }
         sections.parameters.commitPending()
-        editing.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
+        book.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
     }
 
     /// Why a value is not in the book when the window takes none.
@@ -386,7 +391,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             case .selectedParameter, .replacePhoto: sections.photo.apply(selectedPhotoState)
             default: break
             }
-            return book.editing.refuse(Self.notTaken)
+            return book.refuse(Self.notTaken)
         }
         send(change, spread: spread, page: page, basis: basis, to: book.editing)
     }
@@ -400,24 +405,27 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             book.switchLayout(of: spread, page: page, to: definition, shown: shown?.state.spreadId == spread ? shown : nil,
                               ifStale: basis.map { Self.rule(for: $0) } ?? .apply)
         case .parameter(let target, let value):
-            // The control was of that sheet: the form may show another one by now.
+            // One of the whole book is not made here (`perform`). The control was of that sheet: the form may show another one by now.
             let label = (sections.parameters.state.field(target.editPath)?.label ?? target.key.text) + " updated"
-            editing.begin { [self] in
-                if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: target.scope)) { return }
+            book.begin { [self] in
+                if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
                 sections.parameters.revert(target.editPath)
                 book.refreshInspector()
             }
         case .selectedParameter(let target, let value, _):
             let label = (selectedPhotoState?.field(target.editPath)?.label ?? target.key.text) + " updated"
-            editing.begin { [self] in
-                if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: target, in: basis)) { return }
+            book.begin { [self] in
+                // One that the template marked there may be of the whole book, and is made as in the sidebar.
+                let isMade = target.sheet == nil ? await book.bookSettings.set(target, to: value, label: label, shown: basis?.book)
+                    : await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: target, in: basis))
+                if isMade { return }
                 sections.photo.revert(target.editPath)
                 book.refreshInspector()
             }
         case .replacePhoto(let photo, let selection):
             let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page.flatMap(PageSide.init))
             let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
-            editing.begin { [self] in
+            book.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.
                 if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
                 book.refreshInspector()
@@ -427,12 +435,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     static func address(scope: String, key: String, spread: String, page: String?) -> ParameterAddress {
         scope == "document" ? ParameterAddress(sheet: nil, key: ExactString(key)) : ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), key: ExactString(key))
     }
-    /// A setting of the whole book is the same one in any book.
-    static func rule(for basis: ControlBasis?, scope: String) -> EditRequest.StaleRule { scope == "document" ? .apply : rule(for: basis) }
-    /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the whole book, of the layout or an element of it,
-    /// or of another box. Which photo that one held is not known here, so nothing of the sheet may be another than was shown.
+    /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the layout or an element of it, or of another box. Which photo that one held is not known here, so nothing of the sheet may be another than was shown.
     private static func rule(for address: ParameterAddress, in basis: ControlBasis?) -> EditRequest.StaleRule {
-        guard address.sheet != nil else { return .apply }
         if case .box(let id) = address.owner { return id.text == basis?.box ? rule(for: basis) : .applyBeside }
         var layout = basis
         layout?.box = nil
@@ -452,7 +456,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // Again if the user went on meanwhile.
         while uncommittedNotice != nil {
             commitPending()
-            if uncommittedNotice != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
+            if uncommittedNotice != nil, editing.refusals.count == refused { book.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()
             guard editing.refusals.count == refused else { return editing.refusals.words }
         }

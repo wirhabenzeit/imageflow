@@ -5,6 +5,17 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowSyncSchedule
 
+/// What a window is told of the pictures of its book (`DocumentPictures.observe`).
+@MainActor
+public struct PicturesObserver {
+    /// Something that a list of them shows is another one, a thumbnail included.
+    public var onStripChange: (() -> Void)?
+    /// How many of the previews on their way are here; nil once there are none.
+    public var onProgress: ((PictureProgress?) -> Void)?
+
+    public init() {}
+}
+
 /// The pictures of an open book, in a library or in files, and its linked texts and parameter files. They follow the book as it is edited, and what is learned of
 /// them is written into it.
 @MainActor
@@ -16,14 +27,17 @@ public final class DocumentPictures {
     public var onChange: ((Set<String>) -> Void)?
     /// These linked texts and parameter files hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
     public var onLinkedChange: ((Set<String>) -> Void)?
-    /// Something that a list of them shows is another one, a thumbnail included.
-    public var onStripChange: (() -> Void)?
+    private let observers = Observers<PicturesObserver>()
+    /// Attaches a list of them, or what shows how many are on their way. Each is told until its token is cancelled or gone, and how far they are at once.
+    public func observe(_ observer: PicturesObserver) -> ObservationToken {
+        observer.onProgress?(progress)
+        return observers.add(observer)
+    }
     /// These linked texts and files have another name in their folder now.
     public var onRenamed: (([FoundOriginal]) -> Void)?
     /// The pictures and files of the book that was just opened, or of a version that came from outside, were looked for.
     public var onFollowed: (() -> Void)?
     /// How many of the previews on their way are here; nil once there are none.
-    public var onProgress: ((PictureProgress?) -> Void)? { didSet { onProgress?(progress) } }
     public private(set) var progress: PictureProgress?
 
     private let own: OpenBookPictures
@@ -65,7 +79,7 @@ public final class DocumentPictures {
                     case .renamed(let found): onRenamed?(found)
                     case .progress(let next):
                         progress = next
-                        onProgress?(next)
+                        observers.each { $0.onProgress?(next) }
                     }
                 }
             },
@@ -160,7 +174,7 @@ public final class DocumentPictures {
     private var known: [String: PictureDetails]?, changes = 0
     private func stripChanged() {
         (known, changes) = (nil, changes + 1)
-        onStripChange?()
+        observers.each { $0.onStripChange?() }
     }
     /// Every picture as the pages of the book draw it.
     public func forPages() async -> [String: PagePicture] { await own.forPages() }
@@ -201,11 +215,15 @@ public final class DocumentPictures {
     public func retry() { Task { [own] in await own.retry() } }
     /// Has their libraries hand these photos over anew.
     public func refresh(_ ids: Set<String>) { Task { [own] in await own.refresh(ids) } }
-    public private(set) var isEditing = false
-    /// While the user edits in the page, no change is told.
-    public func setEditing(_ editing: Bool) {
-        isEditing = editing
-        let before = editingTold
+    /// Whose pages the user edits in, each window's for itself.
+    private var editors: Set<ObjectIdentifier> = []
+    public var isEditing: Bool { !editors.isEmpty }
+    /// While the user edits in the page of a window, no change is told. `editor`: which one; it says so too when it goes.
+    public func setEditing(_ isEditingThere: Bool, in editor: AnyObject) {
+        let wasEditing = isEditing
+        if isEditingThere { editors.insert(ObjectIdentifier(editor)) } else { editors.remove(ObjectIdentifier(editor)) }
+        guard isEditing != wasEditing else { return }
+        let editing = isEditing, before = editingTold
         editingTold = Task { [own] in
             await before?.value
             await own.setEditing(editing)
@@ -216,7 +234,8 @@ public final class DocumentPictures {
     /// The book is closed.
     public func close() {
         for task in following { task.cancel() }
-        (following, onChange, onLinkedChange, onStripChange, onProgress, onRenamed, onFollowed) = ([], nil, nil, nil, nil, nil, nil)
+        (following, onChange, onLinkedChange, onRenamed, onFollowed) = ([], nil, nil, nil, nil)
+        observers.removeAll()
         Task { [own] in await own.close() }
     }
 }

@@ -1,3 +1,4 @@
+import ImageFlowBookCore
 import Observation
 import XCTest
 @testable import ImageFlowUI
@@ -140,11 +141,11 @@ final class BookWorkspaceTests: XCTestCase {
 
     func testAnEditOfAnotherSheetReadsNeitherLayoutsNorInspector() {
         let one = workspace("a")
-        XCTAssertEqual(one.refreshScope(for: ["b"], concernsSources: false), .init(sheets: true, layouts: false, inspector: false, assets: false))
-        XCTAssertEqual(one.refreshScope(for: ["b", "c"], concernsSources: true), .init(sheets: true, layouts: false, inspector: false, assets: true))
-        XCTAssertEqual(one.refreshScope(for: [], concernsSources: true), .init(sheets: true, layouts: false, inspector: false, assets: true), "a photo was imported")
-        XCTAssertEqual(one.refreshScope(for: ["b", "a"], concernsSources: false), .init(sheets: true, layouts: true, inspector: true, assets: false))
-        XCTAssertEqual(one.refreshScope(for: nil, concernsSources: false), .init(sheets: true, layouts: true, inspector: true, assets: false), "the whole book")
+        XCTAssertEqual(one.refreshScope(for: ["b"], concernsSources: false), .init(sheets: true, layouts: false, inspector: false, bookSettings: false, assets: false))
+        XCTAssertEqual(one.refreshScope(for: ["b", "c"], concernsSources: true), .init(sheets: true, layouts: false, inspector: false, bookSettings: false, assets: true))
+        XCTAssertEqual(one.refreshScope(for: [], concernsSources: true), .init(sheets: true, layouts: false, inspector: false, bookSettings: false, assets: true), "a photo was imported")
+        XCTAssertEqual(one.refreshScope(for: ["b", "a"], concernsSources: false), .init(sheets: true, layouts: true, inspector: true, bookSettings: false, assets: false))
+        XCTAssertEqual(one.refreshScope(for: nil, concernsSources: false), .init(sheets: true, layouts: true, inspector: true, bookSettings: true, assets: false), "the whole book")
         one.request("b")
         XCTAssertTrue(one.refreshScope(for: ["b"], concernsSources: false).inspector, "as the user has it now")
         one.request(nil)
@@ -170,5 +171,90 @@ final class BookWorkspaceTests: XCTestCase {
         XCTAssertFalse(one.takes(old), "of a sheet that the user has left")
         one.show(sheetIDs: [".cover", "b", "a"])
         XCTAssertTrue(one.takes(new), "the sheet is at another place, and the same")
+    }
+
+    func testAnAnswerFromBeforeTheUserLeftIsNotShownWhenTheyAreBack() {
+        for panel in [WorkspacePanel.layouts, .inspector] {
+            let one = workspace("a"), first = one.read(panel, of: "a")
+            one.request("b")
+            let other = one.read(panel, of: "b")
+            one.request("a")
+            let second = one.read(panel, of: "a")
+            XCTAssertFalse(one.takes(first), "the sheet is the same, and the book may be another one by now")
+            XCTAssertFalse(one.takes(other))
+            XCTAssertFalse(one.isSettled(panel))
+            XCTAssertTrue(one.takes(second))
+            XCTAssertTrue(one.isSettled(panel))
+        }
+    }
+
+    func testAnAnswerOfTheOtherPageIsNotShown() {
+        let one = workspace("a")
+        one.request(page: .left)
+        let left = one.read(.inspector, of: "a", page: .left), layouts = one.read(.layouts, of: "a", page: .left)
+        one.request(page: .right)
+        XCTAssertFalse(one.takes(left))
+        XCTAssertFalse(one.takes(layouts))
+        XCTAssertFalse(one.isAbout("a", page: .left), "a click on a tile of the left page")
+        XCTAssertTrue(one.isAbout("a", page: .right))
+        let right = one.read(.inspector, of: "a", page: .right), wrong = one.read(.inspector, of: "a", page: .left)
+        XCTAssertFalse(one.takes(wrong), "asked for a page that is not selected")
+        XCTAssertTrue(one.takes(right))
+        one.request(page: nil)
+        XCTAssertTrue(one.isAbout("a", page: nil), "both pages have one layout now")
+        one.request(page: .right)
+        one.request("a")
+        XCTAssertEqual(one.requestedPage, .right, "the same sheet again")
+        one.request("b")
+        XCTAssertNil(one.requestedPage, "a page is one of its sheet")
+        one.request(nil)
+        one.request(page: .left)
+        XCTAssertNil(one.requestedPage)
+    }
+
+    func testEveryStepOfASliderIsShownUntilANewerOneIs() {
+        let one = workspace("a")
+        one.request(page: .left)
+        let generation = one.selectionGeneration, steps = (0..<5).map { _ in one.read(.inspector, of: "a", page: .left) }
+        for step in [steps[0], steps[1], steps[3]] {
+            // The editor tells of the same selection again and again, and the panels are other ones.
+            one.follow(requested: 1, active: 1)
+            one.request(page: .left)
+            one.select(photo: nil)
+            one.show(sheetIDs: one.sheetIDs.reversed())
+            one.show(sheetIDs: sheets)
+            XCTAssertTrue(one.takes(step))
+        }
+        XCTAssertEqual(one.selectionGeneration, generation)
+        XCTAssertFalse(one.takes(steps[2]), "older than what is shown")
+        XCTAssertTrue(one.takes(steps[4]))
+    }
+
+    func testAnAnswerFromBeforeAnotherSubjectIsNotShown() {
+        let one = workspace("a"), sheet = one.read(.inspector, of: "a")
+        one.select(photo: .init(spread: "a", page: nil, box: "hero"))
+        let photo = one.read(.inspector, of: "a")
+        one.select(photo: nil)
+        XCTAssertEqual(one.inspectorSubject, .sheet("a"))
+        XCTAssertFalse(one.takes(sheet))
+        XCTAssertFalse(one.takes(photo))
+        XCTAssertTrue(one.takes(one.read(.inspector, of: "a")))
+        let before = one.read(.inspector, of: "a")
+        one.select(asset: "photo:shore")
+        XCTAssertFalse(one.takes(before))
+        XCTAssertTrue(one.takes(one.read(.inspector, of: "a")), "the sheet's settings are kept up to date behind it")
+    }
+
+    func testTheSettingsOfTheBookAreReadWhateverIsSelected() {
+        let one = BookWorkspace(), empty = one.read(.bookSettings)
+        XCTAssertTrue(one.takes(empty), "in a book without sheets")
+        one.show(sheetIDs: sheets)
+        let first = one.read(.bookSettings), second = one.read(.bookSettings)
+        one.request("b")
+        one.request(page: .right)
+        XCTAssertTrue(one.takes(second))
+        XCTAssertFalse(one.takes(first), "older than what is shown")
+        XCTAssertTrue(one.isSettled(.bookSettings))
+        XCTAssertEqual(one.readings(of: .inspector), 0)
     }
 }

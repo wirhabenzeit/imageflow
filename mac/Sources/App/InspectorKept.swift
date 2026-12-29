@@ -95,10 +95,10 @@ final class InspectorKept {
     private func send(_ operation: EditOperation, _ label: String, _ rule: EditRequest.StaleRule) {
         guard let shown, !isBusy else { return }
         let editing = book.editing
-        guard book.acceptsEdits else { return editing.refuse(InspectorController.notTaken) }
+        guard book.acceptsEdits else { return book.refuse(InspectorController.notTaken) }
         isBusy = true
         refresh()
-        editing.begin { [self] in
+        book.begin { [self] in
             await editing.edit([operation], label: label, basedOn: shown.revision, ifStale: rule)
             isBusy = false
             // The book has it, or the list was out of date.

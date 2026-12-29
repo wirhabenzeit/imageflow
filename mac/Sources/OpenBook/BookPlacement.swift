@@ -137,7 +137,7 @@ extension BookEditing {
         // Never silently drop a missing source and substitute another photo into its slot.
         guard sources.allSatisfy({ before.lists($0) }) else { throw PlacementProblem.sourcesGone }
         guard let expected = expecting ?? before.destinationSnapshot(at: destination, sourceCount: sources.count) else { throw PlacementProblem.noPlace }
-        if await settlePage?() != nil { return nil }
+        if await settlePages() != nil { return nil }
         let (book, snapshot) = try await queue.book()
         guard book.matches(expected) else { throw PlacementProblem.noPlace }
         guard sources.allSatisfy({ book.lists($0) }) else { throw PlacementProblem.sourcesGone }
@@ -159,7 +159,7 @@ extension BookEditing {
         guard before.content(of: ExactString(box), on: from, page: side).source == source.id else { throw PlacementProblem.sourcesGone }
         guard let sourceExpected = before.destinationSnapshot(at: fromDestination, sourceCount: 1),
               let expected = expecting ?? before.destinationSnapshot(at: destination, sourceCount: 1) else { throw PlacementProblem.noPlace }
-        if await settlePage?() != nil { return nil }
+        if await settlePages() != nil { return nil }
         let (book, snapshot) = try await queue.book()
         guard book.matches(sourceExpected), book.content(of: ExactString(box), on: from, page: side).source == source.id else { throw PlacementProblem.sourcesGone }
         guard book.matches(expected), let target = destination.box, book.sheet(destination.sheet) != nil else { throw PlacementProblem.noPlace }

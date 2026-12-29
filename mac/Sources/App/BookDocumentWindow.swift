@@ -9,13 +9,15 @@ import UniformTypeIdentifiers
 /// While text is typed, in a native field or in the page, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back
 /// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the Edit menu uses `undoBook:` / `redoBook:` via the responder chain. `UndoRouting` says what they are about.
 final class BookDocumentWindow: NSWindow {
-    private var document: BookDocument? { windowController?.document as? BookDocument }
+    /// The window's own, of those that the document may have.
+    private var book: BookWindowController? { windowController as? BookWindowController }
+    private var document: BookDocument? { book?.document as? BookDocument }
 
     /// A field is being typed in from here on, or not any more.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         defer {
             document?.sync?.focusChanged()
-            document?.book?.historyChanged()
+            book?.historyChanged()
         }
         return super.makeFirstResponder(responder)
     }
@@ -29,7 +31,7 @@ final class BookDocumentWindow: NSWindow {
 
     /// ⇧W, which is no key equivalent for AppKit without Command: it comes here when nothing in the window has taken it as text.
     override func keyDown(with event: NSEvent) {
-        if document?.book?.presents(event) == true { return }
+        if book?.presents(event) == true { return }
         guard CheckMode.isOn else { return super.keyDown(with: event) }
         // A key that nothing takes beeps, and a check presses many. The last responder does that, which is the window's controller and not the window.
         var last: NSResponder = self
@@ -48,8 +50,8 @@ final class BookDocumentWindow: NSWindow {
     @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(in: self).perform(.redo, sender) }
 
     /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.
-    @objc func delete(_ sender: Any?) { document?.book?.deleteSelectedSpread() }
-    private func offersDelete() -> Bool { document?.book.map { $0.sidebar.hasFocus && $0.allows(.delete) } ?? false }
+    @objc func delete(_ sender: Any?) { book?.deleteSelectedSpread() }
+    private func offersDelete() -> Bool { book.map { $0.sidebar.hasFocus && $0.allows(.delete) } ?? false }
 
     private func offers(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         item.action == #selector(delete(_:)) ? offersDelete() : UndoRouting.validate(item, UndoRouting.resolve(in: self))

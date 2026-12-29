@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookPages
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 
 /// A book on the whole screen, without the editor around it: the presentation of the Electron app (desktop/presentation-windows.ts), whose page this is
@@ -55,7 +56,9 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         channel.onChange = { [weak self, weak channel] connected in
             if !connected, channel?.hasEnded == true { Task { self?.end(problem: "The presentation has stopped. The book is not affected.") } }
         }
-        editing.onBook = { [weak channel] in channel?.post(AppEventBookChanged.self, $0) }
+        var observer = BookObserver()
+        observer.onBook = { [weak channel] in channel?.post(AppEventBookChanged.self, $0) }
+        observation = editing.observe(observer)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         fit()
         QuietChecks.keepBack(window)
@@ -63,6 +66,8 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         window.makeFirstResponder(view)
     }
 
+    /// Of the book, beside that of the window it was started from.
+    private var observation: ObservationToken?
     var isEnded: Bool { onEnd == nil }
 
     /// Closes the window and its page. Safe to call again.
@@ -71,7 +76,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         self.onEnd = nil
         if Self.current === self { Self.current = nil }
         NotificationCenter.default.removeObserver(self)
-        editing.onBook = nil
+        observation?.cancel()
         showMenuBar()
         window.delegate = nil
         window.orderOut(nil)

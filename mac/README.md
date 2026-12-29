@@ -940,9 +940,10 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 
 | | |
 | --- | --- |
-| `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
-| `BookPanels` | What the window asks for the panels, by spread: the sheets with the facts of the book (`ShownSheets`), layouts, Inspector. `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
+| `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the pages and the windows what each change of the book changed, and is the document's Undo history. [Several windows](#several-windows-of-one-book) may observe it. |
+| `BookPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
 | `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
+| `BookSettingEdits` | One per window: the edits of the book's parameters and format, one after another, refused if [somebody else](#edits-from-the-native-controls) has changed the same setting. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. |
 | `LocalDrawings` | Has the sheets and layout tiles drawn, and decides which are drawn again: those that draw something else of the book, its pictures, its texts or its template than before. |
 | `SwiftPages` | [Answers the pages](#pages-of-an-open-book) of the book, makes its check and its copy for print. |
@@ -950,7 +951,7 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. |
 
 An edit does not take the live sheet out of the editor and open it again. The page changes in place, the
-sidebar is made again at once, the layout picker and the Inspector are made again only when the edit touches the selected sheet or the whole book (`BookWorkspace.refreshScope`), and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
+sidebar is made again at once, the layout picker and the Inspector are made again only when the edit touches the selected sheet or the whole book, the Book settings only when it touches the whole book (`BookWorkspace.refreshScope`), and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
 
@@ -1027,10 +1028,22 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 
 `checks/canvas.mjs` runs all of this in the app.
 
+### Several windows of one book
+
+A document can have more than one window (`BookDocument.makeWindow`; no command opens a second one yet). All of them edit by its one `BookEditing`, and each has a `BookWorkspace`, panels and a live page of its own.
+
+- **Observers.** Whoever shows the book observes `BookEditing` (`BookObserver`), and its drawings, pictures and sites, for as long as it keeps the `ObservationToken` (`Sources/OpenBook/Observers.swift`). A window that closes cancels
+  its own; `BookEditing.end` is only for the end of the document. macOS restores the first window alone.
+- **Before an edit** every window enters what is open in it, one after another. The first that keeps something stops the edit.
+- **Whose edit it is** (`BookEditing.origin`): a refusal is told in the window that asked, and only that one goes to the sheet that its edit or its Undo is about. A refusal that belongs to no window is told in all.
+- **Closing** one of several windows enters what is typed there. The book is saved, or asked about, with the last one.
+
 ### The layout picker and the Inspector
 
 Both are worked out in the app (`Sources/App/SwiftPanels.swift`, owned by the window alongside `BookWorkspace`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
-`LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit touches the selected sheet or the whole book, and when another sheet or photo is selected.
+`LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit touches the selected sheet or the whole book, and when another sheet, page or photo is selected.
+An answer is shown only if the selection is still the one it was asked for (`BookWorkspace.selectionGeneration`: going to another sheet and back is another selection) and no later one was shown before it. A slider that is dragged shows the
+answers in between. A layout is chosen only while the picker shows the sheet and the page that are selected. The settings of the whole book, in the sidebar, are read apart from both (`LiveBook.bookSettings`), also in a book without any sheet.
 `InspectorForm` is what the views draw; the settings are held by `SettingsModel` and drawn by `SettingsView` (`Sources/Inspector/SettingModel.swift`, `SettingViews.swift`).
 
 - **The page says what is marked on it** (event `marks` of `src/page-protocol.ts`), since only a drawn layout knows. The Inspector leaves out the settings that are edited on the page, and lists the marked texts.
@@ -1133,7 +1146,7 @@ The panels name the revision and the layout they are of. What may be done to a n
 | The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.applyBeside`, as every edit from the page: refused if that sheet has changed, as the box may hold something else by now. |
 | New Spread, Duplicate, Delete, Move and Swap Pages in the page's menu | `.apply`: the window's own commands, by the spread's id. |
 | The first spreads of an empty book | `.applyIfEmpty`: pressed twice, they are added once. An unrelated newer book does not matter. |
-| Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
+| Settings of the whole book, also one that the template marks on a photo, and its format | `.applyBeside` (`BookSettingEdits`): refused if the same setting, or the format or the template, has changed since the control was drawn; the control then shows the book's value. An edit of a sheet or of another setting does not matter, nor does this window's own last step of the same control. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
 | Placing what a layout set aside | `.applyIf` the page still has that layout and the box what the menu said: nothing, or the photo or text to exchange. |
@@ -1586,7 +1599,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
-| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), and the Inspector (`LiveBook.inspector`). |
+| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), the Inspector (`LiveBook.inspector`), and the settings of the whole book (`LiveBook.bookSettings`). |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
@@ -2176,7 +2189,7 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
   still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can
   come between the check and the edit: if the book has changed by then, it checks again. With `.applyBeside` the queue carries the edit out on the book the sender saw, compares what it changes with what has
   changed since (`ChangedParts`: sheets by page, the order, each setting, each photo or text), does the same with what it changes in the book as it is now, and applies it if both have nothing in
-  common with the change since, or came to the same value. After a change of the format or the template it is always refused. It keeps the last 16 books for
+  common with the change since, or came to the same value. After a change of the format or the template it is always refused; choosing a format is refused only then. It keeps the last 16 books for
   that; an edit of an older one is refused. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
 - *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the app makes a new one when a linked
   picture arrives, which is no edit. They are different types, and edits only take the first.

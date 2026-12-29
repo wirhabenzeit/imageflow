@@ -39,12 +39,17 @@ struct ChangedParts {
     }
 
     /// Another format or template: every sheet is laid out anew, and the cover may be another one, though none of them has other contents.
-    private var concernsAllSheets: Bool { parts.keys.contains { $0 == .field("format") || $0 == .field("template") } }
+    private var concernsAllSheets: Bool { concernsTemplate || parts.keys.contains(.field("format")) }
+    private var concernsTemplate: Bool { parts.keys.contains(.field("template")) }
     private var concernsSheets: Bool { parts.keys.contains { if case .sheet = $0 { true } else { false } } }
 
     /// Whether this change, by the user, has nothing in common with the `other` one, which came first.
+    ///
+    /// What was chosen before another format or template was not chosen for that one, whatever it is about: a crop, a setting of the book, or a format itself. The other way round a format is
+    /// one of the whole book, whatever its sheets hold by then: `select_format` leaves them as they are, so it takes nothing back that came first. A setting of the book is beside every
+    /// change but one of the same setting to another value.
     func isBeside(_ other: ChangedParts) -> Bool {
-        guard !other.concernsAllSheets, !(concernsAllSheets && other.concernsSheets) else { return false }
+        guard !other.concernsAllSheets, !(concernsTemplate && other.concernsSheets) else { return false }
         return parts.allSatisfy { part, value in
             guard let theirs = other.parts[part] else { return true }
             switch part {

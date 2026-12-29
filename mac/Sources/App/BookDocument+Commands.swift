@@ -32,7 +32,7 @@ extension BookDocument {
 
     /// `settle`, with what is typed in the windows of texts. Throws if one of them is not saved.
     private func settleWithTexts() async throws -> Bool {
-        try await book?.textEditors.settle(nil, holds: false)
+        for book in books { try await book.textEditors.settle(nil, holds: false) }
         return await settle()
     }
 
@@ -102,7 +102,7 @@ extension BookDocument {
             let syncs = sync?.syncs == true
             guard await SyncQuestion.stopTrusting(syncs: syncs).ask(on: window) == 0 else { return }
             try await editing.sites.stopTrusting()
-            book?.jobs.sitesWithdrawn()
+            for book in books { book.jobs.sitesWithdrawn() }
             // An untrusted book never syncs (docs/decisions/0012). Whatever becomes of that, the trust is gone.
             try await sync?.endHere()
             book?.report("This book’s template is not trusted any more.")

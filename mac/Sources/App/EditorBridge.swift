@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 /// What `EditorBridge` asks of its owning book window without knowing `BookWindowController` or its sibling controllers.
 @MainActor
 protocol EditorHost: AnyObject {
+    /// Its window among those that show the book.
+    var observation: ObservationToken! { get }
     var shownSheets: ShownSheets? { get }
     var previewURLs: [String] { get }
     var hasPendingSheetChanges: Bool { get }
@@ -546,7 +548,7 @@ final class EditorBridge {
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
         // Unlike a key that is held back, what is typed is meant for the open text: the sheet is there at once, and nothing of it is lost.
         next.onInput = { [weak self] in if self?.pageTyping == true { self?.host.editorRevealSelection(animated: false) } }
-        self.editing.connect(next)
+        editing.connect(next, for: host.observation)
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
             guard let self else { return PageMenuChoice() }
@@ -728,7 +730,7 @@ final class EditorBridge {
     private func reportEditing(_ active: Bool) {
         guard active != isEditingInPage else { return }
         isEditingInPage = active
-        editing.pictures?.setEditing(active)
+        editing.pictures?.setEditing(active, in: host)
         if !active { host.editorPageEditingEnded() }
     }
 

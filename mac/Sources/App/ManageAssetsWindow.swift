@@ -96,7 +96,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         guard book.acceptsEdits else { return book.refuseUnsupported() }
         let editing = book.editing
         let files = paths.compactMap { unused[$0] }, move = Self.trash
-        editing.begin { [weak self] in
+        book.begin { [weak self] in
             do {
                 let removed = try await editing.session.remove(unused: files, trash: move), count = removed.files.count
                 var words = count == 0 ? "No file was moved to the Trash." : "Moved \(count) file\(count == 1 ? "" : "s") to the Trash."

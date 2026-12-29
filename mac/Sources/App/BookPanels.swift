@@ -47,4 +47,6 @@ protocol BookPanels: AnyObject {
     /// What a layout is called and whether it is for a `page` or a `spread`: the picker has one tile for a whole family. nil if the template has no such layout.
     func layout(_ id: String) async -> (label: String, span: String)?
     func inspector(of sheet: String, page: PageSide?, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>?
+    /// The settings of the whole book, for which it needs no sheet.
+    func bookSettings() async throws -> PanelAnswer<InspectorForm>
 }

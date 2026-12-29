@@ -159,6 +159,7 @@ extension BookWindowController: EditorHost {
 
     func editorCoordinatorDidChange() {
         workspace.follow(requested: requested, active: active)
+        followPage()
         chromeChanged()
         previews.windowChanged()
     }
@@ -170,19 +171,13 @@ extension BookWindowController: EditorHost {
         }
         selectionMoved()
         sidebar.sync()
-        if changed {
-            refreshLayouts()
-            refreshInspector()
-        }
+        if changed { refreshSheetPanels() }
     }
     func editorSideDidChange() {
-        refreshLayouts()
-        refreshInspector()
+        followPage()
+        refreshSheetPanels()
     }
-    func editorDidBecomeLive() {
-        refreshLayouts()
-        refreshInspector()
-    }
+    func editorDidBecomeLive() { refreshSheetPanels() }
     func editorWorkStateDidChange() {
         sync?.lookAtWork()
         historyChanged()
@@ -196,8 +191,7 @@ extension BookWindowController: EditorHost {
     /// The selection went back to the live sheet, which the editor could not leave.
     func editorSyncSidebar() {
         sidebar.sync()
-        refreshLayouts()
-        refreshInspector()
+        refreshSheetPanels()
     }
     func editorRevealSelection(animated: Bool) { _ = revealSelection(animated: animated) }
     func reportStatus(_ message: String) { report(message) }

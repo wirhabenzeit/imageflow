@@ -40,7 +40,11 @@ final class InspectorTests: XCTestCase {
                 onPage = layout?.settings(markedBy: marks.map { (owner($0.object("owner")), $0.array("edits")?.strings ?? []) }) ?? []
                 if onPage != item.array("onPage")?.strings { return "\(name): on the page \(onPage)" }
             }
-            let model = book.inspector(of: selection, onPage: onPage, photos: known), expected = try XCTUnwrap(item.object("shown"))
+            let model = book.inspector(of: selection, onPage: onPage, photos: known), settings = book.bookSettings()
+            // The settings of the book are the same without a selection.
+            if settings.sections != model.sections.filter({ $0.kind == .document || $0.editor?.kind == .document }) || settings.formats != model.formats
+                || settings.documentEditors.map(\.id) != model.documentEditors.map(\.id) { return "\(name): the settings of the book are \(settings.sections.map(\.id))" }
+            let expected = try XCTUnwrap(item.object("shown"))
             func differ(_ made: JSON, _ expected: JSON?, _ what: String) -> String? {
                 // As they would be written, so the order counts.
                 sameBytes(shown(made), shown(expected ?? .null)) ? nil : "\(name): \(what) \(shown(made))\nnot \(shown(expected ?? .null))"
