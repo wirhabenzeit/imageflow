@@ -128,7 +128,7 @@ extension BookWindowController: CanvasDropTarget {
     /// room (`LiveBook.plan(dropping:)`), as one edit. Worked out on the book as it is when the edit has its turn.
     func placeAssets(kind: AssetKind, ids: [String]) {
         guard acceptsEdits, let spread = selectedSpread, !ids.isEmpty else {
-            NSSound.beep()
+            QuietChecks.beep()
             return
         }
         revealSelection()
@@ -139,7 +139,7 @@ extension BookWindowController: CanvasDropTarget {
             do {
                 let (book, snapshot) = try await editing.queue.book()
                 let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }.filter { book.lists($0.id) }
-                guard let plan = book.plan(dropping: sources, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil, box: nil) else { return NSSound.beep() }
+                guard let plan = book.plan(dropping: sources, on: sheet, page: book.sheet(sheet)?.isSplit == true ? page ?? .left : nil, box: nil) else { return QuietChecks.beep() }
                 let words = plan.words(of: sources.count, onCover: sheet == coverID)
                 guard plan.count > 0 else {
                     self?.report(words + ".")
@@ -172,7 +172,7 @@ extension BookWindowController: CanvasDropTarget {
 
     /// Files from another app: imported and, if they were dropped on a box, placed there, in one step of Undo. They are copied off the main thread.
     func importDropped(_ dropped: DroppedFiles, mode: String, onto place: DropPlace? = nil) {
-        guard acceptsEdits else { return NSSound.beep() }
+        guard acceptsEdits else { return QuietChecks.beep() }
         let paths = dropped.files.map(\.path), before = requested, promised = dropped.receive()
         // Read before anything else is dragged.
         let photos = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []

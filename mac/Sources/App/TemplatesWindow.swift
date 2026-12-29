@@ -80,7 +80,7 @@ final class TemplatesWindow: NSWindowController {
 
     /// From these folders and files, or from those the user chooses.
     func importTemplates(_ urls: [URL]?) {
-        guard let window, !state.isBusy else { return NSSound.beep() }
+        guard let window, !state.isBusy else { return QuietChecks.beep() }
         state.isBusy = true
         attempt { [self] in
             defer { state.isBusy = false }

@@ -127,11 +127,11 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return NSSound.beep() }
+        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return QuietChecks.beep() }
         present(from: ids[requested])
     }
     @objc func presentFromBeginning() {
-        guard let first = sidebar.state?.ids.first else { return NSSound.beep() }
+        guard let first = sidebar.state?.ids.first else { return QuietChecks.beep() }
         present(from: first)
     }
 

@@ -34,7 +34,7 @@ extension BookWindowController {
         }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
-            NSSound.beep()
+            QuietChecks.beep()
         }
         editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         editing.panels.onDrawing = { [weak self] in self?.show($0) }
@@ -63,7 +63,7 @@ extension BookWindowController {
         editing.drawings.onProblem = { [weak self] message in
             guard let self, !self.coordinator.isClosing else { return }
             self.report(message)
-            NSSound.beep()
+            QuietChecks.beep()
         }
         editing.drawings.onMended = { [weak self] message in
             guard let self, !self.coordinator.isClosing, self.statusText == message else { return }
@@ -86,7 +86,7 @@ extension BookWindowController {
             // The user is told once.
             toldNotTaken.insert(notice)
             report(notice)
-            NSSound.beep()
+            QuietChecks.beep()
             return notice
         }
         await editing.whenDone()
@@ -108,7 +108,7 @@ extension BookWindowController {
                 return nil
             } catch let failure as PageFailure where failure.code == .failed || failure.code == .timeout && hasWork {
                 report(failure.message)
-                NSSound.beep()
+                QuietChecks.beep()
                 return failure.message
             } catch let failure as PageFailure where failure.code == .timeout { continue } catch { return nil }
         }
@@ -130,7 +130,7 @@ extension BookWindowController {
         guard statusBar.problem != text else { return }
         statusBar.problem = text
         fputs(text + "\n", stderr)
-        NSSound.beep()
+        QuietChecks.beep()
         NSAccessibility.post(element: bookWindow, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
@@ -324,7 +324,7 @@ extension BookWindowController {
 
     func refuseUnsupported() {
         report(BookEditing.unsupported)
-        NSSound.beep()
+        QuietChecks.beep()
     }
 
     /// What the sidebar and the toolbar ask for, by the names they have for it.
@@ -381,7 +381,7 @@ extension BookWindowController {
 
     /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
     private func change(_ op: String, _ id: String) {
-        guard id != coverID.text else { return NSSound.beep() }
+        guard id != coverID.text else { return QuietChecks.beep() }
         let spread = ExactString(id), shown = shownSheets?.revision
         // What is typed for the spread goes with its copy.
         inspector.commitPending()
@@ -401,7 +401,7 @@ extension BookWindowController {
     }
     /// The same for several selected spreads, as one step of Undo.
     func editGroup(_ op: String, _ ids: [String]) {
-        guard acceptsEdits else { return NSSound.beep() }
+        guard acceptsEdits else { return QuietChecks.beep() }
         let spreads = ids.map { ExactString($0) }, shown = shownSheets?.revision, count = "\(ids.count) spreads "
         inspector.commitPending()
         editing.begin { [self] in

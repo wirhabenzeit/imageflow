@@ -320,8 +320,8 @@ final class BookDocument: NSDocument {
     /// The packages of the template are being installed and bundled (BookDocument+Packages.swift).
     var isRebuildingPackages = false
 
-    func undo() { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
-    func redo() { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
+    func undo() { if history?.canUndo == true { history?.undo() } else { QuietChecks.beep() } }
+    func redo() { if history?.canRedo == true { history?.redo() } else { QuietChecks.beep() } }
 
     // MARK: File → Sync
 
