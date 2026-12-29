@@ -139,7 +139,7 @@ If the download fails or Squirrel refuses the native app, Settings says that the
 1. Set the key of the updates, push the change of the workflows ([below](#the-workflow)), and rehearse the native release with a `1.2.0-test.N` tag, which stays a draft. The version alone makes it native; a `1.1.0-test.N` tag rehearses the Electron release. `package.json` on `main` has to have the version of each tag, so it goes back to 1.1 for the next step.
 2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
 3. Release the bridge: `1.1.0-beta.8`, then `1.1.0`. Macs on the stable channel only take the final one. Its version makes the workflow build the Electron app.
-4. Remove `refusePublished` from `mac/credentials.mjs` and its test from `tests/native-release.test.ts`, and publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
+4. Publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
 5. Publish `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 and 14, and only as 1.1.x: the workflow builds the native app from 1.2 on.
 
 ### A later 1.1.x for macOS 13 and 14
@@ -162,10 +162,10 @@ Once the native app is final, point the download button of the website at `updat
 
 ## Before the first release
 
-For the native app only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). Besides it, only the missing key of the updates stops such a tag. These are open:
+Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the native app for a tag that would be published. That is gone. Of what was open then:
 
-1. **The key of the updates** ([above](#the-key-of-the-updates)).
-2. **The bridge** ([above](#the-macos-cut-off)) is in the code, and has to be released.
+1. **The key of the updates** ([above](#the-key-of-the-updates)) is set.
+2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`; `1.1.0` is to follow.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
    - The Electron app **started second**: from the bridge on it refuses a book whose native lock is held (`desktop/native-lock.ts`). A copy older than the bridge knows nothing of the native app, and can open the same book. Both would then save it.
