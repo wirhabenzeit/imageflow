@@ -62,8 +62,8 @@ public struct PanelLabel: View {
     private let text: String
     public init(_ text: String) { self.text = text }
     public var body: some View {
-        Text(text).lineLimit(1).truncationMode(.tail)
-            .onGeometryChange(for: Double.self) { $0.size.height } action: { if Self.heights != nil { Self.heights?[text] = $0 } }
+        let label = Text(text).lineLimit(1).truncationMode(.tail)
+        if Self.heights == nil { label } else { label.onGeometryChange(for: Double.self) { $0.size.height } action: { Self.heights?[text] = $0 } }
     }
 }
 

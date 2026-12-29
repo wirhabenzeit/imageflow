@@ -19,11 +19,10 @@ public final class SelectedPhoto {
     /// Nil while nothing is known of the box yet.
     public private(set) var state: InspectorForm?
     @ObservationIgnored public private(set) var basis: ControlBasis?
-    public private(set) var thumbnail: CGImage?
     public private(set) var canReplace = false
     /// The photos to replace it by are on show in the Inspector.
     public var showsChoices = false
-    /// Counts the changes of the book's photos, for a menu that is on show.
+    /// Counts the changes of the book's photos, for the thumbnail and a menu that is on show.
     public private(set) var photosTurn = 0
     /// The settings of the box, then those of what is marked on it besides.
     public private(set) var settings: [SettingsModel] = []
@@ -45,7 +44,7 @@ public final class SelectedPhoto {
     /// wants it calls `commitPending` before (`keepsControls`).
     public func apply(_ next: InspectorForm?, revision: String? = nil) {
         let next = next?.selectedPhoto == nil ? nil : next
-        if next?.selectedPhoto?.photo?.id != state?.selectedPhoto?.photo?.id { (thumbnail, showsChoices) = (nil, false) }
+        if next?.selectedPhoto?.photo?.id != state?.selectedPhoto?.photo?.id { showsChoices = false }
         if state != next { state = next }
         basis = next?.photoBasis(revision)
         if let next, let photo = next.selectedPhoto {
@@ -73,7 +72,6 @@ public final class SelectedPhoto {
     /// The book's photos changed, or the selected one did.
     public func reloadPhotoChoices() {
         photosTurn += 1
-        if thumbnail == nil, let id = state?.selectedPhoto?.photo?.id { thumbnail = thumbnailPath?(id).flatMap(ThumbnailLoader.load(contentsOfFile:)) }
         let can = state != nil && choices.contains(where: \.isEnabled)
         if canReplace != can { canReplace = can }
     }
@@ -108,7 +106,7 @@ public struct SelectedPhotoView: View {
             .padding(.bottom, -12)
             if let photo = model.state?.selectedPhoto {
                 HStack(spacing: 10) {
-                    PanelThumbnail(image: model.thumbnail, symbol: "photo", size: CGSize(width: 72, height: 54))
+                    SelectedThumbnail(model: model, photo: photo.photo?.id)
                     VStack(alignment: .leading, spacing: 6) {
                         PanelLabel(photo.photo?.name ?? "No photo").fontWeight(.medium).help(photo.photo?.name ?? "")
                         Button(model.replaceTitle) { model.showsChoices = true }
@@ -142,6 +140,15 @@ public struct SelectedPhotoView: View {
             PanelLabel(title).fontWeight(.semibold).foregroundStyle(.secondary)
             content()
         }
+    }
+}
+
+/// Apart from the section, which need not be drawn anew with every change of the book's photos.
+private struct SelectedThumbnail: View {
+    let model: SelectedPhoto, photo: String?
+    var body: some View {
+        let turn = model.photosTurn
+        FileThumbnail(path: photo.flatMap { model.thumbnailPath?($0) }, symbol: "photo", size: CGSize(width: 72, height: 54), version: turn)
     }
 }
 

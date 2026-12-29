@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageFlowBookCore
 import Observation
 import SwiftUI
 
@@ -26,10 +27,21 @@ public final class InspectorSections {
     public func shows(_ kept: KeptContents) -> Bool { !isCompact && showsSheet && !kept.rows.isEmpty }
     /// What the sections need together, for the checks.
     @ObservationIgnored public var height: CGFloat = 0
+
+    /// Where the Inspector is scrolled to.
+    var position = ScrollPosition()
+    /// What the scroll view says of itself, for the checks. Followed only where `followsScroll` was set before the view was made.
+    @ObservationIgnored public internal(set) var scrolled: ScrollGeometry?
+    @ObservationIgnored var followsScroll = CheckMode.isOn
+
+    /// `y`: from the first section at the toolbar's lower edge, which is 0.
+    public func scroll(to y: CGFloat) {
+        if y <= 0 { position.scrollTo(edge: .top) } else { position.scrollTo(y: y) }
+    }
 }
 
 public struct InspectorView: View {
-    public let sections: InspectorSections
+    @Bindable public var sections: InspectorSections
 
     public init(sections: InspectorSections) { self.sections = sections }
 
@@ -56,7 +68,9 @@ public struct InspectorView: View {
             .measured { sections.height = $0 }
             .padding(.bottom, 8)
         }
+        .scrollPosition($sections.position)
         .scrollBounceBehavior(.basedOnSize)
+        .modifier(ScrollFollower(sections: sections))
         // Plain colours, as those of the grid of layouts.
         .environment(\.backgroundMaterial, nil)
     }
@@ -68,6 +82,13 @@ public struct InspectorView: View {
         }
         .padding(.horizontal, sections.isCompact ? 8 : PanelMetrics.inset)
         .measured { fold.height = $0 }
+    }
+}
+
+private struct ScrollFollower: ViewModifier {
+    let sections: InspectorSections
+    func body(content: Content) -> some View {
+        if sections.followsScroll { content.onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { sections.scrolled = $1 } } else { content }
     }
 }
 

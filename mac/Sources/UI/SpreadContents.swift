@@ -1,4 +1,3 @@
-import CoreGraphics
 import Observation
 import SwiftUI
 
@@ -16,9 +15,8 @@ public final class SpreadContents {
     public private(set) var title = "On this spread"
     /// The photo sets that are open.
     private var openSets: Set<String> = []
-    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
     /// Counts the changes of the book's photos: one may have its thumbnail only now.
-    private var photosTurn = 0
+    fileprivate private(set) var photosTurn = 0
 
     public private(set) var isEnabled = true
 
@@ -35,14 +33,6 @@ public final class SpreadContents {
         if !item.isSet { onSelect?(item) } else if openSets.remove(item.id) == nil { openSets.insert(item.id) }
     }
     public func reloadPhotos() { photosTurn += 1 }
-    /// Decoded once for each photo.
-    public func thumbnail(_ photo: String) -> CGImage? {
-        _ = photosTurn
-        if let known = thumbnails[photo] { return known }
-        guard let path = thumbnailPath?(photo), let image = ThumbnailLoader.load(contentsOfFile: path) else { return nil }
-        thumbnails[photo] = image
-        return image
-    }
 }
 
 public struct SpreadContentsView: View {
@@ -97,7 +87,7 @@ private struct ContentButton: View {
     var body: some View {
         Button { model.press(item) } label: {
             HStack(spacing: 8) {
-                PanelThumbnail(image: (item.source ?? item.items?.first?.source).flatMap(model.thumbnail), symbol: symbol, isWarning: item.overLimit == true)
+                ContentThumbnail(model: model, photo: item.source ?? item.items?.first?.source, symbol: symbol, isWarning: item.overLimit == true)
                 if !isCompact {
                     VStack(alignment: .leading, spacing: 1) {
                         PanelLabel(item.label).font(.subheadline)
@@ -127,6 +117,17 @@ private struct ContentButton: View {
         case "photoSet": "photo.on.rectangle.angled"
         default: "gearshape"
         }
+    }
+}
+
+/// Apart from its button, so that a change of the book's photos draws only this anew, and the pointer over the line does not look for the file.
+private struct ContentThumbnail: View {
+    let model: SpreadContents
+    let photo: String?, symbol: String, isWarning: Bool
+
+    var body: some View {
+        let turn = model.photosTurn
+        FileThumbnail(path: photo.flatMap { model.thumbnailPath?($0) }, symbol: symbol, isWarning: isWarning, version: turn)
     }
 }
 
