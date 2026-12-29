@@ -1639,6 +1639,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             SidebarThumbnailStore.shared.clear()
             AssetThumbnailCache.shared.clear()
             AssetThumbnailCache.large.clear()
+            ThumbnailLoader.clearCache()
             LayoutPreviewCache.shared.clear()
         }
         Task { [directory] in try? FileManager.default.removeItem(at: directory) }

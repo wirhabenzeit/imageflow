@@ -22,7 +22,7 @@ generated() {
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 }
-# What the editor page and the app's JavaScriptCore run (mac/web). Of `bundle` and not of `sdk`: only the app's own target has IMAGEFLOW_CONFIGURATION, and a release has no handle for checks in the page.
+# What the editor page runs (mac/web). Of `bundle` and not of `sdk`: only the app's own target has IMAGEFLOW_CONFIGURATION, and a release has no handle for checks in the page.
 web_code() {
   local options=()
   if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then options=(--release); fi
@@ -118,8 +118,6 @@ agent_helper() {
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
   # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
   cp resources/extension-icon.png "$1/Resources/agents/"
-  # What check_book has of the Electron app (mac/web/agent-checks.ts).
-  cp mac/web/agent-checks.generated.js "$1/Resources/agents/agent-checks.js"
   cp -R skills "$1/Resources/skills"
   # Of every package that it is resolved with. SwiftPM names a checkout by the end of its address; the folder of checkouts itself may still have packages of an earlier version.
   names="$(sed -n 's/.*"location" : ".*\/\([^/"]*\)".*/\1/p' "$package/Package.resolved" | sed 's/\.git$//')"

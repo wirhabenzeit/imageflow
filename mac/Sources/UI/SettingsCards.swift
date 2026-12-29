@@ -69,8 +69,9 @@ extension SourceStatus {
     public init(photos access: String) {
         switch access {
         case "authorized": self.init(.ok, "Allowed to read the Photos library")
+        case "limited": self.init(.ok, "Allowed to read selected photos", .openSystemSettings)
         case "notDetermined": self.init(.attention, "Not asked yet", .allowPhotos)
-        case "denied", "limited": self.init(.attention, "Not allowed to read the Photos library", .openSystemSettings)
+        case "denied": self.init(.attention, "Not allowed to read the Photos library", .openSystemSettings)
         case "restricted": self.init(.off, "Access is restricted on this Mac")
         case "unsupported-system": self.init(.off, "Needs macOS 15.2 or later")
         default: self.init(.off, "Not available in this build")

@@ -51,7 +51,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     private static func status(_ name: String) -> PictureProviderStatus {
         switch name {
-        case "authorized": return .ready
+        case "authorized", "limited": return .ready
         case "notDetermined": return .needsPermission(canAsk: true)
         case "unsupported-system": return .unsupported("Photos from Apple Photos need macOS 15.2 or later.")
         case "unsupported-build": return .unsupported("This build of ImageFlow cannot read the Photos library.")

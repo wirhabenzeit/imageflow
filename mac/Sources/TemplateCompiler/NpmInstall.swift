@@ -25,7 +25,7 @@ struct Npm: Equatable, Sendable {
             func folder(_ variable: String) -> [String] { environment[variable].flatMap { $0.hasPrefix("/") ? [$0] : nil } ?? [] }
             let nvm = (folder("NVM_DIR") + [home + "/.nvm"]).compactMap(nvmDefault)
             let fnm = (folder("FNM_DIR") + [home + "/.local/share/fnm", home + "/Library/Application Support/fnm", home + "/.fnm"]).map { $0 + "/aliases/default/bin" }
-            return nvm + fnm + [home + "/.volta/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/usr/bin"]
+            return nvm + fnm + [home + "/.volta/bin", home + "/.local/share/mise/shims", home + "/.asdf/shims", "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/usr/bin"]
         }
         /// The Node that nvm gives a new terminal, or else its newest.
         private static func nvmDefault(_ nvm: String) -> String? {

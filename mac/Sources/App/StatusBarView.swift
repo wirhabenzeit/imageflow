@@ -113,20 +113,23 @@ final class StatusBarView: NSView {
         let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
 
-        chrome.assetsMode = book.assetsMode
-        chrome.sidebarMode = book.sidebar.mode
-        chrome.inspectorMode = book.inspector.mode
-        chrome.isFocusMode = book.isFocusMode
-        chrome.isBusy = busy
-        chrome.activeTask = task.map {
+        if chrome.assetsMode != book.assetsMode { chrome.assetsMode = book.assetsMode }
+        if chrome.sidebarMode != book.sidebar.mode { chrome.sidebarMode = book.sidebar.mode }
+        if chrome.inspectorMode != book.inspector.mode { chrome.inspectorMode = book.inspector.mode }
+        if chrome.isFocusMode != book.isFocusMode { chrome.isFocusMode = book.isFocusMode }
+        if chrome.isBusy != busy { chrome.isBusy = busy }
+        let activeTask = task.map {
             BookChromeState.TaskProgress(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true)
         }
+        if chrome.activeTask != activeTask { chrome.activeTask = activeTask }
         #if !IMAGEFLOW_RELEASE
-        chrome.editNotice = book.editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
+        let editNotice = book.editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
+        if chrome.editNotice != editNotice { chrome.editNotice = editNotice }
         #endif
 
+        let checkBadge: BookChromeState.CheckBadge?
         if jobs.report != nil || jobs.checking {
-            chrome.checkBadge = BookChromeState.CheckBadge(
+            checkBadge = BookChromeState.CheckBadge(
                 isChecking: jobs.checking,
                 hasReport: jobs.report != nil,
                 text: jobs.badgeText,
@@ -135,8 +138,9 @@ final class StatusBarView: NSView {
                 isErrorState: jobs.report?.state == "error"
             )
         } else {
-            chrome.checkBadge = nil
+            checkBadge = nil
         }
+        if chrome.checkBadge != checkBadge { chrome.checkBadge = checkBadge }
 
         let agents = AgentsAtWork.shown
         if chrome.agents != agents { chrome.agents = agents }
@@ -146,7 +150,8 @@ final class StatusBarView: NSView {
         DockProgress.show(dock + " originals", moving.map { ($0.done, $0.total) })
         if chrome.syncWords != book.sync?.words { chrome.syncWords = book.sync?.words }
         let sheets = book.canvas.document.sheets.count
-        chrome.spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+        let spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+        if chrome.spreadPosition != spreadPosition { chrome.spreadPosition = spreadPosition }
     }
 
     /// Opens (or closes) the Book check's panel.
