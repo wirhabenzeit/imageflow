@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { fork, spawn } from 'node:child_process';
+import { execFile, fork, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { acquireProjectLock, configurePersistence } from '../desktop/persistence';
+import { acquireProjectLock, configurePersistence, holdsProjectLock, lostLockMessage, persistProjectManifests } from '../desktop/persistence';
 import { holdWriterLock, writerLockName, writersFolder } from '../desktop/shared-lock';
 
 // One writer per book across this app and the native one (desktop/shared-lock.ts, #821). The native app is stood in for
@@ -174,5 +174,43 @@ test('a book that cannot be locked is not opened for editing', onlyMac, async ()
     const release = await holdWriterLock(join(root, 'elsewhere'), book, 'linux');
     await release!();
     await assert.rejects(stat(join(root, 'elsewhere')), { code: 'ENOENT' });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+/** Ends the `lockf` that holds this lock for the app, and nothing else: what no signal to the app does. */
+const killHolder = (file: string) => new Promise<void>((done, fail) => execFile('/usr/bin/pkill', ['-KILL', '-f', '^/usr/bin/lockf .*' + file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')],
+  (error) => error ? fail(new Error('No holder of ' + file + ' was found to end.', { cause: error })) : done()));
+
+test('a holder that ends alone is replaced, and the book stays this app\'s', onlyMac, async () => {
+  const { root, book, books, file } = await fixture();
+  try {
+    const release = (await holdWriterLock(books, book))!;
+    assert.equal(release.lost(), false);
+    await killHolder(await file());
+    await eventually(async () => release.lost() === false && !await free(await file()), 'The lock was not taken again after its holder ended.');
+    await release();
+    await eventually(async () => free(await file()), 'The lock was not given back.');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a lock that the other app took while its holder was gone is lost: nothing more is saved to the book', onlyMac, async () => {
+  const { root, book, file } = await fixture();
+  try {
+    // A `lockf` that finds the lock taken once the flag is there: the native app was faster to take it than this one to take it again.
+    const flag = join(root, 'taken'), tool = join(root, 'lockf');
+    await writeFile(tool, '#!/bin/sh\n[ -e "' + flag + '" ] && exit 75\nexec /usr/bin/lockf "$@"\n');
+    await chmod(tool, 0o755);
+    const release = await acquireProjectLock(book, tool);
+    try {
+      assert.equal(await holdsProjectLock(book), true);
+      await writeFile(flag, '');
+      await killHolder(await file());
+      await eventually(async () => !await holdsProjectLock(book), 'The book still counted as locked after its holder ended.');
+      // Long enough for the attempt to take it again to have been refused.
+      await eventually(async () => free(await file()), 'The lock was not let go.');
+      const bytes = Buffer.from('{}');
+      await assert.rejects(persistProjectManifests(book, { 'project.json': bytes, 'photos.json': bytes }, { 'project.json': bytes, 'photos.json': bytes }), { message: lostLockMessage });
+      assert.equal(await holdsProjectLock(book), false);
+    } finally { await release(); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

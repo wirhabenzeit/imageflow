@@ -9,6 +9,7 @@ import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
 import { createLockOwner, isLockOwnerAlive } from './lock-owner';
 import { nativeAppHolds } from './native-lock';
 import { holdWriterLock } from './shared-lock';
+import type { WriterLock } from './shared-lock';
 import { sourceBookKey } from './source-identity';
 
 const names = ['project.json', 'photos.json'] as const;
@@ -651,9 +652,13 @@ async function settleImports(folder: string) {
   } catch { /* the book opens regardless; the records stay */ }
 }
 
+/** Why nothing is saved to a book whose lock across both apps this app no longer holds. */
+export const lostLockMessage = 'ImageFlow no longer holds the lock on this book, so the edit was not saved: the newer ImageFlow app may have opened it. Close the book and open it again.';
+
 export async function persistProjectManifests(folder: string, before: ProjectManifests, after: ProjectManifests,
   checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }) {
   const root = await realpath(folder);
+  if ([...heldLocks].some((held) => held.folder === root && held.lost())) throw new Error(lostLockMessage);
   for (const name of names) {
     validateManifest(name, before[name]);
     if (!before[name].equals(after[name])) validateManifest(name, after[name]);
@@ -734,10 +739,12 @@ async function ownerLive(owner: Owner, directory: { device: string; inode: strin
 // Call before opening a writable project and keep the returned release function for that editor's lifetime.
 // Books this process holds the writer lock for, by their current folder. Derived files such as assets-meta.json are
 // written only while the lock is held (ADR 0010).
-const heldLocks = new Set<{ folder: string; settled?: boolean }>();
+// `lost`: the lock of the kernel that the native app takes too is not held right now (shared-lock.ts). The book then counts
+// as not locked, and nothing is saved to it: the native app may have it.
+const heldLocks = new Set<{ folder: string; settled?: boolean; lost(): boolean }>();
 export async function holdsProjectLock(folder: string) {
   const location = await realpath(folder).catch(() => undefined);
-  return !!location && [...heldLocks].some((held) => held.folder === location);
+  return !!location && [...heldLocks].some((held) => held.folder === location && !held.lost());
 }
 
 // The gate keeps acquirers from stepping on each other's work in the common case, and a dead owner's gate is taken over
@@ -910,14 +917,15 @@ async function sweepAcquisitionLeftovers(internal: string, directoryIdentity: { 
 
 const nativeMessage = 'This book is open for editing in the newer ImageFlow app. Close it there first.';
 
-export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
+/** `lockf`: another tool than the system's, for the tests of a lock that is lost. */
+export async function acquireProjectLock(folder: string, lockf?: string): Promise<ProjectLock> {
   const location = await realpath(folder);
   // Reading before configuration finds no state, and a lock must not be put somewhere unscoped.
   if (!nativeBooks) throw new Error('Book persistence is not configured.');
   // First of all, and held until the book is closed: the lock of the kernel that the native app takes too (shared-lock.ts).
   // Whoever has it is the one writer, in either order and when both open at once. Nothing of the book or of its state is
   // read for recovery, swept or replaced before it is held, since the other app may be in the middle of just that.
-  const shared = await holdWriterLock(nativeBooks, location);
+  const shared = await holdWriterLock(nativeBooks, location, process.platform, lockf);
   if (!shared) {
     throw new Error(await nativeAppHolds(nativeBooks, await sourceBookKey(location)).catch(() => false) ? nativeMessage
       : 'This book is already open for editing in another ImageFlow session.');
@@ -928,12 +936,12 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
 
 /** This app's own lock without the shared one, as a 1.0 takes it. For the tests of what keeps such copies apart: they race
  * acquirers that the shared lock would have decided between before they met. */
-export const acquireRecordedLockAlone = async (folder: string) => acquireRecordedLock(await realpath(folder), async () => {});
+export const acquireRecordedLockAlone = async (folder: string) => acquireRecordedLock(await realpath(folder), Object.assign(async () => {}, { lost: () => false }));
 
 // This app's own lock, a record whose owner answers on a socket: what keeps two copies of this app apart, with the
 // messages that say which, and what a native app from before the shared lock (1.2.0-beta.1) looks for. `shared` is the
 // lock of the kernel, given back with this one.
-async function acquireRecordedLock(location: string, shared: () => Promise<void>): Promise<ProjectLock> {
+async function acquireRecordedLock(location: string, shared: WriterLock): Promise<ProjectLock> {
   const rootInfo = await stat(location, { bigint: true });
   const directoryIdentity = { device: String(rootInfo.dev), inode: String(rootInfo.ino) };
   const identity = await sourceBookKey(location);
@@ -1021,7 +1029,7 @@ async function acquireRecordedLock(location: string, shared: () => Promise<void>
     }
   } catch { /* best effort */ }
   let released = false;
-  const held = { folder: location };
+  const held: { folder: string; settled?: boolean; lost(): boolean } = { folder: location, lost: shared.lost };
   heldLocks.add(held);
   const matchesOwner = (current: Awaited<ReturnType<typeof readOwner>>) => current.owner.version === 2 && current.owner.token === token &&
     current.owner.endpoint === proof!.endpoint && current.info.ino === owned!.info.ino && current.info.dev === owned!.info.dev;

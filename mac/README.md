@@ -1336,6 +1336,9 @@ kernel**, before anything else is done with a book that is opened for editing, a
   with the process. There is no record to judge as stale and no socket to ask.
 - **A lock that cannot be taken** (`<books>` on a volume without locks; in the bridge also a Mac without `/usr/bin/lockf`): the book
   is not opened for editing, and the error says why. Reading it needs no lock.
+- **The bridge's `lockf` ends while the bridge runs** (somebody killed it alone): the bridge takes the lock again at once. Until it
+  has it, and for good if this app took it meanwhile, the bridge counts the book as not locked and saves nothing to it; the edit
+  fails with the reason, and the book has to be closed and opened again.
 - **A book moved to another disk** while open (`moved(to:)`) is another folder: its lock is taken before the old one is let go.
 - `<books>/<bookId>/writer.lock` stays what it was, the lock of the state, between sessions and syncs of this app. The bridge still
   looks for it too (`desktop/native-lock.ts`), for the native betas that took only that one.
