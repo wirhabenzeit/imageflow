@@ -58,10 +58,4 @@ extension BookWindowController {
 
     /// Where the book of this window is.
     var folderOfDocument: URL? { (document as? NSDocument)?.fileURL }
-
-    /// Something of what the Electron app had for this book, which it knows by its folder.
-    func shownByElectron<Value>(_ read: (ElectronViews, String) -> Value?) -> Value? {
-        guard let views = PanelPreferences.electron, let folder = folderOfDocument, let name = ElectronBook.viewKey(of: folder) else { return nil }
-        return read(views, name)
-    }
 }

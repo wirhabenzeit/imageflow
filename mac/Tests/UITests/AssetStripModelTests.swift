@@ -63,9 +63,7 @@ final class AssetStripModelTests: XCTestCase {
         model.apply(AssetState(photos: [], texts: [], book: books[0]))
         model.updateView { $0.photoSort = .name }
         model.setHeight(300, isOver: true)
-        model.viewOptionsBefore = { var options = AssetViewOptions(); options.height = 200; return options }
         model.apply(AssetState(photos: [], texts: [], book: books[1]))
-        XCTAssertEqual(model.viewOptions.height, 200, "as in the Electron app")
         model.apply(AssetState(photos: [], texts: [], book: books[0]))
         XCTAssertEqual(model.viewOptions.height, 300)
         XCTAssertEqual(model.viewOptions.photoSort, .name)

@@ -124,9 +124,6 @@ public actor BookSession {
     /// Which linked originals, folders and sites the user allowed this folder, as `approvals.json` or 1.0 has it, read when
     /// the book was opened or a question answered.
     public private(set) var approvals: Data?
-    /// What 1.0 filed this Mac's view of the book under, if it had any (the arrangement of its photos, a hidden cover):
-    /// `viewKey` in its summary, for the folder the book was in when this store first opened it. nil for a copy it made.
-    public var formerViewKey: String? { home?.electronKey.map { BookFiles.digest(Data($0.utf8)) } }
     private let locations: BookLocations
     private var state: StateFolder?
     private var handle: FolderHandle

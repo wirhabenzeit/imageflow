@@ -51,10 +51,6 @@ final class BookElectronTests: BookTestCase {
         XCTAssertEqual(text(try stateFolder(), Self.taken[0]), line + line)
         XCTAssertEqual(try contents(old), before, "1.0's folder was changed")
         XCTAssertEqual(try contents(locations.electronApprovals!), access)
-        let session = try await open(folder)
-        let view = await session.formerViewKey
-        XCTAssertEqual(view, BookFiles.digest(Data(key.utf8)))
-        await session.close()
     }
 
     /// What was changed since does not come back from 1.0 when the state here is lost, or the book gets another id.

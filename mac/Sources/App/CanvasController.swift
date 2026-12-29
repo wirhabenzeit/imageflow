@@ -121,7 +121,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         guard let key = bookKey, coverRead != key else { return }
         coverRead = key
         let flag = "canvas.hiddenCover." + key
-        showsCover = PanelPreferences.hasFlag(flag) ? !PanelPreferences.flag(flag) : book.shownByElectron { $0.hidesCover($1) } != true
+        showsCover = !PanelPreferences.flag(flag)
     }
 
     private var hasCover: Bool { canvas.document.coverIndex != nil }

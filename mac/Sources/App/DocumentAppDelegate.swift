@@ -56,7 +56,6 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             let taken = try settings.takeOverElectronSettings()
             if !taken.isEmpty { Logs.app("Taken over from the settings of the other app: " + taken.joined(separator: ", ")) }
         } catch { Logs.failed("ImageFlow could not take over the settings of the other app", error) }
-        if PanelPreferences.electron?.takeOver(from: launch.settings) == true { Logs.app("Taken over how the windows of the other app were") }
         settings.appearance.apply()
         MainMenu.install()
         do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }
