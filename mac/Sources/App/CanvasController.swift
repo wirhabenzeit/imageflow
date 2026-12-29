@@ -197,17 +197,17 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             return menu
         }
         // The sidebar's menu of the sheet, which selects it first. A menu on the canvas is about its one sheet.
-        book.sidebar.list.selectShownOnly()
+        book.sidebar.sheets.selectCurrentOnly()
         return book.sidebar.list.contextMenu(forRow: index)
     }
 
     /// A sheet clicked on the canvas, on its preview or in its live editor, is meant alone and not with the spreads selected in the list.
     private func chooseAlone(_ event: NSEvent) {
-        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.bookWindow, book.sidebar.list.isGroup else { return }
+        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.bookWindow, book.sidebar.sheets.isGroup else { return }
         let document = canvas.document, point = document.convert(event.locationInWindow, from: nil)
         guard document.sheetFrames.contains(where: { $0.contains(point) }),
               book.bookWindow.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
-        book.sidebar.list.selectShownOnly()
+        book.sidebar.sheets.selectCurrentOnly()
     }
 
     /// Where a box of a sheet is, in parts of it, from what is kept with its picture.

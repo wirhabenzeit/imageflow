@@ -9,6 +9,8 @@ import ImageFlowUI
 final class SidebarController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
     let list = ThumbnailSidebar(frame: .zero)
+    var model: SidebarModel { list.model }
+    var sheets: SheetListModel { list.model.list }
     /// The panes of the window: this one, the canvas and the inspector's.
     let split: WorkspaceShell
     private var pane: SidePane { split.sidebar }
@@ -26,37 +28,37 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
         pane.onMode = { [weak self] next in
-            self?.list.compact = next == .compact
+            self?.model.isCompact = next == .compact
             self?.book.refreshChrome()
         }
         pane.onSettled = { [weak self] in self?.book.panelsResized() }
         split.onDrag = { [weak self] in self?.book.panelsResized() }
         book.inspector.join(split.inspector)
 
-        list.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
-        list.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
-        list.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
-        list.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
-        list.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
-        list.onGroupAction = { [weak self] op, ids in self?.book.editGroup(op, ids) }
-        list.onChangeLayout = { [weak self] sheet, definition in
+        model.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
+        model.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
+        model.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
+        model.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
+        model.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
+        model.onGroupAction = { [weak self] op, ids in self?.book.editGroup(op, ids) }
+        model.onChangeLayout = { [weak self] sheet, definition in
             self?.book.inspector.perform(definition: definition, sheet: sheet)
         }
-        list.onHistory = { [weak self] op in
+        model.onHistory = { [weak self] op in
             guard let self else { return }
             self.perform(op, sheet: self.book.requested)
         }
         // The Book settings section commits through the inspector's own edit path: one undoable step.
-        list.bookSettings.onChangeParameter = { [weak self] target, value, basis in
+        model.settings.onChangeParameter = { [weak self] target, value, basis in
             self?.commitBookSetting(target, value, basis)
         }
-        list.bookSettings.onChooseFile = { [weak self] types in await self?.book.chooseFile(of: types) }
+        model.settings.onChooseFile = { [weak self] types in await self?.book.chooseFile(of: types) }
         // A document editor's row opens that editor in the live editor, whatever the sheet draws.
-        list.bookSettings.onOpenEditor = { [weak self] editor in
+        model.settings.onOpenEditor = { [weak self] editor in
             self?.book.inspector.openDocumentEditor(editor)
         }
         // The Format selector changes the book's format as one undoable step.
-        list.bookSettings.onChangeFormat = { [weak self] format in
+        model.settings.onChangeFormat = { [weak self] format in
             self?.commitFormat(format)
         }
     }
@@ -65,11 +67,11 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private func commitFormat(_ format: String) {
         guard book.acceptsEdits, let state,
               state.ids.indices.contains(book.requested) else {
-            list.bookSettings.revert()
+            model.settings.revert()
             NSSound.beep()
             return
         }
-        let editing = book.editing, settings = list.bookSettings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
+        let editing = book.editing, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
         let shown = settings.basis?.book
         editing.begin {
             // As any setting of the whole book, it is the same one in any book.
@@ -83,7 +85,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
         guard book.acceptsEdits, book.inspector.inspectorSheet != nil else {
             // A commit that could not run must not keep showing the value nothing took.
-            list.bookSettings.revert()
+            model.settings.revert()
             book.editing.refuse(InspectorController.notTaken)
             return
         }
@@ -94,8 +96,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     /// same document parameters the inspector does, whichever sheet the state describes.
     func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
         // As in the Inspector: controls that go enter what they hold back first.
-        if !list.bookSettings.keepsControls(for: state) { list.bookSettings.commitPending() }
-        list.bookSettings.apply(state, revision: revision)
+        if !model.settings.keepsControls(for: state) { model.settings.commitPending() }
+        model.settings.apply(state, revision: revision)
     }
 
     // MARK: - Modes
@@ -134,6 +136,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         (book.bookWindow.firstResponder as? NSView)?.isDescendant(of: list) == true
     }
 
+    func showSelectedTile() { if let index = sheets.currentIndex { sheets.reveal(index) } }
+
     @objc func focus() {
         if mode == .hidden { toggle() }
         list.focusList()
@@ -153,12 +157,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
-        list.canStartBook = state.isWithoutSpreads
-        list.groupActions = { [weak self] ids in
+        model.canStartBook = state.isWithoutSpreads
+        model.groupActions = { [weak self] ids in
             guard let actions = self?.book.shownSheets?.selections.actions(for: ids) else { return .none }
             return SidebarSheetActions(add: false, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
         }
-        list.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
+        model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
     }
 
     func navigate(_ index: Int, animated: Bool = false) {

@@ -1,0 +1,198 @@
+import AppKit
+@testable import ImageFlowMacViews
+@testable import ImageFlowUI
+import SwiftUI
+import XCTest
+
+/// The sidebar as it is in the window: what is on the screen is compared with what the model says.
+@MainActor
+final class SidebarTests: XCTestCase {
+    private var window: NSWindow!
+    private var sidebar: ThumbnailSidebar!
+    private var list: SheetListModel { sidebar.model.list }
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        sidebar = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
+        window.contentView = sidebar
+        window.orderBack(nil)
+        sidebar.model.groupActions = { _ in .none }
+        // As the window does.
+        sidebar.model.onSelect = { [weak self] in self?.show($0); self?.sidebar.focusList() }
+    }
+    override func tearDown() async throws { window.close() }
+
+    private var items: [SheetItem] = [], state = SidebarState(ids: [], movable: [], swappable: [], canUndo: false, canRedo: false)
+    private func fill(_ count: Int) {
+        items = (0..<count).map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 1500, height: 1000)) }
+        state = SidebarState(ids: (0..<count).map { "s\($0)" }, movable: Array(repeating: true, count: count), swappable: Array(repeating: true, count: count), canUndo: true, canRedo: false)
+        show(0)
+    }
+    private func show(_ index: Int) { sidebar.model.update(items: items, state: state, selection: index) }
+    private func settle(_ seconds: Double = 0.08) {
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+    private var scroll: NSScrollView {
+        func find(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(find).first }
+        return find(sidebar)!
+    }
+    private func assertDrawn(_ what: String = "", line: UInt = #line) { XCTAssertEqual(scroll.contentView.bounds.minY, list.offset, accuracy: 1, what, line: line) }
+    private func click(_ index: Int, _ flags: NSEvent.ModifierFlags = []) {
+        let art = list.art(of: index)!, place = NSPoint(x: art.midX, y: sidebar.bounds.height - art.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: place, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        settle()
+    }
+    private func key(_ key: NSEvent.SpecialKey, _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false) {
+        let characters = String(Character(key.unicodeScalar))
+        window.firstResponder?.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: 0)!)
+    }
+
+    func testClicksKeysAndSelectAllGoToTheList() {
+        fill(30)
+        settle()
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(list.hasKeys)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 110, y: 598), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        settle()
+        XCTAssertFalse(list.hasKeys, "not by a click on the title")
+        click(1)
+        XCTAssertEqual(list.selectedIDs, ["s1"])
+        XCTAssertTrue(window.firstResponder === sidebar && list.hasKeys, "the click gives it the keys")
+        click(2, .shift)
+        XCTAssertEqual(list.selectedIDs, ["s1", "s2"])
+        click(1, .command)
+        XCTAssertEqual(list.selectedIDs, ["s2"])
+        key(.downArrow)
+        XCTAssertEqual(list.selectedIDs, ["s3"])
+        key(.downArrow, .shift)
+        XCTAssertEqual(list.selectedIDs, ["s3", "s4"])
+        key(.end)
+        settle()
+        XCTAssertEqual(list.selectedIDs, ["s29"])
+        XCTAssertEqual(list.offset, list.layout.height - list.viewport.height, accuracy: 1)
+        assertDrawn("the end")
+        XCTAssertEqual(window.firstResponder?.tryToPerform(#selector(NSResponder.selectAll(_:)), with: nil), true)
+        XCTAssertEqual(list.selection.count, 30)
+        var deleted: [String] = []
+        sidebar.model.groupActions = { _ in SidebarSheetActions(add: false, duplicate: false, delete: true, up: false, down: false, start: false, end: false) }
+        sidebar.model.onGroupAction = { op, ids in deleted = [op, "\(ids.count)"] }
+        key(.delete)
+        XCTAssertEqual(deleted, ["delete", "30"])
+    }
+
+    /// Asked to scroll within an update of its views, SwiftUI wrote old positions back for ever and the app hung. Neither keys that repeat nor a drag at the edge may do that, also while the main thread is busy.
+    func testKeysThatRepeatAndADragAtTheEdgeScrollWithoutAHang() throws {
+        fill(300)
+        settle()
+        sidebar.focusList()
+        for _ in 0..<120 {
+            key(.downArrow, repeats: true)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004))
+        }
+        settle(0.2)
+        XCTAssertEqual(list.current, "s120")
+        assertDrawn("where the keys went")
+        list.reveal(0)
+        settle()
+        let start = CGPoint(x: 60, y: list.layout.rows[1].art.maxY + 10)
+        list.dragged(from: start, to: CGPoint(x: 60, y: list.viewport.height - 2))
+        let end = Date() + 2
+        while Date() < end {
+            RunLoop.main.run(until: Date() + 0.01)
+            usleep(20_000)
+        }
+        list.dropped()
+        settle(0.2)
+        try XCTSkipIf((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true, "Windows have no frames on a locked screen")
+        XCTAssertGreaterThan(list.offset, 500)
+        assertDrawn("where the drag went")
+    }
+
+    /// The tiles, the places and what the list is scrolled to follow the divider in the pass that AppKit draws.
+    func testAnotherWidthKeepsWhatIsAtTheTopInTheSamePass() {
+        fill(20)
+        settle()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: list.layout.rows[5].y + 20))
+        settle()
+        XCTAssertEqual(list.offset, list.layout.rows[5].y + 20, accuracy: 1)
+        for width in stride(from: 230, through: 330, by: 20) as StrideThrough<CGFloat> {
+            window.setContentSize(NSSize(width: width, height: 600))
+            window.layoutIfNeeded()
+            XCTAssertEqual(list.viewport.width, scroll.contentView.bounds.width, "\(width)")
+            XCTAssertEqual(scroll.contentView.bounds.minY - list.layout.rows[5].y, 20, accuracy: 1, "\(width)")
+        }
+    }
+
+    func testARailIsAllListAndKeepsTheSelectedSheetInSight() {
+        fill(40)
+        show(30)
+        settle()
+        XCTAssertGreaterThan(list.frame.minY, 60)
+        sidebar.model.isCompact = true
+        window.setContentSize(NSSize(width: 88, height: 600))
+        settle()
+        XCTAssertEqual(list.frame, CGRect(x: 0, y: 0, width: 88, height: 600))
+        XCTAssertFalse(list.isCurrentOutOfSight)
+        assertDrawn()
+        sidebar.model.isCompact = false
+        window.setContentSize(NSSize(width: 220, height: 600))
+        settle()
+        XCTAssertFalse(list.isCurrentOutOfSight)
+        assertDrawn()
+    }
+
+    /// SwiftUI draws the tile of a sheet that is gone once more: what it asks of the model must not need the sheet.
+    func testSheetsThatGoWhileTheirTilesAreDrawn() {
+        for count in [6, 1, 0, 6, 2, 0, 1] {
+            fill(count)
+            window.layoutIfNeeded()
+            settle()
+            XCTAssertEqual(list.sheets.count, count)
+        }
+    }
+
+    private func wait(_ what: String, line: UInt = #line, until isSo: () -> Bool) {
+        let limit = Date() + 5
+        while !isSo(), Date() < limit { settle(0.01) }
+        XCTAssertTrue(isSo(), what, line: line)
+    }
+
+    /// The list has what the header leaves: while the book is renamed, and with the Book settings open.
+    func testTheListMakesRoomForAHeaderThatGrows() {
+        fill(6)
+        sidebar.model.header.canRename = true
+        settle()
+        let header = list.frame.minY
+        func fills() -> Bool { abs(list.frame.maxY - sidebar.bounds.height) < 1 }
+        XCTAssertGreaterThan(header, 60)
+        sidebar.model.header.beginRenaming()
+        wait("the field for the title is taller than the title") { list.frame.minY > header && fills() }
+        sidebar.model.header.draft = nil
+        wait("and gone again") { list.frame.minY == header && fills() }
+        let settings = sidebar.model.settings, wasOpen = settings.isOpen
+        defer { settings.isOpen = wasOpen }
+        settings.isOpen.toggle()
+        wait("the settings") { list.frame.minY != header && fills() }
+        settings.isOpen.toggle()
+        window.setContentSize(NSSize(width: 260, height: 500))
+        wait("another size of the window meanwhile") { list.frame.minY == header && fills() && list.frame.width == 260 }
+    }
+
+    /// Bars that are always shown, as on a Mac with a mouse, take their width from the tiles.
+    func testTheTilesAreAsWideAsTheScrollBarLeaves() {
+        fill(20)
+        settle(0.3)
+        XCTAssertEqual(list.viewport.width, scroll.contentView.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(list.viewport.width < 220, NSScroller.preferredScrollerStyle == .legacy)
+        window.setContentSize(NSSize(width: 300, height: 600))
+        settle(0.3)
+        XCTAssertEqual(list.viewport.width, scroll.contentView.bounds.width, accuracy: 0.5)
+    }
+}

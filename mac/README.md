@@ -342,7 +342,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/SyncConnection` | `ImageFlowSyncConnection`: the one place that chooses iCloud and opens its store. The settings (`ImageFlowSyncSetup`), their views and the agents' tools are without CloudKit. |
 | `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetStripModel` (what the asset strip lists: tab, search, filters, sort, sections), `AssetPhotoTile`/`AssetPhotoTileModel` (a photo of the strip, with its badges and its picture from `AssetThumbnailCache`), `AssetTextCard` and `AssetFileCard` (its texts and files), `AssetTilesModel`/`AssetTilesView` (the row of them: what is in sight, selected and scrolled to, over the places that `AssetTileLayout` works out), `AssetHeaderState`/`AssetHeaderContentView`, `AssetFilterState`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `LayoutPickerModel`/`LayoutPickerView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 26 and iPadOS 18 (`node mac/check-ios.mjs`). |
 | `Sources/Canvas` | Part of `ImageFlowMacViews` (which also holds `Sidebar`, `Assets` and `Inspector`): `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
-| `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, stacked directly below `ImageFlowUI`'s `SidebarHeaderView` beside `PanelMenu` (`NSMenu` mode builders). |
+| `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`, which hosts `ImageFlowUI`'s [`SidebarView`](#the-list-of-sheets) and gives it the keys and the menus of AppKit, and `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
 | `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the 20 portable modules that `node mac/check-ios.mjs` builds. |
@@ -992,6 +992,19 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **Several spreads** are selected with ⌘-click, ⇧-click, ⇧-arrows and ⌘A, and deleted, duplicated or moved together, each as one step of Undo. The cover is selected alone, and the sheet on show is one of the selection. A sheet chosen on the canvas (a click, its menu, an arrow key) is selected alone, so a command there never takes spreads that only the list shows as selected; the menus say how many they mean.
   What a selection can do is worked out from the book (`SheetList.selections`, `spreadCommandState` of `src/spread-commands.ts`). A move is the command `move_spreads`, which orders the book as `spreadSelectionOrder` of
   `src/spread-order.ts` does.
+
+#### The list of sheets
+
+The whole sidebar is SwiftUI, in `ImageFlowUI`: `SidebarView` has the header, the Book settings and `SheetListView`. `SidebarModel` says what can be done with the sheets, and tells the window. `SheetListModel` has the
+selection, what is in sight and the drag; `SheetListLayout` works out where every sheet is from the shapes of the sheets and the width, so only the tiles in sight are made (with VoiceOver, all).
+
+- **The drag** is one `DragGesture` on all the sheets, not on a tile: a tile that scrolls away is gone, and its drag with it. It is no drag of the system, as nothing outside the list takes a sheet. On an iPad it
+  begins with a long press, since a finger that moves at once scrolls; that compiles, but no app uses it yet.
+- **The picture under the pointer** stays whole within the list, whose pane would cut it off, and pales outside, where letting go does nothing.
+- **Never scroll within an update of the views** (`onChange`, also that of a `TimelineView`): SwiftUI then writes the new position and the one before into the `ScrollPosition` in turns, for ever, and the app hangs.
+  `SheetListView.later` waits until the update is over.
+- **Another width** is told to the model before AppKit lays the sidebar out (`ThumbnailSidebar.setFrameSize`), so the tiles and the scroll follow the divider in the same frame.
+- **AppKit** keeps two things: the keys, by the first responder, which the menus ask for; and the menu of a sheet, which the canvas has too.
 
 `node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo, and checks the list and what is on disk.
 `--only names` (`checks/swift-names.mjs`, also part of `panels`) reads the names in the three samples, renames sheets, and prints how long a name takes.
@@ -2405,9 +2418,7 @@ placeholder.
 - ⌘− and ⌘+ zoom the book, the middle segment returns to fit, ⌘0 does the same. The status bar says what is wrong with the book,
   spins while previews render or an edit runs, and names the selected spread.
 - Keyboard: arrows, Home/End and Page Up/Down select; ⌥⌘↑/↓ move; ⌥⌘←/→ or ⌥⌘S swap; ⌘Z/⇧⌘Z undo and redo.
-- While dragging over its own spread, the drag image shrinks to the grabbed page. `NSTableView` never validates a
-  drop over the dragged row, so a swap is applied when the drag ends over the other half.
+- While dragging over its own spread, the drag image shrinks to the grabbed page, which changes places with the other one when it is let go there. Escape ends a drag, and no other key does anything meanwhile.
 - The list autoscrolls only within 28 pt of its edges, never while the pointer is over the dragged spread, and only
-  after 0.35 s. (`NSTableView`'s own drop autoscroll moved the list during a swap, so the table is not a drop
-  destination; its scroll view is.)
+  after 0.35 s.
 - Reorders slide for 0.3 s in the list and on the canvas; Reduce Motion turns that off.

@@ -151,65 +151,6 @@ final class SheetImageCacheTests: XCTestCase {
     }
 }
 
-/// The sidebar's thumbnail store answers unreadable placeholders at once instead of reading them in the
-/// background, and never remembers them as failed.
-@MainActor
-final class SidebarThumbnailStoreTests: XCTestCase {
-}
-
-/// Dragging the split divider re-frames the sidebar's table on every mouse-moved event: the row heights
-/// must follow the new width in the same layout pass AppKit is about to draw, and the list must stay
-/// pinned where it is instead of jumping to the raw scroll origin.
-@MainActor
-final class SidebarResizeTests: XCTestCase {
-    private func makeSidebar(width: CGFloat, rows: Int)
-        throws -> (window: NSWindow, list: ThumbnailSidebar, scrollView: NSScrollView, tableView: NSTableView) {
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
-                               styleMask: .borderless, backing: .buffered, defer: false)
-        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
-        let list = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: width, height: 400))
-        window.contentView = list
-        let items = (0..<rows).map {
-            SheetItem(url: URL(fileURLWithPath: "/sheet-\($0).png"),
-                      placeholderSize: CGSize(width: 1500, height: 1000))
-        }
-        let state = SidebarState(ids: items.indices.map { "spread-\($0)" },
-                                 movable: Array(repeating: false, count: rows),
-                                 swappable: Array(repeating: false, count: rows), canUndo: true, canRedo: false)
-        list.update(items: items, state: state, selection: 0)
-        window.contentView?.layoutSubtreeIfNeeded()
-        func table(in view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap { table(in: $0) }.first }
-        let tableView = try XCTUnwrap(table(in: list))
-        return (window, list, try XCTUnwrap(tableView.enclosingScrollView), tableView)
-    }
-
-    /// Row heights above the fold grow and shrink with the width, so restoring the raw scroll origin
-    /// (the old behavior) lands on different content and the list visibly jumps. The spot under the
-    /// viewport's top edge has to stay under it.
-    func testResizeKeepsTheContentAtTheViewportTopPinned() throws {
-        let (window, _, scrollView, tableView) = try makeSidebar(width: 210, rows: 10)
-        let clipView = scrollView.contentView
-        // Park the list partway down, the viewport's top edge inside a row.
-        let parked = tableView.rect(ofRow: 4).minY - 7
-        clipView.scroll(to: NSPoint(x: 0, y: parked))
-        scrollView.reflectScrolledClipView(clipView)
-        XCTAssertEqual(clipView.bounds.minY, parked, accuracy: 0.5)
-        let anchorRow = tableView.row(at: NSPoint(x: 0, y: parked))
-        let offset = clipView.bounds.minY - tableView.rect(ofRow: anchorRow).minY
-        let oldAnchorRowTop = tableView.rect(ofRow: anchorRow).minY
-        XCTAssertGreaterThan(anchorRow, 0, "parked inside a row below the first")
-
-        window.setContentSize(NSSize(width: 310, height: 400))
-        window.contentView?.layoutSubtreeIfNeeded()
-
-        XCTAssertNotEqual(tableView.rect(ofRow: anchorRow).minY, oldAnchorRowTop,
-                          "the row heights must have followed the new width")
-        XCTAssertEqual(clipView.bounds.minY - tableView.rect(ofRow: anchorRow).minY, offset, accuracy: 0.5,
-                       "the same spot of the same row stays at the top edge of the viewport")
-    }
-}
-
 /// The asset strip's state: the filters that narrow it, and the
 /// strip view that applies it.
 @MainActor

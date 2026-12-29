@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ImageFlowMacViews
+import ImageFlowUI
 
 /// What VoiceOver and Switch Control have of the canvas: a button for each sheet. The windows here are never shown.
 @MainActor

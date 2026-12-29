@@ -1,4 +1,5 @@
-import AppKit
+import CoreGraphics
+import Foundation
 import ImageIO
 
 /// One sheet preview on disk. Only the header is read; pixels are decoded on demand by `SheetImageCache`.

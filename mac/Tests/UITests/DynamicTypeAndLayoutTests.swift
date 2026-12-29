@@ -70,20 +70,16 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
         }
     }
 
-    func testTheSidebarOfAnIPadHasTheHeaderAboveItsList() {
-        let header = SidebarHeaderModel(), settings = BookSettings()
-        header.title = "Coast"
-        let alone = size(SidebarHeaderView(header: header, settings: settings)).height
-        XCTAssertGreaterThan(alone, 60)
-        var list = CGRect.zero
-        let sidebar = SidebarView(header: header, settings: settings) { Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { list = $0 } }
-        let host = show(sidebar, width: 220, height: 600)
-        XCTAssertEqual(list.height, 600 - alone, accuracy: 1)
-        header.isCompact = true
+    func testTheSidebarHasTheHeaderAboveItsList() {
+        let model = SidebarModel()
+        model.header.title = "Coast"
+        let host = show(SidebarView(model), width: 220, height: 600)
+        XCTAssertGreaterThan(model.list.frame.minY, 60)
+        XCTAssertEqual(model.list.frame.maxY, 600, accuracy: 1)
+        model.isCompact = true
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date() + 0.1)
-        XCTAssertEqual(list.height, 600, "a rail is all list")
-        XCTAssertEqual(size(SidebarHeaderView(header: header, settings: settings)).height, 0)
+        XCTAssertEqual(model.list.frame.height, 600, "a rail is all list")
     }
 }
 #endif

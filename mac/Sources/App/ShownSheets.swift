@@ -1,6 +1,7 @@
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowMacViews
+import ImageFlowUI
 
 /// The sheets of a book, as the app knows them at once with every edit.
 struct ShownSheets {
