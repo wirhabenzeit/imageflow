@@ -1,4 +1,9 @@
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+import CoreImage
 import CoreLocation
 import Foundation
 import ImageFlowBookCore
@@ -7,14 +12,14 @@ import ImageIO
 import Photos
 import UniformTypeIdentifiers
 
-// The Photos library on this Mac through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,
+// The Photos library on this Mac or iPad through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,
 // ADR 0013). Read only: nothing here makes a change
 // request. A port to Swift of desktop/native/photos.mm, which is written against Node's addon API and so could not be
 // compiled into the app; its behaviour is kept, section by section (the comments name the parts).
 //
 // Pictures are written as 8-bit sRGB JPEGs: PhotoKit hands most of them over in Display P3, some at 16 bit.
 //
-// The provider needs macOS 15.2 (archival cloud identifiers; `adjustmentTimestamp`, the revision of an edit, came in
+// The provider needs macOS 15.2 or iOS 18.2 (archival cloud identifiers; `adjustmentTimestamp`, the revision of an edit, came in
 // 15); captions and keywords need macOS 27. The newer properties are read by name at run time, so the app builds with
 // an older SDK and still uses them wherever macOS has them. A process without `NSPhotoLibraryUsageDescription` in its
 // Info.plist is killed by TCC when it asks for access, so `status` reports such a process as unsupported.
@@ -92,9 +97,9 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     // MARK: Access
 
-    // macOS 15.2: archival cloud identifiers, which name a photo for good and on every Mac of the library.
+    // macOS 15.2, iOS 18.2: archival cloud identifiers, which name a photo for good and on every Mac of the library.
     private var supportedSystem: Bool {
-        if #available(macOS 15.2, *) { return true }
+        if #available(macOS 15.2, iOS 18.2, *) { return true }
         return false
     }
 
@@ -102,13 +107,15 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         (Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryUsageDescription") as? String)?.isEmpty == false
     }
 
-    private static func name(_ status: PHAuthorizationStatus) -> String {
+    static func name(_ status: PHAuthorizationStatus) -> String {
         switch status {
         case .authorized: return "authorized"
         case .denied: return "denied"
         case .restricted: return "restricted"
         case .notDetermined: return "notDetermined"
-        default: return "limited"
+        // The photos the user chose: an iPad only.
+        case .limited: return "limited"
+        @unknown default: return "denied"
         }
     }
 
@@ -118,7 +125,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         return Self.name(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
 
-    private var authorized: Bool { status == "authorized" }
+    private var canRead: Bool { PhotosAccess.canRead(status) }
 
     /// Asks once (the system prompt) and answers the status after it.
     func requestAccess() async -> String {
@@ -141,8 +148,8 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     /// The archival cloud identifier of each, or nil.
     func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
-        guard authorized else { throw AppFailure.photosNoAccess }
-        guard #available(macOS 15.2, *) else { return locals.map { _ in nil } }
+        guard canRead else { throw AppFailure.photosNoAccess }
+        guard #available(macOS 15.2, iOS 18.2, *) else { return locals.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
             return locals.map { local -> String? in
@@ -154,8 +161,8 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     /// This library's local identifier of each archival cloud identifier, or nil.
     func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
-        guard authorized else { throw AppFailure.photosNoAccess }
-        guard #available(macOS 15.2, *) else { return clouds.map { _ in nil } }
+        guard canRead else { throw AppFailure.photosNoAccess }
+        guard #available(macOS 15.2, iOS 18.2, *) else { return clouds.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let identifiers = clouds.map { PHCloudIdentifier(archivalString: $0) }
             let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: identifiers.compactMap { $0 })
@@ -182,7 +189,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     /// on this Mac or records none, that of the time zone of the place it was taken. Until then, and for a photo
     /// neither tells, it is this Mac's offset at that instant, and `offsetGuessed` is true.
     func facts(_ locals: [String]) async throws -> [PhotosFact?] {
-        guard authorized else { throw AppFailure.photosNoAccess }
+        guard canRead else { throw AppFailure.photosNoAccess }
         if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { throw Self.failure(unavailable) }
         return await Task.detached(priority: .userInitiated) { [offsets] in
             let options = PHFetchOptions()
@@ -266,7 +273,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     private func start(_ request: ImageRequest, local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void,
                        once: Once<PhotosImageResult>) {
-        guard authorized else { request.finish(); return once.resume(.failure(AppFailure.photosNoAccess)) }
+        guard canRead else { request.finish(); return once.resume(.failure(AppFailure.photosNoAccess)) }
         // A library on a disk that went away answers no photo at all: that is no photo gone from it.
         if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { request.finish(); return once.resume(.failure(Self.failure(unavailable))) }
         let fetch = PHFetchOptions()
@@ -287,7 +294,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
             if (info?[PHImageResultIsDegradedKey] as? Bool) == true { return }
             request.finish()
             if (info?[PHImageCancelledKey] as? Bool) == true { return once.resume(.failure(AppFailure.photosCancelled)) }
-            guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            guard let image, let (cg, orientation) = Self.pixels(image) else {
                 let error = info?[PHImageErrorKey] as? Error
                 return once.resume(.failure(error.map(Self.failure) ?? AppFailure.photos("Photos returned no picture.", domain: "ImageFlowPhotos", code: 2)))
             }
@@ -295,8 +302,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
                     do {
-                        try Self.writeJPEG(cg, to: file, quality: full ? 0.95 : 0.86)
-                        once.resume(.success(PhotosImageResult(width: cg.width, height: cg.height)))
+                        once.resume(.success(try Self.writeJPEG(cg, orientation, to: file, quality: full ? 0.95 : 0.86)))
                     } catch { once.resume(.failure(error)) }
                 }
             }
@@ -304,9 +310,33 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         request.started(handle)
     }
 
-    /// An 8-bit sRGB JPEG of `image` at `path`, on a white ground.
-    static func writeJPEG(_ image: CGImage, to path: String, quality: Double) throws {
-        let width = image.width, height = image.height
+    /// The picture PhotoKit handed over, and how it has to be turned: a `UIImage` says that beside its pixels, an `NSImage` has them upright.
+    #if canImport(AppKit)
+    private static func pixels(_ image: NSImage) -> (CGImage, CGImagePropertyOrientation)? {
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, .up) }
+    }
+    #elseif canImport(UIKit)
+    private static func pixels(_ image: UIImage) -> (CGImage, CGImagePropertyOrientation)? {
+        guard let cg = image.cgImage else { return nil }
+        switch image.imageOrientation {
+        case .up: return (cg, .up)
+        case .upMirrored: return (cg, .upMirrored)
+        case .down: return (cg, .down)
+        case .downMirrored: return (cg, .downMirrored)
+        case .left: return (cg, .left)
+        case .leftMirrored: return (cg, .leftMirrored)
+        case .right: return (cg, .right)
+        case .rightMirrored: return (cg, .rightMirrored)
+        @unknown default: return (cg, .up)
+        }
+    }
+    #endif
+
+    /// An 8-bit sRGB JPEG of `image`, turned upright, at `path`, on a white ground. Answers its size.
+    static func writeJPEG(_ image: CGImage, _ orientation: CGImagePropertyOrientation = .up, to path: String, quality: Double) throws -> PhotosImageResult {
+        let own = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let turn = orientation == .up ? CGAffineTransform.identity : CIImage(cgImage: image).orientationTransform(for: orientation)
+        let turned = own.applying(turn), width = Int(turned.width.rounded()), height = Int(turned.height.rounded())
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
@@ -315,7 +345,9 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: -turned.minX, y: -turned.minY)
+        context.concatenate(turn)
+        context.draw(image, in: own)
         guard let converted = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw AppFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
@@ -324,13 +356,14 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         guard CGImageDestinationFinalize(destination) else {
             throw AppFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
         }
+        return PhotosImageResult(width: width, height: height)
     }
 
     // MARK: Changes
 
     /// The photos whose changes are reported, replacing the ones before. Registers the observer once.
     func track(_ locals: [String]) {
-        guard authorized else { return }
+        guard canRead else { return }
         trackQueue.async { [self] in
             autoreleasepool {
                 let options = PHFetchOptions()

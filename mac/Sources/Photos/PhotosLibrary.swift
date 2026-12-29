@@ -6,6 +6,12 @@ import ImageFlowPageChannel
 // `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
 // desktop/native/photos.mm) and a fake for tests (FakePhotosLibrary.swift) are interchangeable.
 
+/// The access to the library, by the names of desktop/photos-library.ts.
+public enum PhotosAccess {
+    /// Whether photos can be read: all of them, or those the user chose (`limited`, on an iPad only). A photo that was not chosen is one that the library does not have.
+    public static func canRead(_ status: String) -> Bool { status == "authorized" || status == "limited" }
+}
+
 /// What happened in the library, as a subscriber hears it, on any thread.
 public enum PhotosEvent: Equatable, Sendable {
     /// The access to the library changed to this status (the names of desktop/photos-library.ts `PhotosAccess`).

@@ -18,7 +18,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
     public var bundle: URL? { given }
 
     /// The built editor app, which `build.sh` puts into the app.
-    private static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
+    private static let editor = Bundle.main.appResource("editor", isDirectory: true)
     private static let limitSeconds = 30, maximumLength = 8 * 1024 * 1024
 
     /// The page itself failed: this says nothing about the template, and the next question opens another one.

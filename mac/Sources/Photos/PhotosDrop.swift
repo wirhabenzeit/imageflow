@@ -1,4 +1,7 @@
+#if os(macOS)
 import AppKit
+#endif
+import Foundation
 import ImageFlowPictures
 
 /// A photo of the last drag from Photos, as the system's drag pasteboard names it.
@@ -10,6 +13,7 @@ public struct DraggedPhoto: Codable, Equatable, Sendable {
     /// False for a video; nil where Photos does not say.
     var isImage: Bool?
 
+    #if os(macOS)
     /// The pasteboard keeps the last drag until the next one.
     static func last() -> [DraggedPhoto] {
         (NSPasteboard(name: .drag).pasteboardItems ?? []).compactMap { item in
@@ -18,6 +22,10 @@ public struct DraggedPhoto: Codable, Equatable, Sendable {
             return DraggedPhoto(local: local, file: file, isImage: (reference["mediaType"] as? NSNumber).map { $0.intValue == 1 })
         }
     }
+    #else
+    /// Only a Mac has a pasteboard of the last drag.
+    static func last() -> [DraggedPhoto] { [] }
+    #endif
 }
 
 /// Files that were dropped or chosen and are pictures inside a Photos library (desktop/photos-drop.ts). They are small copies that Photos keeps for itself, so they are never imported:
@@ -44,7 +52,7 @@ public enum PhotosDrop {
             throw Refused(errorDescription: come + " from inside the Photos library, as small copies Photos keeps for itself. Drag " + (isOne ? "it" : "them") + " from the Photos app instead.")
         }
         let access = library.status == "notDetermined" ? await library.requestAccess() : library.status
-        guard access == "authorized" else {
+        guard PhotosAccess.canRead(access) else {
             throw Refused(errorDescription: "ImageFlow may not read the Photos library, so it cannot link " + (isOne ? "this photo" : "these photos") + ". Allow it in System Settings → Privacy & Security → Photos.")
         }
         var seen: Set<String> = []

@@ -22,7 +22,7 @@ public final class BookSites {
 
     /// The hashes of the templates that ImageFlow ships or has shipped, which `build.sh` puts into the app.
     nonisolated private static let own: Set<String> = {
-        let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/own-templates.json")
+        let file = Bundle.main.appResource("own-templates.json")
         return Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? [])
     }()
 

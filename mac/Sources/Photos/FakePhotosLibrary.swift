@@ -1,5 +1,5 @@
 #if !IMAGEFLOW_RELEASE
-import AppKit
+import CoreGraphics
 import Foundation
 import ImageFlowPageChannel
 import ImageIO
@@ -137,7 +137,7 @@ public final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     }
 
     private func requireAccess() throws {
-        if status != "authorized" { throw AppFailure.photosNoAccess }
+        if !PhotosAccess.canRead(status) { throw AppFailure.photosNoAccess }
     }
 
     public func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
