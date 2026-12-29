@@ -1,4 +1,4 @@
-// bench cef|webkit BOOK print FOLDER [pdf|operation|cover|plain|early] : the app's own print of a book (SwiftPages.printed, PrintedBook), over either engine.
+// bench cef|webkit BOOK print FOLDER [pdf|parallel|undecoded|operation|cover|plain|early] : the app's own print of a book (SwiftPages.printed, PrintedBook), over either engine.
 import AppKit
 import ImageFlowBookPages
 import ImageFlowOpenBook
@@ -19,7 +19,8 @@ enum WebKitPrint {
     }
 
     private static func pages(_ web: WKWebView, _ request: PrintHiddenPageRequest) async throws {
-        // Each page at whole pixels: `createPDF` rounds the rectangle. And every photo decoded: one that is not is printed as far as it is, black below, and nothing says so.
+        // Each page at whole pixels: `createPDF` rounds the rectangle. `pdf` decodes every photo first, one after another, `parallel` all at once, and `undecoded` none.
+        let decode = ["undecoded": "", "parallel": "parallel"][how] ?? "one by one", prepared = Date()
         let found = try await web.callAsyncJavaScript("""
             const pages = [...document.body.children].filter((n) => !n.hidden && !['SCRIPT', 'STYLE'].includes(n.tagName) && n.getBoundingClientRect().height > 0);
             const sizes = pages.map((n) => { const r = n.getBoundingClientRect(); return [r.width, r.height]; });
@@ -28,7 +29,8 @@ enum WebKitPrint {
             pages.forEach((n, i) => { n.style.cssText += `;position:absolute;left:0;top:${i * step}px;margin:0`; });
             if (decode) {
               const sources = new Set([...document.querySelectorAll('img, image')].map((n) => n.currentSrc || n.src || n.href?.baseVal).filter(Boolean));
-              for (const src of sources) { const i = new Image(); i.src = src; (window.kept ??= []).push(i); await i.decode(); }
+              const read = (src) => { const i = new Image(); i.src = src; (window.kept ??= []).push(i); return i.decode(); };
+              if (decode === 'parallel') await Promise.all([...sources].map(read)); else for (const src of sources) await read(src);
               await Promise.all([...document.querySelectorAll('img')].map((i) => i.decode()));
             }
             // `createPDF` paints a gradient that has transparency as solid black (spikes/webkit-print). Under a filter that changes nothing to see it is a picture with a mask.
@@ -43,7 +45,8 @@ enum WebKitPrint {
             window.mended = painted;
             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
             return sizes.map(([w, h], i) => [scrollX, i * step + scrollY, w, h]);
-            """, arguments: ["decode": how != "undecoded", "mend": how != "plain"], in: nil, contentWorld: .page) as? [[Double]] ?? []
+            """, arguments: ["decode": decode, "mend": how != "plain"], in: nil, contentWorld: .page) as? [[Double]] ?? []
+        result.times["print: photos decoded"] = [ms(prepared)]
         if let mended = try? await web.evaluateJavaScript("[...new Set(window.mended)].join(' | ') + ' : ' + window.mended.length") as? String { result.notes.append("MENDED " + mended) }
         guard !found.isEmpty else { throw PrintProblem("The page has no pages.") }
         var paper = CGRect(x: 0, y: 0, width: request.paperWidthInches * 72, height: request.paperHeightInches * 72)
@@ -53,6 +56,9 @@ enum WebKitPrint {
             asked.rect = CGRect(x: box[0], y: box[1], width: box[2].rounded(.up), height: box[3].rounded(.up))
             let began = Date(), data = try await web.pdf(configuration: asked)
             result.times["createPDF", default: []].append(ms(began))
+            // The pages become one file, at the paper's size, by being drawn again.
+            let drawing = Date()
+            defer { result.times["print: page drawn again", default: []].append(ms(drawing)) }
             if let raw = ProcessInfo.processInfo.environment["RAW"], box == found[0] { try data.write(to: URL(fileURLWithPath: raw)) }
             guard let page = CGDataProvider(data: data as CFData).flatMap({ CGPDFDocument($0) })?.page(at: 1) else { throw PrintProblem("A page gave no PDF.") }
             let own = page.getBoxRect(.mediaBox)
@@ -100,8 +106,11 @@ func printBook(_ book: SpikeBook, to folder: URL, how: String) async throws {
     let copy = try await book.pages.forPrint { _, _ in }
     defer { copy.end() }
     result.notes.append("ORIGINALS \(copy.originals)")
-    let begun = Date(), made = try await book.pages.printed(copy, cover: cover)
+    let begun = Date()
+    TimedHost.begun = begun
+    let made = try await book.pages.printed(copy, cover: cover)
     result.times["printed"] = [ms(begun)]
+    if let ended = TimedHost.ended { result.times["finished after the print"] = [ms(ended)] }
     for (from, to) in [(copy.folder.appendingPathComponent("printed.pdf"), name + "-raw.pdf"), (made.pdf, name + ".pdf")] {
         let place = folder.appendingPathComponent(to)
         try? FileManager.default.removeItem(at: place)
@@ -111,4 +120,29 @@ func printBook(_ book: SpikeBook, to folder: URL, how: String) async throws {
     result.notes.append("WARNINGS \(made.found.warnings.count)")
     let all = Processes.all()
     result.memory.append(Moment(at: "printed", totalMB: all.map(\.footprintMB).reduce(0, +).rounded(), cpuMs: all.map(\.cpuMs).reduce(0, +), processes: []))
+}
+
+/// What the time of `printed` is made of, over either engine: until the book is laid out and its print is asked for, the print itself, and what `PrintedBook.finish` does after it.
+@MainActor
+final class TimedHost: HiddenPageHost {
+    static var begun: Date?, ended: Date?
+    let to: any HiddenPageHost
+    init(_ to: any HiddenPageHost) { self.to = to }
+    var printFolder: String? { get { to.printFolder } set { to.printFolder = newValue } }
+    var sites: ReachableSites? { get { to.sites } set { to.sites = newValue } }
+    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply { await to.open(request, load: load) }
+    func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply {
+        await to.evaluate(request)
+    }
+    func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply {
+        if let begun = Self.begun { result.times["laid out"] = [ms(begun)] }
+        let from = Date(), reply = await to.print(request)
+        result.times["print"] = [ms(from)]
+        Self.ended = Date()
+        return reply
+    }
+    func close(_ page: String) { to.close(page) }
+    func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double, load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? { to.openView(page, url: url, network: network, viewport: viewport, scale: scale, load: load, answer: answer) }
+    func closeAll() { to.closeAll() }
+    func record() async -> [String: Any] { await to.record() }
 }

@@ -94,7 +94,7 @@ app.setActivationPolicy(.accessory)
     remember("started")
     var live: NSView?
     if let engine {
-        SpikeBook.hiddenPages = { engine.makeHiddenPages() }
+        SpikeBook.hiddenPages = { TimedHost(engine.makeHiddenPages()) }
         SpikeBook.makeLive = { book, sites in
             live = engine.makeEditorView(frame: CGRect(origin: .zero, size: size), url: EditorPage.url, renderURL: BookPageServer.origin + "/", sites: sites, channel: book.channel, server: book.pages.editor)
             stage.addSubview(live!)
@@ -102,6 +102,7 @@ app.setActivationPolicy(.accessory)
             IFSetSurfaceActive(live!, true)
         }
     }
+    if !isCEF { SpikeBook.hiddenPages = { TimedHost(WebKitHiddenPages()) } }
     var from = Date()
     let book = try await SpikeBook.open(bookName, viewport: false, wall: true)
     result.times["book open, drawable"] = [ms(from)]
