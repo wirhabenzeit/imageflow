@@ -281,6 +281,9 @@ bundle() {
   helpers "$1" "$2" "$3"
   thumbnail_extension "$1"
   identity "$1"
+  # SwiftPM's checkouts are read-only, and so were the licences copied from them. Squirrel in the Electron app, which installs this app in its place, gives up on a file
+  # that it cannot write: it takes the quarantine off every file (mac/checks/handover.mjs, mac/checks/release.mjs).
+  chmod -R u+w "$1"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
