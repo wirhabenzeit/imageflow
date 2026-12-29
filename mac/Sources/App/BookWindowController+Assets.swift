@@ -1,66 +1,33 @@
 import AppKit
-import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 
-/// What the window does with assets that the book has: Copy into Book, and showing them in the library or program they are from.
+/// What the menus, the panels and the checks ask of `AssetOperationsController`, and what the window does with the book's texts.
 extension BookWindowController {
-    static func key(_ kind: AssetKind, _ id: String) -> String {
-        switch kind {
-        case .photo: "photo:" + id
-        case .text: "markdown:" + id
-        case .file: "file:" + id
-        }
-    }
+    static func key(_ kind: AssetKind, _ id: String) -> String { AssetOperationsController.key(kind, id) }
+
+    // MARK: Import, remove, rename
+
+    @objc func runImportPanel() { assetOperations.runImportPanel() }
+    func importFiles(paths: [String], mode: String) { assetOperations.importFiles(paths: paths, mode: mode) }
+    func removeAssets(kind: AssetKind, ids: [String]) { assetOperations.removeAssets(kind: kind, ids: ids) }
+    func removeAssets(_ items: [AssetItem]) { assetOperations.removeAssets(items) }
+    func renameAsset(kind: AssetKind, id: String, currentName: String) { assetOperations.renameAsset(kind: kind, id: id, currentName: currentName) }
+    func createText() { assetOperations.createText() }
+
+    // MARK: Originals that were moved
+
+    @objc func retrySources() { assetOperations.retrySources() }
+    @objc func locateMissingAssets() { assetOperations.locateMissingAssets() }
+    @objc func locateChosenAsset() { assetOperations.locateChosenAsset() }
+    func locateAsset(kind: AssetKind, id: String) { assetOperations.locateAsset(kind: kind, id: id) }
 
     // MARK: Copy into Book
 
-    /// The assets with these keys (nil: all) as the question before Copy into Book needs them.
-    func question(of keys: Set<String>?) -> CopyQuestion {
-        guard let assets else { return CopyQuestion([]) }
-        func isThere(_ state: String?) -> Bool { state == nil || state == "available" }
-        let all = assets.photos.map { CopyQuestion.Asset(key: Self.key(.photo, $0.id), name: $0.title, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-            + assets.texts.map { CopyQuestion.Asset(key: Self.key(.text, $0.id), name: $0.fileName, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-            + assets.fileList.map { CopyQuestion.Asset(key: Self.key(.file, $0.id), name: $0.fileName, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-        return CopyQuestion(all.filter { keys?.contains($0.key) != false })
-    }
-    /// Copy into Book… of these assets, or Copy All into Book…, asked in the window that the command came from.
-    func copyIntoBook(_ keys: [String]?) {
-        guard acceptsEdits else { return refuseUnsupported() }
-        let question = question(of: keys.map(Set.init))
-        guard !question.keys.isEmpty else { return report("All assets are in the book already.") }
-        // What cannot be copied is not asked about. The window may be another one after a wait.
-        let window = askingWindow
-        Task {
-            let away = await editing.unreachable(of: question.keys)
-            guard !away.isEmpty else { return confirmCopy(question, on: window) }
-            let gone = Set(away.map(\.key)), others = question.keys.filter { !gone.contains($0) }
-            switch await UnreachableCopiesSheet.ask(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count), on: window) {
-            case .locateFolder: askForFolder(on: window)
-            case .copyOthers: confirmCopy(self.question(of: Set(others)), on: window)
-            case .cancel: break
-            }
-        }
-    }
-    private func confirmCopy(_ question: CopyQuestion, on window: NSWindow) {
-        let run = { [weak self] in
-            guard let self else { return }
-            report("Copying into the book…")
-            changeSources { editing in
-                try await editing.copyIntoBook(question.keys) ?? "Copying was cancelled. The book was not changed."
-            }
-        }
-        guard let words = question.words else { return report("All assets are in the book already.") }
-        let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = (words.message, words.detail)
-        alert.addButton(withTitle: "Copy into Book")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
-    }
-    @objc func copyChosenIntoBook() { copyIntoBook(assetStrip.selectedIDs.map { Self.key(assetStrip.model.activeTab, $0) }) }
-    @objc func copyAllIntoBook() { copyIntoBook(nil) }
-    var canCopyChosen: Bool { !question(of: Set(assetStrip.selectedIDs.map { Self.key(assetStrip.model.activeTab, $0) })).keys.isEmpty }
+    func copyIntoBook(_ keys: [String]?) { assetOperations.copyIntoBook(keys) }
+    @objc func copyChosenIntoBook() { assetOperations.copyChosenIntoBook() }
+    @objc func copyAllIntoBook() { assetOperations.copyIntoBook(nil) }
 
     // MARK: Texts
 
@@ -90,28 +57,5 @@ extension BookWindowController {
         guard let path = text.originalPath, FileManager.default.fileExists(atPath: path) else { return "The text’s file is missing." }
         if BookJobs.automated { filesOpened.append("open " + (path as NSString).lastPathComponent) } else if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         return nil
-    }
-
-    // MARK: Elsewhere
-
-    /// Show in Photos: its app shows one photo at a time.
-    func showInPhotos(_ ids: [String]) {
-        Task { [weak self, editing] in
-            do {
-                let (url, words) = try await editing.photosAddress(of: ids)
-                if BookJobs.automated { self?.filesOpened.append(url.absoluteString) } else { NSWorkspace.shared.open(url) }
-                if let words { self?.report(words) }
-            } catch { self?.alertSheet(error.localizedDescription, detail: nil) }
-        }
-    }
-}
-
-extension UnreachableOriginal.Place {
-    fileprivate var shown: UnreachableCopies.Place {
-        switch self {
-        case .lightroom: .library("Lightroom Classic")
-        case .photos: .library("Photos")
-        case .folder(let path): .folder((path as NSString).abbreviatingWithTildeInPath)
-        }
     }
 }

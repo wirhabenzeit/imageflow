@@ -78,6 +78,8 @@ public final class CanvasScrollView: NSScrollView {
         drawsBackground = true
         backgroundColor = Self.surface
         documentView = document
+        // The document is no element of its own, so VoiceOver names the canvas by this.
+        setAccessibilityLabel(document.accessibilityLabel())
         contentView.postsBoundsChangedNotifications = true
         observeWindow(nil)
     }
