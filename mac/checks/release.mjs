@@ -62,6 +62,8 @@ async function inspect(app) {
   assert.deepEqual(info.UTExportedTypeDeclarations.map((type) => type.UTTypeIdentifier), [bundleId + '.book', bundleId + '.template']);
   assert.equal(info.UTImportedTypeDeclarations, undefined);
   for (const file of iconFiles) assert.ok(await there(join(app, 'Contents/Resources', file)), file);
+  // Squirrel takes the quarantine off every file of an update, and gives the update up at one it cannot write (the hand-over from the Electron app).
+  assert.equal(execFileSync('find', [app, '!', '-perm', '-u+w'], { encoding: 'utf8' }), '', 'every file of the app can be written by its owner');
   for (const suffix of helperSuffixes) {
     const helper = plist(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'));
     assert.deepEqual([helper.CFBundleIdentifier, helper.CFBundleVersion], [helperId(bundleId, suffix), buildNumber(version)]);
