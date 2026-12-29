@@ -6,30 +6,11 @@ import ImageFlowBookCore
 import ImageFlowTemplateCompiler
 import XCTest
 
-/// `check_book` and what the other tools say of the drawn book, with pages that a test answers for. What the script plans and words is the Electron app's own code, made
-/// from mac/web/agent-checks.ts here, since CI's tests have no built app.
+/// `check_book` and what the other tools say of the drawn book, with pages that a test answers for.
 final class CheckBookTests: AgentToolsTestCase {
-    private static let script = Result { () throws -> URL in
-        let places = ["/opt/homebrew/bin", "/usr/local/bin"] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        guard let node = places.map({ $0 + "/node" }).first(where: FileManager.default.isExecutableFile) else { throw XCTSkip("No node: agent-checks.js was not made.") }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-checks-" + UUID().uuidString)
-        try FileManager.default.copyItem(at: sources.appendingPathComponent("mac/Sources/Agents/Resources"), to: folder)
-        let process = Process(), file = folder.appendingPathComponent("agent-checks.js")
-        process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = [sources.appendingPathComponent("mac/web/build.mjs").path, "agent-checks", file.path]
-        try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
-        return folder
-    }
-    override class func tearDown() {
-        if case .success(let folder) = script { try? FileManager.default.removeItem(at: folder) }
-        super.tearDown()
-    }
-
     /// The book of the contract's calls, on pages of `page`.
     private func open(_ page: TestPage) async throws -> Open {
-        let open = try await open(reference: AgentReference(skills: Self.sources.appendingPathComponent("skills"), agents: Self.script.get()))
+        let open = try await open(reference: Self.reference)
         open.window.page = page
         return open
     }
@@ -233,22 +214,21 @@ final class CheckBookTests: AgentToolsTestCase {
 
     /// The words of an export are Electron's too (src/export-errors.ts).
     func testAnExportSumsUpTheOriginalsThatAreNotHereByTheirCause() async throws {
-        let script = CheckScript(try Self.script.get().appendingPathComponent("agent-checks.js"))
         func missing(_ source: String, _ spread: String, _ problem: String, _ more: String = "") -> String {
             #"{"message":"m","code":"source-unavailable","source":"\#(source)","spread":"\#(spread)","problem":"\#(problem)","where":"Pages 2–3"\#(more)}"#
         }
         let errors = Data(("[" + [missing("a", "one", "Lightroom Classic is not running."), missing("a", "two", "Lightroom Classic is not running."), missing("b", "two", "Lightroom Classic is not running."),
                                    missing("c", "two", "The file is gone."), #"{"message":"Text overflows.","code":"text-overflow","where":"Pages 2–3"}"#].joined(separator: ",") + "]").utf8)
-        let list = try await script.exportErrors(errors)
+        let list = try ExportReport.exportErrors(errors)
         XCTAssertEqual(list.split(separator: "\n").map(String.init), ["Lightroom Classic is not running: 2 photos on 2 spreads will print from cached previews.",
                                                                       "The file is gone: 1 photo on 1 spread will print from cached previews.", "Pages 2–3 · Text overflows."])
         let away = Data(("[" + missing("a", "one", "Lightroom Classic is not running.", #","away":"catalog""#) + "]").utf8), boxes = Data("[\(Self.empty),\(Self.empty)]".utf8)
-        let printed = try await script.exportFound(errors: away, warnings: boxes, isProof: false), proof = try await script.exportFound(errors: away, warnings: Data("[]".utf8), isProof: true)
+        let printed = try ExportReport.exportFound(errors: away, warnings: boxes, isProof: false), proof = try ExportReport.exportFound(errors: away, warnings: Data("[]".utf8), isProof: true)
         XCTAssertEqual(printed, " 2 warnings in Book check. 1 photo prints from a preview, on a marked page.")
         XCTAssertEqual(proof, " 1 photo prints from a preview, on a marked page.")
         // The empty boxes are one finding with its places, and the original that is elsewhere is no error.
         let book = Data(#"{"project":{"spreads":[],"files":{},"texts":{}},"photos":{}}"#.utf8)
-        let made = try await script.exportCheck(errors: away, warnings: boxes, book: book)
+        let made = try await ExportReport.exportCheck(errors: away, warnings: boxes, book: book)
         let check = try JSONSerialization.jsonObject(with: made.diagnostics) as? [[String: Any]]
         // The same findings as the rows of the app's panel.
         let rows = try JSONSerialization.jsonObject(with: made.panel) as? [[String: Any]]
