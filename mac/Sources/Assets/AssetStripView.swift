@@ -668,20 +668,25 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         panel.reloadData()
     }
 
+    // Quick Look calls these three on the main thread, which their declaration in Objective-C does not say.
     public override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
         true
     }
 
     public override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        previewPanel = panel
-        panel.dataSource = self
-        panel.delegate = self
+        MainActor.assumeIsolated {
+            previewPanel = panel
+            panel.dataSource = self
+            panel.delegate = self
+        }
     }
 
     public override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = nil
-        panel.delegate = nil
-        previewPanel = nil
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+            previewPanel = nil
+        }
     }
 
     public func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

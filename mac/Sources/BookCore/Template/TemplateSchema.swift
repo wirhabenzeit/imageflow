@@ -17,7 +17,7 @@ enum TemplateSchema {
 }
 
 /// Throws when a value is not as it has to be.
-private typealias Rule = (JSON) throws -> Void
+private typealias Rule = @Sendable (JSON) throws -> Void
 
 private func inside(_ path: String..., body: () throws -> Void) throws {
     do { try body() } catch var error as TemplateError { error.path = path + error.path; throw error }
@@ -26,14 +26,14 @@ private func refuse(_ problem: String, at path: String...) -> TemplateError { Te
 
 // MARK: Rules for any value
 
-private struct Field {
+private struct Field: Sendable {
     let key: String, rule: Rule, isOptional: Bool
     init(_ key: String, _ rule: @escaping Rule) { self.key = key; self.rule = rule; isOptional = false }
     private init(optional key: String, _ rule: @escaping Rule) { self.key = key; self.rule = rule; isOptional = true }
     static func optional(_ key: String, _ rule: @escaping Rule) -> Field { Field(optional: key, rule) }
 }
 /// With `isStrict` it has no other keys. `also` is checked last.
-private func object(_ fields: [Field], isStrict: Bool = false, also: ((JObject) throws -> Void)? = nil) -> Rule {
+private func object(_ fields: [Field], isStrict: Bool = false, also: (@Sendable (JObject) throws -> Void)? = nil) -> Rule {
     { value in
         guard let object = value.object else { throw refuse("Invalid input: expected object") }
         for field in fields {
@@ -44,7 +44,7 @@ private func object(_ fields: [Field], isStrict: Bool = false, also: ((JObject) 
         try also?(object)
     }
 }
-private func record(_ item: @escaping Rule, isKey: @escaping (String) -> Bool = BookSchema.isIdentifier) -> Rule {
+private func record(_ item: @escaping Rule, isKey: @escaping @Sendable (String) -> Bool = BookSchema.isIdentifier) -> Rule {
     { value in
         guard let object = value.object else { throw refuse("Invalid input: expected record") }
         for (key, value) in object.entries {
@@ -61,16 +61,16 @@ private func list(_ item: @escaping Rule, min: Int = 0, max: Int = .max) -> Rule
         if items.count > max { throw refuse("It has more than \(max).") }
     }
 }
-private func only(_ expected: String, _ test: @escaping (JSON) -> Bool) -> Rule {
+private func only(_ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> Rule {
     { value in if !test(value) { throw refuse(expected) } }
 }
-private func text(_ expected: String, _ test: @escaping (String) -> Bool) -> Rule { only(expected) { $0.string.map(test) ?? false } }
+private func text(_ expected: String, _ test: @escaping @Sendable (String) -> Bool) -> Rule { only(expected) { $0.string.map(test) ?? false } }
 private func oneOf(_ options: String...) -> Rule { text("Invalid option: expected " + options.joined(separator: " or ")) { text in options.contains { sameBytes($0, text) } } }
 /// A text without white space around it, of at least one character. zod counts code points.
 private func words(max: Int = .max) -> Rule {
     text(max == .max ? "It is no text, or empty." : "It is no text of 1 to \(max) characters.") { (1...max).contains(trimmed($0).unicodeScalars.count) }
 }
-private func number(_ expected: String, _ test: @escaping (Double) -> Bool) -> Rule { only("Invalid input: expected " + expected) { $0.number.map { $0.isFinite && test($0) } ?? false } }
+private func number(_ expected: String, _ test: @escaping @Sendable (Double) -> Bool) -> Rule { only("Invalid input: expected " + expected) { $0.number.map { $0.isFinite && test($0) } ?? false } }
 /// A whole number that JavaScript holds exactly.
 private func whole(from least: Double) -> Rule { number("a whole number from \(JSONText.number(least))") { $0 == $0.rounded() && $0 >= least && $0 <= 9_007_199_254_740_991 } }
 

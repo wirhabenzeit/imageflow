@@ -87,9 +87,9 @@ final class SyncEngineCrashTests: EngineTestCase {
         let (one, other) = try await pair()
         try await one.title("Mine")
         try await one.write("texts/arrival.md", "Mine.\n")
-        one.store.step = { moment, request in
+        one.store.step = { [store] moment, request in
             guard moment == .after, request.hasPrefix("batch") else { return }
-            let count = try await self.commits().count
+            let count = try await SyncRemote(store).commits(Self.bookID).count
             if count == 2 { throw SyncStoreError(.unavailable) }
         }
         await assertFails(one)

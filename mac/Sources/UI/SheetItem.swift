@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 /// One sheet preview on disk. Only the header is read; pixels are decoded on demand by `SheetImageCache`.
-public struct SheetItem {
+public struct SheetItem: Sendable {
     /// Unique per item, so a replaced preview at the same path never reuses old decoded pixels.
     public let id = UUID()
     public let url: URL

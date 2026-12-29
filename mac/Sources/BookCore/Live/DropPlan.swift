@@ -40,7 +40,7 @@ extension LiveBook {
         var plan = DropPlan()
         func fill(_ set: String, _ photos: [ExactString]) {
             let room = layout.boxes[set]?.max.map { max(0, $0 - sets.items(of: set).count) } ?? .max
-            if photos.count > room, let box = layout.boxes[set], let most = box.max { plan.full = .init(label: box.label ?? set, max: most) }
+            if photos.count > room, let box = layout.boxes[set], let most = box.max { plan.full = .init(label: box.label, max: most) }
             if room > 0, !photos.isEmpty { (plan.set, plan.photos) = (ExactString(set), Array(photos.prefix(room))) }
         }
         /// Each into the first box of its kind that is free, `first` before all others.

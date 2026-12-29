@@ -100,7 +100,7 @@ public actor MemoryStore: SyncStore {
             guard let number = Int(String(decoding: token, as: UTF8.self)), number >= oldest else { throw SyncStoreError(.changeTokenExpired) }
             since = number
         }
-        let isOfBook = { (key: String) in Self.book(of: key) == book }
+        func isOfBook(_ key: String) -> Bool { Self.book(of: key) == book }
         guard objects.keys.contains(where: { isOfBook($0.text) }) else { return nil }
         let deleted = deletions.filter { key, at in at > since && objects[key] == nil && isOfBook(key.text) }.map(\.key.text)
         return StoreChanges(changed: entries { isOfBook($0) && (objects[ExactString($0)]?.change ?? 0) > since },

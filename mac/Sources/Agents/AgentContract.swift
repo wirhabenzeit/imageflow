@@ -3,7 +3,7 @@ import ImageFlowBookCore
 
 /// The tools ImageFlow offers agents over MCP: what a server answers to `initialize` and `tools/list`, and which calls
 /// it takes. src/mcp-contract.ts is the source; scripts/generate-mcp-contract.mjs writes the files this reads.
-public struct AgentContract {
+public struct AgentContract: Sendable {
     /// The `instructions` of `initialize`.
     public let instructions: String
     /// The `tools` of `tools/list`, whole, as the Electron app lists them.

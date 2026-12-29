@@ -63,7 +63,7 @@ final class PhotosSubscribers: @unchecked Sendable {
     }
 }
 
-public struct PhotosFact: Equatable {
+public struct PhotosFact: Equatable, Sendable {
     let width: Int
     let height: Int
     var created: Double? = nil
@@ -80,7 +80,7 @@ public struct PhotosFact: Equatable {
     var favorite: Bool? = nil
 }
 
-public struct PhotosImageResult: Equatable {
+public struct PhotosImageResult: Equatable, Sendable {
     let width: Int
     let height: Int
 }

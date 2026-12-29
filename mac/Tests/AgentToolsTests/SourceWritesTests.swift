@@ -64,7 +64,7 @@ final class SourceWritesTests: AgentToolsTestCase {
             try? await cancelled.answer()
         }
         let request = ImportSourcesArguments(project: open.handle, expectedRevision: await open.revision, idempotencyKey: "gone", paths: ["inbox/a.md"], kind: .markdown, accept: nil)
-        let call = Task { try await agent.importSources(request, by: Self.caller) }
+        let call = Task { try await agent.importSources(request, by: SourceWritesTests.caller) }
         _ = try await soon("the question") { try? await asked.answer() }
         XCTAssertEqual(try names(open, "texts").count, 4, "the copy is there already")
         call.cancel()

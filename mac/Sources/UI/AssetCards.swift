@@ -306,7 +306,7 @@ private struct AssetCardGround: ViewModifier {
     }
 }
 
-private extension AssetCardParts { static let space = "card" }
+private extension AssetCardParts { nonisolated static let space = "card" }
 
 private extension View {
     /// Tells where this part of a card is, while it is shown.

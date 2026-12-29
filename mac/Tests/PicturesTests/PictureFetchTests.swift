@@ -220,7 +220,8 @@ final class BookPicturesTests: LibraryTestCase {
         await eventually("settled", file: file, line: line) { await isSettled.isSet }
     }
     private actor Flag { private(set) var isSet = false; func set() { isSet = true } }
-    private func title(_ id: String, _ book: BookPictures) async -> String? { await book.states[id]?.fact?.facts.provided["title"] }
+    private func title(_ id: String, _ book: BookPictures) async -> String? { await Self.title(id, book) }
+    private static func title(_ id: String, _ book: BookPictures) async -> String? { await book.states[id]?.fact?.facts.provided["title"] }
 
     func testOpensAtOnceAndFetchesInTheBackground() async throws {
         let ids = (0..<30).map { String(format: "%03d", $0) }
@@ -339,7 +340,7 @@ final class BookPicturesTests: LibraryTestCase {
         let looks = library.observed.count
         let retry = Task { await book.retry() }
         await eventually("looking") { library.observed.count > looks }
-        let settling = Task { await book.settle(); return await self.title("a", book) }
+        let settling = Task { await book.settle(); return await BookPicturesTests.title("a", book) }
         // Long enough for a `settle` that does not wait: it must not return before the gate opens.
         try await Task.sleep(for: .milliseconds(50))
         await gate.open()

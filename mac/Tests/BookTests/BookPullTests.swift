@@ -527,7 +527,7 @@ final class BookPullCrashTests: BookPullCase {
         let session = try await open(folder), version = try await staged(session, folder, changes)
         let (old, new) = (try book(folder), try expected(folder, changes)), id = Self.id
         let crashes = Box<[(SaveStep, URL, BookLocations)]>([])
-        await session.setProbe { [self] step in
+        await session.setProbe { [afterACrash] step in
             let (copy, places) = try afterACrash(of: folder, id: id, number: crashes.value.count)
             crashes.value.append((step, copy, places))
         }
@@ -570,7 +570,7 @@ final class BookPullCrashTests: BookPullCase {
     func testACrashWhileItIsFinished() async throws {
         let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything), id = Self.id
         let first = Box<(URL, BookLocations)?>(nil)
-        await session.setProbe { [self] step in if step == .pullMarked { first.value = try afterACrash(of: folder, id: id, number: 1000) } }
+        await session.setProbe { [afterACrash] step in if step == .pullMarked { first.value = try afterACrash(of: folder, id: id, number: 1000) } }
         _ = try await take(session, version)
         await session.close()
         let (cut, places) = try XCTUnwrap(first.value)
@@ -720,7 +720,7 @@ final class BookPullCrashTests: BookPullCase {
     private func cut(_ step: SaveStep, _ name: String = UUID().uuidString) async throws -> (folder: URL, places: BookLocations, version: StagedVersion, old: [String: String], new: [String: String]) {
         let folder = try syncedBook(name + ".imageflow"), session = try await open(folder), version = try await staged(session, folder, Self.everything)
         let (old, new) = (try book(folder), try expected(folder, Self.everything)), id = Self.id, first = Box<(URL, BookLocations)?>(nil), number = Int.random(in: 10_000...1_000_000_000)
-        await session.setProbe { [self] at in if at == step, first.value == nil { first.value = try afterACrash(of: folder, id: id, number: number) } }
+        await session.setProbe { [afterACrash] at in if at == step, first.value == nil { first.value = try afterACrash(of: folder, id: id, number: number) } }
         _ = try await take(session, version)
         await session.close()
         let (copy, places) = try XCTUnwrap(first.value)
@@ -1019,7 +1019,7 @@ final class BookPullCrashTests: BookPullCase {
                 return nil
             }
         }
-        let cut: @Sendable () throws -> Void = { [self] in cuts.value.append(try afterACrash(of: folder, id: id, number: cuts.value.count)) }
+        let cut: @Sendable () throws -> Void = { [afterACrash] in cuts.value.append(try afterACrash(of: folder, id: id, number: cuts.value.count)) }
         let taken = try await BookFiles.$fault.withValue(snapshots(of: folder, cut)) { try await session.takeIn(version) }
         XCTAssertNotNil(taken.applied, "\(taken)")
         await session.close()
@@ -1054,8 +1054,8 @@ final class BookPullCrashTests: BookPullCase {
         var home = try XCTUnwrap(try BookHome.read(state))
         (home.path, home.folder) = (middle.path, try FolderIdentity(middle.path))
         try home.write(state.path)
-        let second: @Sendable () throws -> Void = { [self] in
-            let number = seconds.value.count, copy = work.appendingPathComponent("second-\(number).imageflow"), books = states("second-\(number)")
+        let states = states(""), second: @Sendable () throws -> Void = { [work = work!] in
+            let number = seconds.value.count, copy = work.appendingPathComponent("second-\(number).imageflow"), books = states.appendingPathComponent("second-\(number)")
             try FileManager.default.copyItem(at: middle, to: copy)
             try FileManager.default.copyItem(at: places.books, to: books)
             let own = BookLocations(books: books), state = try XCTUnwrap(try StateFolder(existing: BookClaim.url(id, own)))

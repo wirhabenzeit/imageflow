@@ -2,7 +2,7 @@
 ///
 /// What it may do to the book, and how it reports it, is what `CommandRun` offers. It throws a `CommandError` with the
 /// code and message of the TypeScript rules when it refuses.
-protocol BookCommand {
+protocol BookCommand: SendableMetatype {
     /// The operation's `op`.
     static var name: String { get }
     /// Its other fields.

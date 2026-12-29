@@ -89,14 +89,14 @@ final class FirstSyncTests: EngineTestCase {
         let other = try await second("Laptop", of: one)
         try await one.addPictures(10, of: 100)
         try await inSync(one.engine.sync())
-        let tip = try await XCTUnwrapped(tips().first), local = try await other.engine.localBook(), blob = try await other.engine.snapshot(tip).blob
+        let tip = try await XCTUnwrapped(tips().first)
         let proxies = proxies, running = Locked<Task<Void, any Error>?>(nil)
         other.store.step = { moment, request in
             guard moment == .after, request.hasPrefix("get " + proxies) else { return }
             while running.value == nil { await Task.yield() }
             running.value?.cancel()
         }
-        let task = Task { try await other.engine.keepPreviews(local, blob) }
+        let task = Task { try await other.engine.keepPreviews(of: tip) }
         running.change { $0 = task }
         do { try await task.value; XCTFail("as if all were there") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         let arrived = await other.pictures.previews.count
@@ -188,4 +188,9 @@ final class FirstSyncTests: EngineTestCase {
         XCTAssertEqual(all, mine)
         XCTAssertEqual(other.store.requests().filter { $0.hasPrefix("get " + proxies) }.count, 20)
     }
+}
+
+private extension SyncEngine {
+    /// What a copy of this version needs.
+    func keepPreviews(of tip: CommitHeader) async throws { try await keepPreviews(localBook(), snapshot(tip).blob) }
 }

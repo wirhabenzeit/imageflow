@@ -45,6 +45,23 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(mixed.operation([.copy], mode: "link"), .copy)
     }
 
+    /// Another app's answer comes on the queue of the drop, not on the main thread.
+    func testPromisedFilesAreReceivedOffTheMainThread() async throws {
+        final class Promise: NSFilePromiseReceiver {
+            override var fileNames: [String] { ["a.jpg"] }
+            override func receivePromisedFiles(atDestination folder: URL, options: [AnyHashable: Any] = [:], operationQueue: OperationQueue, reader: @escaping (URL, (any Error)?) -> Void) {
+                nonisolated(unsafe) let reader = reader // Called once, as AppKit does.
+                operationQueue.addOperation { reader(folder.appendingPathComponent("a.jpg"), nil) }
+            }
+        }
+        var dropped = DroppedFiles([], accept: [])
+        dropped.promises = [Promise()]
+        let (folder, files) = try XCTUnwrap(dropped.receive())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let received = await files.value
+        XCTAssertEqual(received.map(\.lastPathComponent), ["a.jpg"])
+    }
+
     func testTheBoxOnTopTakesADropAndASmallerOneOverASetToo() {
         func place(_ kind: String, _ id: String, _ x: Double, _ y: Double, _ size: Double) -> SheetPlace { SheetPlace(kind: kind, id: id, x: x, y: y, width: size, height: size) }
         let places = SheetPlaces(spread: "a", places: [place("photo", "back", 0, 0, 1), place("photo", "inset", 0.4, 0.4, 0.2), place("markdown", "text", 0.4, 0.4, 0.2), place("set", "set", 0.3, 0.3, 0.4)])

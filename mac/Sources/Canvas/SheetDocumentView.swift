@@ -199,10 +199,6 @@ public final class SheetDocumentView: NSView {
     public private(set) var isAnimatingScroll = false
 
     deinit {
-        scrollLink?.invalidate()
-        reorderLink?.invalidate()
-        scrollDeadline?.invalidate()
-        reorderDeadline?.invalidate()
         // The pins and retained set live in the shared cache and must not outlive this view.
         let pins = heldScrollPins.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
         let owner = ObjectIdentifier(self)
@@ -235,9 +231,7 @@ public final class SheetDocumentView: NSView {
             return ends.contains { frame.maxY > min($0.0, $0.1) && frame.minY < max($0.0, $0.1) + viewport.height }
         }
     }
-    private var scrollLink: CADisplayLink?
-    /// Ends a scroll whose display link stands still, as it does once the window is hidden or minimised, or the Mac locked.
-    private var scrollDeadline: Timer?
+    private let scrollFrames = MotionFrames()
     /// Whether anybody can see what moves. Tests replace it.
     public var isSeen: (NSWindow?) -> Bool = { $0?.isVisible == true && $0?.occlusionState.contains(.visible) == true }
     /// The user's Reduce Motion. Tests replace it: it is on where they run on hosted Macs.
@@ -259,16 +253,13 @@ public final class SheetDocumentView: NSView {
     /// The canvas stays where it is, whatever scroll is on its way.
     public func stopScroll() {
         guard isAnimatingScroll else { return }
-        if scrollLink != nil { stoppedAt = ProcessInfo.processInfo.systemUptime }
+        if scrollFrames.link != nil { stoppedAt = ProcessInfo.processInfo.systemUptime }
         scrollGeneration += 1
         endScroll()
     }
 
     private func endScroll() {
-        scrollLink?.invalidate()
-        scrollLink = nil
-        scrollDeadline?.invalidate()
-        scrollDeadline = nil
+        scrollFrames.stop()
         prefetchedItemIDs = []
         for pins in heldScrollPins.values { SheetImageCache.shared.removePins(pins) }
         heldScrollPins = [:]
@@ -280,10 +271,7 @@ public final class SheetDocumentView: NSView {
 
     /// Decodes every sheet the animation will show first, then scrolls. Where nobody sees it, the canvas is there at once.
     public func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
-        scrollLink?.invalidate()
-        scrollLink = nil
-        scrollDeadline?.invalidate()
-        scrollDeadline = nil
+        scrollFrames.stop()
         scrollGeneration += 1
         guard isSeen(window) else {
             clipView.scroll(to: target)
@@ -313,7 +301,7 @@ public final class SheetDocumentView: NSView {
             guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return }
             let started = CACurrentMediaTime()
             var last = clipView.bounds.origin
-            let step = { [weak self, weak clipView, weak scrollView] in
+            let step: @MainActor () -> Void = { [weak self, weak clipView, weak scrollView] in
                 guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return }
                 // The user scrolls or zooms, or the canvas was laid out again: it is where that put it.
                 guard clipView.bounds.origin == last else { return self.endScroll() }
@@ -323,8 +311,8 @@ public final class SheetDocumentView: NSView {
                 last = clipView.bounds.origin
                 if time >= 1 { self.endScroll() }
             }
-            self.scrollLink = self.startDisplayLink(DisplayLinkTarget { _ in step() })
-            self.scrollDeadline = Self.afterMotion(step)
+            self.scrollFrames.link = self.startDisplayLink(DisplayLinkTarget { _ in step() })
+            self.scrollFrames.deadline = Self.afterMotion(step)
         }
     }
 
@@ -363,8 +351,7 @@ public final class SheetDocumentView: NSView {
     /// Offset from each sheet's frame to where it was before a reorder, keyed by its new index.
     private var reorderOffsets: [Int: CGPoint] = [:]
     private var reorderStarted: CFTimeInterval = 0
-    private var reorderLink: CADisplayLink?
-    private var reorderDeadline: Timer?
+    private let reorderFrames = MotionFrames()
     public var isAnimatingReorder: Bool { !reorderOffsets.isEmpty }
 
     /// Slides sheets from where they were in `previous` (sheet IDs in their old order) to their frames. A reorder
@@ -384,8 +371,7 @@ public final class SheetDocumentView: NSView {
             needsDisplay = true
             return
         }
-        reorderLink?.invalidate()
-        reorderDeadline?.invalidate()
+        reorderFrames.stop()
         reorderOffsets = offsets
         needsDisplay = true
         reorderStarted = CACurrentMediaTime()
@@ -396,8 +382,8 @@ public final class SheetDocumentView: NSView {
             guard let self else { return link.invalidate() }
             self.reorderTick()
         }
-        reorderDeadline = Self.afterMotion { [weak self] in self?.reorderTick() }
-        reorderLink = startDisplayLink(proxy)
+        reorderFrames.deadline = Self.afterMotion { [weak self] in self?.reorderTick() }
+        reorderFrames.link = startDisplayLink(proxy)
     }
 
     private func reorderTick() {
@@ -407,10 +393,7 @@ public final class SheetDocumentView: NSView {
     }
 
     private func endReorder() {
-        reorderLink?.invalidate()
-        reorderLink = nil
-        reorderDeadline?.invalidate()
-        reorderDeadline = nil
+        reorderFrames.stop()
         reorderOffsets = [:]
         showPageOutline()
         placeGuides()
@@ -542,8 +525,9 @@ public final class SheetDocumentView: NSView {
     public override func accessibilitySelectedChildren() -> [Any]? { shownElements.filter { $0.isAccessibilitySelected() } }
     /// `point` is on the screen, as for every view.
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        guard let window, let index = sheetIndex(at: convert(window.convertPoint(fromScreen: point), from: nil)) else { return super.accessibilityHitTest(point) }
-        return accessibilityElement(of: index)
+        // AppKit asks on the main thread, which this method's declaration, unlike the ones above, does not say.
+        let element = MainActor.assumeIsolated { window.flatMap { sheetIndex(at: convert($0.convertPoint(fromScreen: point), from: nil)) }.map(accessibilityElement) }
+        return element ?? super.accessibilityHitTest(point)
     }
 
     /// The sheet that a view lies over, as the live editor does: its parent for assistive apps, so that what they find under the pointer there is the sheet.
@@ -842,8 +826,10 @@ public final class SheetDocumentView: NSView {
 }
 
 /// A sheet as assistive apps have it: a button that selects the sheet and opens it for editing.
+///
+/// Unchecked, since its class in AppKit says nothing of the main thread, though AppKit asks an element there only. Every use of `canvas` checks that.
 @MainActor
-final class SheetAccessibilityElement: NSAccessibilityElement {
+final class SheetAccessibilityElement: NSAccessibilityElement, @unchecked Sendable {
     private weak var canvas: SheetDocumentView?
     let index: Int
 
@@ -852,22 +838,27 @@ final class SheetAccessibilityElement: NSAccessibilityElement {
         super.init()
     }
 
+    /// Of the canvas, for the methods below, which are not declared to be the main actor's.
+    private nonisolated func read<Value: Sendable>(_ value: @MainActor (SheetDocumentView) -> Value?) -> Value? { MainActor.assumeIsolated { canvas.flatMap(value) } }
+
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityParent() -> Any? { canvas.flatMap { NSAccessibility.unignoredAncestor(of: $0) } }
-    override func accessibilityWindow() -> Any? { canvas?.window }
-    override func accessibilityTopLevelUIElement() -> Any? { canvas?.window }
+    override func accessibilityParent() -> Any? { read { $0 }.flatMap { NSAccessibility.unignoredAncestor(of: $0) } }
+    override func accessibilityWindow() -> Any? { read { $0.window } as NSWindow? }
+    override func accessibilityTopLevelUIElement() -> Any? { read { $0.window } as NSWindow? }
     override func accessibilityIdentifier() -> String { "canvas.sheet.\(index)" }
     override func accessibilityIndex() -> Int { index }
-    override func accessibilityLabel() -> String? { canvas?.accessibilityTitle(of: index) }
-    override func accessibilityValue() -> Any? { canvas?.accessibilityDetail(of: index) }
-    override func isAccessibilitySelected() -> Bool { canvas?.selection == index }
-    override func isAccessibilityEnabled() -> Bool { canvas?.onSelect != nil }
+    override func accessibilityLabel() -> String? { read { [index] in $0.accessibilityTitle(of: index) } }
+    override func accessibilityValue() -> Any? { read { [index] in $0.accessibilityDetail(of: index) } as String? }
+    override func isAccessibilitySelected() -> Bool { read { $0.selection } == index }
+    override func isAccessibilityEnabled() -> Bool { read { $0.onSelect != nil } ?? false }
     override func accessibilityFrame() -> NSRect {
-        guard let canvas, canvas.window != nil, canvas.sheetFrames.indices.contains(index) else { return .zero }
-        return NSAccessibility.screenRect(fromView: canvas, rect: canvas.sheetFrames[index])
+        read { [index] canvas in
+            guard canvas.window != nil, canvas.sheetFrames.indices.contains(index) else { return nil }
+            return NSAccessibility.screenRect(fromView: canvas, rect: canvas.sheetFrames[index])
+        } ?? .zero
     }
-    override func accessibilityPerformPress() -> Bool { canvas?.accessibilityPress(index) ?? false }
+    override func accessibilityPerformPress() -> Bool { read { [index] in $0.accessibilityPress(index) } ?? false }
 }
 
 /// Weak-forwarding target for `CADisplayLink` so the display link never strongly retains its owning view.
@@ -876,6 +867,20 @@ final class DisplayLinkTarget: NSObject {
     private let handler: (CADisplayLink) -> Void
     init(_ handler: @escaping (CADisplayLink) -> Void) { self.handler = handler }
     @objc func tick(_ link: CADisplayLink) { handler(link) }
+}
+
+/// What drives a motion of the canvas. It ends with the view it belongs to.
+private final class MotionFrames {
+    var link: CADisplayLink?
+    /// Ends a motion whose display link stands still, as it does once the window is hidden or minimised, or the Mac locked.
+    var deadline: Timer?
+
+    func stop() {
+        link?.invalidate()
+        deadline?.invalidate()
+        (link, deadline) = (nil, nil)
+    }
+    deinit { stop() }
 }
 
 /// Layer-backed pass-through host for visible sheet `CALayer` thumbnails, kept below the live editor and overlays.

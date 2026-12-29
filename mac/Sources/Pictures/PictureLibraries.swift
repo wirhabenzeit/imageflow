@@ -98,7 +98,7 @@ public final class PictureLibraries: @unchecked Sendable {
         guard !photos.isEmpty else { throw LightroomError.failed("Choose photos from Lightroom Classic.") }
         guard let plugin else { throw LightroomError.notConnected }
         let uuids = photos.filter { $0.catalog == plugin.catalog }.map(\.uuid)
-        guard !uuids.isEmpty else { throw LightroomError.failed("Another Lightroom catalog is open (\(plugin.catalogName)).") }
+        guard !uuids.isEmpty else { throw LightroomError.failed("Another Lightroom catalog is open" + (plugin.catalogName.map { " (\($0))" } ?? "") + ".") }
         let (shown, missing) = try await lightroom.show(uuids)
         if missing.count >= uuids.count { throw LightroomError.failed(uuids.count == 1 ? "The photo is no longer in the Lightroom catalog." : "The photos are no longer in the Lightroom catalog.") }
         if shown == 0 { throw LightroomError.failed("Lightroom Classic could not select the photos. A filter or a collapsed stack in Lightroom may hide them.") }

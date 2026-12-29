@@ -25,7 +25,7 @@ struct TestStorage {
     static var isReal: Bool { real != nil }
     /// Prints something measured or seen in the real iCloud.
     static func note(_ text: String) { if isReal { print("NOTE " + text) } }
-    static func timed<Answer>(_ what: String, _ body: () async throws -> Answer) async rethrows -> Answer {
+    @discardableResult static func timed<Answer>(_ what: String, _ body: () async throws -> Answer) async rethrows -> Answer {
         let began = ContinuousClock.now, answer = try await body()
         note("\(what): \(began.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow)))")
         return answer

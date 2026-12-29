@@ -196,10 +196,13 @@ enum BookFiles {
         throw failure("Reading", path, EAGAIN)
     }
 
+    /// What a C function wrote into a buffer: up to the zero that ends it.
+    static func text(_ buffer: [CChar]) -> String { String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self) }
+
     /// Where an open file is now; nil if the volume cannot say.
     static func place(of file: Int32, _ path: String) throws -> String? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if call(.look, path, { fcntl(file, F_GETPATH, &buffer) == 0 }) { return String(cString: buffer) }
+        if call(.look, path, { fcntl(file, F_GETPATH, &buffer) == 0 }) { return text(buffer) }
         if isTransient(errno) { throw failure("Finding", path) }
         return nil
     }

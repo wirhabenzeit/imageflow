@@ -136,7 +136,7 @@ final class BookSafetyTests: BookTestCase {
             NSFileCoordinator().coordinate(writingItemAt: place, options: [], error: nil) { _ in begun.yield(); letting.wait() }
         }
         for await _ in within { break }
-        let copying = Task { await self.error { try await third.copy(to: copy) } }
+        let copying = Task { await BookSafetyTests.error { try await third.copy(to: copy) } }
         try await until("it waits") { await third.waitsForOthers }
         result = try await closes(third)
         XCTAssertEqual(result, .closed)
@@ -426,16 +426,16 @@ final class BookSafetyTests: BookTestCase {
         if let text { try write(text, folder, "texts/a.md") }
         return folder
     }
-    private func hidden(_ folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(BookPath.stagingPrefix) } }
+    private static func hidden(_ folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(BookPath.stagingPrefix) } }
     /// As another program does it: with calls of its own.
-    private func land(_ text: String, _ folder: URL, _ name: String) {
+    private static func land(_ text: String, _ folder: URL, _ name: String) {
         let outside = folder.path + ".outside"
         XCTAssertTrue(FileManager.default.createFile(atPath: outside, contents: Data(text.utf8)))
         XCTAssertEqual(rename(outside, folder.path + "/" + name), 0)
     }
     /// Theirs is there once, in its place or kept and told of, and nothing else is left.
     private func assertKept(_ folder: URL, _ path: String, _ notices: [BookNotice], _ there: String, line: UInt = #line) {
-        let names = hidden(folder), found = ([path] + names).filter { text(folder, $0) == "Theirs" }
+        let names = Self.hidden(folder), found = ([path] + names).filter { text(folder, $0) == "Theirs" }
         XCTAssertEqual(found.count, 1, there, line: line)
         XCTAssertEqual(names.filter { !$0.contains("-kept-") }, [], there, line: line)
         let told = notices.compactMap { if case .kept(path, let place) = $0 { return place.lastPathComponent } else { return nil } }
@@ -453,10 +453,10 @@ final class BookSafetyTests: BookTestCase {
                     let there = "\(way), \(before ?? "new"), call \(number)", folder = try textFolder(before), isBack = Box(false), calls = Box(0)
                     var saver = BookSaver(folder: folder.path, state: nil, way: way)
                     saver.probe = { if $0 == .synced { isBack.value = true; throw noSpace } }
-                    try BookFiles.$fault.withValue({ _, _ in
+                    try BookFiles.$fault.withValue({ [number] _, _ in
                         guard isBack.value else { return nil }
                         calls.value += 1
-                        if calls.value == number { self.land("Theirs", folder, path) }
+                        if calls.value == number { Self.land("Theirs", folder, path) }
                         return nil
                     }) { XCTAssertThrowsError(try saver.save([FileChange(path: path, before: before.map { Data($0.utf8) }, after: Data("Mine".utf8))])) }
                     isReached = calls.value >= number
@@ -479,7 +479,7 @@ final class BookSafetyTests: BookTestCase {
             let folder = try textFolder("Before"), shared = Box<String?>(nil), isBack = Box(false), calls = Box(0), state = try newState()
             var saver = BookSaver(folder: folder.path, state: state)
             saver.probe = {
-                if $0 == .exchanged(path) { shared.value = self.hidden(folder).first }
+                if $0 == .exchanged(path) { shared.value = Self.hidden(folder).first }
                 if $0 == .synced { isBack.value = true; throw noSpace }
             }
             try BookFiles.$fault.withValue({ call, file in isBack.value && call == .rename && file == folder.path + "/" + path ? EIO : nil }) {
@@ -488,11 +488,11 @@ final class BookSafetyTests: BookTestCase {
                 }
             }
             let name = try XCTUnwrap(shared.value)
-            if number == 0 { land("Theirs", folder, name) }
+            if number == 0 { Self.land("Theirs", folder, name) }
             let next = BookSaver(folder: folder.path, state: state)
-            _ = try BookFiles.$fault.withValue({ _, _ in
+            _ = try BookFiles.$fault.withValue({ [number] _, _ in
                 calls.value += 1
-                if calls.value == number { self.land("Theirs", folder, name) }
+                if calls.value == number { Self.land("Theirs", folder, name) }
                 return nil
             }) { try next.recover() }
             isReached = calls.value >= number
@@ -518,9 +518,9 @@ final class BookSafetyTests: BookTestCase {
                 // It is displaced, it takes the hidden name while the save goes well, or while it is taken back.
                 for (step, fails) in [(SaveStep.looked(path), false), (.forgotten, false), (.exchanged(path), true)] {
                     let folder = try textFolder("Before"), state = try newState(), isThere = Box(false), shared = Box<String?>(nil), kills = Box<[(URL, URL)]>([])
-                    let kill = { @Sendable in
+                    let kill = { @Sendable [work = work!] in
                         do {
-                            let copy = (self.work.appendingPathComponent(UUID().uuidString), self.work.appendingPathComponent(UUID().uuidString))
+                            let copy = (work.appendingPathComponent(UUID().uuidString), work.appendingPathComponent(UUID().uuidString))
                             try FileManager.default.copyItem(at: folder, to: copy.0)
                             try FileManager.default.copyItem(at: state.url, to: copy.1)
                             kills.value.append(copy)
@@ -528,11 +528,11 @@ final class BookSafetyTests: BookTestCase {
                     }
                     var saver = BookSaver(folder: folder.path, state: state, way: way)
                     saver.probe = {
-                        if $0 == .exchanged(path) { shared.value = self.hidden(folder).first { self.text(folder, $0) == "Before" } }
+                        if $0 == .exchanged(path) { shared.value = Self.hidden(folder).first { Self.text(folder, $0) == "Before" } }
                         if $0 == step, !isThere.value {
-                            if case .looked = step { self.land("Theirs", folder, path) } else if let name = shared.value {
+                            if case .looked = step { Self.land("Theirs", folder, path) } else if let name = shared.value {
                                 // Its second name is where the first was not used again.
-                                self.land("Theirs", folder, self.hidden(folder).contains(name) ? name : self.hidden(folder).first ?? name)
+                                Self.land("Theirs", folder, Self.hidden(folder).contains(name) ? name : Self.hidden(folder).first ?? name)
                             }
                             isThere.value = true
                         }
@@ -566,8 +566,8 @@ final class BookSafetyTests: BookTestCase {
     func testAKillOfTheNextOpeningDoesNotLoseItEither() throws {
         guard try exchanges(work) else { throw XCTSkip("no exchange here") }
         let path = "texts/a.md", folder = try textFolder("Before"), state = try newState(), shared = Box<String?>(nil), left = Box<(URL, URL)?>(nil)
-        let copy = { @Sendable (folder: URL, state: URL) -> (URL, URL) in
-            let to = (self.work.appendingPathComponent(UUID().uuidString), self.work.appendingPathComponent(UUID().uuidString))
+        let copy = { @Sendable [work = work!] (folder: URL, state: URL) -> (URL, URL) in
+            let to = (work.appendingPathComponent(UUID().uuidString), work.appendingPathComponent(UUID().uuidString))
             do {
                 try FileManager.default.copyItem(at: folder, to: to.0)
                 try FileManager.default.copyItem(at: state, to: to.1)
@@ -577,7 +577,7 @@ final class BookSafetyTests: BookTestCase {
         var saver = BookSaver(folder: folder.path, state: state)
         saver.probe = {
             guard $0 == .exchanged(path) else { return }
-            (shared.value, left.value) = (self.hidden(folder).first, copy(folder, state.url))
+            (shared.value, left.value) = (Self.hidden(folder).first, copy(folder, state.url))
         }
         try saver.save([FileChange(path: path, before: Data("Before".utf8), after: Data("Mine".utf8))])
         let name = try XCTUnwrap(shared.value), first = try XCTUnwrap(left.value)
@@ -587,9 +587,9 @@ final class BookSafetyTests: BookTestCase {
             let (folder, url) = copy(first.0, first.1), calls = Box(0), kills = Box<[(URL, URL)]>([])
             let state = try XCTUnwrap(try StateFolder(existing: url))
             BookSaver.forgetNames()
-            try BookFiles.$fault.withValue({ _, _ in
+            try BookFiles.$fault.withValue({ [number] _, _ in
                 calls.value += 1
-                if calls.value == number { self.land("Theirs", folder, name) }
+                if calls.value == number { Self.land("Theirs", folder, name) }
                 // What comes to a name after more calls than these has been looked at.
                 if calls.value > number && calls.value < number + 12 { kills.value.append(copy(folder, url)) }
                 return nil
@@ -610,7 +610,7 @@ final class BookSafetyTests: BookTestCase {
     func testAHiddenFileThatIsStuckDoesNotStopTheBook() async throws {
         for content in ["Mine", "Theirs"] {
             let folder = try makeBook(content + ".imageflow"), session = try await open(folder), shared = Box<String?>(nil), path = "texts/intro.md"
-            await session.setProbe { if $0 == .exchanged(path), shared.value == nil { shared.value = self.hidden(folder).first } }
+            await session.setProbe { if $0 == .exchanged(path), shared.value == nil { shared.value = Self.hidden(folder).first } }
             try await edit(session, [path: "Mine"])
             try await session.save()
             let name = try XCTUnwrap(shared.value), file = folder.path + "/" + name
@@ -638,7 +638,7 @@ final class BookSafetyTests: BookTestCase {
             chflags(file, 0)
             BookSaver.forgetNames()
             let next = try await open(folder)
-            if content == "Theirs" { assertKept(folder, path, next.openNotices, content) } else { XCTAssertEqual(hidden(folder), []) }
+            if content == "Theirs" { assertKept(folder, path, next.openNotices, content) } else { XCTAssertEqual(Self.hidden(folder), []) }
             await next.close()
         }
     }
@@ -646,11 +646,11 @@ final class BookSafetyTests: BookTestCase {
     /// Nobody can say then what a hidden file is, so it is kept.
     func testANoteThatCannotBeReadDoesNotStopTheOpening() async throws {
         let folder = try makeBook(), session = try await open(folder), shared = Box<String?>(nil)
-        await session.setProbe { if $0 == .exchanged("texts/intro.md") { shared.value = self.hidden(folder).first } }
+        await session.setProbe { if $0 == .exchanged("texts/intro.md") { shared.value = Self.hidden(folder).first } }
         try await edit(session, ["texts/intro.md": "Mine"])
         try await session.save()
         await session.close()
-        land("Theirs", folder, try XCTUnwrap(shared.value))
+        Self.land("Theirs", folder, try XCTUnwrap(shared.value))
         let state = try stateFolder(Self.id), notes = try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) }
         XCTAssertEqual(notes.count, 1)
         for name in notes { XCTAssertEqual(chmod(state.path + "/" + name, 0), 0) }
@@ -666,10 +666,10 @@ final class BookSafetyTests: BookTestCase {
         let folder = try textFolder("Before"), state = try newState(), shared = Box<String?>(nil), path = "texts/a.md"
         for number in 0..<9 { try write("{}", state.url, BookSaver.namesPrefix + "900000000000000\(number)-x.json") }
         var saver = BookSaver(folder: folder.path, state: state)
-        saver.probe = { if $0 == .exchanged(path) { shared.value = self.hidden(folder).first } }
+        saver.probe = { if $0 == .exchanged(path) { shared.value = Self.hidden(folder).first } }
         try saver.save([FileChange(path: path, before: Data("Before".utf8), after: Data("Mine".utf8))])
         XCTAssertEqual(try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) }.count, 8)
-        land("Theirs", folder, try XCTUnwrap(shared.value))
+        Self.land("Theirs", folder, try XCTUnwrap(shared.value))
         BookSaver.forgetNames()
         let next = BookSaver(folder: folder.path, state: state)
         try next.recover()
@@ -681,13 +681,13 @@ final class BookSafetyTests: BookTestCase {
         for isLater in [false, true] {
             let folder = try makeBook("\(isLater).imageflow"), session = try await open(folder), shared = Box<String?>(nil), path = "texts/intro.md"
             await session.setProbe {
-                if $0 == .exchanged(path) { shared.value = self.hidden(folder).first }
-                if $0 == .noted, !isLater, let name = shared.value { self.land("Theirs", folder, name) }
+                if $0 == .exchanged(path) { shared.value = Self.hidden(folder).first }
+                if $0 == .noted, !isLater, let name = shared.value { Self.land("Theirs", folder, name) }
             }
             try await edit(session, [path: "Mine"])
             let answer = try await closes(session)
             XCTAssertEqual(answer, .closed)
-            if isLater { land("Theirs", folder, try XCTUnwrap(shared.value)) } else { XCTAssertEqual(hidden(folder).filter { !$0.contains("-kept-") }, []) }
+            if isLater { Self.land("Theirs", folder, try XCTUnwrap(shared.value)) } else { XCTAssertEqual(Self.hidden(folder).filter { !$0.contains("-kept-") }, []) }
             BookSaver.forgetNames()
             let next = try await open(folder)
             assertKept(folder, path, next.openNotices, "\(isLater)")
@@ -712,18 +712,18 @@ final class BookSafetyTests: BookTestCase {
                     let there = "\(way), \(index), call \(number)", folder = try textFolder(one.before), shared = Box<String?>(nil), calls = Box(0)
                     var saver = BookSaver(folder: folder.path, state: nil, way: way)
                     saver.probe = {
-                        if $0 == one.step, shared.value == nil { shared.value = self.hidden(folder).first { self.text(folder, $0) == one.holds } }
+                        if $0 == one.step, shared.value == nil { shared.value = Self.hidden(folder).first { Self.text(folder, $0) == one.holds } }
                         if $0 == .synced && one.fails { throw noSpace }
                     }
-                    BookFiles.$fault.withValue({ _, _ in
+                    BookFiles.$fault.withValue({ [number] _, _ in
                         guard let name = shared.value else { return nil }
                         calls.value += 1
-                        if calls.value == number { self.land("Theirs", folder, name) }
+                        if calls.value == number { Self.land("Theirs", folder, name) }
                         return nil
                     }) { _ = try? saver.save([FileChange(path: path, before: one.before.map { Data($0.utf8) }, after: one.after.map { Data($0.utf8) })]) }
                     isReached = calls.value >= number
                     // The last comes when the save is over.
-                    if !isReached { land("Theirs", folder, try XCTUnwrap(shared.value, there)) }
+                    if !isReached { Self.land("Theirs", folder, try XCTUnwrap(shared.value, there)) }
                     try saver.endAsides()
                     assertKept(folder, path, saver.found.all, there)
                     let now = text(folder, path)
@@ -802,7 +802,7 @@ final class BookSafetyTests: BookTestCase {
         if let problem = problem.value { throw problem }
         // Of each that is kept the user is told.
         try saver.endAsides()
-        XCTAssertEqual(saver.found.all.compactMap { if case .kept(_, let place) = $0 { return place.lastPathComponent } else { return nil } }.sorted(), hidden(folder).sorted())
+        XCTAssertEqual(saver.found.all.compactMap { if case .kept(_, let place) = $0 { return place.lastPathComponent } else { return nil } }.sorted(), Self.hidden(folder).sorted())
         if unread.value > 0 { print("Saves that could not read the file and were made again: \(unread.value)") }
         return lost
     }

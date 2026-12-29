@@ -2,7 +2,7 @@ import AppKit
 
 /// How big a point is on a display: the basis of zoom relative to print size, where 100% shows a page at its
 /// physical size.
-public struct DisplayScale: Equatable {
+public struct DisplayScale: Equatable, Sendable {
     /// Points per millimetre of the screen's surface.
     public let pointsPerMillimeter: CGFloat
     /// True when the display reported no usable size and the classic 72 points per inch stands in.

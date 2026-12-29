@@ -3,7 +3,7 @@ import XCTest
 
 /// The list of sheets and the facts of a book, for every book of the repository and some made up, each in many states,
 /// as the Node process of the first native versions answered. It is gone, and nothing writes these files anew.
-final class SheetListTests: XCTestCase {
+@MainActor final class SheetListTests: XCTestCase {
     private static let files = Result { try read() }
     private func goldens() throws -> [Golden] { try Self.files.get() }
     private static func read() throws -> [Golden] {

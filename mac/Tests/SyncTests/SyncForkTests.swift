@@ -309,7 +309,7 @@ final class SyncForkTests: EngineTestCase {
         let (one, other, third) = try await titles()
         let (mine, theirs) = (try diverged(await one.engine.sync()), try diverged(await third.engine.sync()))
         let (keepsMine, keepsTheirs) = (try side(of: "Mine", mine), try side(of: "Theirs", theirs))
-        try await at(one, .before, "/snapshots/") { try await self.inSync(third.engine.resolve(theirs.id, choices: keepsTheirs)) }
+        try await at(one, .before, "/snapshots/") { try await Self.inSync(third.engine.resolve(theirs.id, choices: keepsTheirs)) }
         let outcome = try await one.engine.resolve(mine.id, choices: keepsMine)
         one.store.step = { _, _ in }
         clock.wait(60)
@@ -369,7 +369,7 @@ final class SyncForkTests: EngineTestCase {
                 try await other.caption("segla", "Theirs")
                 try await other.session.replaceResources { try Data("new\n".utf8).write(to: $0.appendingPathComponent("template/new.txt")) }
             }
-            try await at(one, .before, "/snapshots/") { try await self.inSync(other.engine.start()) }
+            try await at(one, .before, "/snapshots/") { try await Self.inSync(other.engine.start()) }
             try await one.engine.start()
             one.store.step = { _, _ in }
             clock.wait(60)

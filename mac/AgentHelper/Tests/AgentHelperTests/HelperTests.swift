@@ -167,7 +167,7 @@ final class HelperTests: XCTestCase {
         try FileManager.default.copyItem(at: Self.contract, to: folder)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("mcp-catalog.json")
-        var catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        let catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
         let tools = try XCTUnwrap(catalog.array("tools")).items
         catalog["tools"] = .array(JArray(Array(tools.dropLast())))
         try Data(JSONText.compact(ImageFlowBookCore.Value(.object(catalog)))).write(to: file)

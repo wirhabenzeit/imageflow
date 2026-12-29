@@ -66,7 +66,7 @@ final class SyncOptionsTests: ScheduleTestCase {
             if keeps { await eventually("the original") { isHere() } } else {
                 await pass(60, app)
                 XCTAssertFalse(isHere())
-                try await app.scheduler.fetchOriginals(app.id)
+                _ = try await app.scheduler.fetchOriginals(app.id)
                 XCTAssertTrue(isHere(), "asked for")
             }
         }

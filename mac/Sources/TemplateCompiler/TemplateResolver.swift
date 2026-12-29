@@ -3,7 +3,7 @@ import Foundation
 /// What each import of a template means: a file of the template, a package saved in `vendor/`, or a module the app gives.
 /// Nothing else can be reached. The rules are those of `bundleTemplate` (desktop/project.ts), and for the files behind a
 /// relative path those of esbuild, which looks them up on the disk there.
-struct TemplateResolver {
+struct TemplateResolver: Sendable {
     /// Where the template is for the compiler. Not a folder that exists: every file is handed over.
     static let root = "/imageflow-book/template"
 
@@ -26,12 +26,13 @@ struct TemplateResolver {
     init(_ template: any TemplateFiles, dependencies: SavedDependencies?) {
         self.template = template
         self.dependencies = dependencies
-        tree = Folder("")
+        var tree = Folder("")
         for path in template.paths { tree.add(path, .file(path)) }
         for path in template.leftOut {
             path.hasSuffix("/") ? tree.add(String(path.dropLast()), .leftOut(folder: true)) : tree.add(path, .leftOut(folder: false))
         }
         for (path, target) in template.links { tree.add(path, target.map { .link($0) } ?? .outside) }
+        self.tree = tree
     }
 
     static func path(_ file: String) -> String { root + "/" + file }
@@ -77,10 +78,10 @@ struct TemplateResolver {
 
     // MARK: Files
 
-    private enum Entry { case file(String), leftOut(folder: Bool), link(String), outside, folder(Folder) }
+    private enum Entry: Sendable { case file(String), leftOut(folder: Bool), link(String), outside, folder(Folder) }
     private enum Found { case file(String), folder(Folder), outside, leftOut(String) }
 
-    private final class Folder {
+    private struct Folder: Sendable {
         let path: String
         /// By name in lower case, as a Mac's volumes find it. Compared by its bytes: strings of one text in two Unicode forms
         /// are equal in Swift and are two names to the bundler.
@@ -88,12 +89,14 @@ struct TemplateResolver {
         init(_ path: String) { self.path = path }
         subscript(name: some StringProtocol) -> Entry? { entries[Array(name.lowercased().utf8)] }
 
-        func add(_ rest: String, _ entry: Entry) {
+        mutating func add(_ rest: String, _ entry: Entry) {
             guard let slash = rest.firstIndex(of: "/") else { return entries[Array(rest.lowercased().utf8)] = entry }
             let name = rest[..<slash], key = Array(name.lowercased().utf8)
-            let below: Folder
-            if case .folder(let known)? = entries[key] { below = known } else { below = Folder(path.isEmpty ? String(name) : path + "/" + name); entries[key] = .folder(below) }
+            var below: Folder
+            // Taken out while it is changed, so that it is not copied for each file.
+            if case .folder(let known)? = entries.removeValue(forKey: key) { below = known } else { below = Folder(path.isEmpty ? String(name) : path + "/" + name) }
             below.add(String(rest[rest.index(after: slash)...]), entry)
+            entries[key] = .folder(below)
         }
     }
 

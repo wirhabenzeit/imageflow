@@ -38,7 +38,7 @@ public struct EditBarFormatButton: Equatable, Identifiable, Sendable {
     }
 }
 
-public struct EditBarSnapshot: Equatable {
+public struct EditBarSnapshot: Equatable, Sendable {
     public var kind: EditBarKind
     public var label: String
     public var zoom: Double

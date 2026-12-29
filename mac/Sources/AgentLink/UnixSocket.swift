@@ -134,9 +134,11 @@ struct SocketFolder {
     private static let parent: String = {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
-        let folder = length > 0 && length <= buffer.count ? String(cString: buffer) : "/tmp"
+        let folder = length > 0 && length <= buffer.count ? text(buffer) : "/tmp"
         return canonical(folder) ?? "/private/tmp"
     }()
+    /// What a C function wrote into a buffer: up to the zero that ends it.
+    private static func text(_ buffer: [CChar]) -> String { String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self) }
     private static func canonical(_ path: String) -> String? {
         guard let real = realpath(path, nil) else { return nil }
         defer { free(real) }
@@ -146,7 +148,7 @@ struct SocketFolder {
     init() throws {
         func make(in parent: String) -> String? {
             var template = Array((parent + "/" + Self.prefix + "XXXXXXXX").utf8CString)
-            return mkdtemp(&template) == nil ? nil : String(cString: template)
+            return mkdtemp(&template) == nil ? nil : Self.text(template)
         }
         let name = "/" + Self.prefix + "XXXXXXXX/s"
         let isShort = Self.parent.utf8.count + name.utf8.count <= UnixSocket.longestPath

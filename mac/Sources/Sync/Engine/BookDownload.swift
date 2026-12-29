@@ -122,13 +122,13 @@ public struct BookDownload: Sendable {
         try? await templates.fetch(hash, of: bookID, from: remote)
     }
     private func fetch(_ pictures: any SyncPictures, of blob: StateBlob, _ bookID: String) async {
-        let wanted = await pictures.withoutPreview(Set(blob.previews.entries.map(\.key))).sorted()
+        let previews = blob.previews, wanted = await pictures.withoutPreview(Set(previews.entries.map(\.key))).sorted()
         await withTaskGroup(of: Void.self) { group in
             var waiting = wanted.makeIterator()
             func next() {
                 guard !Task.isCancelled, let digest = waiting.next() else { return }
                 group.addTask { [remote] in
-                    guard let preview = blob.previews[digest], let key = try? BlobKey.proxy(bookID, originalDigest: digest, ext: preview.type.rawValue),
+                    guard let preview = previews[digest], let key = try? BlobKey.proxy(bookID, originalDigest: digest, ext: preview.type.rawValue),
                           let bytes = try? await remote.blob(key, sha256: preview.sha256) else { return }
                     await pictures.keep(SyncPreview(bytes: bytes, type: preview.type), of: digest)
                 }

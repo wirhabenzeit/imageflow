@@ -187,21 +187,7 @@ extension SyncEngine {
     /// In batches, one after the other: iCloud takes over half a second for each request that writes to a zone, whatever is in it, and does not begin the next before it is done. A batch is stored
     /// whole or not at all. What was sent before a sync was cut off, the next one finds there.
     private func sendPreviews(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?) async throws -> OrderedMap<PreviewBlob> {
-        var previews = OrderedMap<PreviewBlob>(), batch: [(digest: String, type: PreviewType, blob: SyncRemote.SmallBlob)] = [], size = 0
-        func send() async throws {
-            guard !batch.isEmpty else { return }
-            try Task.checkCancellation()
-            // Another Mac's of the same picture has other bytes and is as good.
-            let stored = try await remote.putPreviews(batch.map(\.blob))
-            for (digest, type, blob) in batch {
-                let sha256 = stored[blob.key] ?? SyncDigest.of(blob.bytes)
-                // Somebody has put back the very one.
-                if sha256 == before?.previews[digest]?.sha256 { lostPreviews[digest] = nil }
-                rightPreviews.insert(blob.key)
-                previews[digest] = PreviewBlob(sha256: sha256, type: type)
-            }
-            (batch, size) = ([], 0)
-        }
+        var previews = OrderedMap<PreviewBlob>(), batch: [NewPreview] = [], size = 0
         for digest in Set(PushedFacts.digests(facts).values).sorted() {
             let known = before?.previews[digest]
             // One that is gone from the remote is replaced by this Mac's.
@@ -209,12 +195,30 @@ extension SyncEngine {
             try Task.checkCancellation()
             guard let preview = await pictures?.preview(of: digest) else { previews[digest] = known; continue }
             let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
-            if batch.count == SyncRemote.batchCount || size + preview.bytes.count > SyncRemote.batchSize { try await send() }
+            if batch.count == SyncRemote.batchCount || size + preview.bytes.count > SyncRemote.batchSize {
+                for (digest, stored) in try await send(batch, before) { previews[digest] = stored }
+                (batch, size) = ([], 0)
+            }
             batch.append((digest, preview.type, .init(key, preview.bytes, sha256: SyncDigest.of(preview.bytes))))
             size += preview.bytes.count
         }
-        try await send()
+        for (digest, stored) in try await send(batch, before) { previews[digest] = stored }
         return previews
+    }
+    private typealias NewPreview = (digest: String, type: PreviewType, blob: SyncRemote.SmallBlob)
+    /// What the remote has of a batch now, by the digest of the original.
+    private func send(_ batch: [NewPreview], _ before: StateBlob?) async throws -> [(digest: String, stored: PreviewBlob)] {
+        guard !batch.isEmpty else { return [] }
+        try Task.checkCancellation()
+        // Another Mac's of the same picture has other bytes and is as good.
+        let stored = try await remote.putPreviews(batch.map(\.blob))
+        return batch.map { digest, type, blob in
+            let sha256 = stored[blob.key] ?? SyncDigest.of(blob.bytes)
+            // Somebody has put back the very one.
+            if sha256 == before?.previews[digest]?.sha256 { lostPreviews[digest] = nil }
+            rightPreviews.insert(blob.key)
+            return (digest, PreviewBlob(sha256: sha256, type: type))
+        }
     }
 
     /// Whether this Mac knows something about the version it has that its snapshot lacks: what no revision counts.
@@ -302,18 +306,18 @@ extension SyncEngine {
         let wanted = await pictures.withoutPreview(previewsElsewhere(local, blob)).sorted().compactMap { digest in blob.previews[digest].map { (digest: digest, preview: $0) } }
         guard !wanted.isEmpty else { return (0, 0, nil) }
         previewsLacking = 0
-        let (left, because) = await each(wanted, progress: nil) { [self] item in try await fetch(item.preview, of: item.digest, local, pictures) }
+        let (left, because) = await each(wanted, progress: nil) { [self, id = local.id] item in try await fetch(item.preview, of: item.digest, id, pictures) }
         return (previewsLacking, left.count, because)
     }
-    private func fetch(_ preview: PreviewBlob, of digest: String, _ local: LocalBook, _ pictures: any SyncPictures) async throws {
-        if try await !keep(preview, of: digest, local, pictures) { previewsLacking += 1 }
+    private func fetch(_ preview: PreviewBlob, of digest: String, _ bookID: String, _ pictures: any SyncPictures) async throws {
+        if try await !keep(preview, of: digest, bookID, pictures) { previewsLacking += 1 }
     }
     private func previewsElsewhere(_ local: LocalBook, _ blob: StateBlob) -> Set<String> {
         Set(PushedFacts.digests(blob.facts).values).filter { blob.previews.has($0) }.subtracting(local.pictures.files.values.map(\.digest))
     }
     /// False when the remote does not have it, or has another in its place. A Mac that has the picture sees to that (`checkPreviews`).
-    private func keep(_ preview: PreviewBlob, of digest: String, _ local: LocalBook, _ pictures: any SyncPictures) async throws -> Bool {
-        let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
+    private func keep(_ preview: PreviewBlob, of digest: String, _ bookID: String, _ pictures: any SyncPictures) async throws -> Bool {
+        let key = try BlobKey.proxy(bookID, originalDigest: digest, ext: preview.type.rawValue)
         let stored: Data?
         do { stored = try await remote.blob(key, sha256: preview.sha256) } catch SyncRemoteError.damaged { return false }
         guard let bytes = stored else { return false }
@@ -329,7 +333,7 @@ extension MirrorReadings {
         do { return try await remote.blob(.content(bookID, digest: digest)) } catch SyncRemoteError.damaged { return nil }
     }
     /// All of a version that have arrived, for a book that is made of it.
-    static func copies(of blob: StateBlob, _ bookID: String, _ remote: SyncRemote) async throws -> [MirrorCopy] {
+    static func copies(of blob: StateBlob, _ bookID: String, _ remote: SyncRemote, isolation: isolated (any Actor)? = #isolation) async throws -> [MirrorCopy] {
         var copies: [MirrorCopy] = []
         for key in keys(of: blob.project) {
             guard let entry = blob.mirror?.object(key), let digest = entry.string("digest"), let contents = try await contents(of: digest, bookID, remote) else { continue }

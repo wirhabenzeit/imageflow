@@ -338,7 +338,7 @@ struct PanelModeMenu: View {
 /// slides from one mode to the other as it does when it is shown or hidden.
 private struct SidebarColumnWidth: ViewModifier, Animatable {
     var least, ideal, most: CGFloat
-    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
         get { .init(least, .init(ideal, most)) }
         set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
     }
@@ -347,7 +347,7 @@ private struct SidebarColumnWidth: ViewModifier, Animatable {
 
 private struct InspectorColumnWidth: ViewModifier, Animatable {
     var least, ideal, most: CGFloat
-    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
         get { .init(least, .init(ideal, most)) }
         set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
     }

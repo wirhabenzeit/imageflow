@@ -3,7 +3,7 @@ import Foundation
 
 /// `template/vendor/manifest.json`: the packages a template imports, bundled when its dependencies were last rebuilt
 /// (desktop/dependencies.ts). A package that is not in it cannot be imported.
-struct SavedDependencies {
+struct SavedDependencies: Sendable {
     struct Module: Decodable { var js, css: String?; var exports: [String] }
     var lockfile: String
     var modules: [String: Module]

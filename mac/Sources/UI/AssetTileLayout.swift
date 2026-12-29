@@ -2,13 +2,13 @@ import CoreGraphics
 
 /// Where every tile of the asset strip is, in one row. It follows from the height and the shapes of the photos alone, so that the strip makes only the tiles in sight, and knows where
 /// it has to scroll before any of them is drawn.
-public struct AssetTileLayout: Equatable {
-    public struct Tile: Equatable {
+public struct AssetTileLayout: Equatable, Sendable {
+    public struct Tile: Equatable, Sendable {
         public let x: CGFloat, width: CGFloat
         public var span: ClosedRange<CGFloat> { x...(x + width) }
     }
     /// The tiles under one heading.
-    public struct Run: Equatable {
+    public struct Run: Equatable, Sendable {
         public let section: Int
         public let label: String, count: String
         public let x: CGFloat, width: CGFloat

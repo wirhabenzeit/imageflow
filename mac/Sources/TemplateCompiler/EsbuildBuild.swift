@@ -2,7 +2,7 @@ import Foundation
 
 /// One build as esbuild is asked for it, and the answers to what it asks on the way. Knows nothing of how the two are
 /// connected.
-struct EsbuildBuild {
+struct EsbuildBuild: Sendable {
     let template: any TemplateFiles
     let resolver: TemplateResolver
     private let entry: String

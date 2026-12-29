@@ -96,7 +96,7 @@ final class BookOutsideTests: BookTestCase {
             let kept = try await session.settleOutsideChange { change in
                 asked.value.append(change)
                 if asked.value.count == 1 {
-                    try? self.write("Theirs", folder, "texts/intro.md")
+                    try? Data("Theirs".utf8).write(to: folder.appendingPathComponent("texts/intro.md"), options: .atomic)
                     await session.checkOutside()
                 }
                 return side

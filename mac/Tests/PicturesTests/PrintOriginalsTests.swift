@@ -22,10 +22,11 @@ final class PrintOriginalsTests: PicturesTestCase {
     }
     private let told = Told()
     /// Prints, as an export does: the folder is gone afterwards.
-    private func print(_ book: OpenBookPictures, _ ids: Set<String>) async throws -> [String: PrintOriginal] {
+    private func print(_ book: OpenBookPictures, _ ids: Set<String>) async throws -> [String: PrintOriginal] { try await Self.print(book, ids, in: folder, told) }
+    private static func print(_ book: OpenBookPictures, _ ids: Set<String>, in folder: URL, _ told: Told) async throws -> [String: PrintOriginal] {
         let staging = folder.appendingPathComponent("print-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        let made = await book.printOriginals(of: ids, into: staging) { [told] in told.add($0, $1) }
+        let made = await book.printOriginals(of: ids, into: staging) { told.add($0, $1) }
         try FileManager.default.removeItem(at: staging)
         return made
     }
@@ -71,7 +72,8 @@ final class PrintOriginalsTests: PicturesTestCase {
         await book.follow(photos: Data(#"{"p1":{"photos":{"cloud":"CLOUD-0001:001:x"}}}"#.utf8))
         await eventually("the preview") { await book.reports().values.allSatisfy { $0.state == .available } }
         let before = library.imageRequests.count
-        async let printed = print(book, ["p1"])
+        let folder = folder!, told = told
+        async let printed = Self.print(book, ["p1"], in: folder, told)
         await eventually("asked") { library.imageRequests.count > before }
         library.replaceAssets([asset(1) { $0.adjusted = 1_790_000_000_000; $0.width = 1000; $0.height = 800 }])
         let made = try await printed

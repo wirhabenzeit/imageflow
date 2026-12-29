@@ -10,7 +10,7 @@ final class ExportReportTests: XCTestCase {
     private static func list(_ issues: [String: Any]...) -> Data { list(issues) }
     private static func list(_ issues: [[String: Any]]) -> Data { try! JSONSerialization.data(withJSONObject: issues.map { ["message": "m"].merging($0) { $1 } }) }
     private static func missing(_ more: [String: Any]) -> [String: Any] { ["code": "source-unavailable", "problem": notRunning].merging(more) { $1 } }
-    private static let overflow: [String: Any] = ["code": "text-overflow", "message": "Text overflows.", "where": "Pages 2–3"]
+    private static var overflow: [String: Any] { ["code": "text-overflow", "message": "Text overflows.", "where": "Pages 2–3"] }
 
     // MARK: The question before
 

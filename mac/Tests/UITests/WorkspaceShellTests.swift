@@ -9,8 +9,7 @@ import XCTest
 /// canvas + inspector, explicit toolbar item IDs with no duplicate sidebar toggle, and live divider drags.
 @MainActor
 final class WorkspaceShellTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
     }
 

@@ -61,7 +61,7 @@ final class BookTemplateTests: XCTestCase {
             return TemplateTypeReport(problems: [.init(code: 1, message: text)])
         }
     }
-    private func expectTypes(_ text: String, _ template: BookTemplate, _ line: UInt = #line) async {
+    private static func expectTypes(_ text: String, _ template: BookTemplate, _ line: UInt = #line) async {
         guard case .report(let report) = await template.types() else { return XCTFail("no report", line: line) }
         XCTAssertEqual(report.problems.map(\.message), [text], line: line)
     }
@@ -70,19 +70,19 @@ final class BookTemplateTests: XCTestCase {
         let checker = Checker(), (session, _, index) = try await open("one"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache)
         _ = await template.current()
         XCTAssertEqual(checker.asked, [])
-        await expectTypes("one", template)
+        await Self.expectTypes("one", template)
         _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
-        async let first: Void = expectTypes("one", template), second: Void = expectTypes("one", template)
+        async let first: Void = Self.expectTypes("one", template), second: Void = Self.expectTypes("one", template)
         _ = await (first, second)
         XCTAssertEqual(checker.asked, ["one"])
         try Data("two".utf8).write(to: index)
         await session.checkOutside()
-        await expectTypes("two", template)
+        await Self.expectTypes("two", template)
         try Data("one".utf8).write(to: index)
         await session.checkOutside()
-        await expectTypes("one", template)
+        await Self.expectTypes("one", template)
         // Another window, or the next launch.
-        await expectTypes("one", BookTemplate(session, compiler: compiler, checker: checker, cache: cache))
+        await Self.expectTypes("one", BookTemplate(session, compiler: compiler, checker: checker, cache: cache))
         XCTAssertEqual(checker.asked, ["one", "two"])
         let counts = await [template.typesChecked, template.typesReused]
         XCTAssertEqual(counts, [2, 1])
@@ -92,7 +92,7 @@ final class BookTemplateTests: XCTestCase {
         let checker = Checker(), (session, plain, index) = try await open("hang types"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache)
         // As in a window.
         await template.follow()
-        let waiting = Task { await self.expectTypes("two", template) }
+        let waiting = Task { await BookTemplateTests.expectTypes("two", template) }
         try await until("it is being checked") { checker.asked == ["hang types"] }
         try Data("two".utf8).write(to: index)
         await session.checkOutside()
@@ -105,7 +105,7 @@ final class BookTemplateTests: XCTestCase {
         guard case .failure(.outOfMemory) = await template.types() else { return XCTFail("no failure") }
         guard case .unavailable(let why) = await template.types() else { return XCTFail("available") }
         XCTAssertTrue(why.contains("Not there."))
-        await expectTypes("three", template)
+        await Self.expectTypes("three", template)
         await template.end()
         guard case .unavailable = await plain.types() else { return XCTFail("a window without a checker") }
     }

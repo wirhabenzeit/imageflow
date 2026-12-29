@@ -243,7 +243,7 @@ extension SyncEngine {
                 do { bytes = try await remote.blob(.content(local.id, digest: digest)) } catch SyncRemoteError.damaged {}
             }
             guard let bytes else { throw SyncFormatError.incomplete }
-            return bytes.count > 5 << 20 ? nil : String(validatingUTF8: bytes.map { CChar(bitPattern: $0) } + [0]).flatMap { $0.utf8.count == bytes.count ? $0 : nil }
+            return bytes.count > 5 << 20 || bytes.contains(0) ? nil : String(validating: bytes, as: UTF8.self)
         }
         var texts: [ExactString: TextVersions] = [:]
         for path in conflictingTextPaths(base: base, local: mine, remote: theirs) {
@@ -326,7 +326,7 @@ extension SyncEngine {
         defer { try? files.removeItem(at: folder) }
         /// False when neither this Mac nor the remote has it.
         func get(_ key: BlobKey, _ digest: String, _ path: String, here: URL?) async throws -> Bool {
-            let place = folder.appendingPathComponent(path)
+            let place = folder.appendingPathComponent(path), files = FileManager.default
             try files.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let here, (try? files.copyItem(at: here, to: place)) != nil {
                 if try await SyncDigest.of(file: place) == digest { return true }

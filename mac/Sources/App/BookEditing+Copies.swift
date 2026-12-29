@@ -52,7 +52,7 @@ extension BookEditing {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in
-            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { done, total in Task { @MainActor in if let self, self.copying === turn { self.onCopied?((done, total, .preparing)) } } }
+            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { [weak self] done, total in Task { @MainActor [weak self] in if let self, self.copying === turn { self.onCopied?((done, total, .preparing)) } } }
         }
         guard !turn.isCancelled else { return nil }
         // The window asks before it copies (`unreachable`): these went away since.

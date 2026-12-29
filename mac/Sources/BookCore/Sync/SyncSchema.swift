@@ -3,9 +3,9 @@ import Foundation
 /// The zod schemas of src/sync-snapshot.ts, src/asset-facts.ts and src/mirror.ts: which records a remote may hold. A
 /// `SyncShape` throws where the schema fails, and otherwise returns what the parse makes of the value, which differs from
 /// it only by the keys the schema strips.
-typealias SyncShape = (JSON) throws -> JSON
+typealias SyncShape = @Sendable (JSON) throws -> JSON
 
-struct SyncField {
+struct SyncField: Sendable {
     let key: String, shape: SyncShape, isOptional: Bool
     init(_ key: String, _ shape: @escaping SyncShape) { self.key = key; self.shape = shape; isOptional = false }
     private init(optional key: String, _ shape: @escaping SyncShape) { self.key = key; self.shape = shape; isOptional = true }
@@ -32,7 +32,7 @@ enum SyncSchema {
             return .object(output)
         }
     }
-    static func record(keys accepts: @escaping (String) -> Bool = { _ in true }, _ item: @escaping SyncShape) -> SyncShape {
+    static func record(keys accepts: @escaping @Sendable (String) -> Bool = { _ in true }, _ item: @escaping SyncShape) -> SyncShape {
         { value in
             guard let input = value.object else { throw DocumentError("Invalid input: expected record") }
             let output = JObject()
@@ -46,13 +46,13 @@ enum SyncSchema {
     /// zod leaves `__proto__` out of every object and record it makes, though not out of a value it only passes on.
     private static func isPrototype(_ key: String) -> Bool { sameBytes(key, "__proto__") }
 
-    private static func only(_ expected: String, _ test: @escaping (JSON) -> Bool) -> SyncShape {
+    private static func only(_ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> SyncShape {
         { value in
             guard test(value) else { throw DocumentError(expected) }
             return value
         }
     }
-    static func text(_ expected: String = "expected string", _ test: @escaping (String) -> Bool = { _ in true }) -> SyncShape { only("Invalid input: " + expected) { $0.string.map(test) ?? false } }
+    static func text(_ expected: String = "expected string", _ test: @escaping @Sendable (String) -> Bool = { _ in true }) -> SyncShape { only("Invalid input: " + expected) { $0.string.map(test) ?? false } }
     static func version(_ version: Int) -> SyncShape { only("Invalid input: expected \(version)") { $0.number == Double(version) } }
     static let any: SyncShape = { $0 }
     static let digest = text("expected a SHA-256", isHash)
