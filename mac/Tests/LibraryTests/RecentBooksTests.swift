@@ -50,16 +50,4 @@ final class RecentBooksTests: LibraryTestCase {
         recents.move(id, to: try book("found"))
         XCTAssertEqual(recents.books[0].folder.lastPathComponent, "found.imageflow")
     }
-
-    func testTheElectronAppsListIsTakenOverOnce() throws {
-        let id = UUID().uuidString.lowercased(), cover = "data:image/jpeg;base64," + Data("cover".utf8).base64EncodedString()
-        let old = #"[{"id":"\#(id)","path":"/books/A.imageflow","identity":"1:2","title":"A","openedAt":"2026-05-06T07:08:09.123Z","cover":"\#(cover)","syncs":true},{"id":"bad"},7]"#
-        try write(["recent-documents.json": old], to: work)
-        let recents = RecentBooks(folder: work)
-        XCTAssertEqual(recents.books.map(\.title), ["A"])
-        XCTAssertEqual(try Data(contentsOf: recents.cover(id)), Data("cover".utf8))
-        recents.clear()
-        XCTAssertEqual(RecentBooks(folder: work).books, [])
-        XCTAssertEqual(try String(contentsOf: work.appendingPathComponent("recent-documents.json"), encoding: .utf8), old)
-    }
 }

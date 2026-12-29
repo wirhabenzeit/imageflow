@@ -210,10 +210,10 @@ package struct BookClaim: Sendable {
     private func owner(of id: String, _ identity: FolderIdentity, _ former: (any FormerBook)?) throws -> Owner {
         guard let state = try state(id) else { return try formerOwner(of: id, identity, former) }
         guard let home = try BookHome.read(state) else { return .gone(state, nil) }
-        switch try home.folder.place(lastSeen: home.path) {
+        switch try home.folder.place(lastSeen: home.path.isEmpty ? nil : home.path) {
         case .at(let path) where home.folder != identity && Self.isBook(path, id, home): return .at(URL(fileURLWithPath: path, isDirectory: true))
         case .at, .gone: return .gone(state, home)
-        case .unknown(let connected): return .unfound(URL(fileURLWithPath: home.path, isDirectory: true), connected: connected, formerKey: nil)
+        case .unknown(let connected): return .unfound(home.path.isEmpty ? nil : URL(fileURLWithPath: home.path, isDirectory: true), connected: connected, formerKey: nil)
         }
     }
 
@@ -288,7 +288,7 @@ package struct BookClaim: Sendable {
             return home
         }
         try probe(.recorded)
-        if let former, try !former.isTaken { try former.noteTaken() }
+        try former?.noteTaken()
         let state = try state(id)!
         return try result(state, try FileLock.writer(state), try BookHome.read(state)!)
     }
@@ -400,6 +400,26 @@ package struct BookClaim: Sendable {
         }
         let state = try StateFolder(existing: url(id, locations))!
         return (state, try FileLock.writer(state))
+    }
+
+    /// State for a book folder that is not looked at now, as its disk may be away: what the app before this one has of it, under the `bookId` that app's sync record names. The book
+    /// is claimed as ever when it is opened, and finds this by the folder (`existing`). `path`: where it was last seen, if that is known.
+    ///
+    /// False, and nothing is made, when this Mac has state under the id or of the folder already: whose that is, is for the claim to find out, with the book in hand.
+    package static func begin(_ id: String, for identity: FolderIdentity, lastSeen path: String?, from former: any FormerBook, _ locations: BookLocations) throws -> Bool {
+        let turn = try turn(locations)
+        defer { withExtendedLifetime(turn) {} }
+        let claim = BookClaim(path ?? "", locations)
+        guard try claim.state(id) == nil, try claim.setAside(id).isEmpty, try !states(locations).contains(where: { try BookHome.read($0)?.folder == identity }) else { return false }
+        try claim.build(id) { staged in
+            var home = BookHome(path: path ?? "", folder: identity)
+            home.formerKey = former.key
+            var files = try former.syncFiles()
+            (files[approvals], files[sources], files[ledger]) = (try former.approvals(), try former.sources(), try former.ledger(of: nil))
+            for (name, bytes) in files { try put(bytes, staged, name) }
+            return home
+        }
+        return true
     }
 
     /// Removes what never became state, and copies whose making was cut short.

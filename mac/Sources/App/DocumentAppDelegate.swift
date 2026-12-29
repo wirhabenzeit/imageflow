@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowLegacyImport
 import ImageFlowLibrary
 import ImageFlowMacViews
 import ImageFlowOpenBook
@@ -51,11 +52,10 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         LaunchClock.note("app")
         Logs.launch("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
         let settings = NativeSettings.ofApp(launch.settings)
-        // Without them the app starts with its own.
-        do {
-            let taken = try settings.takeOverElectronSettings()
-            if !taken.isEmpty { Logs.app("Taken over from the settings of the other app: " + taken.joined(separator: ", ")) }
-        } catch { Logs.failed("ImageFlow could not take over the settings of the other app", error) }
+        // What the app before this one left on this Mac (#803): the settings and the recent books now, before anything shows them, and the books in the background. This is
+        // the only call; a book that has to be seen for its part is settled by its store when it is opened. Disposable copies have nothing of that app.
+        let userBooks = launch.locations(for: launch.userData).books
+        LegacyImport(userData: launch.userData, settings: launch.settings, books: userBooks).atLaunch(settings, recents, books: launch.copies == nil) { line in Task { @MainActor in Logs.app(line) } }
         settings.appearance.apply()
         MainMenu.install()
         do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }

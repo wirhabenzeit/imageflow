@@ -81,9 +81,10 @@ final class BookElectronTests: BookTestCase {
         let folder = try makeBook()
         try leaveState(folder, sync: Self.remote)
         try await visit(folder)
-        try FileManager.default.removeItem(at: locations.books.appendingPathComponent("taken-over"))
+        try FileManager.default.removeItem(at: locations.books.appendingPathComponent("legacy-import"))
         try await visit(folder)
         XCTAssertTrue(try ElectronState(folder.path, locations).isTaken)
+        XCTAssertTrue(try ElectronState(folder.path, locations).isSettled)
     }
 
     /// Stopped anywhere, the next opening ends the same way: one state folder, complete.

@@ -64,7 +64,7 @@ struct ElectronPull {
         // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one: the new one says how the folder goes on, and then the sign is judged by the
         // files. The old one stays, and says nothing of a folder without the sign.
         guard new.state == nil else { return }
-        guard try !old.isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try !old.isOpenNow(folder) else { throw BookError.alreadyOpen }
         let (from, to) = (place(key, locations), place(new.key, locations))
         if let work = try StateFolder(existing: from) {
             let lock = try FileLock.writer(work)
@@ -112,7 +112,7 @@ struct ElectronPull {
         }
         guard let reader else { return ([], []) }
         try BookFiles.checkWritable(folder)
-        guard try !electron.isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try !electron.isOpenNow(folder) else { throw BookError.alreadyOpen }
         try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try BookFiles.makeFolder(place.path, mode: 0o700)
         guard let work = try StateFolder(existing: place) else { throw BookFiles.failure("Opening", place.path, ENOENT) }

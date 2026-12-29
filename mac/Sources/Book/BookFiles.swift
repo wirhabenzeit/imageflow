@@ -258,7 +258,7 @@ package enum BookFiles {
     /// Replaces a file of the state folder, or a derived one. After a power loss it is the old one or the new one, not necessarily the new.
     /// `isDue` is asked right before; when it says no, nothing is replaced and this returns false.
     @discardableResult
-    static func replace(_ path: String, with bytes: Data, staged: String? = nil, mode: mode_t = 0o600, if isDue: () throws -> Bool = { true }) throws -> Bool {
+    package static func replace(_ path: String, with bytes: Data, staged: String? = nil, mode: mode_t = 0o600, if isDue: () throws -> Bool = { true }) throws -> Bool {
         let staged = staged ?? path + "." + newName() + ".tmp"
         let file = try opened(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: mode, "Creating")
         defer { Darwin.close(file) }

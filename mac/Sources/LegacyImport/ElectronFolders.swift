@@ -50,9 +50,3 @@ extension FolderIdentity {
         self.init(volume: parts[..<5].joined(separator: "-"), inode: inode, birth: birth)
     }
 }
-
-/// The one door for the rest of the app.
-public enum LegacyImport {
-    /// What the Electron app left of books, for a store whose own state is in `books`. `userData`: ImageFlow's folder in Application Support.
-    public static func locations(books: URL, userData: URL) -> BookLocations { BookLocations(books: books, former: ElectronFolders(userData: userData)) }
-}

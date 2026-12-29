@@ -26,20 +26,27 @@ struct ElectronState: FormerBook {
         for name in ["sync/sync.json", "sync/sync-marks.json", "sync/sync-cover.json"] { files[name] = try state?.bytes(name) }
         return files
     }
-    func unfinishedSave(in folder: String) throws -> PendingSave? { try PendingSave.findElectron(folder: folder, state: state) }
-    func finishSave(in folder: String, probe: @escaping @Sendable (SaveStep) throws -> Void) throws { try PendingSave.finishElectron(folder: folder, state: state, probe: probe) }
+    /// Looked for only until the folder is settled: Electron writes no journal after that, unless it is used again beside this app, and then the next start finds it
+    /// (`LegacyImport.importBooks`).
+    func unfinishedSave(in folder: String) throws -> PendingSave? { try isSettled ? nil : PendingSave.findElectron(folder: folder, state: state) }
+    func finishSave(in folder: String, probe: @escaping @Sendable (SaveStep) throws -> Void) throws {
+        if try !isSettled { try PendingSave.finishElectron(folder: folder, state: state, probe: probe) }
+    }
 
     // MARK: - Taken over once
 
-    /// Names the 1.0 state that was taken over. Without it, state that is lost here later would come back from 1.0 as it
-    /// was then: with an old sync base, and with approvals the user has taken back since.
+    private var record: ImportRecord { ImportRecord(locations) }
+    /// What builds before the record wrote when they had taken a book's state over: an empty file of the key's name. It still counts.
     private var marker: String { locations.books.path + "/taken-over/" + key }
-    var isTaken: Bool { get throws { try BookFiles.allows(marker, F_OK) } }
+    var hasMarker: Bool { get throws { try BookFiles.allows(marker, F_OK) } }
 
-    func noteTaken() throws {
-        guard try !isTaken else { return }
-        try BookClaim.put(Data(), locations.books.path, "taken-over/" + key)
-    }
+    /// Without it, state that is lost here later would come back from 1.0 as it was then: with an old sync base, and with approvals the user has taken back since.
+    var isTaken: Bool { get throws { try record.entry(ImportRecord.book(key))?.taken == true || hasMarker } }
+    /// Nothing of this folder is left to import: its state was taken, and the book has been opened since.
+    var isSettled: Bool { get throws { try record.entry(ImportRecord.book(key))?.isDone == true } }
+
+    /// The book was claimed with all that was here of it.
+    func noteTaken() throws { try record.note(ImportRecord.book(key), .init(taken: true)) }
 
     // MARK: - What the user allowed
 
@@ -76,7 +83,13 @@ struct ElectronState: FormerBook {
     /// Whether 1.0 has the book open for editing now, by the test it uses itself (`ownerLive`,
     /// desktop/persistence.ts): the owner of a lock listens on a socket and proves that it knows the lock's token. A lock
     /// whose owner is gone counts for nothing, and neither does a record that names no owner.
-    func isOpen(_ folder: String) throws -> Bool {
+    ///
+    /// Asked only until the folder is settled. The bridge release that takes the lock of #821 (`FileLock.acrossApps`) makes this needless; until that is the oldest Electron
+    /// app expected beside this one, it stays (#803).
+    func isOpen(_ folder: String) throws -> Bool { try !isSettled && isOpenNow(folder) }
+
+    /// The same whatever the record says: for a pull that Electron staged, which is found when the record says that nothing was left.
+    func isOpenNow(_ folder: String) throws -> Bool {
         let info = try BookFiles.info(folder, following: true)
         // Before ADR 0010 the lock was in the book.
         let places = [state?.path, folder + "/.imageflow"].compactMap { $0 }.flatMap { [$0 + "/writer.lock", $0 + "/writer-lock-acquire/owner.json"] }

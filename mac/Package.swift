@@ -39,7 +39,7 @@ let package = Package(
         .target(name: "ImageFlowBook", path: "Sources/Book"),
         .target(name: "ImageFlowBookCore", path: "Sources/BookCore"),
         // All that reads what the Electron app left on a Mac. It goes from the app whole (#803).
-        .target(name: "ImageFlowLegacyImport", dependencies: ["ImageFlowBook"], path: "Sources/LegacyImport"),
+        .target(name: "ImageFlowLegacyImport", dependencies: ["ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup"], path: "Sources/LegacyImport"),
         .target(name: "ImageFlowBookRules", dependencies: ["ImageFlowBook", "ImageFlowBookCore"], path: "Sources/BookRules"),
         .target(name: "ImageFlowBookDocument", dependencies: ["ImageFlowBook", "ImageFlowLegacyImport"], path: "Sources/BookDocument"),
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
@@ -66,6 +66,7 @@ let package = Package(
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/NavigationTests"),
         .testTarget(name: "PicturesTests", dependencies: ["ImageFlowPictures", "ImageFlowPhotosLibrary"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookTests", dependencies: ["ImageFlowBook", "ImageFlowLegacyImport"], path: "Tests/BookTests"),
+        .testTarget(name: "LegacyImportTests", dependencies: ["ImageFlowLegacyImport", "ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Tests/LegacyImportTests"),
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures", "Generator"]),
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),
         .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook"], path: "Tests/BookDocumentTests"),

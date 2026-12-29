@@ -7,10 +7,10 @@ extension StateFolder {
         package let unfinished: Bool
         /// The book synced before, and as which `bookId`: missing in records from before 1.0.
         package let synced: Bool
-        let id: String?
+        package let id: String?
         /// How much the record says that this folder is the one that syncs. 2: it does. 1: it did, and was stopped, as the
         /// original is by "Sync This Copy Instead", or synced through another store. 0: never.
-        let claim: Int
+        package let claim: Int
     }
 
     package func sync() throws -> Sync? {

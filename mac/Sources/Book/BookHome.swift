@@ -18,11 +18,11 @@ package struct FolderIdentity: Codable, Equatable, Sendable {
         (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)?.lowercased()
     }
 
-    enum Place: Equatable { case at(String), gone, unknown(connected: Bool) }
+    package enum Place: Equatable { case at(String), gone, unknown(connected: Bool) }
 
     /// Where the folder is now, last seen at `path`. One in the Trash is gone. `unknown` when its volume is not connected, or
     /// is and cannot find a folder by its number. Throws when the system could not say, which is not `gone`.
-    func place(lastSeen path: String?) throws -> Place {
+    package func place(lastSeen path: String?) throws -> Place {
         func isHere(_ path: String) throws -> Bool { try BookFiles.answer { try FolderIdentity(path) } == self }
         if let path, try isHere(path) { return Self.inTrash(path) ? .gone : .at(path) }
         guard let volume else {

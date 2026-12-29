@@ -390,6 +390,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `web` | The page of the [live sheet](#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](#the-book-store)). |
+| `Sources/LegacyImport` | `ImageFlowLegacyImport`: all that reads what the Electron app left on a Mac, and the record of what was imported of it (see [What the Electron app left](#what-the-electron-app-left)). The store asks it through `FormerApp`, and nothing else names that app's data. |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
@@ -911,7 +912,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Welcome** (⇧⌘1, `WelcomeWindow`, `WelcomeContentView`) comes at launch if no book opens, with a click on the Dock icon while no window is open, and after a book that failed to open. It goes when a book's window comes up. `WelcomeBook.list` makes one list of the books
   that were opened on this Mac and those that [sync](#sync-in-the-app); a book is one row, whichever list has it. Rename changes the title in the book: one that is not open is opened for it without a window, saved and closed (`BookDocumentController.retitle`).
 - **The recent books** (`RecentBooks`, also for File → Open Recent) are `recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over
-  the Electron app's `recent-documents.json`, which is only read. The system's list of recent documents, for the Dock's menu, is noted only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
+  the Electron app's `recent-documents.json`, which is only read (`LegacyImport`). The system's list of recent documents, for the Dock's menu, is noted only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
 
 ### The template library
 
@@ -1422,8 +1423,37 @@ state. The app then opens it read-only. Read-only writes nothing anywhere; `sess
 (`found`). `rescue(to:)` writes the manifests and texts, with unsaved edits, elsewhere as a book of its own; template and
 pictures are not in memory, and it returns which are lacking.
 
-**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read, but for a save and a pull that were cut off. The first opening for editing takes over,
-once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when state is lost here.
+#### What the Electron app left
+
+`ImageFlowLegacyImport` (`Sources/LegacyImport`) is the only code that reads it (#803). The store has no word of Electron: it asks `FormerApp` and `FormerBook`, which
+`BookLocations` carries, and `DocumentLaunch` gets those from `LegacyImport.locations`. The module is to leave the app whole (ADR 0018).
+
+**Once, at the start.** `DocumentAppDelegate` calls `LegacyImport.atLaunch`, the one call there is: the settings and the recent books at once, then in the background each book folder
+that `persistence/`, `source-access/` or `source-cache/books/` has something of. **The record** is `<books>/legacy-import/`, one small file per item (`settings.json`,
+`recents.json`, `book-<key>.json`): `taken` says that what Electron had was copied and is never read there again, so that nothing old comes back when state is lost here;
+`waiting` says why the item is not done. There is no mark for the whole: a start that is killed anywhere is followed by one that goes on with the next item, and running it
+again changes nothing. No release is asked for: a Mac that was updated, one where this app was downloaded beside the old data, and one restored from a backup all find what
+the record does not call done. `<books>/taken-over/<key>`, which builds before the record wrote, still counts as taken. A Mac without Electron's files gets no record.
+
+**Without the book.** The key is `volume-<volume UUID>-<inode>-<birth time>`, which is the folder itself, as `home.json` records it. So for a book whose sync record names
+its `bookId` the state is made at the start (`BookClaim.begin`), also when its disk is away: history, approvals, the index of previews and the sync record, with a home that
+names the folder and, if Electron's list of recent books has the id once, where it was. The book is found by that when it is opened. It then waits as `bookNotSeen`.
+
+**What waits for the book**, and is settled by the store when the book is opened, exactly as before:
+
+| `waiting` | |
+|---|---|
+| `bookNotSeen` | the state is here; a release before ADR 0010 may have left a lock or a journal inside the book |
+| `interruptedSave`, `stagedPull` | Electron left a save or a pull unfinished. They are finished in the book, forward. Found again at each start, also for a book that was done: then Electron was used since |
+| `idInBook` | the book never synced, its record names no `bookId`, or the book that is there has another one |
+| `folderUnknown` | the key has a device number for a volume without a UUID, which says nothing when the disk is away |
+| `idInUse` | this Mac has state under the id or of the folder already, or another folder of Electron's may be the book with that id (below) |
+| `unreadable`, `failed` | nothing waits for the book: the record of the sync is damaged, or a step failed and the next start tries it again. Only these hold back `LegacyImport.isComplete` (#810) |
+
+**The lock of the Electron app** is still asked for by its socket (`ElectronState.isOpen`), since the bridge that takes the lock of #821 is not the oldest one yet, but only
+until a folder is done: after that a book that Electron has open is not refused by this. A pull that Electron staged is found whatever the record says, and asks always.
+
+The first opening for editing of a book that was not imported at the start takes over as before, and notes it in the record. What is found under the key:
 
 | 1.0 | |
 |---|---|
@@ -2474,7 +2504,7 @@ placeholder.
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
 - **What the Electron app kept in its windows' storage** (the sizes of its panels, the arrangement of each book's photos, a hidden cover) is not taken over: these begin as this app has them (#803).
 - **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `preferences.json`,
-  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
+  what is in the Electron app's `settings.json` is taken over once (`LegacyImport`, `ElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `preferences.json` is kept beside the new one as `preferences.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
   `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
