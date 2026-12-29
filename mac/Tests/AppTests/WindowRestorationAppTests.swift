@@ -38,6 +38,9 @@ final class WindowRestorationAppTests: AppTestCase {
         XCTAssertFalse(try isKept([], isCheck: true))
         XCTAssertFalse(try isKept(["--copies", "/Copies"]), "Disposable copies")
         XCTAssertFalse(try isKept(["--settings", "/Settings"]), "A trial")
+        XCTAssertFalse(try isKept(["--state", "/State"]), "Separate state folder")
+        XCTAssertFalse(try isKept(["--user-data", "/Data"]), "Separate --user-data profile must not reopen real books")
+        XCTAssertFalse(try isKept(["--user-data", "/Data"], iCloud: "Production"), "Separate --user-data profile in release")
         XCTAssertFalse(try isKept(["--user-data", "/Data"], iCloud: "Development"), "It has the ID of the installed app")
     }
 
@@ -68,7 +71,9 @@ final class WindowRestorationAppTests: AppTestCase {
         let window = try XCTUnwrap(answer.window as? BookDocumentWindow), next = try XCTUnwrap(controller.books.first)
         XCTAssertFalse(next === document)
         XCTAssertTrue(next.book?.bookWindow === window)
-        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(window.isVisible, "Restored windows stay unpresented until AppKit restores their saved frame and state")
+        // AppKit orders the window in after restoring its state.
+        window.orderFront(nil)
         XCTAssertEqual(try kept(XCTUnwrap(next.book)), state, "Also if the app quits before the book is drawn")
         let again = try await ready(next).book
         XCTAssertEqual(again.selectedSpread, ids[last])
@@ -94,6 +99,46 @@ final class WindowRestorationAppTests: AppTestCase {
         let problem: (any Error)? = await withCheckedContinuation { answer in document.move(to: renamed) { answer.resume(returning: $0) } }
         XCTAssertNil(problem)
         XCTAssertEqual(try kept(book).book.path, renamed.path)
+    }
+
+    func testABookRenamedWhileClosedStillComesBack() async throws {
+        let original = try starterBook("BeforeRename"), renamed = folder.appendingPathComponent("AfterRename.imageflow")
+        let (document, book) = try await open(original), ids = try XCTUnwrap(book.sidebar.state?.ids), last = ids.count - 1
+        try await wait(for: "the sheets") { book.canvas.document.sheets.count == ids.count }
+        book.goToSheet(last)
+        let archive = try archive(book)
+        try await close(document)
+
+        try FileManager.default.moveItem(at: original, to: renamed)
+        let answer = await restore(archive)
+        XCTAssertNil(answer.error)
+        let window = try XCTUnwrap(answer.window as? BookDocumentWindow), next = try XCTUnwrap(controller.books.first)
+        XCTAssertFalse(window.isVisible)
+        window.orderFront(nil)
+        let again = try await ready(next).book
+        XCTAssertEqual(again.selectedSpread, ids[last])
+        let session = await next.session.current.snapshot.folder
+        XCTAssertEqual(session.path, renamed.path)
+    }
+
+    func testABookMovedToTrashWhileClosedIsNotRestored() async throws {
+        let original = try starterBook("WillTrash")
+        let (document, book) = try await open(original)
+        let archive = try archive(book)
+        try await close(document)
+
+        let trash = folder.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let trashed = trash.appendingPathComponent("WillTrash.imageflow")
+        try FileManager.default.moveItem(at: original, to: trashed)
+
+        let answer = await restore(archive)
+        XCTAssertNil(answer.window)
+        XCTAssertEqual((answer.error as? CocoaError)?.code, .fileNoSuchFile)
+        let reopened = await reopen(trashed)
+        XCTAssertNil(reopened.document)
+        XCTAssertEqual((reopened.error as? CocoaError)?.code, .fileNoSuchFile)
+        nothingIsLeft()
     }
 
     func testAnOpenBookKeepsItsWindowAndItsSheet() async throws {

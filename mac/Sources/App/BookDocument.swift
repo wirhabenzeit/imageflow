@@ -371,9 +371,11 @@ final class BookDocument: NSDocument {
     // MARK: - The window
 
     /// The window shows the book as the session has it, and the session alone writes it.
-    override func makeWindowControllers() {
+    override func makeWindowControllers() { makeWindowControllers(present: true) }
+    /// `present`: false while macOS restores a window, so AppKit restores its saved frame and order before showing it.
+    func makeWindowControllers(present: Bool) {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
+        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return self.present(error) }
         let book = BookWindowController(engine: setup.engine, directory: work, editing: editing)
         self.book = book
         book.sync = sync
@@ -382,7 +384,7 @@ final class BookDocument: NSDocument {
         book.bookWindow.identifier = BookWindowState.window
         book.bookWindow.restorationClass = BookDocumentController.self
         book.bookWindow.isRestorable = !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
-        book.show()
+        book.show(present: present)
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
         addWindowController(book)
@@ -449,10 +451,13 @@ final class BookDocument: NSDocument {
         }
     }
 
-    /// The session has closed the book: for quitting, which may be cancelled for the sake of another book. The window goes with it.
+    /// The session has closed the book. While quitting, keep the window open until AppKit encodes restorable state on termination (closing it only if the quit is cancelled).
     private func sessionEnded() {
         guard closing == nil else { return }
         onRunLoop {
+            if let controller = NSDocumentController.shared as? BookDocumentController, controller.isQuitting {
+                return controller.noteEndedDuringQuit(self)
+            }
             if NSDocumentController.shared.documents.contains(self) { self.close() }
         }
     }

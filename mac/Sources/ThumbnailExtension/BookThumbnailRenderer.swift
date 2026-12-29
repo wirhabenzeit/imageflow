@@ -42,18 +42,23 @@ struct BookThumbnailRenderer {
     }
 
     private static func photo(of project: [String: Any], in files: BookFolder, pixels: CGFloat) -> (image: CGImage, turn: Turn)? {
-        let boxes = boxes(of: project), entries = boxes.isEmpty ? [:] : files.object("photos.json") ?? [:]
+        let entries = files.object("photos.json") ?? [:]
+        guard !entries.isEmpty else { return nil }
         var seen = Set<String>()
-        for box in boxes {
+        func load(_ id: String) -> CGImage? {
             // Those of Lightroom Classic and Apple Photos have no path, and a linked file is outside the book.
-            guard let id = box["photo"] as? String, seen.insert(id).inserted, let entry = entries[id] as? [String: Any], entry["linked"] as? Bool != true,
-                  let path = entry["path"] as? String, let file = files.file(path), let image = image(file, pixels: pixels) else { continue }
+            guard seen.insert(id).inserted, let entry = entries[id] as? [String: Any], entry["linked"] as? Bool != true,
+                  let path = entry["path"] as? String, let file = files.file(path) else { return nil }
+            return image(file, pixels: pixels)
+        }
+        for box in boxes(of: project) {
+            guard let id = box["photo"] as? String, let image = load(id) else { continue }
             let degrees = box["rotation"] as? Int ?? 0
             return (image, Turn(degrees: [90, 180, 270].contains(degrees) ? degrees : 0, isMirrored: box["mirror"] as? Bool == true))
         }
-        // The book may have photos that are on no sheet yet.
-        for name in files.names(in: "photos").prefix(50) {
-            if let file = files.file("photos/" + name), let image = image(file, pixels: pixels) { return (image, Turn()) }
+        // Only photos still listed in photos.json: removed photos stay in photos/ for Undo and must not reappear on the cover.
+        for id in entries.keys.sorted() {
+            if let image = load(id) { return (image, Turn()) }
         }
         return nil
     }
@@ -203,11 +208,6 @@ private struct BookFolder {
     func file(_ path: String) -> URL? {
         guard let real = inside(path), Self.kind(real) == S_IFREG else { return nil }
         return URL(fileURLWithPath: real, isDirectory: false)
-    }
-    /// The names in a folder of the book, in order, without the hidden ones.
-    func names(in path: String) -> [String] {
-        guard let real = inside(path), Self.kind(real) == S_IFDIR else { return [] }
-        return ((try? FileManager.default.contentsOfDirectory(atPath: real)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
     }
     /// The object that a JSON file holds; nil for one that is too large, or something else.
     func object(_ path: String) -> [String: Any]? {

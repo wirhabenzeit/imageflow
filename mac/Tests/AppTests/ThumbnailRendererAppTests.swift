@@ -1,6 +1,7 @@
 #if canImport(ImageFlow)
 import CoreGraphics
 import ImageIO
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 import XCTest
 
@@ -59,9 +60,21 @@ final class ThumbnailRendererAppTests: AppTestCase {
         try write(green, to: "photos/file.png", in: book)
         XCTAssertEqual(try middle(of: book), green)
 
-        // One that is on no sheet is better than none.
+        // One that is still in the book (photos.json) on no sheet is better than none.
         try write(["spreads": [sheet(["hero": ["photo": "lightroom"]])]], to: "project.json", in: book)
         XCTAssertEqual(try middle(of: book), green)
+    }
+
+    func testAPhotoRemovedFromTheBookIsNeverShown() throws {
+        // Removing a photo from a book drops its entry from photos.json while leaving its file in photos/ for Undo.
+        let book = try makeBook("Removed", project: ["title": "Clean cover", "spreads": []], photos: [:])
+        let expectedTitleCard = try pixels(of: book)
+        try write(red, to: "photos/removed.png", in: book)
+        XCTAssertEqual(try pixels(of: book), expectedTitleCard, "Orphaned files in photos/ must not appear")
+
+        // Also when photos.json is missing altogether.
+        try FileManager.default.removeItem(at: book.appendingPathComponent("photos.json"))
+        XCTAssertEqual(try pixels(of: book), expectedTitleCard)
     }
 
     func testABookWithoutPhotosShowsItsTitle() throws {
@@ -96,11 +109,13 @@ final class ThumbnailRendererAppTests: AppTestCase {
             try write(["secret": ["path": path]], to: "photos.json", in: book)
             XCTAssertEqual(try pixels(of: book), empty, "Read by “\(path)”")
         }
-        // Not among those that are on no sheet, either, and not by a photos folder that is elsewhere.
+        // Not among unplaced photos.json entries either, and not by a photos folder that is elsewhere.
         try files.createSymbolicLink(at: book.appendingPathComponent("photos/link.png"), withDestinationURL: secret)
+        try write(["unplaced": ["path": "photos/link.png"]], to: "photos.json", in: book)
         XCTAssertEqual(try pixels(of: book), empty)
         try files.removeItem(at: book.appendingPathComponent("photos"))
         try files.createSymbolicLink(at: book.appendingPathComponent("photos"), withDestinationURL: away)
+        try write(["unplaced": ["path": "photos/secret.png"]], to: "photos.json", in: book)
         XCTAssertEqual(try pixels(of: book), empty)
         // The same file in the book is read, so the paths above were refused and not the picture.
         try files.removeItem(at: book.appendingPathComponent("file-link.png"))
@@ -172,6 +187,31 @@ final class ThumbnailRendererAppTests: AppTestCase {
         XCTAssertEqual(wide.size, CGSize(width: 300, height: 200))
         XCTAssertEqual(try middle(of: book), red)
         XCTAssertEqual(BookThumbnailRenderer(book: book, fitting: CGSize(width: 300, height: 300), minimum: CGSize(width: 250, height: 250), scale: 1)?.size, CGSize(width: 300, height: 250))
+    }
+
+    func testTheThumbnailProviderAndEmbeddedExtension() throws {
+        // Exercise the QLThumbnailProvider subclass directly on a real book and on a non-book.
+        let book = try starterBook()
+        let (reply, error) = ThumbnailProvider.reply(for: book, maximumSize: CGSize(width: 256, height: 256), minimumSize: CGSize(width: 32, height: 32), scale: 2)
+        XCTAssertNotNil(reply)
+        XCTAssertNil(error)
+        let missing = folder.appendingPathComponent("NotABook.imageflow", isDirectory: true)
+        let (noReply, missingError) = ThumbnailProvider.reply(for: missing, maximumSize: CGSize(width: 256, height: 256), minimumSize: .zero, scale: 2)
+        XCTAssertNil(noReply)
+        XCTAssertEqual((missingError as? CocoaError)?.code, .fileReadCorruptFile)
+
+        // Verify the embedded ImageFlowThumbnail.appex inside the running host app bundle.
+        let plugIns = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let appex = try XCTUnwrap(Bundle(url: plugIns.appendingPathComponent("ImageFlowThumbnail.appex", isDirectory: true)))
+        let info = try XCTUnwrap(appex.infoDictionary)
+        let appId = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        XCTAssertEqual(appex.bundleIdentifier, appId + ".thumbnail")
+        let ext = try XCTUnwrap(info["NSExtension"] as? [String: Any])
+        XCTAssertEqual(ext["NSExtensionPointIdentifier"] as? String, "com.apple.quicklook.thumbnail")
+        XCTAssertEqual(ext["NSExtensionPrincipalClass"] as? String, "ImageFlowThumbnail.ThumbnailProvider")
+        let attrs = try XCTUnwrap(ext["NSExtensionAttributes"] as? [String: Any])
+        XCTAssertTrue((attrs["QLSupportedContentTypes"] as? [String] ?? []).contains("ch.wirhabenzeit.imageflow.book"))
+        XCTAssertNotNil(appex.executableURL.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil })
     }
 
     // MARK: Books

@@ -129,6 +129,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				BookThumbnailRenderer.swift,
+				ThumbnailProvider.swift,
 			);
 			target = 1F1000000000000000000079 /* ImageFlowAppTests */;
 		};
