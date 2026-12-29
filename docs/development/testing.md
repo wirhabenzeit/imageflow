@@ -98,7 +98,7 @@ Variables that tests, smoke scripts and development builds read. A packaged app 
 
 GitHub Actions runs:
 
-The **CI** workflow (`ci.yml`) runs on every pull request and every push to `main`:
+The **CI** workflow (`ci.yml`) runs on every pull request and every push to `main` and to the maintenance branch of 1.1 (`maintenance/1.1`, [Two release lines](native-release.md#two-release-lines)), where it leaves out the Swift job:
 
 - **check:** build, app/template/API type checks and unit tests on Linux (`npm run test:unit`, without the sync engine reruns per store). Its last step, `npm run compat:report`, lists changes to the book format, the template API and the MCP tool shapes against `tests/compat/api-snapshot.json`; it reports and never fails ([`tests/compat/README.md`](../../tests/compat/README.md)).
 - **changes:** decides whether a pull request needs the macOS job (`scripts/ci-changes.mjs`). A pull request that only touches files no smoke script reads (`site/`, `spikes/`, `notes/`, decision records, benchmarks, images, the README, other workflows) skips `desktop`; anything else, an unreadable diff and every push to `main` run it.
@@ -109,12 +109,12 @@ Keep `check` and `desktop` lean: a new smoke script or a slow test suite goes in
 Other workflows:
 
 - **Pages** (`pages.yml`): site build and internal link checks on every pull request, with documentation and update feeds published together from `main`. See [Documentation site](docs-site.md).
-- **Packaged app** (`packaged.yml`): `npm run test:packaged` on every push to `main`, about fifteen minutes, without release credentials. Pull requests do not wait for it. The Release workflow refuses a tag whose commit has no passing run; rerun it from Actions after a flaky failure.
+- **Packaged app** (`packaged.yml`): the packaged tests of the app that the version is, on every push to `main` and to the maintenance branch, about fifteen minutes, without release credentials. Pull requests do not wait for it. The Release workflow refuses a tag whose commit has no passing run; rerun it from Actions after a flaky failure.
 - **Signed upgrade test** (`upgrade-test.yml`): real signed upgrades between four builds, in the protected `release` environment. The Release workflow calls it before drafting a release, and it can be started by hand on an existing version tag; see [Automated signed upgrade test](../releasing.md#automated-signed-upgrade-test).
 - **Template screenshots** (`template-screenshots.yml`): regenerates `docs/images/` from the built-in samples and opens a pull request with them. Started by hand from `main`; see [Template screenshots](docs-site.md#template-screenshots).
 - **Release** (`release.yml`): on a version tag; see [Releasing](../releasing.md).
 
-The **Full desktop suite** workflow runs the complete desktop suite nightly on `main` (02:30 UTC), in jobs that run side by side: the full unit tests (`--full --without-stores`), the sync scenarios against each other store (`--full --store=…`), and every smoke script in two halves (`SMOKE_SHARD`), among them `smoke-sync-auto`, `smoke-sync-settings` and `smoke-library`, so a breakage shows up the day after the merge that caused it; start it from Actions to check a branch or release candidate. Each smoke script has a time limit (`SMOKE_TIMEOUT_MINUTES`, default 6), and the run reports every failing script at the end. The release workflow runs packaged-app checks. Review UI appearance and animation manually.
+The **Full desktop suite** workflow runs the complete desktop suite nightly on `main` (02:30 UTC; on the maintenance branch only when started by hand), in jobs that run side by side: the full unit tests (`--full --without-stores`), the sync scenarios against each other store (`--full --store=…`), and every smoke script in two halves (`SMOKE_SHARD`), among them `smoke-sync-auto`, `smoke-sync-settings` and `smoke-library`, so a breakage shows up the day after the merge that caused it; start it from Actions to check a branch or release candidate. Each smoke script has a time limit (`SMOKE_TIMEOUT_MINUTES`, default 6), and the run reports every failing script at the end. The release workflow runs packaged-app checks. Review UI appearance and animation manually.
 
 Use `npm run test:updates` for the focused updater and quit checks. `npm run test:upgrade:signed` exercises real signed upgrades; see [Automated signed upgrade test](../releasing.md#automated-signed-upgrade-test) for its requirements.
 
