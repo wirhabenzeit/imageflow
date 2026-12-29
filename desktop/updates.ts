@@ -8,7 +8,8 @@ export interface UpdateDriver {
   // Initialization configures the public feed and starts its first check.
   initialize(): void | Promise<void>;
   check(): void | Promise<void>;
-  install(): void;
+  /** Restarts into the update. `handover` is the version of the native app if it is that. */
+  install(handover?: string): void;
 }
 
 /** Own scheduling so disabling automatic checks never disables the manual command. */
@@ -20,7 +21,7 @@ export class AppUpdater {
   private timer?: ReturnType<typeof setInterval>;
   private restarting = false;
   private automatic = false;
-  private handover = false;
+  private handover?: string;
   constructor(private options: {
     driver: UpdateDriver;
     unavailable?: string;
@@ -57,7 +58,7 @@ export class AppUpdater {
   check() {
     if (!this.eligible) { this.manualRequested = true; return; }
     if (this.options.unavailable || ['checking', 'downloading', 'ready'].includes(this.state.status)) return;
-    this.handover = false;
+    this.handover = undefined;
     this.publish({ status: 'checking' });
     try {
       const task = !this.initialized ? this.options.driver.initialize() : this.options.driver.check();
@@ -65,8 +66,8 @@ export class AppUpdater {
       void Promise.resolve(task).catch((error) => this.failed(error));
     } catch (error) { this.failed(error); }
   }
-  /** What Squirrel is given in this check is the native app. */
-  handingOver() { this.handover = true; }
+  /** What Squirrel is given in this check is the native app, of this version. */
+  handingOver(version: string) { this.handover = version; }
   available() { if (this.state.status !== 'ready') this.publish({ status: 'downloading' }); }
   current() { if (this.state.status !== 'ready') this.publish({ status: 'current' }); }
   downloaded(release?: string) { this.publish({ status: 'ready', release }); }
@@ -85,7 +86,7 @@ export class AppUpdater {
     this.dispose();
     if (!this.restarting || this.state.status !== 'ready') return false;
     this.restarting = false;
-    this.options.driver.install();
+    this.options.driver.install(this.handover);
     return true;
   }
   dispose() { this.automatic = false; this.manualRequested = false; clearInterval(this.timer); this.timer = undefined; }

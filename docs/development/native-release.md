@@ -110,7 +110,7 @@ The native app needs macOS 15. **Released Electron apps cannot be kept from it b
 
 The last Electron releases are the bridge. They look in the native feed first, on Apple silicon with macOS 15 or later:
 
-- There they find the native app, and Squirrel installs it.
+- There they find the native app, and Squirrel installs it. The bridge has to open it [itself](#what-squirrel-does-not-do).
 - On macOS 13 and 14 they stay what they are, and are the last ones there.
 - A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the bridge has to stay the newest release of the old feed**, in both channels.
 
@@ -131,17 +131,31 @@ If the download fails or Squirrel refuses the native app, Settings says that the
 
 **No Electron release may be numbered like the first native one or above: only 1.1.x.** As long as the native feed answers, the app does not take such a release. But if that feed fails for one check, it does, and then no native release below it is an update: that Mac stays with the Electron app.
 
+### What Squirrel does not do
+
+**Squirrel installs the native app, but does not open it.** To open what it has installed, its ShipIt starts the ShipIt at the same path in the new bundle (`Squirrel/ShipIt-main.m`, in the version of Electron 45.2.3). The native app has no `Squirrel.framework`, so that ends with `posix_spawn: No such file or directory`, and after **Restart to Update** the user sees nothing. An Electron release has it, so updates between those are not affected.
+
+So the bridge opens the native app (`desktop/open-after-handover.ts`). If the user restarts into a hand-over, it leaves a small `bash` process behind, which
+
+1. waits until the Electron app and ShipIt have ended, `Squirrel.framework` is gone from the app's path, the version there is that of the native release, and `codesign` finds the whole bundle valid;
+2. then opens that app with `/usr/bin/open`, and ends;
+3. ends without opening anything if an app runs from that path again, as after a hand-over that failed, or after five minutes.
+
+It is not started for an update to an Electron release, nor if the update is installed when the user quits without a restart.
+
+**`1.1.0-beta.8` does not have this:** it installs the native app but does not open it. `1.1.0-beta.9` repairs that. An Electron release that is between the installed and the native one is always taken first, so a Mac with `1.1.0-beta.8` gets `1.1.0-beta.9` before it hands over, provided that is published before `1.2.0-beta.1`.
+
 ### The order of the releases
 
 | | Beta | Final |
 |---|---|---|
-| The bridge (Electron) | `1.1.0-beta.8` | `1.1.0` |
+| The bridge (Electron) | `1.1.0-beta.9` | `1.1.0` |
 | The native app | `1.2.0-beta.1` | `1.2.0` |
 
 1. Set the key of the updates, push the change of the workflows ([below](#the-workflow)), and rehearse the native release with a `1.2.0-test.N` tag, which stays a draft. The version alone makes it native; a `1.1.0-test.N` tag rehearses the Electron release. `package.json` on `main` has to have the version of each tag, so it goes back to 1.1 for the next step.
 2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
-3. Release the bridge: `1.1.0-beta.8`, then `1.1.0`. Macs on the stable channel only take the final one. Its version makes the workflow build the Electron app.
-4. Publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
+3. Release the bridge: `1.1.0-beta.9`, which repairs `1.1.0-beta.8` ([above](#what-squirrel-does-not-do)), then `1.1.0`. Macs on the stable channel only take the final one. Its version makes the workflow build the Electron app.
+4. Publish `1.2.0-beta.1`, not before `1.1.0-beta.9` is in the beta feed. Whoever has the bridge and the beta channel gets it on macOS 15.
 5. Publish `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 and 14, and only as 1.1.x: the workflow builds the native app from 1.2 on.
 
 ### A later 1.1.x for macOS 13 and 14
@@ -160,14 +174,14 @@ Once the native app is final, point the download button of the website at `updat
 
 - An update of another team is refused. `ArchiveCheck` compares the team only if the running app has one.
 - Sparkle's helpers run with the hardened runtime, a team and library validation, and replace a notarized app that Gatekeeper then accepts.
-- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team), installs it and opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. Its `--rehearsal` needs none: there the test puts the native app into place, and all but Squirrel is tried.
+- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team) and installs it, and the bridge's watcher then opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. Its `--rehearsal` needs none: there the test puts the native app into place, the watcher opens it, and all but Squirrel is tried. If the test fails, it prints what Squirrel's installer said.
 
 ## Before the first release
 
 Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the native app for a tag that would be published. That is gone. Of what was open then:
 
 1. **The key of the updates** ([above](#the-key-of-the-updates)) is set.
-2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`; `1.1.0` is to follow.
+2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`, which does not open the native app. `1.1.0-beta.9`, which [does](#what-squirrel-does-not-do), and `1.1.0` are to follow.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
    - The Electron app **started second**: from the bridge on it refuses a book whose native lock is held (`desktop/native-lock.ts`). A copy older than the bridge knows nothing of the native app, and can open the same book. Both would then save it.
@@ -258,7 +272,7 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
    APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team ID>)" node mac/checks/handover.mjs
    ```
 
-   Check: the second line that begins with `ok` says that Squirrel installed and opened it.
+   Check: the second line that begins with `ok` says that Squirrel installed the native app and the watcher opened it.
 
 7. In the other account, one update with the real key: install the notarized `-test.1`, and look for updates. It must say that it is up to date, or that it could not check as long as no native feed is published, and not hang.
 

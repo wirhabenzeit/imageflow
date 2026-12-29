@@ -3,6 +3,7 @@ import { placeImported } from '../src/source-placement';
 import { parseOrientation, upright } from '../src/spread';
 import { hidden } from './background-mode';
 import { AppUpdater, downloadPage } from './updates';
+import { openAfterHandover } from './open-after-handover';
 import { copySample } from './sample-book.mjs';
 import { updateUnavailable } from './update-environment';
 import { checkUpdateFeed, updateTestConfiguration } from './update-feed';
@@ -2772,7 +2773,7 @@ void app.whenReady().then(async () => {
   const checkFeed = () => checkUpdateFeed({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
     channel: settings.value.updateChannel, platform: process.platform + '-' + process.arch, installed: app.getVersion(), system: process.getSystemVersion(),
     request: ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch, current: () => updates.current(), native: autoUpdater,
-    handingOver: () => updates.handingOver(), log: (text, error) => appLog('update: ' + text + ' ' + describeFailure(error)) });
+    handingOver: (version) => updates.handingOver(version), log: (text, error) => appLog('update: ' + text + ' ' + describeFailure(error)) });
   updates = new AppUpdater({
     pending: true,
     driver: {
@@ -2780,9 +2781,11 @@ void app.whenReady().then(async () => {
       initialize: () => checkFeed(),
       check: () => checkFeed(),
       // The log is written before the updater ends the process.
-      install: () => {
+      install: (handover) => {
         appLog('update: installing ' + (updates.state.status === 'ready' && updates.state.release || 'the update'));
-        void appLogWritten().then(() => autoUpdater.quitAndInstall()).catch((error) => {
+        // Squirrel opens an Electron app that it has installed, but not the native one.
+        if (handover) openAfterHandover({ version: handover, failed: (error) => appLog('update: the native app will not be opened ' + describeFailure(error)) });
+        void appLogWritten().then(() => updateTestConfiguration?.handover ? app.quit() : autoUpdater.quitAndInstall()).catch((error) => {
           // As before the log came first: a failed install still quits, and the update installs at the next quit.
           console.error('ImageFlow could not install the update', error);
           appLog('update: install ' + describeFailure(error));
@@ -3928,7 +3931,8 @@ void app.whenReady().then(async () => {
     connectionSettingsQueue = restore.catch((error) => console.warn('ImageFlow could not restore agent access', error));
   }
   // Signature/filesystem checks must not delay creating the library or the first usable window.
-  void updateUnavailable({ packaged: app.isPackaged, platform: process.platform,
+  if (updateTestConfiguration?.handover) { updates.handingOver(updateTestConfiguration.handover); updates.downloaded(updateTestConfiguration.handover); }
+  else void updateUnavailable({ packaged: app.isPackaged, platform: process.platform,
     executable: process.execPath, downloads: app.getPath('downloads') }).then((reason) => {
       if (!quitting) updates.setEligibility(reason);
     }).catch((error) => {

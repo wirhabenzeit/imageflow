@@ -1,16 +1,16 @@
-// The Electron app hands over to the native one: an installed Electron build finds the native app in the native feed (checkUpdateFeed in desktop/update-feed.ts), Squirrel.Mac installs it in its own place and opens it, with the user's data.
+// The Electron app hands over to the native one: an installed Electron build finds the native app in the native feed (checkUpdateFeed in desktop/update-feed.ts), Squirrel.Mac installs it in its own place, and the watcher that the Electron app leaves behind opens it (desktop/open-after-handover.ts), with the user's data.
 // Squirrel takes only an app with the installed one's bundle ID and team, so this needs a Developer ID (docs/development/native-release.md, What only a signed build proves), and it is
 // not one of mac/checks/run.mjs. Both apps have the ID of the upgrade tests of the Electron app and stay in .build/upgrade-test.
 //   APPLE_SIGNING_IDENTITY="Developer ID Application: …" node mac/checks/handover.mjs
 //       trusts a certificate for 127.0.0.1 while it runs, for which macOS asks once
 //   node mac/checks/handover.mjs --rehearsal
-//       signs nothing and trusts nothing: the Electron app quits and the native one is put in its place by the test instead of by Squirrel. Everything but the update itself is tried
+//       signs nothing and trusts nothing: the Electron app takes the native one for downloaded (`handover` of its fixture), and restarts into it as in a real hand-over, but the test puts it in place instead of Squirrel. Everything but the update itself is tried
 // First: npm run build && bash mac/build.sh
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { access, cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -44,16 +44,26 @@ const teamOf = async (app) => /^TeamIdentifier=(.+)$/m.exec((await run('codesign
 const exists = (path) => access(path).then(() => true, () => false);
 const fixtures = (command) => child(['scripts/upgrade-fixtures.mjs', command]);
 /** What macOS keeps for the ID: what was there before stays. */
-const traces = ['Caches/' + id, 'HTTPStorages/' + id, 'Preferences/' + id + '.plist', 'Application Support/' + id, 'Saved Application State/' + id + '.savedState', 'WebKit/' + id].map((path) => join(homedir(), 'Library', path));
+const traces = ['Caches/' + id, 'Caches/' + id + '.ShipIt', 'HTTPStorages/' + id, 'Preferences/' + id + '.plist', 'Application Support/' + id, 'Saved Application State/' + id + '.savedState', 'WebKit/' + id].map((path) => join(homedir(), 'Library', path));
 const earlier = new Set();
 for (const path of traces) if (await exists(path)) earlier.add(path);
+/** What Squirrel's installer says of each installation. One of the user's earlier tests may have left some. */
+const shipItLog = join(homedir(), 'Library/Caches', id + '.ShipIt', 'ShipIt_stderr.log');
+const logged = await stat(shipItLog).then(({ size }) => size, () => 0);
+async function shipItSaid() {
+  const bytes = await readFile(shipItLog).catch(() => Buffer.alloc(0));
+  return bytes.subarray(bytes.length < logged ? 0 : logged).toString('utf8').trim().split('\n').slice(-40).join('\n');
+}
 
+if (work.startsWith('/Volumes/')) console.warn('This checkout is on another volume. If that is a removable one, macOS asks whether the native app may read it, and the test waits for the answer: use a checkout on the internal disk.');
 await fixtures('prepare');
 const plan = { ...await readPlan(), versions: ['9.9.9-beta.1'] }, [from] = plan.versions, { installed } = plan, next = join(work, 'native/ImageFlow.app'), zip = join(work, to + '.zip'), state = join(work, 'state.json');
 assert.ok(installed.startsWith(work + sep), 'Squirrel replaces the app that runs it, which must be that of the test');
 await writeFile(planFile, JSON.stringify(plan, null, 2));
+const fixture = join(work, 'fixture-0.json');
+if (rehearsal) await writeFile(fixture, JSON.stringify({ ...JSON.parse(await readFile(fixture, 'utf8')), handover: to }));
 
-/** The development build under the ID of the Electron fixture, which starts itself again as a check when Squirrel opens it (mac/Sources/App/UpdateFixture.swift). */
+/** The development build under the ID of the Electron fixture, which starts itself again as a check when it is opened (mac/Sources/App/UpdateFixture.swift). */
 async function makeNative() {
   await mkdir(join(work, 'native'), { recursive: true });
   await cp('.build/mac/ImageFlow.app', next, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
@@ -70,7 +80,7 @@ async function makeNative() {
   if (!rehearsal) await createMacZip(next, zip);
 }
 
-let server, browser, offered;
+let server, browser, electron, offered;
 const requests = [];
 const serve = async () => {
   server = createServer({ key: await readFile(join(work, 'tls.key')), cert: await readFile(join(work, 'tls.crt')) }, (request, response) => {
@@ -87,7 +97,7 @@ const serve = async () => {
 };
 /** Opens the Electron app and its book. */
 async function editor() {
-  spawn(join(installed, 'Contents/MacOS/ImageFlow'), [], { env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, stdio: 'ignore' });
+  electron = spawn(join(installed, 'Contents/MacOS/ImageFlow'), [], { env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, stdio: 'ignore' });
   browser = await until('the Electron app runs', () => chromium.connectOverCDP('http://127.0.0.1:' + plan.debugPort));
   const page = await until('its book is open', () => browser.contexts()[0]?.pages().find((page) => page.url() === 'imageflow://editor/'));
   page.setDefaultTimeout(30_000);
@@ -97,7 +107,7 @@ async function editor() {
 }
 
 try {
-  await child(['scripts/package-mac.mjs', '--upgrade-fixture', join(work, 'fixture-0.json')], rehearsal ? { ...process.env, APPLE_SIGNING_IDENTITY: '', APPLE_PROVISIONING_PROFILE: '' } : process.env);
+  await child(['scripts/package-mac.mjs', '--upgrade-fixture', fixture], rehearsal ? { ...process.env, APPLE_SIGNING_IDENTITY: '', APPLE_PROVISIONING_PROFILE: '' } : process.env);
   if (!rehearsal) await child(['scripts/sign-upgrade-fixtures.mjs']);
   await makeNative();
   await mkdir(join(work, 'Applications'), { recursive: true });
@@ -118,23 +128,19 @@ try {
   await field.blur();
   await waitForProject(page, ({ project }) => project.spreads[0].params.heading === heading);
   await page.evaluate(() => window.imageflow.updateSettings({ automaticUpdates: false, updateChannel: 'beta', appearance: 'dark' }));
+  if (!rehearsal) await page.evaluate(() => window.imageflow.checkUpdates());
+  await until('the update is ready', async () => {
+    const now = await page.evaluate(() => window.imageflow.updateState());
+    if (now.status === 'error') throw new Error(now.message);
+    return now.status === 'ready';
+  }, 180);
+  if (!rehearsal) assert.ok(requests.includes('/updates/native/beta/darwin-arm64/HANDOVER.json') && requests.includes('/native.zip'));
+  // The app's own quit, its watcher, and Squirrel's quitAndInstall.
+  await page.evaluate(() => window.imageflow.restartUpdate()).catch((error) => { if (!/closed|destroyed/i.test(error.message)) throw error; });
   if (rehearsal) {
-    const session = await browser.newBrowserCDPSession();
-    await session.send('Browser.close').catch(() => {});
-    await until('the Electron app has quit', async () => !(await running()).length, 30);
+    await until('the Electron app has quit', () => electron.exitCode !== null || electron.signalCode !== null, 60);
     await rm(installed, { recursive: true });
     await rename(next, installed);
-    spawn(join(installed, 'Contents/MacOS/ImageFlow'), [], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR }, stdio: 'ignore' });
-  } else {
-    await page.evaluate(() => window.imageflow.checkUpdates());
-    await until('the update is ready', async () => {
-      const now = await page.evaluate(() => window.imageflow.updateState());
-      if (now.status === 'error') throw new Error(now.message);
-      return now.status === 'ready';
-    }, 180);
-    assert.ok(requests.includes('/updates/native/beta/darwin-arm64/HANDOVER.json') && requests.includes('/native.zip'));
-    // The app's own quit and Squirrel's quitAndInstall.
-    await page.evaluate(() => window.imageflow.restartUpdate()).catch((error) => { if (!/closed|destroyed/i.test(error.message)) throw error; });
   }
   const now = await until('the native app runs and has the book', async () => { const now = JSON.parse(await readFile(state, 'utf8')); return now.books.length && now; });
   assert.deepEqual([now.version, now.bundle, now.userData, now.books], [to, installed, plan.profile, [plan.book]]);
@@ -144,10 +150,12 @@ try {
   assert.equal(JSON.parse(await readFile(join(plan.book, 'project.json'), 'utf8')).spreads[0].params.heading, heading);
   const settings = JSON.parse(await readFile(join(plan.profile, 'preferences.json'), 'utf8'));
   assert.deepEqual([settings.appearance, settings.automaticUpdates, settings.updateChannel], ['dark', false, 'beta']);
-  ok((rehearsal ? 'rehearsal, not by Squirrel: ' : 'Squirrel installed and opened it: ') + 'the native app has the book, its edit, the settings and the user data of the Electron app');
+  ok((rehearsal ? 'rehearsal, installed by the test and opened by the watcher: ' : 'Squirrel installed it and the watcher opened it: ') + 'the native app has the book, its edit, the settings and the user data of the Electron app');
 } catch (error) {
   console.error('FAIL ' + (error.stack ?? error) + (error.cause ? '\n' + (error.cause.stack ?? error.cause) : ''));
   if (requests.length) console.error('Asked for: ' + requests.join(', '));
+  const said = await shipItSaid();
+  if (said) console.error('Squirrel\'s installer said (' + shipItLog + '):\n' + said);
   process.exitCode = 1;
 } finally {
   for (const pid of await running()) try { process.kill(pid, 'SIGKILL'); } catch { /* it has ended */ }
