@@ -1330,6 +1330,9 @@ kernel**, before anything else is done with a book that is opened for editing, a
 - **A folder that is no book gets none**: that is looked at first, only reading, and once more when the lock is held. So there is one empty
   file for each folder that was opened as a book, however often. They are not cleared away: whoever removes one while the other app is between opening and
   locking it makes two locks of one book, and `lockf` does not look whether its file is still the one of that name.
+- **The folder that is opened is the one that is locked.** A program that does not coordinate can put another folder in the book's place meanwhile. So
+  its inode and birth time are compared with the lock's once that is held, and again after the book was read; if they differ the opening is refused
+  (`busy`), and the next try takes the lock of the folder that is there.
 - **Its name is the folder's**, not the path's and not the volume's: a rename keeps the lock and a copy has its own. The volume is
   left out because each app finds its UUID in its own way, some volumes have none, and a device number changes when a disk is
   connected again. A file of its own, and not `<books>/<bookId>/writer.lock`: the state folder is found only once it is clear whose a

@@ -14,12 +14,17 @@ import Foundation
 /// (#803). A 1.0 takes no such lock: once the probe is gone, nothing keeps it out. That is accepted.
 extension FileLock {
     /// The lock of the book folder itself, which both apps take. `alreadyOpen` when the other app, or another session, has it.
-    static func acrossApps(_ folder: String, _ locations: BookLocations) throws -> FileLock {
+    /// Whoever takes it asks `isSameFolder` of the folder that is then opened: a program that does not coordinate may have put another in its place.
+    static func acrossApps(_ folder: FolderIdentity, _ locations: BookLocations) throws -> FileLock {
         // The folder and not its path or its volume: a rename keeps the lock, and both apps find the same name on a volume
         // without a UUID, or one whose device number has changed.
-        let info = try BookFiles.info(folder, following: true)
         let writers = locations.books.appendingPathComponent("writers", isDirectory: true)
         try FileManager.default.createDirectory(at: writers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return try FileLock(writers.path + "/\(info.st_ino)-\(nanoseconds(info.st_birthtimespec)).lock")
+        return try FileLock(writers.path + "/\(folder.inode)-\(folder.birth).lock")
     }
+}
+
+extension FolderIdentity {
+    /// Whether both have the same lock across the apps.
+    func isSameFolder(_ other: FolderIdentity) -> Bool { inode == other.inode && birth == other.birth }
 }
