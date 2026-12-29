@@ -26,7 +26,7 @@ final class SheetNamesAppTests: AppTestCase {
         try await wait(for: "the sheets on the canvas") { book.canvas.document.sheetFrames.count == ids.count }
         for id in ["coast", "notebook", ids[ids.count - 1], ids[0]] {
             let sheet = try XCTUnwrap(ids.firstIndex(of: id))
-            book.sidebar.list.onSelect?(sheet)
+            book.sidebar.model.onSelect?(sheet)
             try await wait(for: "the position of " + id) { book.statusBar.positionText == "Spread \(sheet + 1) of \(ids.count)" }
         }
     }
@@ -66,7 +66,7 @@ final class SheetNamesAppTests: AppTestCase {
     }
 
     func testACopyAndANewSheetAreNamedByWhatTheyHoldAndCounted() async throws {
-        let (document, book) = try await openNamed(), before = names(book), sheet = try XCTUnwrap(before.firstIndex { $0.id == "coast" }), list = book.sidebar.list
+        let (document, book) = try await openNamed(), before = names(book), sheet = try XCTUnwrap(before.firstIndex { $0.id == "coast" }), list = book.sidebar.model
         try await select("coast", book)
         func position(_ at: Int, of count: Int) async throws { try await wait(for: "\(at + 1) of \(count)") { book.statusBar.positionText == "Spread \(at + 1) of \(count)" } }
         func undone() async throws {
@@ -123,7 +123,7 @@ final class SheetNamesAppTests: AppTestCase {
         try await wait(for: "the question about the template") { book.trustQuestion.isAsking }
         book.trustQuestion.state?.decline()
         try await wait(for: "its answer") { !book.trustQuestion.isAsking && book.bookWindow.attachedSheet == nil }
-        let before = names(book), settings = book.sidebar.list.bookSettings
+        let before = names(book), settings = book.sidebar.model.settings
         try await wait(for: "the settings of the book") { settings.visibleFields.contains { $0.target.key.text == "textSize" } }
         settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis)
         try await wait(for: "the other opener") { name("weather", book) == "Changing weather 12" }
@@ -156,7 +156,7 @@ private extension SheetNamesAppTests {
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
         try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.sidebar.list.onSelect?(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
+        book.sidebar.model.onSelect?(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
         try await wait(for: "the settings of " + id) { book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.pending == nil && book.active == book.requested }
     }
     /// The heading of the selected sheet, by the way the Inspector enters a setting. The Inspector itself does not offer this one, as it is edited on the page.

@@ -302,6 +302,7 @@ final class AssetPanelAppTests: AppTestCase {
                 said = []
                 self.layout(book)
                 book.bookWindow.contentView.map(look)
+                said += book.sidebar.sheets.descriptions
                 return said.count > 20
             }
             // A file that is missing is said with the place the user gave it, in the book.

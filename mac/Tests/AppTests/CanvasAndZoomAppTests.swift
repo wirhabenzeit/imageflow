@@ -71,7 +71,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try bar.choose("View", "Show Cover")
         XCTAssertEqual([book.canvasShows.showsCover, frames()[0].height == 0, book.requested == 1], [false, true, true])
         XCTAssertEqual(frames()[1].minY, top, "The first spread stands where the cover did")
-        book.sidebar.list.onSelect?(0)
+        book.sidebar.model.onSelect?(0)
         try await wait(for: "a cover that is chosen is shown") { book.canvasShows.showsCover && frames()[0].height > 0 }
 
         // It is remembered for the book, which opens on a spread. Without spreads the cover is all there is to show.
@@ -172,7 +172,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try await wait(for: "a layout shows the sheet that gets it") { book.requested == 4 && book.isSelectionVisible }
         try await wait(for: "the layout is in the book") { book.editing.undoLabel != "Crop updated" }
         try await away()
-        XCTAssertTrue(book.sidebar.list.click(row: 4, modifiers: []))
+        book.sidebar.sheets.click(4, .only)
         try await wait(for: "a click on the selected tile shows its sheet") { book.requested == 4 && book.isSelectionVisible }
     }
 
@@ -180,7 +180,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
     func testTheLiveEditorGoesFromSheetToSheet() async throws {
         let book = try await settledBook(), browser = try XCTUnwrap(book.browser), page = book.page?.page
         XCTAssertEqual(book.editorContainer?.frame, book.canvas.document.sheetFrames[1])
-        for sheet in [3, 5, 6] { book.sidebar.list.onSelect?(sheet) }
+        for sheet in [3, 5, 6] { book.sidebar.model.onSelect?(sheet) }
         XCTAssertFalse(book.editorShowsSheet)
         try await settle(book)
         XCTAssertEqual([book.requested, book.active, book.canvas.document.selection], [6, 6, 6])
@@ -201,20 +201,20 @@ final class CanvasAndZoomAppTests: AppTestCase {
     // MARK: Several spreads of the list at once
 
     func testSeveralSpreadsAreSelectedInTheList() async throws {
-        let book = try await settledBook(), list = book.sidebar.list, ids = book.ids, (a, b, d) = (ids[2], ids[3], ids[5])
+        let book = try await settledBook(), list = book.sidebar.list, sheets = book.sidebar.sheets, ids = book.ids, (a, b, d) = (ids[2], ids[3], ids[5])
         book.goToSheet(2)
-        XCTAssertTrue(list.click(row: 3, modifiers: .shift))
-        XCTAssertEqual([list.selectedIDs, [ids[book.requested]]], [[a, b], [b]], "⇧-click selects two")
-        XCTAssertTrue(list.click(row: 5, modifiers: .command))
-        XCTAssertEqual([list.selectedIDs, [ids[book.requested]]], [[a, b, d], [d]], "⌘-click adds a third")
-        XCTAssertTrue(list.click(row: 5, modifiers: .command))
-        XCTAssertEqual(list.selectedIDs, [a, b], "And takes it away again")
+        sheets.click(3, .extends)
+        XCTAssertEqual([sheets.selectedIDs, [ids[book.requested]]], [[a, b], [b]], "⇧-click selects two")
+        sheets.click(5, .toggles)
+        XCTAssertEqual([sheets.selectedIDs, [ids[book.requested]]], [[a, b, d], [d]], "⌘-click adds a third")
+        sheets.click(5, .toggles)
+        XCTAssertEqual(sheets.selectedIDs, [a, b], "And takes it away again")
         list.press(code: 125, characters: "\u{F701}", modifiers: .shift)
-        XCTAssertEqual(list.selectedIDs.count, 3, "⇧↓ extends")
-        XCTAssertTrue(list.click(row: 2, modifiers: []))
-        XCTAssertEqual([list.selectedIDs, [ids[book.requested]]], [[a], [a]], "A plain click selects one")
+        XCTAssertEqual(sheets.selectedIDs.count, 3, "⇧↓ extends")
+        sheets.click(2, .only)
+        XCTAssertEqual([sheets.selectedIDs, [ids[book.requested]]], [[a], [a]], "A plain click selects one")
         list.press(code: 0, characters: "a", modifiers: .command)
-        XCTAssertEqual(list.selectedIDs, Array(ids.dropFirst()), "⌘A selects the spreads, not the cover")
+        XCTAssertEqual(sheets.selectedIDs, Array(ids.dropFirst()), "⌘A selects the spreads, not the cover")
         XCTAssertEqual(book.requested, 2, "The sheet on show stays")
 
         // A sheet chosen on the canvas is meant alone, though it is one of those selected: nothing there shows that others are.
@@ -223,18 +223,18 @@ final class CanvasAndZoomAppTests: AppTestCase {
             ("a menu of the canvas", { _ = book.canvas.document.onMenu?(2) }, a), ("an arrow key on the canvas", { book.step("down") }, ids[4]),
         ]
         for (how, act, shown) in ways {
-            XCTAssertTrue(list.click(row: 2, modifiers: []))
-            XCTAssertTrue(list.click(row: 3, modifiers: .shift))
-            XCTAssertEqual(list.selectedIDs, [a, b])
+            sheets.click(2, .only)
+            sheets.click(3, .extends)
+            XCTAssertEqual(sheets.selectedIDs, [a, b])
             try await settle(book)
             try act()
-            try await wait(for: how + " leaves one") { list.selectedIDs == [shown] }
+            try await wait(for: how + " leaves one") { sheets.selectedIDs == [shown] }
             XCTAssertTrue(try menus(book.bookWindow).items("Book").contains { $0.title == "Delete Spread" }, how)
         }
     }
 
     func testSelectedSpreadsMoveAndAreCopiedAsOneStep() async throws {
-        let book = try await settledBook(), list = book.sidebar.list, bar = menus(book.bookWindow), before = book.ids, (a, b, c, d, e, f) = (before[2], before[3], before[4], before[5], before[6], before[7])
+        let book = try await settledBook(), list = book.sidebar.list, model = book.sidebar.model, sheets = book.sidebar.sheets, bar = menus(book.bookWindow), before = book.ids, (a, b, c, d, e, f) = (before[2], before[3], before[4], before[5], before[6], before[7])
         func choose(_ title: String, _ what: String, _ isSo: () -> Bool) async throws {
             try await wait(for: title + " is offered") { try bar.offers("Book", title) }
             try bar.choose("Book", title)
@@ -245,35 +245,35 @@ final class CanvasAndZoomAppTests: AppTestCase {
             try await wait(for: "one Undo takes it back") { book.ids == before }
         }
         book.goToSheet(2)
-        XCTAssertTrue(list.click(row: 3, modifiers: .shift))
+        sheets.click(3, .extends)
         let titles = try XCTUnwrap(list.contextMenu(forRow: 3)).items.map(\.title)
-        XCTAssertEqual(list.selectedIDs, [a, b], "A right click within the selection keeps it")
+        XCTAssertEqual(sheets.selectedIDs, [a, b], "A right click within the selection keeps it")
         XCTAssertTrue(Set(titles).isSuperset(of: ["Duplicate 2 Spreads", "Delete 2 Spreads"]) && Set(titles).isDisjoint(with: ["Change Layout", "Swap Pages"]), titles.joined(separator: ", "))
-        let can = try XCTUnwrap(list.groupActions?([a, b]))
+        let can = try XCTUnwrap(model.groupActions?([a, b]))
         XCTAssertEqual([can.up, can.down, can.delete, can.duplicate], [false, true, true, true], "Nothing goes before the opening page")
-        try await choose("Move Down", "both moved down, still selected") { Array(book.ids[2..<5]) == [c, a, b] && list.selectedIDs == [a, b] }
+        try await choose("Move Down", "both moved down, still selected") { Array(book.ids[2..<5]) == [c, a, b] && sheets.selectedIDs == [a, b] }
         XCTAssertEqual(book.editing.undoLabel, "2 spreads moved")
         try await undo()
 
         // With sheets between them the rows move one past another, and the sheet on show goes along.
-        XCTAssertTrue(list.click(row: 2, modifiers: []))
-        XCTAssertTrue(list.click(row: 4, modifiers: .shift))
-        XCTAssertTrue(list.click(row: 7, modifiers: .command))
+        sheets.click(2, .only)
+        sheets.click(4, .extends)
+        sheets.click(7, .toggles)
         let four = [a, b, c, f]
-        XCTAssertEqual(list.selectedIDs, four)
-        func goesAlong() -> Bool { list.selectedIDs == four && book.ids[book.requested] == f }
+        XCTAssertEqual(sheets.selectedIDs, four)
+        func goesAlong() -> Bool { sheets.selectedIDs == four && book.ids[book.requested] == f }
         try await choose("Move Down", "each block moved down") { Array(book.ids[2..<7]) == [d, a, b, c, e] && goesAlong() }
         try await choose("Move Up", "and up again") { book.ids == before && goesAlong() }
         try await choose("Move to End", "to the end, far from where the view was") { Array(book.ids.suffix(5).dropLast()) == four && goesAlong() }
         try await Task.sleep(for: .milliseconds(800))
-        XCTAssertEqual(list.selectedIDs, four, "And stays selected when the canvas has settled")
+        XCTAssertEqual(sheets.selectedIDs, four, "And stays selected when the canvas has settled")
         try await undo()
 
-        XCTAssertTrue(list.click(row: 2, modifiers: []))
-        XCTAssertTrue(list.click(row: 3, modifiers: .shift))
-        try await choose("Duplicate 2 Spreads", "the copies are selected") { book.ids.count == before.count + 2 && list.selectedIDs.count == 2 && Set(list.selectedIDs).isDisjoint(with: before) }
+        sheets.click(2, .only)
+        sheets.click(3, .extends)
+        try await choose("Duplicate 2 Spreads", "the copies are selected") { book.ids.count == before.count + 2 && sheets.selectedIDs.count == 2 && Set(sheets.selectedIDs).isDisjoint(with: before) }
         XCTAssertEqual(book.editing.undoLabel, "2 spreads duplicated")
-        try await choose("Delete 2 Spreads", "the copies are gone") { book.ids == before && list.selectedIDs.count == 1 }
+        try await choose("Delete 2 Spreads", "the copies are gone") { book.ids == before && sheets.selectedIDs.count == 1 }
         XCTAssertEqual(book.editing.undoLabel, "2 spreads deleted")
     }
 
@@ -477,7 +477,7 @@ private extension CanvasAndZoomAppTests {
         }
     }
     func show(_ sheet: Int, in book: BookWindowController) async throws {
-        book.sidebar.list.onSelect?(sheet)
+        book.sidebar.model.onSelect?(sheet)
         try await settle(book)
         XCTAssertEqual(book.requested, sheet)
     }

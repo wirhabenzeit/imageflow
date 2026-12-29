@@ -176,7 +176,7 @@ final class DocumentLifecycleAppTests: AppTestCase {
         let folder = folder.appendingPathComponent("Colours.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: Self.repository.appendingPathComponent("sample/typography"), to: folder)
         let (document, book) = try await open(folder)
-        func type(_ colour: String) -> Bool { book.inspector.sections.parameters.beginTyping(key: "accent", text: colour) || book.sidebar.list.bookSettings.beginTyping(key: "accent", text: colour) }
+        func type(_ colour: String) -> Bool { book.inspector.sections.parameters.beginTyping(key: "accent", text: colour) || book.sidebar.model.settings.beginTyping(key: "accent", text: colour) }
         func accent() throws -> String? { (try project(of: folder)["params"] as? [String: Any])?["accent"] as? String }
         try await wait(for: "the settings") { type("#0a5c36") }
         try await save(document)

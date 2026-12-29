@@ -131,7 +131,7 @@ final class AgentsAppTests: AppTestCase {
     }
 
     func testAChangeShowsEverywhereAndIsTakenBackAsAWhole() async throws {
-        let (document, book) = try await connected(), old = try XCTUnwrap(headings(document)["coast"]), ids = try XCTUnwrap(book.sidebar.state?.ids), settings = book.sidebar.list.bookSettings
+        let (document, book) = try await connected(), old = try XCTUnwrap(headings(document)["coast"]), ids = try XCTUnwrap(book.sidebar.state?.ids), settings = book.sidebar.model.settings
         try await go(book, to: "notebook")
         settings.isOpen = true
         func font() -> String? { settings.visibleFields.first { $0.target.key.text == "headingFont" }?.value.text?.text }

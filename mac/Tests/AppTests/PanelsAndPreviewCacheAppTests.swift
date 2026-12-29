@@ -69,7 +69,7 @@ class DrawnBookTestCase: AppTestCase {
     /// Selects a sheet as a click in the sidebar does, and waits until the Inspector is about it.
     func select(_ id: String, in book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         let index = try XCTUnwrap(ids(book).firstIndex(of: id), "No sheet " + id, file: file, line: line)
-        book.sidebar.list.onSelect?(index)
+        book.sidebar.model.onSelect?(index)
         try await wait(for: "the Inspector of " + id, within: 60, file: file, line: line) {
             book.requested == index && isLive(book) && book.inspector.layoutPicker.state.spreadId == id && book.inspector.sections.parameters.state.spreadId == id && !book.inspector.sections.parameters.state.isHeld
         }
@@ -207,7 +207,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         XCTAssertEqual(picker.state.spreadId, "coast")
         XCTAssertNotEqual(picker.state.previewKey, before.previewKey)
         try await drawn(book)
-        book.sidebar.list.onHistory?("undo")
+        book.sidebar.model.onHistory?("undo")
         try await wait(for: "Undo") { picker.state.current == "opener" }
         try await wait(for: "the tiles of before") { picker.state.previewKey == before.previewKey && picker.renderedTileCount == picker.state.choices.count }
     }
@@ -232,7 +232,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         try await wait(for: "the picker follows") { picker.state.previewKey != key }
         try await set("lined", .bool(true))
         XCTAssertEqual(form.visibleFieldKeys, ["mode", "opened", "season", "track", "tint", "steps", "lined", "stops"])
-        for _ in 0..<2 { book.sidebar.list.onHistory?("undo") }
+        for _ in 0..<2 { book.sidebar.model.onHistory?("undo") }
         try await wait(for: "Undo of both") { form.visibleFieldKeys == ["mode"] }
         try await wait(for: "the same book has the same tiles") { picker.state.previewKey == key }
 
@@ -263,7 +263,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         XCTAssertEqual(saved as NSDictionary, ["mode": "rich", "lined": true, "opened": "2025-06-30", "season": "2025-07-01", "tint": "#00aa11", "steps": 7, "stops": stops] as NSDictionary)
 
         // One of the whole book, in the sidebar.
-        let settings = book.sidebar.list.bookSettings
+        let settings = book.sidebar.model.settings
         settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis)
         try await wait(for: "a setting of the book") { form.state.book.values["textSize"] == .number(12) }
     }
@@ -286,7 +286,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
     // MARK: The sidebar
 
     func testTheSidebarShowsEveryEditAtOnceAndKeepsTheOtherPreviews() async throws {
-        let (_, book) = try await open(starterBook()), list = book.sidebar.list
+        let (_, book) = try await open(starterBook()), list = book.sidebar.model
         showAll(book)
         try await drawn(book)
         func pictures() -> [String: UUID] { Dictionary(uniqueKeysWithValues: zip(ids(book), book.canvas.document.sheets.map(\.id))) }
@@ -325,7 +325,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         let folder = try starterBook()
         var (document, book) = try await open(folder)
         try await drawn(book)
-        book.sidebar.list.onAction?("delete", ids(book).count - 2)
+        book.sidebar.model.onAction?("delete", ids(book).count - 2)
         let count = ids(book).count
         try await wait(for: "one spread less") { ids(book).count == count - 1 }
         try await drawn(book)

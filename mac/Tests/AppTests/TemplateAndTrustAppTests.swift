@@ -57,7 +57,7 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
 
         // An edit of the book compiles nothing.
         let form = book.inspector.sections.parameters
-        let settings = book.sidebar.list.bookSettings
+        let settings = book.sidebar.model.settings
         settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis)
         try await wait(for: "the edit") { form.state.book.values["textSize"] == .number(12) }
         try await drawn(book)
@@ -135,7 +135,7 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
         let folder = try bookWithoutSites(), (_, book) = try await open(folder), code = try code(of: folder), form = book.inspector.sections.parameters
         showsSettings(book)
         try await drawn(book)
-        let settings = book.sidebar.list.bookSettings
+        let settings = book.sidebar.model.settings
         func set(_ value: String) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "probe"), .text(ExactString(value)), settings.basis) }
         func has(_ value: String) -> Bool { form.state.book.values["probe"] == .text(ExactString(value)) }
 

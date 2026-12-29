@@ -309,7 +309,7 @@ private extension PageChannelAndBoxesAppTests {
     }
     func show(_ spread: String, in book: BookWindowController) async throws {
         let sheet = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: spread), "No spread " + spread)
-        book.sidebar.list.onSelect?(sheet)
+        book.sidebar.model.onSelect?(sheet)
         try await settle(book)
         XCTAssertEqual(book.requested, sheet)
         try await wait(for: "the frame of " + spread) { try await book.evaluate("document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.spread ?? ''", as: String.self) == spread }

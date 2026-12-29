@@ -21,7 +21,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "the spread that was selected") { ids(book) == before && selected() == "coast" }
             assertSame(try project(of: folder), start, what)
         }
-        let list = book.sidebar.list
+        let list = book.sidebar.model
         try await edit("add", document) { list.onAction?("add", sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Spread added")
         try await wait(for: "the new one is selected") { ids(book).count == before.count + 1 && book.requested == sheet + 1 }
@@ -45,7 +45,7 @@ final class DocumentEditsAppTests: AppTestCase {
     }
 
     func testSpreadsAreMovedByTheSidebarOneByOneAndTogether() async throws {
-        let (folder, document, book) = try await openBook(), start = try project(of: folder), before = ids(book), sheet = try XCTUnwrap(before.firstIndex(of: "coast")), list = book.sidebar.list
+        let (folder, document, book) = try await openBook(), start = try project(of: folder), before = ids(book), sheet = try XCTUnwrap(before.firstIndex(of: "coast")), list = book.sidebar.model
         try await select("coast", book)
         func moved(_ what: String, to at: Int, _ act: () -> Void) async throws {
             try await edit(what, document, act)
@@ -78,7 +78,7 @@ final class DocumentEditsAppTests: AppTestCase {
         let sheet = book.requested
         XCTAssertEqual(book.sidebar.state?.swappable[sheet], true)
         XCTAssertEqual(book.sidebar.state?.swappable[try XCTUnwrap(ids(book).firstIndex(of: "coast"))], false, "One layout for the whole spread")
-        try await edit("swap", document) { book.sidebar.list.onSwap?(sheet) }
+        try await edit("swap", document) { book.sidebar.model.onSwap?(sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Pages swapped")
         let old = try XCTUnwrap(before["pages"] as? [String: Any]), new = try XCTUnwrap(spread("arriving", folder)["pages"] as? [String: Any])
         assertSame(new["left"], old["right"], "left")
@@ -108,7 +108,7 @@ final class DocumentEditsAppTests: AppTestCase {
 
         // By the menu of a sheet that is not the selected one, which stays.
         let row = try XCTUnwrap(ids(book).firstIndex(of: "weather")), requested = book.requested
-        try await edit("layout by the sidebar", document) { book.sidebar.list.onChangeLayout?(row, choice.id) }
+        try await edit("layout by the sidebar", document) { book.sidebar.model.onChangeLayout?(row, choice.id) }
         XCTAssertEqual(try spread("weather", folder)["definition"] as? String, choice.id)
         XCTAssertEqual(book.requested, requested)
         try await edit("undo by the sidebar", document) { document.undo() }
@@ -133,7 +133,7 @@ final class DocumentEditsAppTests: AppTestCase {
         XCTAssertEqual(try alignment(), other)
 
         // Of the whole book, by its section in the sidebar.
-        let settings = book.sidebar.list.bookSettings, aligned = try project(of: folder)
+        let settings = book.sidebar.model.settings, aligned = try project(of: folder)
         try await wait(for: "the settings of the book") { settings.visibleFields.contains { $0.target.key.text == "textSize" } }
         try await edit("text size", document) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis) }
         XCTAssertEqual((try project(of: folder)["params"] as? [String: Any])?["textSize"] as? Double, 12)
@@ -171,7 +171,7 @@ final class DocumentEditsAppTests: AppTestCase {
         for (id, key, value) in [(".cover", "frontFlapText", "Zz"), ("settlements", "align", "")] {
             let sheet = try XCTUnwrap(ids(book).firstIndex(of: id))
             try await select(ids(book)[sheet + 1], book)
-            book.sidebar.list.onSelect?(sheet)
+            book.sidebar.model.onSelect?(sheet)
             XCTAssertFalse(isLive(book), "The page has yet to open it")
             try await wait(for: "its settings") { form.state.spreadId == id && form.visibleFieldKeys.contains(key) }
             var words = value
@@ -380,7 +380,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "\(count) spreads", within: 60) { ids(book).filter { $0 != ".cover" }.count == count && empty.choices.isEmpty == (count > 0) }
             XCTAssertEqual(try spreads(folder).count, count)
         }
-        try await edit("delete", document) { book.sidebar.list.onAction?("delete", sheet) }
+        try await edit("delete", document) { book.sidebar.model.onAction?("delete", sheet) }
         try await shows(0)
         XCTAssertEqual(ids(book), hasCover ? [".cover"] : [])
         XCTAssertEqual(empty.text, "This book has no spreads yet")
@@ -391,7 +391,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try await shows(1)
         XCTAssertEqual([try spreads(folder), ids(book)], [first, before])
 
-        try await edit("delete again", document) { book.sidebar.list.onAction?("delete", sheet) }
+        try await edit("delete again", document) { book.sidebar.model.onAction?("delete", sheet) }
         try await shows(0)
         let opening = try XCTUnwrap(empty.choices.first), layout = try XCTUnwrap(empty.choices.dropFirst().first)
         let count = try XCTUnwrap(opening.split(separator: " ").compactMap { Int($0) }.first)
@@ -411,7 +411,7 @@ final class DocumentEditsAppTests: AppTestCase {
         // Opened as it is, and New Spread.
         try await close(document)
         let next = try await openEmpty(folder)
-        try await edit("New Spread", next.document) { next.book.sidebar.list.onAction?("add", 0) }
+        try await edit("New Spread", next.document) { next.book.sidebar.model.onAction?("add", 0) }
         try await wait(for: "the first spread") { ids(next.book).filter { $0 != ".cover" }.count == 1 }
         XCTAssertEqual(next.document.editing.undoLabel, "Added " + layout)
     }
@@ -438,7 +438,7 @@ private extension DocumentEditsAppTests {
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
         try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.sidebar.list.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: id), id))
+        book.sidebar.model.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: id), id))
         do {
             try await wait(for: id + " in the page and the panels", within: 60) {
                 isLive(book) && book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.inspector.layoutPicker.state.spreadId == id
