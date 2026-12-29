@@ -93,7 +93,7 @@ The same book session, pages and preview renderer in one small Mac app ([`engine
 | … of which the spike's own PNG encoder | | 186 ms | | 300 ms |
 
 - **The memory** is saved outside the pages: the page processes are as large in both once all sheets were seen (157 and 165 MB). CEF adds its GPU and utility processes and a larger app process.
-- **Another live sheet** is slower in WebKit because of waiting, not drawing. `src/render.tsx` waits for two animation frames twice (`settle`, `afterPaint`), and WebKit gives the frame that holds the sheet, which is of another origin, one only every 45 ms or so; Chromium one every 17 ms. A changed wait should bring most of it back. The 20 ms cap only shows the size of it; whether the sheet is always painted by then was not checked, and CEF was not run with it.
+- **Another live sheet** is slower in WebKit because of waiting, not drawing. `src/render.tsx` waits for two animation frames twice (`settle`, `afterPaint`), and WebKit gives the frame that holds the sheet, which is of another origin, one only every 45 ms or so; Chromium one every 17 ms. The 20 ms cap only shows the size of it; whether the sheet is always painted by then was not checked, and CEF was not run with it. The Mac app now gets every frame: see [below](#what-closes-the-difference-in-showing).
 - **The preview**'s page is ready equally fast (*Arriving*: 109 and 105 ms). WebKit's snapshot takes 10–14 ms; the PNG after it is made on the main thread by `NSBitmapImageRep` and is 2.6 times as large as CEF's. An app would take the image, or encode it better.
 - Animation is even in both: 60 frames a second, worst gap 17 and 19 ms.
 
@@ -103,6 +103,40 @@ The same book session, pages and preview renderer in one small Mac app ([`engine
 cd engines && ./build.sh PATH/TO/.build     # a .build that mac/build.sh has made: CEF comes from there
 node run.mjs starter 3 && node table.mjs starter
 ```
+
+### What closes the difference in showing
+
+Measured again with the Mac app's own WebKit pages (`mac/Sources/WebPages`; `GAP=app node run.mjs …`) beside the spike's, on an Apple M6 with 16 GB and a display of 60 Hz, the screen locked. Medians of three runs, in ms. The Mac is not the one named above, so only the columns of this table are to be set against each other.
+
+| | starter: CEF | WebKit, the app's pages | WebKit, the spike's | calendar: CEF | the app's | the spike's |
+| --- | --- | --- | --- | --- | --- | --- |
+| Book open | 217 | 256 | 278 | 151 | 204 | 196 |
+| First live sheet | 308 | **173** | 239 | 173 | 173 | 346 |
+| Another live sheet | 67 | 67 | 133 | 67 | 82 | 133 |
+| A sheet seen before | 67 | 67 | 133 | 67 | 67 | 133 |
+| Preview, after the first | 179 | **159** | 261 | 209 | 215 | 361 |
+
+- **Another live sheet is all waiting, in both engines**: four animation frames, which are 67 ms at 60 a second. WebKit gives a frame of another origin only 30 a second until the user has done something in it (`ThrottlingReason::NonInteractedCrossOriginFrame` in its source): 133 ms. (Why the frames above came 45 ms apart and not 33 was not looked for.) The frame that draws a sheet takes no clicks, so it stays held back. A script that the app runs in a frame counts as the user's doing, with public API: `WebEditorPage` runs an empty one in each frame as it gets a document (`lively`). The spike's own pages do not, which is the column beside. WebKit does not promise this; without it the frame is only slower.
+  **What the frame gains by it** ([`activation.swift`](activation.swift), a frame with `sandbox="allow-scripts"`, built with the SDK of macOS 27.3): `navigator.userActivation.hasBeenActive`, and nothing else. It is not active once the script has ended, and a new window, the file panel, moving the top page, full screen and sharing are refused as before. An app built with an older SDK may leave the frame active for some seconds; that was not tried.
+
+  ```sh
+  mkdir -p out && swiftc -swift-version 5 activation.swift -o out/activation && out/activation plain && out/activation lift
+  ```
+- **Fewer frames to wait for** make both engines faster. Tried with a patch of `src/render.tsx` that is not in the repository, one run each, another live sheet / a preview in ms:
+
+  | The page waits for | CEF | WebKit, held back |
+  | --- | --- | --- |
+  | two animation frames, twice (as it is) | 67 / 179 | 133 / 159 |
+  | two frames of the page, told by a new `ResizeObserver`, which WebKit does not hold back | 67 / 181 | 67 / 156 |
+  | one such frame and the task after it, by which the frame is painted | 33 / 140 | 33 / 112 |
+  | that only once: nothing before the sheet is measured | 17 / 120 | 17 / 98 |
+
+  The last two change when a sheet is measured and when it counts as painted, for the print as well. What they gave the same as the wait as it is: every preview of `starter` and `calendar`, pixel for pixel, in both
+  engines (18 and 13 pictures; a second run of the wait as it is gave the same too), and Chromium's PDF of `starter` on all 32 pages, 66 bytes of 121 MB apart. The export was no faster for them: the book is laid out in
+  3.0 s either way. Not tried: a template that lays itself out over several frames, whether a live sheet is seen before it is painted (the screen was asleep), the repository's checks of the rendering, real books.
+- **A preview** is no slower with the app's encoder (ImageIO, 8 bits, off the main thread) than Chromium's. With one PNG filter for all rows (`kCGImagePropertyPNGCompressionFilter`, "up") it took 136 ms in place of 156, for files 5% larger. On a Mac `takeSnapshot` paints anew, so the page's wait for a painted frame (33 ms) is not needed before it.
+- **Book open** is 40 to 50 ms slower by the start of a web process for the page that reads what a template declares: a new web view has its document after 46 to 63 ms. In the Mac app Chromium reads the declarations. Making the rules for the network takes under 1 ms, and an empty document loaded meanwhile gained nothing.
+- **A sheet of `calendar` that is shown for the first time** takes one frame longer in WebKit (82 ms); why was not looked for.
 
 ## What the iPad app has to do
 

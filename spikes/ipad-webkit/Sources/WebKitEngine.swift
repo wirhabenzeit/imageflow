@@ -25,6 +25,8 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     /// Of all handlers, with how long each answer took and how long it waited for the main thread.
     static var all: [(at: Date, url: String, bytes: Int, took: Double)] = []
     private(set) var stopped = 0
+    /// For the bench: another answer in place of one, off the main thread. A photo made small, say.
+    static var instead: (@Sendable (_ url: String, _ type: String?, _ data: Data) -> Data)?
     init(_ answer: @escaping Answer) { self.answer = answer }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -38,14 +40,15 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         }
         let upload = method == "PUT" ? HiddenPageUpload(data: Self.body(of: request), type: request.value(forHTTPHeaderField: "content-type") ?? "") : nil
         let begun = Date()
-        running[id] = Task { [answer] in
+        running[id] = Task { [answer, instead = Self.instead] in
             let made = await Task.detached(priority: .userInitiated) { () -> (HTTPURLResponse, Data)? in
                 guard let response = try? await answer(url.absoluteString, upload) else { return nil }
-                let data: Data
+                var data: Data
                 switch response.body {
                 case .data(let bytes): data = bytes
                 case .file(let path): data = (try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)) ?? Data()
                 }
+                if let instead { data = instead(url.absoluteString, response.headers.first { $0.key.lowercased() == "content-type" }?.value, data) }
                 var headers = response.headers
                 headers["content-length"] = String(data.count)
                 if isOfTemplate {

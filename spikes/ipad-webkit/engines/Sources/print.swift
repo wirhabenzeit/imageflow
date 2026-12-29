@@ -1,5 +1,8 @@
 // bench cef|webkit BOOK print FOLDER [pdf|parallel|undecoded|operation|cover|plain|early] : the app's own print of a book (SwiftPages.printed, PrintedBook), over either engine.
+// With WebKit, GAP=sync,far,merge,small in the environment tries what makes it faster (spikes/webkit-print): `sync` and `far` keep a photo's JPEG, `merge` joins the pages by
+// their objects (join.swift), and `small` gives the page small photos that `merge` puts back.
 import AppKit
+import ImageIO
 import ImageFlowBookPages
 import ImageFlowOpenBook
 import ImageFlowPageChannel
@@ -26,7 +29,13 @@ enum WebKitPrint {
             const sizes = pages.map((n) => { const r = n.getBoundingClientRect(); return [r.width, r.height]; });
             const step = Math.ceil(Math.max(...sizes.map((s) => s[1]))) + 20;
             document.body.style.cssText += ';position:relative;margin:0;height:' + step * pages.length + 'px';
-            pages.forEach((n, i) => { n.style.cssText += `;position:absolute;left:0;top:${i * step}px;margin:0`; });
+            // `far`: so far below what the view shows that WebKit paints none of it for the screen, and so decodes no photo before the PDF is made.
+            document.body.style.height = far + step * pages.length + 'px';
+            pages.forEach((n, i) => { n.style.cssText += `;position:absolute;left:0;top:${far + i * step}px;margin:0`; });
+            if (far) document.documentElement.style.visibility = '';
+            const shown = [...document.querySelectorAll('img')];
+            window.photoFacts = `${shown.length} img, ${shown.filter((i) => i.decoding === 'sync').length} sync, ${document.querySelectorAll('image').length} svg image, ` +
+              [...document.querySelectorAll('body *')].filter((n) => /url\\(/.test(getComputedStyle(n).backgroundImage)).length + ' with a background picture';
             if (decode) {
               const sources = new Set([...document.querySelectorAll('img, image')].map((n) => n.currentSrc || n.src || n.href?.baseVal).filter(Boolean));
               const read = (src) => { const i = new Image(); i.src = src; (window.kept ??= []).push(i); return i.decode(); };
@@ -44,13 +53,17 @@ enum WebKitPrint {
             }
             window.mended = painted;
             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-            return sizes.map(([w, h], i) => [scrollX, i * step + scrollY, w, h]);
-            """, arguments: ["decode": decode, "mend": how != "plain"], in: nil, contentWorld: .page) as? [[Double]] ?? []
+            return sizes.map(([w, h], i) => [scrollX, far + i * step + scrollY, w, h]);
+            """, arguments: ["decode": decode, "mend": how != "plain", "far": gap.contains("far") ? 60000 : 0], in: nil, contentWorld: .page) as? [[Double]] ?? []
+        if let facts = try? await web.evaluateJavaScript("window.photoFacts") as? String { result.notes.append("NOTE page: " + facts) }
         result.times["print: photos decoded"] = [ms(prepared)]
         if let mended = try? await web.evaluateJavaScript("[...new Set(window.mended)].join(' | ') + ' : ' + window.mended.length") as? String { result.notes.append("MENDED " + mended) }
         guard !found.isEmpty else { throw PrintProblem("The page has no pages.") }
         var paper = CGRect(x: 0, y: 0, width: request.paperWidthInches * 72, height: request.paperHeightInches * 72)
-        guard let context = CGContext(URL(fileURLWithPath: request.path) as CFURL, mediaBox: &paper, nil) else { throw PrintProblem("No PDF.") }
+        // `merge`: the pages' objects are copied into one file (join.swift). Otherwise each page is drawn again.
+        let join = gap.contains("merge") ? try PDFJoin(to: URL(fileURLWithPath: request.path), paper: paper.size) : nil
+        let context = join == nil ? CGContext(URL(fileURLWithPath: request.path) as CFURL, mediaBox: &paper, nil) : nil
+        guard join != nil || context != nil else { throw PrintProblem("No PDF.") }
         for box in found {
             let asked = WKPDFConfiguration()
             asked.rect = CGRect(x: box[0], y: box[1], width: box[2].rounded(.up), height: box[3].rounded(.up))
@@ -60,7 +73,12 @@ enum WebKitPrint {
             let drawing = Date()
             defer { result.times["print: page drawn again", default: []].append(ms(drawing)) }
             if let raw = ProcessInfo.processInfo.environment["RAW"], box == found[0] { try data.write(to: URL(fileURLWithPath: raw)) }
-            guard let page = CGDataProvider(data: data as CFData).flatMap({ CGPDFDocument($0) })?.page(at: 1) else { throw PrintProblem("A page gave no PDF.") }
+            if let join {
+                join.originals = Standins.all
+                try join.add(data, width: box[2])
+                continue
+            }
+            guard let context, let page = CGDataProvider(data: data as CFData).flatMap({ CGPDFDocument($0) })?.page(at: 1) else { throw PrintProblem("A page gave no PDF.") }
             let own = page.getBoxRect(.mediaBox)
             context.beginPDFPage(nil)
             let scale = paper.width / box[2]
@@ -70,7 +88,12 @@ enum WebKitPrint {
             context.drawPDFPage(page)
             context.endPDFPage()
         }
-        context.closePDF()
+        if let join {
+            let closing = Date()
+            try join.end()
+            result.times["print: file closed"] = [ms(closing)]
+            result.notes.append("NOTE joined: \(join.photos) photos as JPEG, \(join.swapped) of them put back as originals, \(join.lossless) large pictures without JPEG, \(Standins.all.count) stand-ins made, \(join.shared) objects shared between pages")
+        } else { context?.closePDF() }
     }
 
     private final class Ended: NSObject {
@@ -100,7 +123,8 @@ enum WebKitPrint {
 func printBook(_ book: SpikeBook, to folder: URL, how: String) async throws {
     WebKitPrint.how = how
     WebKitHiddenPages.print = WebKitPrint.run
-    let cover = how == "cover", name = bookName + "-" + engineName + (how == "pdf" ? "" : "-" + how)
+    if gap.contains("small") { SchemeHandler.instead = Standins.small }
+    let cover = how == "cover", name = bookName + "-" + engineName + (how == "pdf" ? "" : "-" + how) + (gap.isEmpty ? "" : "-" + gap.sorted().joined(separator: "-"))
     // As in the app, where a book is on the screen before anybody exports it.
     if how != "early" { try await Task.sleep(for: .seconds(6)) }
     let copy = try await book.pages.forPrint { _, _ in }
@@ -145,4 +169,32 @@ final class TimedHost: HiddenPageHost {
     func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double, load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? { to.openView(page, url: url, network: network, viewport: viewport, scale: scale, load: load, answer: answer) }
     func closeAll() { to.closeAll() }
     func record() async -> [String: Any] { await to.record() }
+}
+
+/// `small`: a large photo is given to the page a quarter or so as large, which WebKit and CoreGraphics decode far sooner. With `merge` the file gets the photo itself in its place,
+/// found by the bytes of the small one.
+enum Standins {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var made: [Data: (data: Data, width: Int, height: Int)] = [:], byURL: [String: Data] = [:]
+    static var all: [Data: (data: Data, width: Int, height: Int)] { lock.withLock { made } }
+    static func small(_ url: String, _ type: String?, _ data: Data) -> Data {
+        guard type?.hasPrefix("image/jpeg") == true, data.count > 300_000 else { return data }
+        if let known = lock.withLock({ byURL[url] }) { return known }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int,
+              // The same shape to the pixel, and no smaller than 1500 pixels: a photo that is drawn larger than it is and cut is stored without its JPEG.
+              let part = [8, 6, 5, 4, 3, 2].first(where: { width % $0 == 0 && height % $0 == 0 && max(width, height) / $0 >= 1500 }),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: max(width, height) / part,
+                                                                         kCGImageSourceCreateThumbnailWithTransform: false] as CFDictionary),
+              image.width == width / part, image.height == height / part else { return data }
+        let out = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return data }
+        var kept: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.8]
+        if let turned = facts[kCGImagePropertyOrientation] { kept[kCGImagePropertyOrientation] = turned }
+        CGImageDestinationAddImage(file, image, kept as CFDictionary)
+        guard CGImageDestinationFinalize(file) else { return data }
+        let small = out as Data
+        lock.withLock { made[small] = (data, width, height); byURL[url] = small }
+        return small
+    }
 }

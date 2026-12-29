@@ -39,9 +39,14 @@ public final class WebEditorPage: NSObject {
             if (parent !== window && new URLSearchParams(location.search).get('view') === 'sheet')
               addEventListener('contextmenu', (event) => { event.preventDefault(); event.stopImmediatePropagation(); if (event.isTrusted) webkit.messageHandlers.menu.postMessage([event.clientX, event.clientY]); }, true);
             """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        // WebKit gives a frame of another origin only every other animation frame until the user has done something in it, and nobody does in the frame that draws a sheet: the page
+        // takes the clicks. The sheet waits for four such frames before it says that it is drawn, so another sheet came after 133 ms where the embedded Chromium takes 67. What the
+        // app runs in a frame counts as the user's doing (`lively`), so each frame says when it has a document.
+        content.addUserScript(WKUserScript(source: "if (parent !== window) webkit.messageHandlers.frame.postMessage(null);", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         web = make(configuration)
         super.init()
         let weak = WeakHandler(self)
+        content.add(weak, contentWorld: .defaultClient, name: "frame")
         content.add(weak, contentWorld: .page, name: "imageflow")
         content.add(weak, contentWorld: .defaultClient, name: "input")
         content.add(weak, contentWorld: .defaultClient, name: "field")
@@ -89,6 +94,10 @@ public final class WebEditorPage: NSObject {
             """, arguments: [:], in: frame, in: .defaultClient) { _ in }
     }
 
+    /// A script that does nothing, run in a frame: from then on its document has every animation frame of the page. This is how WebKit is, not something it promises; without it
+    /// the frame is only slower (spikes/ipad-webkit).
+    private func lively(_ frame: WKFrameInfo) { web.evaluateJavaScript("0", in: frame, in: .defaultClient) { _ in } }
+
     /// A text as it is, any other value as JSON.
     public func evaluate(_ expression: String) async throws -> String? { try await WebPages.value(of: expression, in: web) }
     /// All that the view shows, `width` pixels wide.
@@ -118,6 +127,7 @@ extension WebEditorPage: WKScriptMessageHandler {
     public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.name {
         case "input": channel?.onInput?(); return
+        case "frame": if !isClosed, !message.frameInfo.isMainFrame { lively(message.frameInfo) }; return
         case "field": if !isClosed, !message.frameInfo.isMainFrame { focusField(in: message.frameInfo) }; return
         case "menu":
             guard !isClosed, let at = message.body as? [Double], at.count == 2 else { return }

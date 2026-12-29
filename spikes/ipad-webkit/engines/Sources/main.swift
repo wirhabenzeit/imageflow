@@ -3,7 +3,12 @@ import AppKit
 import ImageFlowBookPages
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import ImageFlowWebPages
 import WebKit
+
+/// What is tried, in the environment: `GAP=app` shows the book with the Mac app's own WebKit pages (mac/Sources/WebPages) in place of the spike's; `GAP=sync,far,merge,small`
+/// are ways of printing (print.swift).
+let gap = Set((ProcessInfo.processInfo.environment["GAP"] ?? "").split(separator: ",").map(String.init))
 
 /// What a comparison without the app's windows has no use for.
 extension CEFEngine {
@@ -87,6 +92,21 @@ app.setActivationPolicy(.accessory)
                     return wait(f, \(probe == "short" ? 20 : 100), ...rest); }; })()
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
+        // `sync`: a photo that was decoded for the screen, or by `decode()`, is stored in the PDF without its JPEG. So each is decoded as it is painted, and `decode()` only waits for it to load.
+        if gap.contains("sync") {
+            web.configuration.userContentController.addUserScript(WKUserScript(source: """
+                (() => { const sync = (n) => { if (n.tagName === 'IMG') n.decoding = 'sync'; else if (n.querySelectorAll) for (const i of n.querySelectorAll('img')) i.decoding = 'sync'; };
+                  new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) sync(n); }).observe(document, { subtree: true, childList: true });
+                  HTMLImageElement.prototype.decode = function () { const bad = () => new DOMException('The image is not read.', 'EncodingError');
+                    return this.complete ? (this.naturalWidth ? Promise.resolve() : Promise.reject(bad())) : new Promise((done, fail) => {
+                      this.addEventListener('load', () => done(), { once: true }); this.addEventListener('error', () => fail(bad()), { once: true }); }); }; })()
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        // `far`: nothing is painted for the screen until the pages lie far below what the view shows (print.swift): a photo that was painted for the screen may be decoded in the way
+        // that loses its JPEG.
+        if gap.contains("far") {
+            web.configuration.userContentController.addUserScript(WKUserScript(source: "document.documentElement.style.visibility = 'hidden';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         guard web.responds(to: off) else { return result.notes.append("occlusion stays on") }
         typealias Set = @convention(c) (AnyObject, Selector, Bool) -> Void
         unsafeBitCast(web.method(for: off), to: Set.self)(web, off, false)
@@ -102,16 +122,28 @@ app.setActivationPolicy(.accessory)
             IFSetSurfaceActive(live!, true)
         }
     }
-    if !isCEF { SpikeBook.hiddenPages = { TimedHost(WebKitHiddenPages()) } }
+    var appPage: WebEditorPage?
+    if !isCEF, gap.contains("app") {
+        let behind = WebStage()
+        SpikeBook.hiddenPages = { TimedHost(WebHiddenPages(on: behind)) }
+        SpikeBook.makeLive = { book, sites in
+            let view = WebSheetView(frame: CGRect(origin: .zero, size: size), url: EditorPage.url, frames: BookPageServer.origin + "/", sites: sites, channel: book.channel, answer: book.pages.editor)
+            stage.addSubview(view)
+            view.fit(scale: window.backingScaleFactor)
+            (live, appPage) = (view, view.page)
+        }
+    } else if !isCEF { SpikeBook.hiddenPages = { TimedHost(WebKitHiddenPages()) } }
     var from = Date()
     let book = try await SpikeBook.open(bookName, viewport: false, wall: true)
     result.times["book open, drawable"] = [ms(from)]
+    for (step, at) in book.times { result.times["open: " + step] = [(at * 10).rounded() / 10] }
     fputs("\(ms(started)) open\n", stderr)
     let more = Array(CommandLine.arguments.dropFirst(3))
     if more.first == "print" { return try await printBook(book, to: URL(fileURLWithPath: more[1]), how: more.count > 2 ? more[2] : "pdf") }
     if let editor = book.editor { editor.web.frame = CGRect(origin: .zero, size: size); stage.addSubview(editor.web); live = editor.web }
     func inPage(_ script: String) async throws -> String? {
         if let engine { return try await engine.evaluate(live!, "(async () => { \(script) })()") }
+        if let appPage { return try await appPage.evaluate("(async () => { \(script) })()") }
         return try await book.editor.web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String
     }
     let sheets = book.sheets
@@ -126,7 +158,7 @@ app.setActivationPolicy(.accessory)
         for sheet in sheets.dropFirst(round.hasSuffix("before") ? 0 : 1) {
             from = Date(); _ = try await book.show(sheet); list.append(ms(from))
             let mine = SchemeHandler.all.filter { $0.at >= from }
-            if list.count < 5, !isCEF { result.notes.append("SHOW \(sheet) \(list.last!) ms: " + mine.map { "\(Int($0.at.timeIntervalSince(from) * 1000))+\(Int($0.took)) \($0.bytes >> 10)kB \($0.url.suffix(50))" }.joined(separator: " ; ")) }
+            if list.count < 5, !isCEF, appPage == nil { result.notes.append("SHOW \(sheet) \(list.last!) ms: " + mine.map { "\(Int($0.at.timeIntervalSince(from) * 1000))+\(Int($0.took)) \($0.bytes >> 10)kB \($0.url.suffix(50))" }.joined(separator: " ; ")) }
         }
         result.times[round] = list
     }
