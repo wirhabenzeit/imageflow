@@ -1,0 +1,18 @@
+// The target ImageFlowCEFHelper, in all configurations: the one program of Chromium's five helper apps (Sources/Editor/CEF/Helper.mm), which mac/bundle.sh copies into each
+// of them. Whether it is optimized and has a dSYM is as in the app (Profile and Release.xcconfig).
+
+// One name for the program and its debug information, whichever helper app it runs in: they are found by their UUID, which all copies have.
+PRODUCT_NAME = ImageFlow Helper
+// mac/identity.mjs names the helper apps. The program itself has no property list.
+PRODUCT_BUNDLE_IDENTIFIER =
+INFOPLIST_FILE =
+
+// Nothing of the app's but the browser's framework.
+SWIFT_OBJC_BRIDGING_HEADER =
+OTHER_LDFLAGS = -framework "Chromium Embedded Framework" -framework Foundation
+FRAMEWORK_SEARCH_PATHS = $(SRCROOT)/../.build/cef/Release
+LD_RUNPATH_SEARCH_PATHS =
+
+// It is copied into other bundles, so it has to be whole, and an archive has it only within the app.
+ENABLE_DEBUG_DYLIB = NO
+SKIP_INSTALL = YES

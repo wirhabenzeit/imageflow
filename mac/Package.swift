@@ -1,12 +1,11 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 // The modules of the app build here, so `swift test` can reach them; the app target itself is built by build.sh and
 // by ImageFlow.xcodeproj.
 import PackageDescription
 
 let package = Package(
     name: "ImageFlowMac",
-    // A string: `.v15` / `.v18` need tools version 6.
-    platforms: [.macOS("15.0"), .iOS("18.0")],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         // For mac/AgentHelper, the program agents start.
         .library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"]),
@@ -15,10 +14,14 @@ let package = Package(
             "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowSyncConnection",
             "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowMacViews",
             "ImageFlowAppSupport", "ImageFlowOpenBook"]),
+        // What a future iPad app would share, to build for the iOS simulator as a whole. The list is that of mac/check-ios.mjs.
+        .library(name: "ImageFlowPortable", targets: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowBookRules", "ImageFlowBookDocument",
+            "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
+            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary"]),
     ],
     targets: [
         .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
-            "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
+            "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
@@ -42,7 +45,9 @@ let package = Package(
         .target(name: "ImageFlowSyncSetup", dependencies: ["ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowBook"], path: "Sources/SyncSetup"),
         // The one place that chooses iCloud: the settings, their views and the agents' tools are without CloudKit.
         .target(name: "ImageFlowSyncConnection", dependencies: ["ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/SyncConnection"),
-        .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents", resources: [.copy("Resources")]),
+        // File by file: a bundle for iOS with a folder of the name Resources cannot be signed.
+        .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents",
+            resources: [.copy("Resources/mcp-catalog.json"), .copy("Resources/mcp-context.json"), .copy("Resources/mcp-rules.json")]),
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
         .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
         .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Tests/UITests", exclude: ["Fixtures"]),
@@ -66,5 +71,9 @@ let package = Package(
         .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
         .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook"], path: "Tests/OpenBookTests"),
-    ]
+        // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.
+        .testTarget(name: "AppTests", path: "Tests/AppTests", exclude: ["ImageFlowApp.xctestplan"]),
+    ],
+    // Tools version 6 would compile everything in the Swift 6 mode.
+    swiftLanguageModes: [.v5]
 )

@@ -2,8 +2,39 @@ import CryptoKit
 import Foundation
 import ImageFlowPictures
 
+/// Where the pages of the app are. Nothing listens at these addresses and nothing resolves them: the browser asks the app for them.
+public struct PageOrigins: Equatable, Sendable {
+    /// Of the pages that draw a book. src/main.tsx starts the render app on the host name `render`.
+    public let render: String
+    /// Of the page around them. Another origin, so that the code of a template reaches nothing of it.
+    public let editor: String
+
+    /// For Chromium, which hands the app requests of any scheme.
+    public static let https = PageOrigins(render: "https://render", editor: "https://editor")!
+    /// For WebKit, which raises an exception for a `WKURLSchemeHandler` of `https`.
+    public static let app = PageOrigins(render: "imageflow-render://render", editor: "imageflow-editor://editor")!
+    #if os(macOS)
+    public static let current = https
+    #else
+    public static let current = app
+    #endif
+
+    /// Nil for anything but `https` or a scheme of the app's own (`imageflow…`) with a plain host name, and where both are the same origin.
+    public init?(render: String, editor: String) {
+        func isOrigin(_ text: String) -> Bool { text.range(of: #"^(https|imageflow(-[a-z0-9]+)*)://[a-z0-9-]+\z"#, options: .regularExpression) != nil }
+        guard isOrigin(render), isOrigin(editor), render != editor else { return nil }
+        (self.render, self.editor) = (render, editor)
+    }
+
+    /// Whether an address is one of this origin, and names no port and no user.
+    static func has(_ origin: String, _ address: URLComponents) -> Bool {
+        guard let scheme = address.scheme, let host = address.host, address.port == nil, address.user == nil, address.password == nil else { return false }
+        return scheme + "://" + host == origin
+    }
+}
+
 /// Answers every request of the pages that show books: the built app, a book's data, its photos and its template, and the drawn pictures they keep. Nothing listens
-/// on a port: Chromium asks the app for `https://render/…`, and the app asks here. The addresses are those of the render server in desktop/project.ts.
+/// on a port: the browser asks the app for `https://render/…` (`PageOrigins`), and the app asks here. The addresses are those of the render server in desktop/project.ts.
 public final class BookPageServer: @unchecked Sendable {
     public struct Answer: Sendable {
         /// The bytes, or the file that holds them.
@@ -15,14 +46,15 @@ public final class BookPageServer: @unchecked Sendable {
         public init(type: String, body: Data) { (self.type, self.body) = (type, body) }
     }
 
-    /// src/main.tsx starts the render app on this host name. Nothing resolves it.
-    public static let origin = "https://render"
+    /// Of this platform. A `PageBook` names its photos and its template there.
+    public static let origin = PageOrigins.current.render
     /// Around the live page.
-    public static let editorOrigin = "https://editor"
+    public static let editorOrigin = PageOrigins.current.editor
 
     /// How many books are answered for: a page may still load the one before, and Undo returns to one.
     private static let most = 16
     let app: URL
+    public let origins: PageOrigins
     private let files: PagePictureFiles?, store: PageStore, patience: Duration
     private let lock = NSLock()
     /// The newest last.
@@ -32,8 +64,8 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// `app`: the folder of the built editor app. `files`: nil where the app could not set up its libraries.
     /// `patience`: how long a page waits for a book that is still being made: the editor shows a change before that.
-    public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero) {
-        (self.app, self.files, self.store, self.patience) = (app, files, store, patience)
+    public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero, origins: PageOrigins = .current) {
+        (self.app, self.files, self.store, self.patience, self.origins) = (app, files, store, patience, origins)
     }
 
     /// From now on there are pages of this book. Called before anybody is told of its id.
@@ -83,7 +115,7 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// Nil for an address of another host. `upload`: what the page sends with it (PUT).
     public func answer(_ address: String, upload: Upload? = nil) async -> Answer? {
-        guard let parts = URLComponents(string: address), parts.scheme == "https", parts.host == "render", parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+        guard let parts = URLComponents(string: address), PageOrigins.has(origins.render, parts) else { return nil }
         let path = parts.percentEncodedPath, steps = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         if steps.count == 2, steps[0] == "assets" { return upload == nil ? asset(steps[1]) : Self.nothing(405) }
         guard steps.count >= 2, steps[0] == "render" else { return Self.nothing(404) }
@@ -104,13 +136,13 @@ public final class BookPageServer: @unchecked Sendable {
     }
 
     private func page(_ book: PageBook) -> Answer {
-        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network)])
+        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network, editor: origins.editor)])
     }
     /// `renderPolicy` of desktop/csp.ts.
-    static func policy(_ network: [String]) -> String {
+    static func policy(_ network: [String], editor: String) -> String {
         let sites = network.isEmpty ? "" : " " + network.joined(separator: " ")
         return "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'\(sites); connect-src 'self'\(sites); img-src 'self' data: blob:\(sites)"
-            + (network.isEmpty ? "" : "; worker-src 'self' blob:; child-src blob:") + "; frame-ancestors \(editorOrigin); base-uri 'self'"
+            + (network.isEmpty ? "" : "; worker-src 'self' blob:; child-src blob:") + "; frame-ancestors \(editor); base-uri 'self'"
     }
 
     func asset(_ name: String) -> Answer {

@@ -13,7 +13,7 @@ public struct CopyQuestion: Sendable {
     /// nil only where there is nothing to copy. What cannot be copied now the copying says.
     public let words: (message: String, detail: String)?
 
-    public init(_ assets: [Asset]) {
+    public init(_ assets: [Asset], on platform: PlatformCapabilities = .current) {
         let copied = assets.filter(\.isOutside)
         keys = copied.map(\.key)
         guard !copied.isEmpty else { words = nil; return }
@@ -24,8 +24,8 @@ public struct CopyQuestion: Sendable {
         if lightroom > 0 { detail += " Lightroom renders " + (lightroom == 1 ? "the photo" : "each photo") + " at full size first, which can take a while." }
         if photos > 0 { detail += " Photos hands over " + (photos == 1 ? "the photo" : "each photo") + " at full size first, downloading it from iCloud where needed." }
         let away = copied.filter(\.isOfBook).map { "“" + $0.name + "”" }
-        if away.count == 1 { detail += " The original of " + away[0] + " is not on this Mac: the book’s own copy of it is used, which may be older." }
-        if away.count > 1 { detail += " The originals of " + away.joined(separator: ", ") + " are not on this Mac: the book’s own copies of them are used, which may be older." }
+        if away.count == 1 { detail += " The original of " + away[0] + " is not on " + platform.deviceName + ": the book’s own copy of it is used, which may be older." }
+        if away.count > 1 { detail += " The originals of " + away.joined(separator: ", ") + " are not on " + platform.deviceName + ": the book’s own copies of them are used, which may be older." }
         words = ("Copy " + (isOne ? "“" + copied[0].name + "”" : "\(copied.count) " + (files > 0 ? "assets" : "photos")) + " into the book?", detail + " Undo does not take this back.")
     }
 }

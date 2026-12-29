@@ -37,7 +37,7 @@ public struct LightroomApp: Sendable {
     }
     public func isRunning() async -> Bool { await run("/usr/bin/pgrep", ["-x", Self.name]) }
 
-    private static func execute(_ program: String, _ arguments: [String]) async -> Bool {
+    @Sendable private static func execute(_ program: String, _ arguments: [String]) async -> Bool {
         await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: program)

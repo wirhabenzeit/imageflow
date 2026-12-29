@@ -110,7 +110,9 @@ public struct EditorRequestRule: Sendable {
     }
     public static func origin(_ url: URLComponents) -> String? {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), url.user == nil, url.password == nil else { return nil }
-        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+        // A scheme of the app's own (`HiddenPageRule.appSchemes`) has no port.
+        let port = url.port ?? (HiddenPageRule.isAppScheme(scheme) ? nil : scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host)" + (port.map { ":\($0)" } ?? "")
     }
 
     /// `data:`, `blob:` and `about:` hold what a page made itself and reach nothing.
@@ -124,7 +126,7 @@ public struct EditorRequestRule: Sendable {
 /// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
 /// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
 /// WebRTC over TCP.
-public enum HiddenPageProxy: Equatable {
+public enum HiddenPageProxy: Equatable, Sendable {
     static let nowhere = "127.0.0.1:9"
     /// The allowed origins are reached directly.
     case fixed(bypass: String)
@@ -178,7 +180,7 @@ public final class HiddenPageRule: @unchecked Sendable {
 
     public static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
 
-    public enum Access: Equatable {
+    public enum Access: Equatable, Sendable {
         case refused
         /// Answered by the app: what the page itself made, or what the app serves for it.
         case own
@@ -190,7 +192,10 @@ public final class HiddenPageRule: @unchecked Sendable {
     public let origins: [HiddenPageOrigin]
     /// What the book may reach now, which can be less than when the page was made. Nil for a page of no open book.
     private let sites: ReachableSites?
+    /// `https`, or that of the app's own schemes which the page is at.
+    private let scheme: String
     private let host: String
+    private let appSchemes: Set<String>
     /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do
     /// (desktop/preview-picture-cache.ts). No other page sends anything.
     private let storesPictures: Bool
@@ -198,12 +203,23 @@ public final class HiddenPageRule: @unchecked Sendable {
     private var destination: String
     private var navigated = false
 
-    /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name. A network entry that is no
-    /// origin allows nothing.
-    public init?(url: String, network: [String] = [], sites: ReachableSites? = nil, storesPictures: Bool = false) {
-        guard let host = Self.pageHost(url) else { return nil }
+    /// The app's own schemes, which its pages have where the browser gives it no `https` to answer: WebKit's, on an iPad (`PageOrigins` in BookPages).
+    #if os(macOS)
+    public static let appSchemes: Set<String> = []
+    #else
+    public static let appSchemes: Set<String> = ["imageflow-render", "imageflow-editor"]
+    #endif
+    /// Whether a scheme can be one of the app's own at all: no other is taken for one, whoever names it.
+    static func isAppScheme(_ scheme: String) -> Bool { scheme.range(of: #"^imageflow(-[a-z0-9]+)*\z"#, options: .regularExpression) != nil }
+
+    /// Nil for a URL no hidden page is made for: anything but `https`, or one of `appSchemes`, on a plain host name. A
+    /// network entry that is no origin allows nothing.
+    public init?(url: String, network: [String] = [], sites: ReachableSites? = nil, storesPictures: Bool = false, appSchemes: Set<String> = HiddenPageRule.appSchemes) {
+        guard let (scheme, host) = Self.pageOrigin(url, appSchemes) else { return nil }
         self.url = url
+        self.scheme = scheme
         self.host = host
+        self.appSchemes = appSchemes
         self.sites = sites
         self.storesPictures = storesPictures
         destination = url
@@ -213,10 +229,11 @@ public final class HiddenPageRule: @unchecked Sendable {
     /// The origins that the page may still reach, for its proxy.
     public var reachable: [HiddenPageOrigin] { sites?.among(origins) ?? origins }
 
-    private static func pageHost(_ url: String) -> String? {
-        guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
+    private static func pageOrigin(_ url: String, _ appSchemes: Set<String>) -> (scheme: String, host: String)? {
+        guard let parts = URLComponents(string: url), let scheme = parts.scheme,
+              scheme == "https" || appSchemes.contains(scheme) && isAppScheme(scheme), let host = parts.host, !host.isEmpty,
               parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
-        return host
+        return (scheme, host)
     }
 
     /// Safe on any thread. `data:` and `blob:` hold what the page made itself and reach nothing. The page's own origin
@@ -225,7 +242,7 @@ public final class HiddenPageRule: @unchecked Sendable {
         if url.hasPrefix("data:") || url.hasPrefix("blob:") { return .own }
         guard let parts = URLComponents(string: url) else { return .refused }
         if parts.host?.lowercased() == host {
-            guard parts.scheme == "https", parts.port == nil, parts.user == nil, parts.password == nil else { return .refused }
+            guard parts.scheme == scheme, parts.port == nil, parts.user == nil, parts.password == nil else { return .refused }
             return method == "GET" || (method == "PUT" && storesPictures && Self.isPicture(parts.percentEncodedPath))
                 ? .own : .refused
         }
@@ -250,7 +267,7 @@ public final class HiddenPageRule: @unchecked Sendable {
 
     /// Lets the app send the page to another document of its own origin. False for any other address.
     public func expect(_ url: String) -> Bool {
-        guard Self.pageHost(url) == host else { return false }
+        guard let origin = Self.pageOrigin(url, appSchemes), origin == (scheme, host) else { return false }
         destination = url
         navigated = false
         return true
@@ -326,7 +343,7 @@ public final class HiddenPageJob<Value: Sendable> {
 }
 
 /// The deadline and the size a job asked for, within what the app gives any job.
-public struct HiddenPageLimits: Equatable {
+public struct HiddenPageLimits: Equatable, Sendable {
     public let timeout: Duration
     /// In UTF-16 code units, as JavaScript counts a string.
     public let maxLength: Int

@@ -47,6 +47,8 @@ public struct WelcomeBook: Identifiable, Equatable, Sendable {
     private static func place(_ folder: URL) -> String { folder.deletingLastPathComponent().pathComponents.suffix(2).filter { $0 != "/" }.joined(separator: " › ") }
 }
 extension WelcomeBook.Action {
+    /// What its button says here.
+    public func title(on platform: PlatformCapabilities) -> String { self == .showInFinder ? platform.showInFileBrowser : rawValue }
     fileprivate init?(download action: SyncedBookRow.Action) { switch action { case .download: self = .download; case .cancelDownload: self = .cancelDownload; default: return nil } }
 }
 
@@ -92,9 +94,20 @@ public final class WelcomeState {
     var remote: [WelcomeBook] { books.filter(\.isRemote) }
 }
 
+/// The words of the window that are others on another system.
+extension PlatformCapabilities {
+    var renamingNote: String { "The title is the book’s own name. Its file keeps its name in \(fileBrowserInSentence)." }
+    var openHelp: String { "Open a book on " + deviceName }
+    var templatesHelp: String { supportsTemplateAuthoring && supportsExport ? "Browse, import and export templates" : "Browse templates" }
+    var setUpSyncHelp: String { "Keep books the same on your " + devicesName }
+    var booksHere: String { "On " + capitalizedDeviceName }
+    var booksElsewhere: String { "Not on " + capitalizedDeviceName }
+}
+
 /// What the app starts with: a new book, or one of those there are.
 public struct WelcomeContentView: View {
     @Bindable var state: WelcomeState
+    @Environment(\.platformCapabilities) private var platform
     private let icon: Image?
     public init(state: WelcomeState, icon: Image?) { (self.state, self.icon) = (state, icon) }
 
@@ -109,7 +122,7 @@ public struct WelcomeContentView: View {
             TextField("Title", text: $state.newTitle)
             Button("Rename") { state.finishRenaming() }
             Button("Cancel", role: .cancel) { state.renaming = nil }
-        } message: { Text("The title is the book’s own name. Its file keeps its name in the Finder.") }
+        } message: { Text(platform.renamingNote) }
     }
 
     private var welcome: some View {
@@ -121,9 +134,9 @@ public struct WelcomeContentView: View {
             Spacer(minLength: 24)
             VStack(spacing: 8) {
                 command(.newBook, "book.closed", "Start a book from a template").buttonStyle(.borderedProminent)
-                command(.open, "folder", "Open a book on this Mac")
-                command(.templates, "square.grid.2x2", "Browse, import and export templates")
-                command(.sync, "arrow.triangle.2.circlepath", state.isSyncSetUp ? "All books in your sync" : "Keep books the same on your Macs")
+                command(.open, "folder", platform.openHelp)
+                command(.templates, "square.grid.2x2", platform.templatesHelp)
+                command(.sync, "arrow.triangle.2.circlepath", state.isSyncSetUp ? "All books in your sync" : platform.setUpSyncHelp)
             }
             .controlSize(.large)
             .padding(.horizontal, 36)
@@ -142,8 +155,8 @@ public struct WelcomeContentView: View {
             ContentUnavailableView("No Books Yet", systemImage: "books.vertical", description: Text("Create a new book from a template or open an existing book to see it here."))
         } else {
             List(selection: $state.selected) {
-                if !state.here.isEmpty { Section(state.isSyncSetUp ? "On This Mac" : "Recent Books") { ForEach(state.here, content: row) } }
-                if !state.remote.isEmpty { Section("Not on This Mac") { ForEach(state.remote, content: row) } }
+                if !state.here.isEmpty { Section(state.isSyncSetUp ? platform.booksHere : "Recent Books") { ForEach(state.here, content: row) } }
+                if !state.remote.isEmpty { Section(platform.booksElsewhere) { ForEach(state.remote, content: row) } }
                 if let problem = state.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
             }
             .listStyle(.sidebar)
@@ -160,7 +173,7 @@ public struct WelcomeContentView: View {
     private func menu(_ book: WelcomeBook) -> some View {
         ForEach(book.actions, id: \.self) { action in
             if action == .manageSync || action == .remove && !book.actions.contains(.manageSync) { Divider() }
-            Button(action.rawValue) { state.perform(action, on: book.id) }
+            Button(action.title(on: platform)) { state.perform(action, on: book.id) }
         }
     }
 
@@ -173,7 +186,7 @@ public struct WelcomeContentView: View {
                 if let done = state.downloads[book.id] { ProgressView(value: done).controlSize(.small).accessibilityLabel("Downloading") }
             }
             Spacer(minLength: 0)
-            if let first = book.actions.first, first != .open { Button(first == .cancelDownload ? "Cancel" : first.rawValue) { state.perform(first, on: book.id) }.controlSize(.small) }
+            if let first = book.actions.first, first != .open { Button(first == .cancelDownload ? "Cancel" : first.title(on: platform)) { state.perform(first, on: book.id) }.controlSize(.small) }
         }
         .padding(.vertical, 3)
         .help(book.folder?.path ?? "")

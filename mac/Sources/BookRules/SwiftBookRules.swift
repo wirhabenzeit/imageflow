@@ -2,6 +2,28 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 
+/// An edit as the app's own code makes it: what `SwiftBookRules.apply` else reads from JSON. `data` is that JSON.
+public struct BookEdit: RulesInput {
+    public enum Change: Equatable, Sendable {
+        /// Operations of `apply_book_changes`. They may be a page's or an agent's, so the core checks their form in any case.
+        case operations([Record])
+        /// New contents for a text, by its id.
+        case text(ExactString, contents: ExactString)
+    }
+    public let change: Change, label: String?
+    public init(_ change: Change, label: String?) { (self.change, self.label) = (change, label) }
+
+    public var data: Data {
+        var request = Record()
+        switch change {
+        case .operations(let operations): request.set("operations", .list(operations.map(Value.record)))
+        case .text(let id, let contents): request.set("text", .record(Record(["id": .text(id), "contents": .text(contents)])))
+        }
+        if let label { request.set("label", .text(ExactString(label))) }
+        return Data(JSONText.compact(.record(request)))
+    }
+}
+
 /// The document core as the rules of an open book: it stands between the store, which keeps a book as bytes, and the core,
 /// which keeps it as a `LiveBook`.
 ///
@@ -129,14 +151,37 @@ public actor SwiftBookRules: BookRules {
     /// (`RulesContext.init(originals:)`), as the crops it keeps or resets depend on it.
     public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await prepare(for: snapshot)
-        let request = try JSONParser.parse(commands).object, operations = request?["operations"] ?? .null
-        if let text = request?.object("text") { return try write(text, label: request?.string("label"), in: snapshot) }
+        let request = try JSONParser.parse(commands).object, label = request?.string("label")
+        guard let text = request?.object("text") else { return try apply(request?["operations"] ?? .null, label: label, to: snapshot, context) }
+        guard let id = text.string("id"), let contents = text.string("contents") else { throw CommandError("INVALID_OPERATION", "A text needs an id and contents.") }
+        return try write(contents, to: ExactString(id), label: label, in: snapshot)
+    }
+    /// A `BookEdit` without a detour over JSON text. Its operations are checked as those that come as text are.
+    public func apply(_ commands: any RulesInput, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        guard let edit = commands as? BookEdit else { return try await apply(commands.data, to: snapshot, context: context) }
+        try await prepare(for: snapshot)
+        switch edit.change {
+        case .operations(let operations): return try apply(.list(operations.map { Self.json(.record($0)) }), label: edit.label, to: snapshot, context)
+        case .text(let id, let contents): return try write(contents.text, to: id, label: edit.label, in: snapshot)
+        }
+    }
+    /// The value as it would be read from its own text, which has no number that is not finite and no -0.
+    private static func json(_ value: Value) -> JSON {
+        switch value {
+        case .number(let number): return number.isFinite ? .number(number == 0 ? 0 : number) : .null
+        case .list(let items): return .list(items.map(json))
+        case .record(let record): return .record(record.entries.map { ($0.key.text, json($0.value)) })
+        case .null, .bool, .text: return value.json
+        }
+    }
+
+    private func apply(_ operations: JSON, label: String?, to snapshot: BookSnapshot, _ context: RulesContext) throws -> BookChange {
         var before = try book(snapshot)
         // The id the store has for the book. One that `project.json` lacks, or has of another book, is written with the first edit.
         if let id = snapshot.bookID, before.id?.text.lowercased() != id { before.id = nil }
         let edit = try before.applying(operations, limit: nil, random: random, originals: originals(for: operations, in: before, context),
                                        makeID: { snapshot.bookID ?? UUID().uuidString.lowercased() })
-        let label = request?.string("label") ?? edit.messages.first ?? "Book edit"
+        let label = label ?? edit.messages.first ?? "Book edit"
         // The core gives a book its id when project.json changes anyway, but the store does with any edit.
         var book = edit.book
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
@@ -164,8 +209,7 @@ public actor SwiftBookRules: BookRules {
     }
 
     /// New contents for a text in the book's folder. The manifests stay as they are.
-    private func write(_ text: JObject, label: String?, in snapshot: BookSnapshot) throws -> BookChange {
-        guard let id = text.string("id").map(ExactString.init), let contents = text.string("contents") else { throw CommandError("INVALID_OPERATION", "A text needs an id and contents.") }
+    private func write(_ contents: String, to id: ExactString, label: String?, in snapshot: BookSnapshot) throws -> BookChange {
         let book = try book(snapshot)
         guard let path = book.textFiles[id]?.text else {
             throw book.lists(id) ? CommandError("LINKED_TEXT", "This text is linked from outside the book. Edit it in the app that it belongs to.")

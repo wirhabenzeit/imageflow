@@ -16,8 +16,9 @@ class CanvasTests: XCTestCase {
     var scrollerStyle: NSScroller.Style { .overlay }
 
     private func makeCanvas(_ rect: NSRect, sheets count: Int) -> (NSWindow, CanvasScrollView) {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         let view = CanvasScrollView(frame: rect)
         view.scrollerStyle = scrollerStyle
         window.contentView = view
@@ -163,9 +164,10 @@ final class SidebarThumbnailStoreTests: XCTestCase {
 final class SidebarResizeTests: XCTestCase {
     private func makeSidebar(width: CGFloat, rows: Int)
         throws -> (window: NSWindow, list: ThumbnailSidebar, scrollView: NSScrollView, tableView: NSTableView) {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
                                styleMask: .borderless, backing: .buffered, defer: false)
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         let list = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: width, height: 400))
         window.contentView = list
         let items = (0..<rows).map {
@@ -224,9 +226,10 @@ final class AssetStripTests: XCTestCase {
     }
 
     private func makeStrip() -> (window: NSWindow, strip: AssetStripView) {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                                styleMask: .borderless, backing: .buffered, defer: false)
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         let strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: 900, height: AssetStripView.stripHeight))
         window.contentView = strip
         window.contentView?.layoutSubtreeIfNeeded()

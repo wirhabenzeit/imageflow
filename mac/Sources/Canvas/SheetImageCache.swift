@@ -10,7 +10,7 @@ import ImageIO
 public final class SheetImageCache {
     public static let shared = SheetImageCache()
 
-    public struct Key: Hashable {
+    public struct Key: Hashable, Sendable {
         let itemID: UUID
         let bucket: Int
     }

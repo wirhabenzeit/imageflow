@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 import Network
@@ -616,3 +617,4 @@ final class LightroomConnectionHandler {
         closed?()
     }
 }
+#endif

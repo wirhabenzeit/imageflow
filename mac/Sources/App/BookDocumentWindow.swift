@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import UniformTypeIdentifiers
 
@@ -25,7 +26,19 @@ final class BookDocumentWindow: NSWindow {
 
     /// ⇧W, which is no key equivalent for AppKit without Command: it comes here when nothing in the window has taken it as text.
     override func keyDown(with event: NSEvent) {
-        if document?.book?.presents(event) != true { super.keyDown(with: event) }
+        if document?.book?.presents(event) == true { return }
+        guard CheckMode.isOn else { return super.keyDown(with: event) }
+        // A key that nothing takes beeps, and a check presses many. The last responder does that, which is the window's controller and not the window.
+        var last: NSResponder = self
+        while let next = last.nextResponder { last = next }
+        last.nextResponder = SilentEnd.shared
+        defer { last.nextResponder = nil }
+        super.keyDown(with: event)
+    }
+    /// The end of the responder chain while a check presses a key.
+    private final class SilentEnd: NSResponder {
+        static let shared = SilentEnd()
+        override func noResponder(for eventSelector: Selector) {}
     }
 
     /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.

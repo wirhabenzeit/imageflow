@@ -2,8 +2,8 @@ import Foundation
 import ImageFlowBook
 import ImageFlowTemplateCompiler
 
-/// The compiled template of an open book: compiled when the book opens and whenever a file of `template/` changes, unless the cache has it. The session knows
-/// nothing of it, and this knows no compiler but the protocol.
+/// The compiled template of an open book: compiled when the book opens and whenever a file of `template/` changes, unless the cache has it, or a bundle that was compiled elsewhere
+/// (`PrecompiledTemplateBundles`). The session knows nothing of it, and this knows no compiler but the protocol. An iPad has none: there is only what was compiled elsewhere then.
 ///
 /// Whoever shows the book asks with `current()` when the session told it of a change.
 public actor BookTemplate {
@@ -14,7 +14,8 @@ public actor BookTemplate {
         case fault(TemplateCompileError)
         /// The compiler gave no answer. It is asked again the next time.
         case failure(TemplateCompilerFailure)
-        /// This app cannot compile templates, or cannot keep what it compiled: whoever shows the book needs another way. The text is for the log.
+        /// This app cannot compile templates and has no compiled one, or cannot keep what it compiled. It is looked for again the next time. The text is for the user; `bundle()` throws it as
+        /// a `TemplateBundleUnavailable`.
         case unavailable(String)
     }
 
@@ -40,26 +41,37 @@ public actor BookTemplate {
         var number: Int
         let files: [String: FileStamp]
         /// Nil when a newer one replaced it.
-        let task: Task<Outcome?, Never>
+        let task: Task<Answer?, Never>
         var outcome: Outcome?
     }
+    private struct Answer {
+        let outcome: Outcome
+        /// For `unavailable`.
+        var why: TemplateBundleUnavailable?
+        init(_ outcome: Outcome) { self.outcome = outcome }
+        init(_ why: TemplateBundleUnavailable) { (outcome, self.why) = (.unavailable(why.localizedDescription), why) }
+    }
     private let session: BookSession
-    private let compiler: any TemplateCompiler
+    private let compiler: (any TemplateCompiler)?
     private let checker: (any TemplateTypeChecker)?
     private let packages: (any TemplatePackages)?
     private let sdk: AuthoringSDK?
     private let cache: TemplateBundleCache
+    private let precompiled: PrecompiledTemplateBundles
     private var rebuild: Task<PackageBuild, any Error>?
     private var run: Run?
     private var typeRun: TypeRun?
     private var following: Task<Void, Never>?
     private var isEnded = false
-    /// For checks: how often the compiler was asked, and how often the cache had the bundle.
+    /// For checks: how often the compiler was asked, and how often there was a bundle already.
     public private(set) var compiled = 0, reused = 0
     /// The same of the type check.
     public private(set) var typesChecked = 0, typesReused = 0
 
-    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, packages: (any TemplatePackages)? = nil, sdk: AuthoringSDK? = nil, cache: TemplateBundleCache) {
+    /// `compiler`: nil where there is none. `builtIn`: the folder of the app with the compiled templates that came with it (`PrecompiledTemplateBundles.builtIn`).
+    public init(_ session: BookSession, compiler: (any TemplateCompiler)?, checker: (any TemplateTypeChecker)? = nil, packages: (any TemplatePackages)? = nil, sdk: AuthoringSDK? = nil,
+                cache: TemplateBundleCache, builtIn: URL? = nil) {
+        precompiled = PrecompiledTemplateBundles(cache: cache, builtIn: builtIn, compiler: compiler?.fingerprint)
         (self.session, self.compiler, self.checker, self.packages, self.sdk, self.cache) = (session, compiler, checker, packages, sdk, cache)
     }
 
@@ -88,16 +100,28 @@ public actor BookTemplate {
     }
 
     /// What the template is now. Waits for the compile, and if the template changes meanwhile, for the next one.
-    public func current() async -> Outcome {
+    public func current() async -> Outcome { await answer().outcome }
+    /// The same, for whoever wants the file or an error to show: `TemplateCompileError`, `TemplateCompilerFailure` or `TemplateBundleUnavailable`.
+    public func bundle() async throws -> URL {
+        let answer = await answer()
+        switch answer.outcome {
+        case .bundle(let file): return file
+        case .fault(let error): throw error
+        case .failure(let failure): throw failure
+        case .unavailable(let text): throw answer.why ?? .other(text)
+        }
+    }
+    private func answer() async -> Answer {
         while !isEnded {
             let begun = await look()
-            guard let outcome = await begun.task.value else { continue }
+            guard let answer = await begun.task.value else { continue }
+            let outcome = answer.outcome
             if run?.id == begun.id { run?.outcome = outcome }
             // Compiled a while ago, and the cache emptied since.
             if case .bundle(let file) = outcome, !FileManager.default.fileExists(atPath: file.path) { continue }
-            return outcome
+            return answer
         }
-        return .failure(.stopped)
+        return Answer(.failure(.stopped))
     }
 
     /// Whether the template may be another one than before this update.
@@ -118,9 +142,9 @@ public actor BookTemplate {
             return run
         }
         run?.task.cancel()
-        let folder = state.snapshot.url(of: "template"), (compiler, cache) = (compiler, cache)
+        let folder = state.snapshot.url(of: "template"), (compiler, precompiled) = (compiler, precompiled)
         let next = Run(id: (run?.id ?? 0) + 1, number: state.number, files: files, task: Task.detached(priority: .userInitiated) { [weak self] in
-            await Self.outcome(of: folder, compiler, cache) { isReused in await self?.count(isReused) }
+            await Self.answer(of: folder, compiler, precompiled) { isReused in await self?.count(isReused) }
         })
         run = next
         return next
@@ -137,29 +161,30 @@ public actor BookTemplate {
         }
     }
 
-    private static func outcome(of folder: URL, _ compiler: any TemplateCompiler, _ cache: TemplateBundleCache, _ count: (Bool) async -> Void) async -> Outcome? {
+    private static func answer(of folder: URL, _ compiler: (any TemplateCompiler)?, _ precompiled: PrecompiledTemplateBundles, _ count: (Bool) async -> Void) async -> Answer? {
         do {
             let template = try await snapshot(folder), hash = template.templateHash
-            if let hash, let file = cache.bundle(templateHash: hash, compiler: compiler.fingerprint) {
+            if let hash, let file = precompiled.bundle(templateHash: hash) {
                 await count(true)
-                return .bundle(file)
+                return Answer(.bundle(file))
             }
             try Task.checkCancellation()
+            guard let compiler else { return Answer(hash.map { .notCompiled(templateHash: $0) } ?? .hasNoHash) }
             await count(false)
             let bundle = try await compiler.compile(template)
             try Task.checkCancellation()
-            do { return .bundle(try cache.store(bundle, templateHash: hash, compiler: compiler.fingerprint)) } catch {
-                return .unavailable("The compiled template cannot be kept. " + error.localizedDescription)
+            do { return Answer(.bundle(try precompiled.cache.store(bundle, templateHash: hash, compiler: compiler.fingerprint))) } catch {
+                return Answer(.other("The compiled template cannot be kept. " + error.localizedDescription))
             }
         } catch {
             if Task.isCancelled { return nil }
             switch error {
-            case let error as TemplateCompileError: return .fault(error)
-            case TemplateCompilerFailure.unavailable: return .unavailable(error.localizedDescription)
-            case let error as TemplateCompilerFailure: return .failure(error)
+            case let error as TemplateCompileError: return Answer(.fault(error))
+            case TemplateCompilerFailure.unavailable: return Answer(.other(error.localizedDescription))
+            case let error as TemplateCompilerFailure: return Answer(.failure(error))
             default:
                 let message = "The template could not be read. " + error.localizedDescription
-                return .fault(TemplateCompileError(message: message, problems: [.init(message: message)]))
+                return Answer(.fault(TemplateCompileError(message: message, problems: [.init(message: message)])))
             }
         }
     }

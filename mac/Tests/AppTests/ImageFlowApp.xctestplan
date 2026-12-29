@@ -1,0 +1,70 @@
+{
+  "configurations" : [
+    {
+      "id" : "6B1F2D0A-3C5E-4F77-9A41-2E8C7D905B13",
+      "name" : "Tests",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "commandLineArgumentEntries" : [
+      {
+        "argument" : "--use-mock-keychain"
+      },
+      {
+        "argument" : "--disable-background-networking"
+      },
+      {
+        "argument" : "--user-data \"$(SRCROOT)\/..\/.build\/xcode\/app-tests\/user-data\""
+      },
+      {
+        "argument" : "--settings \"$(SRCROOT)\/..\/.build\/xcode\/app-tests\/settings\""
+      },
+      {
+        "argument" : "--state \"$(SRCROOT)\/..\/.build\/xcode\/app-tests\/state\""
+      },
+      {
+        "argument" : "--copies \"$(SRCROOT)\/..\/.build\/xcode\/app-tests\/copies\""
+      },
+      {
+        "argument" : "--work \"$(SRCROOT)\/..\/.build\/xcode\/app-tests\/work\""
+      }
+    ],
+    "environmentVariableEntries" : [
+      {
+        "key" : "IMAGEFLOW_TEST_CONTROL",
+        "value" : "1"
+      },
+      {
+        "key" : "IMAGEFLOW_TEST_HOME",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/home"
+      },
+      {
+        "key" : "IMAGEFLOW_PREVIEW_CACHE",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/cache"
+      },
+      {
+        "key" : "IMAGEFLOW_FAKE_PHOTOS",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/photos.json"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:ImageFlow.xcodeproj",
+      "identifier" : "1F1000000000000000000012",
+      "name" : "ImageFlow"
+    },
+    "testTimeoutsEnabled" : false
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:ImageFlow.xcodeproj",
+        "identifier" : "1F1000000000000000000079",
+        "name" : "ImageFlowAppTests"
+      }
+    }
+  ],
+  "version" : 1
+}

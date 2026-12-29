@@ -22,7 +22,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private var plugin: PictureWatch?, photos: PhotosSubscription?
     private static let lastPane = "SettingsPane"
     /// Checks choose the folder without the panel.
-    static var folder: URL?
+    static var folder: URL? { get { AppPorts.presetPlaces[.syncFolder] } set { AppPorts.presetPlaces[.syncFolder] = newValue } }
 
     init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?) {
         state = AppSettingsState(updates: updates)
@@ -110,7 +110,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ error: Error) {
-        DispatchQueue.main.async { [weak self] in if let window = self?.window { NSAlert(error: error).beginSheetModal(for: window) } }
+        DispatchQueue.main.async { [weak self] in if let window = self?.window { AppPorts.tell(error, on: window) } }
     }
 
     // MARK: General
@@ -168,7 +168,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     func setAgents(_ enabled: Bool) {
         do { try access.set(enabled) } catch {
             refresh()
-            if let window { NSAlert(error: error).beginSheetModal(for: window) }
+            if let window { AppPorts.tell(error, on: window) }
         }
     }
 
@@ -232,12 +232,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     private func changeFolder() {
         refresh()
-        if BookJobs.automated { return use(Self.folder) }
         guard let window else { return }
-        let panel = NSOpenPanel()
-        (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories, panel.prompt) = (false, true, true, "Choose")
-        panel.message = "Choose the folder that books sync through, such as one on a drive that you use with several Macs."
-        panel.beginSheetModal(for: window) { [weak self] response in if response == .OK { self?.use(panel.url) } }
+        let asked = AppPorts.Opening(purpose: .syncFolder, message: "Choose the folder that books sync through, such as one on a drive that you use with several Macs.", prompt: "Choose",
+                                     files: false, folders: true, makesFolders: true)
+        AppPorts.current.chooseFolder(asked, window) { [weak self] in self?.use($0?.first) }
     }
 
     private func use(_ folder: URL?) {

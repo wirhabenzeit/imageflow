@@ -518,6 +518,8 @@ public struct EditBarContentView: View {
     public static let cornerRadius: CGFloat = 12
 
     @Bindable public var controller: EditBarController
+    /// The text size the reader chose. The bar, which has one height, follows it only so far; what opens from it follows it all the way.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(controller: EditBarController) {
         self.controller = controller
@@ -552,23 +554,12 @@ public struct EditBarContentView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: Self.barHeight)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: 1)
-        )
+        .compactTextSize()
+        .modifier(EditBarGround())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             controller.shrinkRowIfOverflowing(measuredWidth: width)
         }
         .help(controller.snapshot.bar?.hint ?? "")
-    }
-
-    private var borderColor: Color {
-        #if os(macOS)
-        Color(nsColor: .separatorColor)
-        #else
-        Color(uiColor: .separator)
-        #endif
     }
 
     // MARK: - Crop mode
@@ -578,7 +569,7 @@ public struct EditBarContentView: View {
         let state = controller.snapshot
 
         Text(state.label)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.callout.weight(.semibold))
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: 180, alignment: .leading)
@@ -598,9 +589,10 @@ public struct EditBarContentView: View {
         .accessibilityValue(String(format: "%.1f times", state.zoom))
 
         Text(String(format: "%.1f×", state.zoom))
-            .font(.system(size: 11).monospacedDigit())
+            .font(.subheadline.monospacedDigit())
             .foregroundStyle(.secondary)
-            .frame(width: 34, alignment: .trailing)
+            .fixedSize()
+            .frame(minWidth: 34, alignment: .trailing)
 
         if let ppi = state.ppi {
             ResolutionBadgeView(ppi: ppi, status: state.resolutionStatus)
@@ -624,7 +616,7 @@ public struct EditBarContentView: View {
             if photo.settings.contains(where: { !$0.visibleFields.isEmpty }) {
                 Button { controller.cropPanel = .settings } label: { Label { Text("Settings") } icon: { Self.icon("slider.horizontal.3") } }
                     .modifier(IconInBar(hint: "Settings of the box"))
-                    .popover(isPresented: shows(.settings), arrowEdge: .top) { BoxSettings(photo: photo) }
+                    .popover(isPresented: shows(.settings), arrowEdge: .top) { BoxSettings(photo: photo).dynamicTypeSize(typeSize) }
             }
             if photo.state?.selectedPhoto?.caption?.printed == true {
                 Button("Caption…") { controller.onCommand?(.caption) }.buttonStyle(.bordered).controlSize(.small).fixedSize().help("Edit the caption of the photo")
@@ -646,8 +638,8 @@ public struct EditBarContentView: View {
         } label: { Label { Text("More photo actions") } icon: { Self.icon("ellipsis") } }
             .labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.bordered).menuIndicator(.hidden).controlSize(.small).fixedSize()
             .help("More photo actions")
-            .popover(isPresented: shows(.photos), arrowEdge: .top) { if let photo = controller.photo { PhotoChoices(model: photo) { controller.cropPanel = nil } } }
-            .background { Color.clear.popover(isPresented: shows(.values), arrowEdge: .top) { CropValues(settings: controller.cropValues) } }
+            .popover(isPresented: shows(.photos), arrowEdge: .top) { if let photo = controller.photo { PhotoChoices(model: photo) { controller.cropPanel = nil }.dynamicTypeSize(typeSize) } }
+            .background { Color.clear.popover(isPresented: shows(.values), arrowEdge: .top) { CropValues(settings: controller.cropValues).dynamicTypeSize(typeSize) } }
             .padding(.trailing, 4)
     }
 
@@ -665,7 +657,7 @@ public struct EditBarContentView: View {
         let state = controller.snapshot
 
         Text(state.label)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.callout.weight(.semibold))
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: 180, alignment: .leading)
@@ -685,7 +677,7 @@ public struct EditBarContentView: View {
         HStack(spacing: 12) {
             ForEach(controller.labels) { item in
                 Text(item.text)
-                    .font(.system(size: 12, weight: item.tone == "title" ? .semibold : .regular))
+                    .font(.callout.weight(item.tone == "title" ? .semibold : .regular))
                     .foregroundStyle(labelColor(for: item.tone))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -738,6 +730,7 @@ public struct EditBarContentView: View {
                     .frame(maxHeight: 440)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: 280)
+                    .dynamicTypeSize(typeSize)
                 }
             }
 
@@ -761,6 +754,26 @@ public struct EditBarContentView: View {
         case "title": .primary
         default: .secondary
         }
+    }
+}
+
+/// What the bar floats on: Liquid Glass, which has an edge of its own, and before macOS 26 and iPadOS 26 a material with a hairline.
+private struct EditBarGround: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: EditBarContentView.cornerRadius, style: .continuous)
+        if #available(macOS 26, iOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(line, lineWidth: 1) }
+        }
+    }
+
+    private var line: Color {
+        #if os(macOS)
+        Color(nsColor: .separatorColor)
+        #else
+        Color(uiColor: .separator)
+        #endif
     }
 }
 
@@ -819,11 +832,11 @@ private struct FormatToggleButton: View {
         let text = button.symbol ?? button.label
         switch button.id {
         case "italic":
-            return Text(text).font(.system(size: 13)).italic()
+            return Text(text).font(.body).italic()
         case "strike":
-            return Text(text).font(.system(size: 13, weight: .semibold)).strikethrough()
+            return Text(text).font(.body.weight(.semibold)).strikethrough()
         default:
-            return Text(text).font(.system(size: 13, weight: .semibold))
+            return Text(text).font(.body.weight(.semibold))
         }
     }
 }
@@ -834,7 +847,7 @@ private struct ResolutionBadgeView: View {
 
     var body: some View {
         Text("\(ppi) ppi")
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
+            .font(.subheadline.weight(.medium).monospacedDigit())
             .foregroundStyle(foreground)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

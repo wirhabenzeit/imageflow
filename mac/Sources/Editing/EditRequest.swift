@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowBookRules
 
 /// Names one request, so that sending it again does nothing twice. Whoever makes the request chooses it: a page or a panel that
 /// had no answer in time repeats the request with the same one. For another edit it needs another id: a page that counts from 1 would use its
@@ -309,18 +310,6 @@ public enum LibraryPhoto: Equatable, Sendable {
 
 extension EditRequest {
     /// The form `SwiftBookRules.apply` takes.
-    static func commands(_ operations: [EditOperation], label: String?) -> Data {
-        var request = Record()
-        request.set("operations", .list(operations.map { .record($0.fields) }))
-        if let label { request.set("label", .text(ExactString(label))) }
-        return Data(JSONText.compact(.record(request)))
-    }
-    static func text(_ id: ExactString, contents: ExactString, label: String?) -> Data {
-        var request = Record(), text = Record()
-        text.set("id", .text(id))
-        text.set("contents", .text(contents))
-        request.set("text", .record(text))
-        if let label { request.set("label", .text(ExactString(label))) }
-        return Data(JSONText.compact(.record(request)))
-    }
+    static func commands(_ operations: [EditOperation], label: String?) -> BookEdit { BookEdit(.operations(operations.map(\.fields)), label: label) }
+    static func text(_ id: ExactString, contents: ExactString, label: String?) -> BookEdit { BookEdit(.text(id, contents: contents), label: label) }
 }

@@ -101,8 +101,8 @@ public final class SwiftPages {
     private func make() async throws -> PageBook {
         let changes = changes, content = try await content()
         if let made, made.number == content.number, made.changes == changes, content.template === compiled?.template { return made.book }
-        let id = made?.number == content.number ? UUID().uuidString.lowercased() : content.book.revision.id, scope = scope, own = own
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: id, scope: scope, files: own) }.value
+        let id = made?.number == content.number ? UUID().uuidString.lowercased() : content.book.revision.id, scope = scope, own = own, origins = server.origins
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: id, scope: scope, files: own, origins: origins) }.value
         let number = content.number
         server.add(book, alsoFor: passed.filter { $0.number <= number }.map(\.revision))
         passed.removeAll { $0.number <= number }
@@ -132,8 +132,8 @@ public final class SwiftPages {
             content.fixture = fixture
             content.pictures = try await SyntheticPhotos.all(in: synthetic)
         }
-        let scope = scope, own = own, all = content
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
+        let scope = scope, own = own, all = content, origins = server.origins
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
         server.add(book)
         return (book, { [server] in server.remove(book.id) })
     }
@@ -178,8 +178,8 @@ public final class SwiftPages {
         return folder
     }
     private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
-        let scope = scope, own = own
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
+        let scope = scope, own = own, origins = server.origins
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
         server.add(book)
         return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)
     }

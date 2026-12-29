@@ -12,7 +12,12 @@ public struct DeclarationsPage: Sendable {
     }
 
     /// src/main.tsx starts the render app on this host name. Nothing resolves it.
-    static let origin = "https://render"
+    #if os(macOS)
+    public static let defaultOrigin = "https://render"
+    #else
+    public static let defaultOrigin = "imageflow-render://render"
+    #endif
+    static let origin = defaultOrigin
     /// `renderPolicy` (desktop/csp.ts) without a site: declarations need no network.
     static let policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob:"
         + "; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
@@ -31,6 +36,8 @@ public struct DeclarationsPage: Sendable {
         """
 
     public let url: String
+    private let scheme: String
+    private let host: String
     private let path: String
     private let app: URL
     private let files: [String: Data]
@@ -38,16 +45,19 @@ public struct DeclarationsPage: Sendable {
 
     /// `file`: the compiled template (`BookTemplate.Outcome.bundle`). `app`: the folder of the built editor app. `templateID`: of the template that the book names, which the page
     /// compares with the one that is there. `format`: the one the declarations are to be for; nil for the template's default one. Nil when the file is no whole bundle. Not for the main thread: it reads the file.
-    public init?(bundle file: URL, app: URL, templateID: String, format: String? = nil) {
+    public init?(bundle file: URL, app: URL, templateID: String, format: String? = nil, origin: String = Self.defaultOrigin) {
         guard let encoded = try? Data(contentsOf: file), let bundle = TemplateBundle(encoded: encoded) else { return nil }
-        self.init(bundle, name: file.deletingPathExtension().lastPathComponent, app: app, templateID: templateID, format: format)
+        self.init(bundle, name: file.deletingPathExtension().lastPathComponent, app: app, templateID: templateID, format: format, origin: origin)
     }
 
     /// `name` is part of the addresses that a template may put into its declarations: the same one for the same bundle.
-    init?(_ bundle: TemplateBundle, name: String, app: URL, templateID: String, format: String? = nil) {
+    init?(_ bundle: TemplateBundle, name: String, app: URL, templateID: String, format: String? = nil, origin: String = Self.defaultOrigin) {
+        guard let parts = URLComponents(string: origin), let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
+        self.scheme = scheme
+        self.host = host
         path = "/render/" + name
-        url = Self.origin + path + "?view=declarations"
-        let base = Self.origin + path + "/template/"
+        url = origin + path + "?view=declarations"
+        let base = origin + path + "/template/"
         (self.app, files) = (app, bundle.files)
         // Without its styles: no declaration depends on them. Without a format the page takes the template's default one.
         let book = Book(project: .init(template: .init(id: templateID), format: format), template: .init(script: base + "template.js", assets: bundle.urls.mapValues { base + $0 }, pictureScopes: bundle.pictureScopes))
@@ -67,7 +77,7 @@ public struct DeclarationsPage: Sendable {
 
     /// Nil for what the page is not to have.
     public func answer(_ address: String) -> Answer? {
-        guard let parts = URLComponents(string: address), parts.scheme == "https", parts.host == "render", parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+        guard let parts = URLComponents(string: address), parts.scheme?.lowercased() == scheme, parts.host?.lowercased() == host, parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
         let asked = parts.percentEncodedPath
         switch asked {
         case path: return file("index.html", type: "text/html; charset=utf-8", ["content-security-policy": Self.policy])

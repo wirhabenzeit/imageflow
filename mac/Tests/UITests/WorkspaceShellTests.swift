@@ -11,8 +11,7 @@ import XCTest
 final class WorkspaceShellTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.prohibited)
     }
 
     private final class ProbeBox: NSView {
@@ -83,6 +82,7 @@ final class WorkspaceShellTests: XCTestCase {
         window.titleVisibility = .hidden
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1100, height: 892))
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         window.orderBack(nil)
         window.layoutIfNeeded()
         pumpRunLoop(0.35)
@@ -245,6 +245,7 @@ final class WorkspaceShellTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1100, height: 892))
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         window.orderBack(nil)
         pumpRunLoop(0.3)
         defer { window.close() }

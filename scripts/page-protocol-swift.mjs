@@ -67,9 +67,9 @@ function struct(name, schema, conformances, indent = '', members = []) {
     taken.push([identifier(swift), found.type + (optional || found.nullable ? '?' : ''), optional]);
     return indent + '    public ' + property;
   });
-  const lines = [indent + 'public struct ' + name + (generic ? '<Payload: Codable & Equatable>' : '') + ': ' + conformances + ' {'];
+  const lines = [indent + 'public struct ' + name + (generic ? '<Payload: Codable & Equatable & Sendable>' : '') + ': ' + conformances + ' {'];
   lines.push(...members.map((member) => indent + '    ' + member));
-  for (const [child, childSchema] of nested) lines.push(struct(child, childSchema, 'Codable, Equatable', indent + '    '));
+  for (const [child, childSchema] of nested) lines.push(struct(child, childSchema, 'Codable, Equatable, Sendable', indent + '    '));
   lines.push(...fields);
   // The memberwise initialiser the compiler writes stays internal, and the app builds these types in another module.
   lines.push(indent + '    public init(' + taken.map(([property, type, optional]) => property + ': ' + type + (optional ? ' = nil' : '')).join(', ') + ') {');
@@ -96,12 +96,12 @@ export function pageSwiftFor({ version, maxMessage, maxRequests, timeoutMs, type
       + '    /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.\n'
       + '    public static let reservedForApp: [String] = ' + list(reserved.app) + '\n'
       + '    public static let reservedForPage: [String] = ' + list(reserved.page) + '\n}',
-    'public enum PageErrorCode: String, Codable, Equatable {\n'
+    'public enum PageErrorCode: String, Codable, Equatable, Sendable {\n'
       + errors.map((code) => '    case ' + camel(code) + (camel(code) === code ? '' : ' = ' + JSON.stringify(code))).join('\n') + '\n}',
   ];
   for (const [name, schema] of Object.entries(types)) {
     if (handWritten.has(name) || asks.has(name)) continue;
-    blocks.push(struct(name, schema, 'Codable, Equatable'));
+    blocks.push(struct(name, schema, 'Codable, Equatable, Sendable'));
   }
   for (const { kind, name, result } of asks.values()) {
     blocks.push(struct(name, types[name], appAsks.some((request) => request.name === name) ? 'AppAsk' : 'PageAsk', '',

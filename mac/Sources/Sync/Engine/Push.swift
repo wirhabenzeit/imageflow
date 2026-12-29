@@ -240,8 +240,27 @@ extension SyncEngine {
         syncedState = local.saved.revision
         await fetchPreviews(local, blob, &outcome)
         await takeCopies(local, blob, &outcome)
+        await syncTemplateBundle(local.state.content, local)
         originalsDue = (local, blob, tip)
         return .done(.inSync)
+    }
+
+    /// The compiled template of a version, with these `content` files, goes up if this device has it, and comes down if not. It is derived: without it the book is whole, so nothing here stops a
+    /// sync or is told as its error, and the next one tries again.
+    func syncTemplateBundle(_ content: JObject, _ local: LocalBook, staging: URL? = nil, fetches: Bool = true) async {
+        guard let templates else { return }
+        let folder = "template/", place = local.saved.folder.appendingPathComponent(folder)
+        var files: [String: String] = [:]
+        for (path, digest) in content.entries where path.hasPrefix(folder) { files[String(path.dropFirst(folder.count))] = digest.string }
+        guard !files.isEmpty else { return }
+        let hash = await templates.hash(of: files) { path, digest in
+            // Of a version that is not in place yet only what is new is staged.
+            if let staged = staging.flatMap({ try? Data(contentsOf: $0.appendingPathComponent(digest)) }) { return staged }
+            return try? Data(contentsOf: place.appendingPathComponent(path))
+        }
+        guard let hash else { return }
+        try? await templates.send(hash, of: local.id, to: remote)
+        if fetches { try? await templates.fetch(hash, of: local.id, from: remote) }
     }
 
     /// Copies of linked texts and files that another Mac has read later than this one come down (`adoptMirror`), but for those whose original is here. They are put in place once the

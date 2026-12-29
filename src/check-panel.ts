@@ -39,8 +39,8 @@ export type CheckPanelRow = {
 
 type Book = Pick<RenderProject, 'project' | 'photos' | 'texts' | 'sources'>;
 /**
- * The first heading of a text, which names it. It is handed in: reading Markdown takes parsers that the engine behind the
- * app's export findings (mac/web/agent-checks.ts) does not have, which names a text after its file.
+ * The first heading of a text, which names it. It is handed in: reading Markdown takes parsers, which this module does
+ * without. Where none is given a text is named after its file, as in the native app's own rows (mac/Sources/AgentTools/CheckRows.swift).
  */
 export type TextHeading = (id: string, contents: string) => string | undefined;
 /** A finding that may name the line of the template at fault: a type error, or a layout that threw. */

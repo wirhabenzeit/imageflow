@@ -1,8 +1,8 @@
 import Foundation
 
 /// One request's parameters; the generated types (src/page-protocol.ts) say what it is called and what answers it.
-public protocol PageMessageRequest: Codable, Equatable {
-    associatedtype Reply: Codable, Equatable
+public protocol PageMessageRequest: Codable, Equatable, Sendable {
+    associatedtype Reply: Codable, Equatable, Sendable
     static var operation: String { get }
 }
 /// What the app asks of the page.
@@ -12,7 +12,7 @@ public protocol AppAsk: PageMessageRequest {}
 
 /// A kind of event: the present state of something, which a newer one replaces.
 public protocol PageMessageEvent {
-    associatedtype State: Codable, Equatable
+    associatedtype State: Codable, Equatable, Sendable
     static var operation: String { get }
 }
 /// What the page tells the app.
@@ -21,7 +21,7 @@ public protocol PageEvent: PageMessageEvent {}
 public protocol AppEvent: PageMessageEvent {}
 
 /// Why a request got no reply.
-public struct PageFailure: Error, Codable, Equatable, LocalizedError {
+public struct PageFailure: Error, Codable, Equatable, LocalizedError, Sendable {
     public let code: PageErrorCode
     public let message: String
     public var errorDescription: String? { message }

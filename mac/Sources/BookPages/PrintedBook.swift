@@ -6,7 +6,7 @@ public struct PrintPlan: Decodable, Sendable {
     /// In points, from the lower left corner.
     public struct Box: Decodable, Sendable { let x: Double, y: Double, width: Double, height: Double }
     public struct Page: Decodable, Sendable { let `where`: String, trim: Box, unavailable: Bool }
-    /// A finding of the book, with all that the page says of it (`Issue` of src/desktop.ts): the words of the export are made from it (`CheckScript`).
+    /// A finding of the book, with all that the page says of it (`Issue` of src/desktop.ts): the words of the export are made from it (`ExportReport`).
     public struct Finding: Codable, Equatable, Sendable {
         public enum Detail: Codable, Equatable, Sendable {
             case text(String), number(Double)

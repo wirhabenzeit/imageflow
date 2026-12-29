@@ -108,13 +108,25 @@ jobs:
           path: |
             mac/.build
             mac/AgentHelper/.build
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
           # Also the build of another version of the packages: SwiftPM builds again what differs.
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-
+      - name: Cache CEF and Sparkle
+        uses: actions/cache@v5
+        with:
+          path: |
+            .build/cef
+            .build/sparkle
+          key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-app-sdks-
       - run: npm run build
       - run: npm run test:mac:headless
       # What a future iPad app would share still compiles without AppKit.
       - name: Compile the portable modules for iPadOS
         run: node mac/check-ios.mjs
+      # Run the native app-hosted tests (`ImageFlowAppTests`) nightly against the real app + CEF.
+      - name: Run the in-app tests
+        run: xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO test

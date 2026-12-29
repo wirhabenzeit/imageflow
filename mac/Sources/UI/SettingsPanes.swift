@@ -4,11 +4,23 @@ import SwiftUI
 import AppKit
 #endif
 
-/// One pane of Settings: a form as tall as what it has. `onHeight` is told of that height, also when something comes or goes, for the window around it.
+/// The words of the Sync pane that are others on another system.
+extension PlatformCapabilities {
+    var syncNote: String {
+        "Keeps books and your imported templates the same on your \(devicesName). Choosing a storage merges the templates there with those of \(deviceName). A book syncs once you choose File → Sync → Start Syncing for it."
+    }
+    var syncAutomaticallyHelp: String {
+        "Books take changes from your other \(devicesName) when they open or come to the front, and send their own after you stop editing and when they close. A book changed on two \(devicesName) waits for File → Sync → Sync Now."
+    }
+    var keepOriginals: String { "Keep originals on " + deviceName }
+}
+
+/// One pane of Settings (`PlatformCapabilities.settingsPanes`): a form as tall as what it has. `onHeight` is told of that height, also when something comes or goes, for the window around it.
 public struct SettingsPaneView: View {
     public static let width: CGFloat = 520
     let pane: SettingsPane, state: AppSettingsState
     let onHeight: (CGFloat) -> Void
+    @Environment(\.platformCapabilities) private var platform
     public init(_ pane: SettingsPane, state: AppSettingsState, onHeight: @escaping (CGFloat) -> Void = { _ in }) { (self.pane, self.state, self.onHeight) = (pane, state, onHeight) }
 
     public var body: some View {
@@ -17,7 +29,7 @@ public struct SettingsPaneView: View {
             case .general: GeneralPane(state: state)
             case .sources: SourcesPane(state: state)
             case .sync: SyncPane(state: state)
-            case .agents: AgentsPane(state: state)
+            case .agents: if platform.supportsAgents { AgentsPane(state: state) }
             }
         }
         .formStyle(.grouped)
@@ -31,6 +43,7 @@ public struct SettingsPaneView: View {
 
 private struct GeneralPane: View {
     let state: AppSettingsState
+    @Environment(\.platformCapabilities) private var platform
     var body: some View {
         Section {
             Picker("Appearance", selection: Binding { state.appearance } set: { state.onSetAppearance?($0) }) {
@@ -39,7 +52,7 @@ private struct GeneralPane: View {
             .pickerStyle(.segmented)
         } footer: { Footnote("Pages and PDFs keep the template’s colors.") }
         Section { LabeledContent("Version", value: state.version) }
-        UpdatesSection(state: state.updates)
+        if platform.supportsSparkleUpdates { UpdatesSection(state: state.updates) }
     }
 }
 
@@ -75,7 +88,14 @@ private struct UpdatesSection: View {
 
 private struct SourcesPane: View {
     let state: AppSettingsState
+    @Environment(\.platformCapabilities) private var platform
     var body: some View {
+        if platform.supportsLightroom { lightroom }
+        Section {
+            SourceRow(name: "Apple Photos", icon: state.photosIcon, symbol: "photo", status: state.photosAccess.map(SourceStatus.init(photos:)), isBusy: false) { state.onSource?($0) }
+        } footer: { Footnote("Drag photos from Photos into a book: they are linked, and follow edits made in Photos.") }
+    }
+    private var lightroom: some View {
         Section {
             let facts = state.lightroom
             SourceRow(name: "Lightroom Classic", icon: state.lightroomIcon, symbol: "photo.stack", status: facts?.status, isBusy: state.isLightroomBusy) { state.onSource?($0) }
@@ -89,14 +109,12 @@ private struct SourcesPane: View {
             if let error = state.lightroomError { Problem(error) }
             if let notice = state.lightroomNotice { Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true) }
         } footer: { Footnote("Select photos in Lightroom Classic, then choose Assets → Import Selected from Lightroom Classic here, or File → Plug-in Extras → Send to ImageFlow there.") }
-        Section {
-            SourceRow(name: "Apple Photos", icon: state.photosIcon, symbol: "photo", status: state.photosAccess.map(SourceStatus.init(photos:)), isBusy: false) { state.onSource?($0) }
-        } footer: { Footnote("Drag photos from Photos into a book: they are linked, and follow edits made in Photos.") }
     }
 }
 
 private struct SyncPane: View {
     let state: AppSettingsState
+    @Environment(\.platformCapabilities) private var platform
     var body: some View {
         Section {
             Picker("Sync through", selection: Binding { state.syncChoice } set: { state.onChooseSync?($0) }) {
@@ -128,15 +146,15 @@ private struct SyncPane: View {
                     }
                 }
             }
-        } footer: { Footnote("Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.") }
+        } footer: { Footnote(platform.syncNote) }
         Section {
             Toggle(isOn: Binding { state.syncAutomatically } set: { state.onSetAutomatically?($0) }) {
                 Text("Sync automatically")
                 Text("Books take changes when they open or come to the front, and send their own after you stop editing.")
             }
-            .help("Books take changes from your other Macs when they open or come to the front, and send their own after you stop editing and when they close. A book changed on two Macs waits for File → Sync → Sync Now.")
+            .help(platform.syncAutomaticallyHelp)
             Toggle(isOn: Binding { state.keepOriginals } set: { state.onSetKeepOriginals?($0) }) {
-                Text("Keep originals on this Mac")
+                Text(platform.keepOriginals)
                 Text("Off: only previews, until you choose File → Sync → Download Originals.")
             }
             .help("Synced books download their originals in the background. Off: only previews, until File → Sync → Download Originals.")

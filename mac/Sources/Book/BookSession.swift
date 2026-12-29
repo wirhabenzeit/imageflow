@@ -225,7 +225,7 @@ public actor BookSession {
     func setWay(_ way: BookSaver.Way?) { self.way = way }
     func setProbe(_ probe: @escaping @Sendable (SaveStep) throws -> Void) { self.probe = probe }
     /// How many wait for their turn.
-    var waiting: (edits: Int, files: Int) { (edits.count, files.count) }
+    var waiting: (edits: Int, files: Int) { (edits.count(), files.count()) }
     /// How many wait for the book to take edits again, and for an update.
     var waitingElsewhere: (door: Int, updates: Int) { (atTheDoor.count, updateReport.waiting) }
     func holds(_ identity: FolderIdentity) -> Bool { !closed && self.identity == identity }
@@ -404,11 +404,19 @@ public actor BookSession {
     ///
     /// Returns when the edit is committed, whatever the disk does; the session saves it later.
     public func apply(_ commands: Data, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
+        try await apply(basedOn: revision, terms) { rules, book in try await rules.apply(commands, to: book, context: context) }
+    }
+    /// The same with commands that the rules may take as they are.
+    public func apply(_ commands: any RulesInput, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
+        try await apply(basedOn: revision, terms) { rules, book in try await rules.apply(commands, to: book, context: context) }
+    }
+
+    private func apply(basedOn revision: BookRevision, _ terms: EditTerms, _ change: @escaping @Sendable (any BookRules, BookSnapshot) async throws -> BookChange) async throws -> BookCommit {
         try await editing {
             guard revision == snapshot.revision else { throw BookError.staleRevision }
             let (rules, snapshot) = (self.rules, self.snapshot)
             let (change, origin) = try await ask {
-                let change = try await rules.apply(commands, to: snapshot, context: context)
+                let change = try await change(rules, snapshot)
                 return (change, try await terms.origin(change.reply))
             }
             try terms.mayCommit()
@@ -704,8 +712,8 @@ public actor BookSession {
     }
 
     private func saveByItself() async {
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         queued = false
         guard !closed, outside == nil, !lost, hasUnsavedEdits else { return changed() }
         do { _ = try await write() } catch { tell(error) }
@@ -1104,8 +1112,8 @@ public actor BookSession {
     }
 
     private func end() async {
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         // A save that was under way may have written everything.
         if dropped { dropped = hasUnsavedEdits || lost || outside != nil }
         // Edits that were taken back before they were saved left nothing to save, but are in the history. Those that are dropped are not.
@@ -1148,8 +1156,8 @@ public actor BookSession {
         guard access == .edit, !closed else { return }
         // Anything that is no JSON object would spoil the whole file.
         pictureFacts.merge(facts.filter { $0.value.map { JSONObject($0) != nil } ?? true }) { $1 }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         await writePictureFacts()
     }
 
@@ -1157,8 +1165,8 @@ public actor BookSession {
     /// No edit either. What cannot be written now is with the next reading of that source. What the book links now keeps its copy, also when whoever calls this had not heard of it yet.
     public func record(mirror readings: [MirrorReading], linked: Set<String>) async {
         guard access == .edit, !closed else { return }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard !closed, let folder = try? await locate() else { return }
         let coordination = self.coordination, linked = linked.union(BookMirror.linked(in: snapshot.project))
         let written = try? await offMain {
@@ -1171,8 +1179,8 @@ public actor BookSession {
     @discardableResult
     public func take(mirror copies: [MirrorCopy]) async throws -> Set<String> {
         guard access == .edit, !closed, !copies.isEmpty else { return [] }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard !closed else { return [] }
         let folder = try await locate(), coordination = self.coordination, linked = BookMirror.linked(in: snapshot.project)
         let wanted = copies.filter { linked.contains($0.key) }, probe = BookMirror.probe
@@ -1189,14 +1197,14 @@ public actor BookSession {
     /// `isWanted` is asked when nothing else changes the folder or the book any more, until `write` is done.
     private func replaceResources(if isWanted: (() -> Bool)?, _ write: @escaping @Sendable (URL) throws -> Void) async throws {
         guard access == .edit else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard !closed else { throw BookError.closed }
         if let pull { throw pull.problem }
         let folder = try await locate(), coordination = self.coordination
         do {
-            if isWanted != nil { await edits.enter(self) }
-            defer { if isWanted != nil { edits.leave() } }
+            if isWanted != nil { await edits.enter() }
+            defer { if isWanted != nil { edits.end() } }
             if let isWanted { guard !closed, isWanted() else { return } }
             try await offMain { try coordination.write(folder) { url in try write(url) } }
         } catch {
@@ -1248,8 +1256,8 @@ public actor BookSession {
     /// The files that the book does not use any more, the largest first; none while that cannot be told.
     public func unusedFiles() async -> [UnusedFile] {
         guard access == .edit else { return [] }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard let used = filesInUse() else { return [] }
         let folder = snapshot.folder.path
         return (try? await offMain { try UnusedFile.find(in: folder, manifests: used.manifests, used: used.paths) }) ?? []
@@ -1258,15 +1266,15 @@ public actor BookSession {
     /// No step of Undo: they are in the Trash.
     public func remove(unused listed: [UnusedFile], trash: @escaping @Sendable (URL) throws -> Void) async throws -> UnusedFile.Removed {
         guard access == .edit else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard !closed else { throw BookError.closed }
         if let pull { throw pull.problem }
         let folder = try await locate().path
-        await edits.enter(self)
+        await edits.enter()
         let removed: UnusedFile.Removed
         do {
-            defer { edits.leave() }
+            defer { edits.end() }
             guard let used = filesInUse() else { throw BookError.invalidChange("The book is being changed. Try again in a moment.") }
             removed = try await offMain { try UnusedFile.remove(listed, in: folder, manifests: used.manifests, used: used.paths, trash: trash) }
         }
@@ -1554,8 +1562,8 @@ public actor BookSession {
                 let result = try claim.answer(answer, state, home)
                 return (result, try result.state.bytes(BookClaim.approvals))
             }
-            await edits.enter(self)
-            defer { edits.leave() }
+            await edits.enter()
+            defer { edits.end() }
             if result.state != state { bookID = result.state.name }
             (self.state, self.home, self.approvals, question) = (result.state, result.home, approvals, nil)
             if let lock = result.lock { self.lock = lock }
@@ -1578,8 +1586,8 @@ public actor BookSession {
                 if try PendingSave.find(state: state) != nil { throw BookError.saveInterrupted("Save the book first.") }
                 return try BookClaim(folder, locations).renamed(state, home)
             }
-            await edits.enter(self)
-            defer { edits.leave() }
+            await edits.enter()
+            defer { edits.end() }
             (self.state, self.home, bookID) = (renamed.state, renamed.home, renamed.state.name)
             renewID()
             changed()
@@ -1591,8 +1599,8 @@ public actor BookSession {
     /// Looks at the folder now. The session does so by itself when the system reports a change, and when a save meets one;
     /// volumes that report none (network shares) need it when the app becomes active.
     public func checkOutside() async {
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         await look()
     }
 
@@ -1676,16 +1684,16 @@ public actor BookSession {
     private func changeSeen() async {
         guard !lookPending else { return }
         lookPending = true
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         lookPending = false
         await look(patiently: true)
     }
 
     /// Whether the folder is still missing.
     private func lookAgain() async -> Bool {
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         if lost { await look() }
         searching = lost && !closed
         return searching
@@ -1792,8 +1800,8 @@ public actor BookSession {
         await clearSign()
 
         // An edit that is being computed is of the book as it is.
-        await edits.enter(self)
-        defer { edits.leave() }
+        await edits.enter()
+        defer { edits.end() }
         await takeID(from: found)
         guard !closed else { return }
         takeInterrupted(found)
@@ -1932,8 +1940,8 @@ public actor BookSession {
         let end = patience.map { ContinuousClock.now + $0 }
         while true {
             do { try await quiet(until: end) } catch let error as BookError { return .refused(.book(error)) } catch let refusal as SyncRefusal { return .refused(refusal) }
-            await files.enter(self)
-            defer { files.leave() }
+            await files.enter()
+            defer { files.end() }
             try Task.checkCancellation()
             guard !closed, closing == 0 else { return .refused(.book(.closed)) }
             switch try await take(version) {
@@ -1950,7 +1958,7 @@ public actor BookSession {
     private enum Attempt { case answer(SyncTaken), edited, changedOutside }
 
     /// Nothing is open and no edit is under way or waits.
-    private var isQuiet: Bool { openEdits.isEmpty && edits.count == 0 && !queues.isBusy }
+    private var isQuiet: Bool { openEdits.isEmpty && edits.count() == 0 && !queues.isBusy }
 
     /// Returns when it is quiet. That can be over right after: it counts only when looked at with a turn in `edits`.
     private func quiet(until end: ContinuousClock.Instant?) async throws {
@@ -2027,8 +2035,8 @@ public actor BookSession {
         }
 
         // From here on no edit is computed or committed.
-        await edits.enter(self)
-        defer { edits.leave() }
+        await edits.enter()
+        defer { edits.end() }
         try Task.checkCancellation()
         guard !closed, closing == 0 else { return refuse(BookError.closed) }
         // The last look is one step with the hold: from here on nobody can begin to type, however long another program keeps the folder.
@@ -2099,8 +2107,8 @@ public actor BookSession {
         guard let (plan, marker, documents, _) = pull, let state else { return }
         do {
             let folder = try await locate()
-            await edits.enter(self)
-            defer { edits.leave() }
+            await edits.enter()
+            defer { edits.end() }
             guard !closed else { throw BookError.closed }
             // No edit is open: `take` holds them back until here.
             let (coordination, probe, way) = (self.coordination, self.probe, self.way)
@@ -2186,9 +2194,9 @@ public actor BookSession {
                 guard !closed else { throw BookError.closed }
                 if let problem = shown.problem ?? lastFailure { throw problem }
                 if let project = disk.documents[BookPath.project], keepingID(project) != project {
-                    await edits.enter(self)
+                    await edits.enter()
                     renewID(always: true)
-                    edits.leave()
+                    edits.end()
                     continue
                 }
                 let (folder, known, revision, coordination) = (try await locate(), disk.documents, durable, self.coordination)
@@ -2231,25 +2239,27 @@ public actor BookSession {
 
     // MARK: - Turns
 
+    /// An edit whose caller is cancelled before its turn is not made.
     private func editing<T>(_ body: () async throws -> T) async throws -> T {
-        await edits.enter(self)
-        defer { edits.leave() }
+        try await edits.wait()
+        defer { edits.end() }
         guard !closed, closing == 0 else { throw BookError.closed }
         guard access == .edit else { throw BookError.readOnly }
         if let pull { throw pull.problem }
         return try await body()
     }
 
+    /// Also for a caller who is cancelled: what is unsaved is saved all the same.
     private func withFiles<T>(_ body: () async throws -> T) async throws -> T {
-        await files.enter(self)
-        defer { files.leave() }
+        await files.enter()
+        defer { files.end() }
         guard !closed else { throw BookError.closed }
         return try await body()
     }
 
     /// Returns when the edits that were asked for before have been committed or refused.
     private func editsAskedFor() async {
-        await edits.enter(self)
-        edits.leave()
+        await edits.enter()
+        edits.end()
     }
 }

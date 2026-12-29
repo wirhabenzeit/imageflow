@@ -1,7 +1,8 @@
 #!/bin/bash
 # What the app's bundle has beside its program. The script phases of mac/ImageFlow.xcodeproj run this, in Xcode and in mac/build.sh, which builds that project:
 #   bundle.sh sdk                      what the program is compiled with: CEF and Sparkle, downloaded and verified into .build/cef and .build/sparkle on first use
-#   bundle.sh bundle CONTENTS SCRATCH  everything else, into the Contents folder of an app
+#   bundle.sh bundle CONTENTS SCRATCH HELPER
+#                                      everything else, into the Contents folder of an app; HELPER is the program of the target ImageFlowCEFHelper
 # IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -10,7 +11,6 @@ version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
 sparkle="$PWD/.build/sparkle"
 sparkle_version=2.11.1
-flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
 
 # Something is not installed or built: a development build goes without it, a release build fails.
 lacks() {
@@ -130,11 +130,14 @@ agent_helper() {
   # Built into Yams, which does not have its licence.
   cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
 }
-# Chromium runs its processes in five apps of its own, all with one program.
+# Chromium runs its processes in five apps of its own, all with one program, which the project builds (the target ImageFlowCEFHelper).
 helpers() {
-  # $1 Contents folder, $2 scratch folder
+  # $1 Contents folder, $2 scratch folder, $3 the program as Xcode built it, which stays as it is for the next build
   local frameworks="$1/Frameworks" suffix helper sub
-  clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$cef_name" -framework Foundation -o "$2/helper"
+  cp -f "$3" "$2/helper"
+  # As mac/build.sh does with the app's program: its dSYM has what points at the files of this build. Debug has no dSYM, and a debugger needs it there.
+  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then strip -S "$2/helper"; fi
+  # CEF's name for its library is as seen from the app's program; a helper is three folders deeper.
   install_name_tool -change "@executable_path/../Frameworks/$cef_name.framework/$cef_name" "@executable_path/../../../$cef_name.framework/$cef_name" "$2/helper"
   for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
     helper="ImageFlow Helper$suffix"
@@ -229,20 +232,22 @@ sparkle_sdk() {
   tar -xJf "$archive" -C "$sparkle" ./Sparkle.framework ./LICENSE ./bin
   touch "$sparkle/.verified-$hash"
 }
-# In the app: Sparkle's library, the program that replaces the app and the one that shows its progress. Its XPC services are for sandboxed apps, and its headers for the compiler.
+# In the app: Sparkle's library, the program that replaces the app and the one that shows its progress, for Apple silicon. Its XPC services are for sandboxed apps, and its
+# headers for the compiler. Made in the scratch folder from the release in .build/sparkle, which stays as it was verified, and put into the app when it is whole and signed.
 sparkle_framework() {
-  # $1 Contents folder
-  local to="$1/Frameworks/Sparkle.framework" versions="$1/Frameworks/Sparkle.framework/Versions" part program
-  rm -rf "$to"
-  mkdir -p "$versions/B" "$1/Resources/licenses/Sparkle"
+  # $1 Contents folder, $2 scratch folder
+  local from="$sparkle/Sparkle.framework/Versions/B" made="$2/Sparkle.framework" to="$1/Frameworks/Sparkle.framework" part
+  rm -rf "$made" "$to"
+  mkdir -p "$made/Versions/B" "$1/Resources/licenses/Sparkle"
+  ln -s B "$made/Versions/Current"
   for part in Sparkle Autoupdate Updater.app Resources; do
-    ditto "$sparkle/Sparkle.framework/Versions/B/$part" "$versions/B/$part"
-    ln -s "Versions/Current/$part" "$to/$part"
+    ditto --arch arm64 "$from/$part" "$made/Versions/B/$part"
+    ln -s "Versions/Current/$part" "$made/$part"
   done
-  ln -s B "$versions/Current"
-  for program in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do lipo "$versions/B/$program" -thin arm64 -output "$versions/B/$program"; done
-  # What was taken out broke the seal. mac/sign.mjs signs a release again.
-  for part in Autoupdate Updater.app ''; do codesign -fs - "$versions/B/$part"; done
+  # Sparkle's own signature is ad hoc too, and seals the framework with the parts that are left out. Its two programs keep theirs. mac/sign.mjs signs all of it for a release.
+  codesign -fs - "$made/Versions/B"
+  codesign --verify --deep --strict "$made"
+  ditto "$made" "$to"
   cp "$sparkle/LICENSE" "$1/Resources/licenses/Sparkle/LICENSE"
 }
 # What Help › Acknowledgements shows. After agent_helper and sparkle_framework, whose licences it reads.
@@ -252,7 +257,7 @@ acknowledgements() {
   node mac/acknowledgements.mjs "$1" "$sdk"
 }
 bundle() {
-  # $1 Contents folder, $2 scratch folder
+  # $1 Contents folder, $2 scratch folder, $3 the helpers' program
   mkdir -p "$1/Resources" "$2"
   framework "$1" "$2"
   template_compiler "$1"
@@ -263,16 +268,17 @@ bundle() {
   own_templates "$1"
   starters "$1"
   agent_helper "$1"
-  sparkle_framework "$1"
+  sparkle_framework "$1" "$2"
   acknowledgements "$1"
-  helpers "$1" "$2"
+  helpers "$1" "$2" "$3"
   identity "$1"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if ! command -v node >/dev/null; then echo "mac/bundle.sh: no node in $PATH. Install it with Homebrew or nvm, or add its folder to PATH in ~/.zprofile" >&2; exit 1; fi
   case "${1:-}" in
     sdk) generated; cef_sdk; sparkle_sdk ;;
-    bundle) bundle "$2" "$3" ;;
-    *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH" >&2; exit 2 ;;
+    bundle) bundle "$2" "$3" "$4" ;;
+    *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH HELPER" >&2; exit 2 ;;
   esac
 fi

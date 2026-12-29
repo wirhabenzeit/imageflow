@@ -3,7 +3,7 @@ import Foundation
 /// One JSON value of a template parameter (#536): what a field shows, what `when` clauses compare
 /// against, and what a committed change reports back. The page speaks JSON, so the value decodes
 /// straight out of a message.
-public enum ParameterValue: Codable, Equatable, Hashable {
+public enum ParameterValue: Codable, Equatable, Hashable, Sendable {
     case bool(Bool)
     case number(Double)
     case string(String)

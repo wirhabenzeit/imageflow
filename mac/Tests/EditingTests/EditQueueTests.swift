@@ -38,6 +38,27 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// The queue lets go of an edit that has its answer, but not of one that came since.
+    func testAnIdleQueueKeepsNoEditToWaitFor() async throws {
+        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
+        XCTAssertFalse(book.queue.keepsLast)
+        let answers = (1...2).map { n in book.queue.submit(EditRequest(basedOn: start, edit: .operations([count(Double(n))]), label: "Edit \(n)", ifStale: .apply)) }
+        _ = await gate.begun(1)
+        await gate.letGo()
+        _ = try await applied(answers[0])
+        XCTAssertTrue(book.queue.keepsLast, "the second is not answered")
+        _ = await gate.begun(2)
+        await gate.letGo()
+        _ = try await applied(answers[1])
+        XCTAssertFalse(book.queue.keepsLast)
+        // One that comes to the idle queue, and a refused one.
+        let third = book.queue.submit(EditRequest(basedOn: start, edit: .operations([count(3)]), label: "Edit 3"))
+        let refused = try await soon("the refusal") { await third.value }
+        XCTAssertEqual(refused.refusal?.code, EditRefusal.stale)
+        XCTAssertFalse(book.queue.keepsLast)
+        await book.session.abandon()
+    }
+
     func testARepeatedRequestGetsTheFirstAnswer() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
         let id = OperationID()

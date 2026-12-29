@@ -33,9 +33,10 @@ final class SettingControlsTests: XCTestCase {
     private func list(of model: SettingsModel) throws -> SettingList { try XCTUnwrap(model.states[0].list) }
     /// The model on show in a window, so that its fields can be typed into.
     private func show(_ model: SettingsModel) -> NSView {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         let view = NSHostingView(rootView: SettingsView(settings: model))
         window.contentView = view
         settle()

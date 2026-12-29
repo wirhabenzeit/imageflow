@@ -61,7 +61,7 @@ extension EditQueue {
     /// rules' reason if the edit is beside the change and cannot be carried out in the book as it is now.
     func revision(beside request: EditRequest) async throws -> BookRevision? {
         guard let seen = known(request.basedOn) else { return nil }
-        let commands: Data
+        let commands: BookEdit
         switch request.edit {
         case .operations(let operations): commands = EditRequest.commands(operations, label: nil)
         case .text(let id, let contents): commands = EditRequest.text(id, contents: contents, label: nil)

@@ -29,7 +29,7 @@ public actor SyncEngine {
         public var patience: Duration?
         public init(mac: String? = nil) { self.mac = mac }
     }
-    let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
+    let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, templates: TemplateTransfer?, options: Options
 
     let turns = Turns()
     public internal(set) var status = SyncStatus()
@@ -73,8 +73,8 @@ public actor SyncEngine {
     /// Take every file of a version from the remote, also one that seems to be here.
     var stagesAll = false
 
-    public init(_ session: BookSession, _ remote: SyncRemote, pictures: (any SyncPictures)? = nil, options: Options = Options()) {
-        (self.session, self.remote, self.pictures, self.options) = (session, remote, pictures, options)
+    public init(_ session: BookSession, _ remote: SyncRemote, pictures: (any SyncPictures)? = nil, templates: (any SyncTemplateBundles)? = nil, options: Options = Options()) {
+        (self.session, self.remote, self.pictures, self.templates, self.options) = (session, remote, pictures, templates.map(TemplateTransfer.init), options)
     }
 
     // MARK: - What the app asks for

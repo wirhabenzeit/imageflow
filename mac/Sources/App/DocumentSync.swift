@@ -34,7 +34,7 @@ final class DocumentSync {
         let session = document.session!, pictures = document.editing.pictures.map { pictures in
             pictures.forSync { [weak document] in await document?.book?.syncCover() }
         }
-        let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures))
+        let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures, templates: AppSync.compiledTemplates()))
         app.logger.names[id] = SyncLogger.bookID(in: await session.current.snapshot.folder)
         return DocumentSync(app, document, id, await session.current.snapshot.folder)
     }

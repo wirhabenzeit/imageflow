@@ -19,6 +19,9 @@ public protocol BookRules: Sendable {
     /// Carries out `commands`, whose form only the caller and the rules know.
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange
 
+    /// The same for commands that are Swift values already. Rules that know their type need not read them from JSON; the others get their `data`.
+    func apply(_ commands: any RulesInput, to book: BookSnapshot, context: RulesContext) async throws -> BookChange
+
     /// Takes back (`.undo`) or repeats (`.redo`) a step on a book that has moved on since. The store does both itself, byte
     /// for byte, except in two cases, in which `ProjectSession.undo` in desktop/ says what must survive:
     /// - a change that is not undoable touched the step's files since (a linked photo located again, say);
@@ -34,13 +37,36 @@ public protocol BookRules: Sendable {
 
 extension BookRules {
     public nonisolated var stagedStates: (any StagedStateReader)? { nil }
+    public func apply(_ commands: any RulesInput, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        try await apply(commands.data, to: book, context: context)
+    }
+}
+
+/// What the rules are given, as a Swift value of theirs. The store passes it on and does not look into it.
+public protocol RulesInput: Equatable, Sendable {
+    /// The same as JSON, for rules that do not know the type.
+    var data: Data { get }
+}
+extension RulesInput {
+    fileprivate func isEqual(to other: any RulesInput) -> Bool { other as? Self == self }
 }
 
 /// What the rules need besides the book's files, passed on as given: the template's declarations and the photos' sizes,
-/// say, as JSON.
+/// say. As JSON from outside, and as a value from the app's own code.
 public struct RulesContext: Equatable, Sendable {
-    public var facts: Data
-    public init(facts: Data = Data()) { self.facts = facts }
+    /// nil for facts that came as JSON.
+    public let input: (any RulesInput)?
+    private let given: Data
+    /// As JSON, whichever way they came.
+    public var facts: Data { input?.data ?? given }
+
+    public init(facts: Data = Data()) { (input, given) = (nil, facts) }
+    public init(_ input: any RulesInput) { (self.input, given) = (input, Data()) }
+
+    public static func == (a: RulesContext, b: RulesContext) -> Bool {
+        if let mine = a.input, let other = b.input { return mine.isEqual(to: other) }
+        return a.facts == b.facts
+    }
 }
 
 public enum FileEdit: Equatable, Sendable {

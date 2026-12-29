@@ -4,6 +4,17 @@ import ImageFlowSyncSetup
 import Observation
 import SwiftUI
 
+/// What the sheet calls the two sides.
+extension PlatformCapabilities {
+    /// For an iPad the other one may be a Mac.
+    private var otherDevice: String { "other " + devicesName.dropLast() }
+    var otherSide: String { otherDevice.capitalized }
+    var keepThisEverywhere: String { "Keep \(capitalizedDeviceName) Everywhere" }
+    var useOtherEverywhere: String { "Use \(otherSide) Everywhere" }
+    var keepsBackup: String { "Also save a backup copy of \(deviceName)’s version" }
+    var keepBothHelp: String { "Saves \(deviceName)’s version as a book of its own beside this one, and goes on with the \(otherDevice)’s version here." }
+}
+
 /// Observable state for resolving sync conflicts, shared between macOS and iPadOS.
 @MainActor @Observable
 public final class ConflictSheetState {
@@ -13,9 +24,11 @@ public final class ConflictSheetState {
     /// How the places of the conflicts are called; nil while that is not known, and they have the names of the merge.
     public var names: ConflictNames?
 
+    @ObservationIgnored let platform: PlatformCapabilities
     @ObservationIgnored public var onFinish: ((ConflictAnswer?) -> Void)?
 
-    public init(_ choices: ConflictChoices, isNew: Bool) {
+    public init(_ choices: ConflictChoices, isNew: Bool, platform: PlatformCapabilities = .current) {
+        self.platform = platform
         self.choices = choices
         self.isNew = isNew
         selectedVersionID = ConflictWords(choices.divergence, isNew: isNew).versions.first?.id
@@ -65,12 +78,12 @@ public final class ConflictSheetState {
     public var buttonTitles: [String] {
         var titles: [String] = []
         if words.canMerge {
-            titles += ["Keep This Mac Everywhere", "Use Other Mac Everywhere"]
+            titles += [platform.keepThisEverywhere, platform.useOtherEverywhere]
             for conflict in choices.divergence.conflicts {
-                titles.append("This Mac: " + summary(conflict, .local))
-                titles.append("Other Mac: " + summary(conflict, .remote))
+                titles.append(platform.capitalizedDeviceName + ": " + summary(conflict, .local))
+                titles.append(platform.otherSide + ": " + summary(conflict, .remote))
             }
-            titles.append("Also save a backup copy of this Mac’s version")
+            titles.append(platform.keepsBackup)
             titles += ["Keep Both", "Cancel", "Merge & Sync"]
         } else {
             titles += ["Cancel", "Keep Both"]
@@ -81,13 +94,13 @@ public final class ConflictSheetState {
     public var chosenTitles: [String] {
         var titles: [String] = []
         if words.canMerge {
-            if choices.everywhere == .local { titles.append("Keep This Mac Everywhere") }
-            if choices.everywhere == .remote { titles.append("Use Other Mac Everywhere") }
+            if choices.everywhere == .local { titles.append(platform.keepThisEverywhere) }
+            if choices.everywhere == .remote { titles.append(platform.useOtherEverywhere) }
             for conflict in choices.divergence.conflicts {
-                if choices.sides[conflict.id] == .local { titles.append("This Mac: " + summary(conflict, .local)) }
-                if choices.sides[conflict.id] == .remote { titles.append("Other Mac: " + summary(conflict, .remote)) }
+                if choices.sides[conflict.id] == .local { titles.append(platform.capitalizedDeviceName + ": " + summary(conflict, .local)) }
+                if choices.sides[conflict.id] == .remote { titles.append(platform.otherSide + ": " + summary(conflict, .remote)) }
             }
-            if choices.keepsCopy { titles.append("Also save a backup copy of this Mac’s version") }
+            if choices.keepsCopy { titles.append(platform.keepsBackup) }
         }
         return titles
     }
@@ -95,16 +108,16 @@ public final class ConflictSheetState {
     @discardableResult
     public func press(title: String) -> Bool {
         switch title {
-        case "Keep This Mac Everywhere": chooseEverywhere(.local); return true
-        case "Use Other Mac Everywhere": chooseEverywhere(.remote); return true
-        case "Also save a backup copy of this Mac’s version": choices.keepsCopy.toggle(); return true
+        case platform.keepThisEverywhere: chooseEverywhere(.local); return true
+        case platform.useOtherEverywhere: chooseEverywhere(.remote); return true
+        case platform.keepsBackup: choices.keepsCopy.toggle(); return true
         case "Merge & Sync" where words.canMerge: merge(); return true
         case "Keep Both": keepBoth(); return true
         case "Cancel": cancel(); return true
         default:
             for conflict in choices.divergence.conflicts {
-                if title == "This Mac: " + summary(conflict, .local) { choose(.local, for: conflict.id); return true }
-                if title == "Other Mac: " + summary(conflict, .remote) { choose(.remote, for: conflict.id); return true }
+                if title == platform.capitalizedDeviceName + ": " + summary(conflict, .local) { choose(.local, for: conflict.id); return true }
+                if title == platform.otherSide + ": " + summary(conflict, .remote) { choose(.remote, for: conflict.id); return true }
             }
             return false
         }
@@ -135,10 +148,10 @@ public struct ConflictSheetContentView: View {
 
             if words.canMerge {
                 HStack(spacing: 6) {
-                    bulkButton("Keep This Mac Everywhere", isSelected: state.choices.everywhere == .local) {
+                    bulkButton(state.platform.keepThisEverywhere, isSelected: state.choices.everywhere == .local) {
                         state.chooseEverywhere(.local)
                     }
-                    bulkButton("Use Other Mac Everywhere", isSelected: state.choices.everywhere == .remote) {
+                    bulkButton(state.platform.useOtherEverywhere, isSelected: state.choices.everywhere == .remote) {
                         state.chooseEverywhere(.remote)
                     }
                 }
@@ -169,13 +182,13 @@ public struct ConflictSheetContentView: View {
             Divider()
 
             if words.canMerge {
-                Toggle("Also save a backup copy of this Mac’s version", isOn: $state.choices.keepsCopy)
+                Toggle(state.platform.keepsBackup, isOn: $state.choices.keepsCopy)
             }
 
             HStack(spacing: 8) {
                 if words.canMerge {
                     Button("Keep Both") { state.keepBoth() }
-                        .help("Saves this Mac’s version as a book of its own beside this one, and goes on with the other Mac’s version here.")
+                        .help(state.platform.keepBothHelp)
                     Spacer(minLength: 0)
                     Button("Cancel", role: .cancel) { state.cancel() }
                         .keyboardShortcut(.cancelAction)
@@ -189,7 +202,7 @@ public struct ConflictSheetContentView: View {
                     Button("Keep Both") { state.keepBoth() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .help("Saves this Mac’s version as a book of its own beside this one, and goes on with the other Mac’s version here.")
+                        .help(state.platform.keepBothHelp)
                 }
             }
         }
@@ -232,10 +245,10 @@ public struct ConflictSheetContentView: View {
                 }
             }
             HStack(spacing: 6) {
-                sideCard(whose: "This Mac", value: state.summary(conflict, .local), isSelected: state.choices.sides[conflict.id] == .local) {
+                sideCard(whose: state.platform.capitalizedDeviceName, value: state.summary(conflict, .local), isSelected: state.choices.sides[conflict.id] == .local) {
                     state.choose(.local, for: conflict.id)
                 }
-                sideCard(whose: "Other Mac", value: state.summary(conflict, .remote), isSelected: state.choices.sides[conflict.id] == .remote) {
+                sideCard(whose: state.platform.otherSide, value: state.summary(conflict, .remote), isSelected: state.choices.sides[conflict.id] == .remote) {
                     state.choose(.remote, for: conflict.id)
                 }
             }

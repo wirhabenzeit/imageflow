@@ -13,10 +13,13 @@ import type { MergeConflict, MergeSide } from './sync-merge';
 import type { HostSurface } from './runtime-exports';
 
 export const desktopScheme = 'imageflow';
-// The native app answers its pages at addresses of their own (mac/README.md, "Pages of an open book"). Electron's processes read this file too, and have no location.
+// The native app answers its pages at addresses of their own (mac/README.md, "Pages of an open book"): `PageOrigins.https`, or `PageOrigins.app` in WebKit, which gives an app no `https`
+// to answer. Electron's processes read this file too, and have no location.
 const at = (globalThis as { location?: { protocol: string; hostname: string } }).location;
-const inApp = at?.protocol === 'https:' && ['editor', 'render'].includes(at.hostname);
-export const editorURL = inApp ? 'https://editor/' : desktopScheme + '://editor/';
+const nativeOrigins = [{ editor: 'https://editor', render: 'https://render' }, { editor: 'imageflow-editor://editor', render: 'imageflow-render://render' }];
+const own = at && at.protocol + '//' + at.hostname;
+const origins = nativeOrigins.find(({ editor, render }) => own === editor || own === render) ?? { editor: desktopScheme + '://editor', render: desktopScheme + '://render' };
+export const editorURL = origins.editor + '/';
 export const startURL = desktopScheme + '://editor/start';
 export const starterURL = desktopScheme + '://editor/new';
 export const markdownURL = desktopScheme + '://editor/markdown';
@@ -25,7 +28,7 @@ export const assetsURL = desktopScheme + '://editor/assets';
 export const templatesURL = desktopScheme + '://editor/templates';
 export const syncURL = desktopScheme + '://editor/sync';
 export const settingsURL = desktopScheme + '://editor/settings';
-export const renderOrigin = inApp ? 'https://render' : desktopScheme + '://render';
+export const renderOrigin = origins.render;
 export const isRenderOrigin = (origin: string) => origin === renderOrigin;
 
 // Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable

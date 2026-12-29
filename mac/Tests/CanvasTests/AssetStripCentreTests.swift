@@ -27,9 +27,10 @@ final class AssetStripCentreTests: XCTestCase {
 
     /// Photos of several days, with other shapes; grouped by day.
     private func strip(of count: Int = 60, width: CGFloat = 900) -> (window: NSWindow, strip: AssetStripView) {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
         let strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: width, height: AssetStripView.stripHeight))
         window.contentView?.addSubview(strip)
         strip.model.apply(AssetState(photos: (0..<count).map { n in

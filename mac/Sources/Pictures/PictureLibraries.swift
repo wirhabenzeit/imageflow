@@ -27,7 +27,6 @@ public final class PictureLibraries: @unchecked Sendable {
     private let photos: PhotosProvider
     private let photosSource: PhotosSource
     private let lightroom: LightroomProvider
-    private let listener: LightroomListener
     private let staging: URL
     /// Tests do not wait as long.
     var filePace = BookFileSources.Pace()
@@ -37,20 +36,30 @@ public final class PictureLibraries: @unchecked Sendable {
 
     /// Fails only where the folder of the previews cannot be made.
     public convenience init(_ options: Options, photos: PhotosSource) throws {
+        #if os(macOS)
         try self.init(options, photos: photos, listener: .init(file: Self.bridgeFile(in: options.userData), version: options.version))
+        #else
+        try self.init(options, photos: photos, lightroom: LightroomProvider())
+        #endif
     }
-    init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
+    #if os(macOS)
+    convenience init(_ options: Options, photos: PhotosSource, listener: LightroomListener.Options) throws {
+        try self.init(options, photos: photos, lightroom: LightroomProvider(listener: LightroomListener(listener), places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil))
+    }
+    private var listener: LightroomListener { lightroom.listener }
+    #endif
+    private init(_ options: Options, photos source: PhotosSource, lightroom: LightroomProvider) throws {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
         renditions = try PictureRenditions(folder: options.caches?.appendingPathComponent("renditions", isDirectory: true) ?? PictureRenditions.folder(userData: options.userData))
         originals = try PictureOriginalStore(folder: options.caches?.appendingPathComponent("originals", isDirectory: true) ?? PictureOriginalStore.folder(userData: options.userData))
-        listener = LightroomListener(listening)
         photosSource = source
         photos = PhotosProvider(library: source)
-        lightroom = LightroomProvider(listener: listener, places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil)
+        self.lightroom = lightroom
         providers = [photos, lightroom]
         staging = options.staging
     }
 
+    #if os(macOS)
     /// Where the plugin looks for the running app (resources/ImageFlow.lrplugin/Bridge.lua).
     static func bridgeFile(in userData: URL) -> URL { userData.appendingPathComponent("lightroom-bridge.json") }
 
@@ -58,10 +67,12 @@ public final class PictureLibraries: @unchecked Sendable {
     public func start() async throws { try await listener.start() }
     /// For an app that is ending: the bridge file is gone when this returns, unless another run has written its own.
     public func stop() { listener.stopNow() }
+    #endif
 
     /// The app is in front again: PhotoKit does not tell of access given or taken in System Settings.
     public func checkAccess() { photos.checkStatus() }
 
+    #if os(macOS)
     // MARK: Lightroom
 
     /// The connected plugin with its catalog, or nil.
@@ -93,6 +104,7 @@ public final class PictureLibraries: @unchecked Sendable {
         if shown == 0 { throw LightroomError.failed("Lightroom Classic could not select the photos. A filter or a collapsed stack in Lightroom may hide them.") }
         return shown == photos.count ? nil : "Showing \(shown) of \(photos.count) photos in Lightroom Classic. The others are hidden by a filter or a stack, no longer in the catalog, or in another one."
     }
+    #endif
 
     // MARK: Apple Photos
 

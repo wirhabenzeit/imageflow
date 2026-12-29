@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 /// Templates (src/TemplateSettings.tsx): the library that new books are made from.
 @MainActor
 final class TemplatesWindow: NSWindowController {
-    /// Checks choose the file of an export without the panel, and what is imported.
-    static var place: URL?
+    /// Checks choose the file of an export without the panel.
+    static var place: URL? { get { AppPorts.presetPlaces[.exportTemplate] } set { AppPorts.presetPlaces[.exportTemplate] = newValue } }
 
     let state = TemplatesState()
     private let templates: AppTemplates, sync: AppSync
@@ -64,19 +64,15 @@ final class TemplatesWindow: NSWindowController {
             }
         case .remove:
             attempt { [self] in
-                guard await SyncQuestion.removing(template).ask(on: window) == 0 else { return }
+                guard await AppPorts.answer(to: SyncQuestion.removing(template), on: window) == 0 else { return }
                 try await templates.library.remove(template.id)
                 state.results = [.init("\(template.label) \(template.version) was moved to the Trash.")]
             }
         }
     }
     private func place(for template: LibraryTemplate, _ window: NSWindow) async -> URL? {
-        if BookJobs.automated { return Self.place }
-        let panel = NSSavePanel(), name = (template.label + " " + template.version).trimmingCharacters(in: .whitespaces)
-        (panel.title, panel.prompt, panel.nameFieldStringValue) = ("Export Template", "Export", String(name.map { "/\\:".contains($0) ? "-" : $0 }))
-        panel.allowedContentTypes = [Self.archive]
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.url : nil
+        let name = (template.label + " " + template.version).trimmingCharacters(in: .whitespaces)
+        return await AppPorts.place(.init(purpose: .exportTemplate, title: "Export Template", prompt: "Export", name: String(name.map { "/\\:".contains($0) ? "-" : $0 }), types: [Self.archive]), on: window)
     }
     private static var archive: UTType { UTType(filenameExtension: TemplateArchive.fileExtension) ?? .data }
 
@@ -109,22 +105,18 @@ final class TemplatesWindow: NSWindowController {
     @MainActor private final class TrustAnswer { var isAllowed = false, template: LibraryTemplate? }
 
     private func agrees(to asked: TemplateImport, _ answer: TrustAnswer, _ window: NSWindow) async -> Bool {
-        if let question = SyncQuestion.replacing(asked), await question.ask(on: window) != 0 { return false }
+        if let question = SyncQuestion.replacing(asked), await AppPorts.answer(to: question, on: window) != 0 { return false }
         let alert = SyncQuestion.importing(asked.template).alert
         if !asked.template.network.isEmpty {
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = SyncQuestion.allowSites
         }
-        let response = await withCheckedContinuation { answer in alert.beginSheetModal(for: window) { answer.resume(returning: $0) } }
+        let response = await AppPorts.answer(to: alert, on: window)
         (answer.isAllowed, answer.template) = (alert.suppressionButton?.state == .on && !asked.template.network.isEmpty, asked.template)
         return response == .alertFirstButtonReturn
     }
     private func sources(_ window: NSWindow) async -> [URL]? {
-        let panel = NSOpenPanel()
-        (panel.title, panel.message, panel.prompt) = ("Import Templates", "Choose template folders or .imageflow-template files.", "Import")
-        (panel.canChooseDirectories, panel.canChooseFiles, panel.allowsMultipleSelection) = (true, true, true)
-        panel.allowedContentTypes = [Self.archive, .folder]
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.urls : nil
+        await AppPorts.open(.init(purpose: .importTemplates, title: "Import Templates", message: "Choose template folders or .imageflow-template files.", prompt: "Import",
+                                  types: [Self.archive, .folder], folders: true, several: true), on: window)
     }
 }

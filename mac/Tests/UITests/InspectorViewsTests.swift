@@ -22,7 +22,7 @@ final class InspectorViewsTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() async throws {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("inspector-views-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         ThumbnailLoader.clearCache()
@@ -40,7 +40,9 @@ final class InspectorViewsTests: XCTestCase {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
-        window.orderFrontRegardless()
+        // Behind the windows of whoever works at the Mac.
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
+        window.orderBack(nil)
         settle()
         return host
     }

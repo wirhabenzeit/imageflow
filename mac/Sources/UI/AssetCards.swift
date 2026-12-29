@@ -124,6 +124,20 @@ public final class AssetFileCardModel {
     }
 }
 
+/// How tall the parts of a card are. All grow alike with the text size the reader chose, so a line always has room for its words.
+private struct AssetCardMetrics: DynamicProperty {
+    /// The name, which stands out, and the smaller words.
+    @ScaledMetric(relativeTo: .caption) var title: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption) var words: CGFloat = 10
+    @ScaledMetric(relativeTo: .caption) var pencil: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption) var heading: CGFloat = 17
+    @ScaledMetric(relativeTo: .caption) var name: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption) var line: CGFloat = 14
+    /// The words of the excerpt, and the least room for a line of them.
+    @ScaledMetric(relativeTo: .caption) var serif: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .caption) var excerpt: CGFloat = 13
+}
+
 /// One text as a card, as Electron's `.source-text`: its name with the pencil, how it goes on in the book's serif face, and one plain line
 /// "620 words · Pages 6–7, 14–15". Electron names the card by the file and begins the excerpt with the text's heading. Here the heading is the name, said once,
 /// and the file's name stands small below it where the card is tall enough.
@@ -133,33 +147,43 @@ public struct AssetTextCard: View {
 
     public init(model: AssetTextCardModel, sourceIcon: ((AssetSource) -> CGImage?)? = nil) { (self.model, self.sourceIcon) = (model, sourceIcon) }
 
-    public var body: some View {
+    public var body: some View { AssetTextFace(model: model, sourceIcon: sourceIcon).compactTextSize() }
+}
+
+private struct AssetTextFace: View {
+    let model: AssetTextCardModel
+    let sourceIcon: ((AssetSource) -> CGImage?)?
+    private let metrics = AssetCardMetrics()
+
+    init(model: AssetTextCardModel, sourceIcon: ((AssetSource) -> CGImage?)?) { (self.model, self.sourceIcon) = (model, sourceIcon) }
+
+    var body: some View {
         let words = model.words
         GeometryReader { card in
             let height = card.size.height, inset: CGFloat = height < 90 ? 6 : 8
             let namesFile = !words.fileName.isEmpty && height >= 100
             // What is left between the names and the last line. The text is cut to the lines that fit, and one that has no room for a line is not shown.
-            let room = height - 2 * inset - 17 - (namesFile ? 14 : 0) - 14 - 4
+            let room = height - 2 * inset - metrics.heading - (namesFile ? metrics.line : 0) - metrics.line - 4
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
-                    if let source = words.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 14, height: 14).help(source.title).part("source", of: model.parts) }
-                    Text(words.title).font(.system(size: 12, weight: .semibold).monospacedDigit()).lineLimit(1)
+                    if let source = words.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).assetMarkSize(14).help(source.title).part("source", of: model.parts) }
+                    Text(words.title).font(.system(size: metrics.title, weight: .semibold).monospacedDigit()).lineLimit(1)
                         .part("title", of: model.parts)
                     Spacer(minLength: 0)
-                    AssetEditButton(isEnabled: model.canEdit, edit: model.edit).part("edit", of: model.parts)
+                    AssetEditButton(isEnabled: model.canEdit, metrics: metrics, edit: model.edit).part("edit", of: model.parts)
                 }
-                .frame(height: 17)
+                .frame(height: metrics.heading)
                 if namesFile {
-                    Text(words.fileName).font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                        .frame(height: 14).part("file", of: model.parts)
+                    Text(words.fileName).font(.system(size: metrics.words)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                        .frame(height: metrics.line).part("file", of: model.parts)
                 }
-                if room >= 13, !words.excerpt.isEmpty {
-                    AssetExcerpt(text: words.excerpt, tone: words.tone)
+                if room >= metrics.excerpt, !words.excerpt.isEmpty {
+                    AssetExcerpt(text: words.excerpt, tone: words.tone, size: metrics.serif)
                         .frame(maxWidth: .infinity, maxHeight: room, alignment: .topLeading)
                         .part("excerpt", of: model.parts).padding(.top, 2)
                 }
                 Spacer(minLength: 0)
-                AssetCardLine(state: words.state, text: words.line).frame(height: 14).part("line", of: model.parts)
+                AssetCardLine(state: words.state, text: words.line, metrics: metrics).frame(height: metrics.line).part("line", of: model.parts)
             }
             .padding(EdgeInsets(top: inset, leading: 10, bottom: inset, trailing: 8))
             .frame(width: card.size.width, height: height)
@@ -180,7 +204,17 @@ public struct AssetFileCard: View {
 
     public init(model: AssetFileCardModel, sourceIcon: ((AssetSource) -> CGImage?)? = nil) { (self.model, self.sourceIcon) = (model, sourceIcon) }
 
-    public var body: some View {
+    public var body: some View { AssetFileFace(model: model, sourceIcon: sourceIcon).compactTextSize() }
+}
+
+private struct AssetFileFace: View {
+    let model: AssetFileCardModel
+    let sourceIcon: ((AssetSource) -> CGImage?)?
+    private let metrics = AssetCardMetrics()
+
+    init(model: AssetFileCardModel, sourceIcon: ((AssetSource) -> CGImage?)?) { (self.model, self.sourceIcon) = (model, sourceIcon) }
+
+    var body: some View {
         let words = model.words
         GeometryReader { card in
             let inset: CGFloat = card.size.height < 90 ? 6 : 8
@@ -190,15 +224,15 @@ public struct AssetFileCard: View {
                     .frame(maxWidth: 96, maxHeight: 96).part("icon", of: model.parts)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 4)
                 // Cut in the middle: the end of the name says what kind of file it is.
-                Text(words.title).font(.system(size: 12).monospacedDigit()).lineLimit(1).truncationMode(.middle)
-                    .frame(height: 16).part("title", of: model.parts)
-                AssetCardLine(state: words.state, text: words.line).frame(height: 14).part("line", of: model.parts)
+                Text(words.title).font(.system(size: metrics.title).monospacedDigit()).lineLimit(1).truncationMode(.middle)
+                    .frame(height: metrics.name).part("title", of: model.parts)
+                AssetCardLine(state: words.state, text: words.line, metrics: metrics).frame(height: metrics.line).part("line", of: model.parts)
             }
             .padding(EdgeInsets(top: inset, leading: 8, bottom: inset, trailing: 8))
             .frame(width: card.size.width, height: card.size.height)
             .overlay(alignment: .topTrailing) {
                 if let source = words.source {
-                    AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16).help(source.title)
+                    AssetSourceMark(source: source, icon: sourceIcon?(source)).assetMarkSize(16).help(source.title)
                         .part("source", of: model.parts).padding(EdgeInsets(top: inset, leading: 0, bottom: 0, trailing: 8))
                 }
             }
@@ -213,10 +247,11 @@ public struct AssetFileCard: View {
 
 private struct AssetEditButton: View {
     let isEnabled: Bool
+    let metrics: AssetCardMetrics
     let edit: () -> Void
 
     var body: some View {
-        Button(action: edit) { Image(systemName: "square.and.pencil").font(.system(size: 11)).frame(width: 20, height: 17).contentShape(.rect) }
+        Button(action: edit) { Image(systemName: "square.and.pencil").font(.system(size: metrics.pencil)).frame(minWidth: 20).frame(height: metrics.heading).contentShape(.rect) }
             .buttonStyle(.plain).foregroundStyle(.secondary).disabled(!isEnabled)
             .help("Edit Text…").accessibilityLabel("Edit Text")
     }
@@ -226,9 +261,10 @@ private struct AssetEditButton: View {
 private struct AssetExcerpt: View {
     let text: String
     let tone: AssetTextWords.Tone
+    let size: CGFloat
 
     var body: some View {
-        Text(text).font(.custom("Georgia", fixedSize: 10.5))
+        Text(text).font(.custom("Georgia", fixedSize: size))
             .foregroundStyle(tone == .absent ? AnyShapeStyle(.red) : tone == .nothing ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
     }
 }
@@ -237,8 +273,9 @@ private struct AssetExcerpt: View {
 private struct AssetCardLine: View {
     let state: String?
     let text: String
+    let metrics: AssetCardMetrics
 
-    var body: some View { Text(words).font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
+    var body: some View { Text(words).font(.system(size: metrics.words).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
 
     private var words: AttributedString {
         guard let state else { return AttributedString(text) }

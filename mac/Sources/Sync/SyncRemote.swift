@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBook
 import ImageFlowBookCore
 
 /// The storage that books sync through, over any `SyncStore`: `StoreRemote` of desktop/sync-remote.ts, with the layout of
@@ -512,40 +513,5 @@ public actor SyncRemote {
         guard let index = indexes[book], index.entries[key] == nil else { return }
         indexes[book]?.entries[key] = StoreObject(size: size, lastModified: Date())
         unseen[book, default: []].insert(key)
-    }
-}
-
-/// Lets one at a time through for each name, in the order they came. Who is cancelled while waiting gives up at once.
-final class Turns: @unchecked Sendable {
-    private let lock = NSLock()
-    /// The names that are taken, with who waits for each.
-    private var waiting: [String: [(id: UUID, turn: CheckedContinuation<Void, Error>)]] = [:]
-
-    func wait(for name: String) async throws {
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { turn in
-                let answer: Result<Void, Error>? = lock.withLock {
-                    if Task.isCancelled { return .failure(CancellationError()) }
-                    guard waiting[name] != nil else { waiting[name] = []; return .success(()) }
-                    waiting[name]?.append((id, turn))
-                    return nil
-                }
-                if let answer { turn.resume(with: answer) }
-            }
-        } onCancel: {
-            let turn: CheckedContinuation<Void, Error>? = lock.withLock {
-                guard let at = waiting[name]?.firstIndex(where: { $0.id == id }) else { return nil }
-                return waiting[name]?.remove(at: at).turn
-            }
-            turn?.resume(throwing: CancellationError())
-        }
-    }
-    func end(_ name: String) {
-        let next: CheckedContinuation<Void, Error>? = lock.withLock {
-            guard waiting[name]?.isEmpty == false else { waiting[name] = nil; return nil }
-            return waiting[name]?.removeFirst().turn
-        }
-        next?.resume()
     }
 }

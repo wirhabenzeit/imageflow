@@ -50,14 +50,18 @@ public final class NavigationRule {
         return base == "about:blank" || base == "about:srcdoc"
     }
 
-    /// What the app answers itself, in the process (`BookPageServer`).
+    /// What the app answers itself, in the process (`BookPageServer`): over https on macOS, or custom schemes on iPadOS.
     private static let served: Set<String> = ["editor", "render"]
+    private static let appSchemes: [String: String] = ["imageflow-editor": "editor", "imageflow-render": "render"]
 
-    /// The parts of a URL without credentials that the app serves: over loopback http, or itself, as https.
+    /// The parts of a URL without credentials that the app serves: over loopback http, https, or custom app schemes.
     private static func web(_ url: String) -> (scheme: String, host: String, port: Int, encodedPath: String, query: String?)? {
         guard let parts = URLComponents(string: url), let scheme = parts.scheme?.lowercased(),
               parts.user == nil, parts.password == nil, let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
-        guard scheme == "http" || scheme == "https" && served.contains(host) && parts.port == nil else { return nil }
+        let allowed = scheme == "http"
+            || (scheme == "https" && served.contains(host) && parts.port == nil)
+            || (appSchemes[scheme] == host && parts.port == nil)
+        guard allowed else { return nil }
         return (scheme, host, parts.port ?? 80,
                 parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath, parts.percentEncodedQuery)
     }

@@ -153,7 +153,7 @@ public struct AssetPhotoTile: View {
             .clipShape(AssetTileRing.shape)
             .overlay { AssetTileRing(isSelected: model.isSelected) }
             .overlay(alignment: .topLeading) {
-                if let source = badges.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).frame(width: 16, height: 16).help(source.title).padding(AssetTileRing.badgeInset) }
+                if let source = badges.source { AssetSourceMark(source: source, icon: sourceIcon?(source)).assetMarkSize(16).help(source.title).padding(AssetTileRing.badgeInset) }
             }
             .overlay(alignment: .topTrailing) {
                 if let count = badges.count { AssetCountMark(text: count).padding(AssetTileRing.badgeInset) }
@@ -168,6 +168,7 @@ public struct AssetPhotoTile: View {
             .overlay(alignment: .bottomTrailing) {
                 if badges.mark != nil || badges.color != nil { AssetMarkChip(symbol: badges.mark, color: badges.color).padding(AssetTileRing.badgeInset) }
             }
+            .compactTextSize()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(badges.label)
             .accessibilityAddTraits(model.isSelected ? [.isImage, .isSelected] : .isImage)
@@ -185,7 +186,7 @@ private struct AssetTilePicture: View {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFill()
             } else {
                 Rectangle().fill(.quaternary)
-                    .overlay { Image(systemName: hasFailed ? "exclamationmark.triangle" : "photo.on.rectangle.angled").font(.system(size: 22)).foregroundStyle(.tertiary) }
+                    .overlay { Image(systemName: hasFailed ? "exclamationmark.triangle" : "photo.on.rectangle.angled").font(.title).foregroundStyle(.tertiary) }
             }
         }
         .clipped()
@@ -214,15 +215,29 @@ struct AssetTileRing: View {
     }
 }
 
+extension View {
+    /// What lies in a tile grows with the text size the reader chose as far as the tile has room for it: a tile is as tall as the strip, whatever that size is.
+    func compactTextSize() -> some View { dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+    /// A square mark of this size, larger where text is.
+    func assetMarkSize(_ side: CGFloat) -> some View { modifier(AssetMarkSize(side: side)) }
+}
+
+private struct AssetMarkSize: ViewModifier {
+    @ScaledMetric private var side: CGFloat
+    init(side: CGFloat) { _side = ScaledMetric(wrappedValue: side, relativeTo: .caption2) }
+    func body(content: Content) -> some View { content.frame(width: side, height: side) }
+}
+
 /// A few words over a photo, white on black, cut where they are long.
 private struct AssetTextChip: View {
     let text: String
+    @ScaledMetric(relativeTo: .caption) private var longest: CGFloat = 96
 
     var body: some View {
-        Text(text).font(.system(size: 9.5).monospacedDigit()).lineLimit(1).foregroundStyle(.white)
-            .padding(.horizontal, 5).frame(height: 15)
+        Text(text).font(.caption.monospacedDigit()).lineLimit(1).foregroundStyle(.white)
+            .padding(.horizontal, 5).padding(.vertical, 1)
             .background(.black.opacity(0.7), in: .rect(cornerRadius: 3))
-            .frame(maxWidth: 96, alignment: .leading)
+            .frame(maxWidth: longest, alignment: .leading)
     }
 }
 
@@ -230,13 +245,15 @@ private struct AssetTextChip: View {
 struct AssetMarkChip: View {
     let symbol: String?
     let color: AssetColorLabel?
+    @ScaledMetric(relativeTo: .caption2) private var glyph: CGFloat = 9
+    @ScaledMetric(relativeTo: .caption2) private var height: CGFloat = 15
 
     var body: some View {
         HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
-            if let color { Circle().fill(color.color).strokeBorder(.white.opacity(0.5), lineWidth: 0.8).frame(width: 7, height: 7) }
+            if let symbol { Image(systemName: symbol).font(.system(size: glyph, weight: .bold)).foregroundStyle(.white) }
+            if let color { Circle().fill(color.color).strokeBorder(.white.opacity(0.5), lineWidth: 0.8).assetMarkSize(7) }
         }
-        .padding(.horizontal, 4).frame(height: 15)
+        .padding(.horizontal, 4).frame(height: height)
         .background(.black.opacity(0.7), in: .rect(cornerRadius: 3))
     }
 }
@@ -244,10 +261,11 @@ struct AssetMarkChip: View {
 /// The use count (C-1), in the accent colour.
 private struct AssetCountMark: View {
     let text: String
+    @ScaledMetric(relativeTo: .caption2) private var side: CGFloat = 16
 
     var body: some View {
-        Text(text).font(.system(size: 10, weight: .medium).monospacedDigit()).foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 4).frame(minWidth: 16).frame(height: 16)
+        Text(text).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 4).frame(minWidth: side).frame(height: side)
             .background(AssetTileColor.control, in: .rect(cornerRadius: 3))
     }
 }
@@ -270,10 +288,20 @@ public enum AssetSource: String, Sendable {
 }
 
 /// One small mark (C-2): a book for the package, a chain for a linked file, and for a photo of Lightroom Classic or Apple Photos that app's own icon, or "Lr" and
-/// a flower where the app is not here.
+/// a flower where the app is not here. It fills the frame it is given.
 struct AssetSourceMark: View {
     let source: AssetSource
     let icon: CGImage?
+
+    // Never larger than the frame, also where that is of one size.
+    var body: some View { AssetSourceFace(source: source, icon: icon).compactTextSize() }
+}
+
+private struct AssetSourceFace: View {
+    let source: AssetSource
+    let icon: CGImage?
+    @ScaledMetric(relativeTo: .caption2) private var letters: CGFloat = 8.5
+    @ScaledMetric(relativeTo: .caption2) private var glyph: CGFloat = 9
 
     var body: some View {
         if let icon {
@@ -281,7 +309,7 @@ struct AssetSourceMark: View {
         } else {
             switch source {
             case .lightroom:
-                Text(verbatim: "Lr").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Color(red: 0.19, green: 0.66, blue: 1))
+                Text(verbatim: "Lr").font(.system(size: letters, weight: .bold)).foregroundStyle(Color(red: 0.19, green: 0.66, blue: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(red: 0, green: 0.12, blue: 0.21), in: .rect(cornerRadius: 3))
             case .photos: symbol("camera.macro", .white, on: Color(white: 0.23))
             case .package: symbol("book.fill", .secondary, on: AssetTileColor.control)
@@ -292,7 +320,7 @@ struct AssetSourceMark: View {
     }
 
     private func symbol(_ name: String, _ style: some ShapeStyle, on ground: Color) -> some View {
-        Image(systemName: name).font(.system(size: 9, weight: .medium)).foregroundStyle(style)
+        Image(systemName: name).font(.system(size: glyph, weight: .medium)).foregroundStyle(style)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(ground, in: .rect(cornerRadius: 3))
     }
 }

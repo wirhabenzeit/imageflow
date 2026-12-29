@@ -39,7 +39,8 @@ products="$derived/Build/Products/$configuration"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$products/ImageFlow.app" > /dev/null 2>&1 || true
 # A copy that shares its blocks with Xcode's, which stays whole for the next build. The debug information is beside the app and never in it: mac/release.mjs keeps that of a
 # release with it, for crash reports.
-rm -rf "$out/ImageFlow.app" "$out/ImageFlow.app.dSYM"
-cp -Rc "$products/ImageFlow.app" "$products/ImageFlow.app.dSYM" "$out/"
-# What points at the files of this build, which the dSYM has. The names of the functions stay (mac/checks/release.mjs).
+# ImageFlow Helper.dSYM is of the one program that all five helper apps have.
+rm -rf "$out/ImageFlow.app" "$out/ImageFlow.app.dSYM" "$out/ImageFlow Helper.dSYM"
+cp -Rc "$products/ImageFlow.app" "$products/ImageFlow.app.dSYM" "$products/ImageFlow Helper.dSYM" "$out/"
+# What points at the files of this build, which the dSYM has (mac/bundle.sh does it for the helpers). The names of the functions stay (mac/checks/release.mjs).
 if [[ "$kind" == release ]]; then strip -S "$out/ImageFlow.app/Contents/MacOS/ImageFlow"; fi

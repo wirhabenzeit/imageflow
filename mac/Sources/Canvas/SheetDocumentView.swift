@@ -55,6 +55,7 @@ public final class SheetDocumentView: NSView {
             invalidateSheet(at: oldValue)
             invalidateSheet(at: selection)
             showPageOutline()
+            tellAccessibility(.selectedChildrenChanged)
         }
     }
 
@@ -440,6 +441,7 @@ public final class SheetDocumentView: NSView {
         syncVisibleTiles()
         placeGuides()
         needsDisplay = true
+        tellAccessibility(.layoutChanged)
         return true
     }
 
@@ -522,6 +524,72 @@ public final class SheetDocumentView: NSView {
         let rect = sheetFrames[selection]
         guard rect.contains(point), hypot(point.x - start.point.x, point.y - start.point.y) <= 4 else { return }
         onSelectedClick?(selection, CGPoint(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height))
+    }
+
+    // MARK: - Accessibility
+
+    /// What VoiceOver and Switch Control have of each sheet, by its index: made when they first ask, and kept, so that the one they are on stays the same
+    /// while its preview is replaced or the canvas is laid out again. An element reads what it says from the view.
+    private var sheetElements: [SheetAccessibilityElement] = []
+
+    /// The sheets are what there is to go to. The canvas around them (`CanvasScrollView`) says what they are of.
+    public override func isAccessibilityElement() -> Bool { false }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    public override func accessibilityLabel() -> String? { "Book Canvas" }
+    /// Those with a place on the canvas: not a hidden cover. The live editor and what lies over the sheets have nothing to say of their own.
+    public override func accessibilityChildren() -> [Any]? { shownElements }
+    public override func accessibilitySelectedChildren() -> [Any]? { shownElements.filter { $0.isAccessibilitySelected() } }
+    /// `point` is on the screen, as for every view.
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let window, let index = sheetIndex(at: convert(window.convertPoint(fromScreen: point), from: nil)) else { return super.accessibilityHitTest(point) }
+        return accessibilityElement(of: index)
+    }
+
+    /// The sheet that a view lies over, as the live editor does: its parent for assistive apps, so that what they find under the pointer there is the sheet.
+    public func accessibilitySheet(under view: NSView) -> Any? {
+        sheetIndex(at: CGPoint(x: view.frame.midX, y: view.frame.midY)).map(accessibilityElement)
+    }
+
+    private var shownElements: [SheetAccessibilityElement] {
+        (0..<min(sheets.count, sheetFrames.count)).filter { sheetFrames[$0].width > 0 }.map(accessibilityElement)
+    }
+    private func accessibilityElement(of index: Int) -> SheetAccessibilityElement {
+        // Those of sheets that are gone say nothing any more, should somebody still have them.
+        if sheetElements.count > sheets.count { sheetElements.removeLast(sheetElements.count - sheets.count) }
+        while sheetElements.count <= index { sheetElements.append(SheetAccessibilityElement(self, index: sheetElements.count)) }
+        return sheetElements[index]
+    }
+
+    /// Only once somebody has asked for the sheets: a resize lays them out many times.
+    private func tellAccessibility(_ change: NSAccessibility.Notification) {
+        guard !sheetElements.isEmpty, let container = NSAccessibility.unignoredAncestor(of: self) else { return }
+        NSAccessibility.post(element: container, notification: change)
+    }
+
+    /// The sheet as its caption names it, or by its place where it has none yet.
+    fileprivate func accessibilityTitle(of index: Int) -> String? {
+        guard sheets.indices.contains(index) else { return nil }
+        if captions.indices.contains(index), !captions[index].title.isEmpty { return captions[index].title }
+        return index == coverIndex ? "Cover" : "Sheet \(index + 1) of \(sheets.count)"
+    }
+    /// What else stands above the sheet: what the Book check found, and how its pages are laid out.
+    fileprivate func accessibilityDetail(of index: Int) -> String? {
+        guard sheets.indices.contains(index), captions.indices.contains(index) else { return nil }
+        let found: String? = switch captions[index].mark {
+        case .error: "Has errors"
+        case .warning: "Has warnings"
+        case .info, nil: nil
+        }
+        let said = [found, captions[index].symbolName].compactMap { $0 }
+        return said.isEmpty ? nil : said.joined(separator: ", ")
+    }
+    /// As a click on the sheet does, on the first page of one that has two, and brings it into view, for it may be anywhere in the book.
+    fileprivate func accessibilityPress(_ index: Int) -> Bool {
+        guard sheets.indices.contains(index), sheetFrames.indices.contains(index), sheetFrames[index].width > 0, let onSelect else { return false }
+        window?.makeFirstResponder(self)
+        if index != selection { onSelect(index, CGPoint(x: 0.25, y: 0.5)) }
+        (enclosingScrollView as? CanvasScrollView)?.focusSheetForEditing(index, animated: true)
+        return true
     }
 
     // MARK: - Drawing
@@ -770,6 +838,35 @@ public final class SheetDocumentView: NSView {
         context.draw(image, in: CGRect(origin: .zero, size: frame.size))
         context.restoreGState()
     }
+}
+
+/// A sheet as assistive apps have it: a button that selects the sheet and opens it for editing.
+@MainActor
+final class SheetAccessibilityElement: NSAccessibilityElement {
+    private weak var canvas: SheetDocumentView?
+    let index: Int
+
+    init(_ canvas: SheetDocumentView, index: Int) {
+        (self.canvas, self.index) = (canvas, index)
+        super.init()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityParent() -> Any? { canvas.flatMap { NSAccessibility.unignoredAncestor(of: $0) } }
+    override func accessibilityWindow() -> Any? { canvas?.window }
+    override func accessibilityTopLevelUIElement() -> Any? { canvas?.window }
+    override func accessibilityIdentifier() -> String { "canvas.sheet.\(index)" }
+    override func accessibilityIndex() -> Int { index }
+    override func accessibilityLabel() -> String? { canvas?.accessibilityTitle(of: index) }
+    override func accessibilityValue() -> Any? { canvas?.accessibilityDetail(of: index) }
+    override func isAccessibilitySelected() -> Bool { canvas?.selection == index }
+    override func isAccessibilityEnabled() -> Bool { canvas?.onSelect != nil }
+    override func accessibilityFrame() -> NSRect {
+        guard let canvas, canvas.window != nil, canvas.sheetFrames.indices.contains(index) else { return .zero }
+        return NSAccessibility.screenRect(fromView: canvas, rect: canvas.sheetFrames[index])
+    }
+    override func accessibilityPerformPress() -> Bool { canvas?.accessibilityPress(index) ?? false }
 }
 
 /// Weak-forwarding target for `CADisplayLink` so the display link never strongly retains its owning view.

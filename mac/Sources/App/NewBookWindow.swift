@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class NewBookWindow: NSWindowController, NSWindowDelegate {
     /// Checks choose the place without the panel.
-    static var place: URL?
+    static var place: URL? { get { AppPorts.presetPlaces[.newBook] } set { AppPorts.presetPlaces[.newBook] = newValue } }
 
     let state = NewBookState()
     private let templates: AppTemplates, books: BookDocumentController
@@ -61,15 +61,7 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func place(for template: LibraryTemplate, _ window: NSWindow) async -> URL? {
-        if BookJobs.automated { return Self.place }
-        let panel = NSSavePanel()
-        panel.title = "New Book"
-        panel.prompt = "Create"
-        panel.nameFieldStringValue = template.bookName
-        if let type = UTType(BookDocument.type) { panel.allowedContentTypes = [type] }
-        panel.delegate = FreePlace.shared
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.url : nil
+        await AppPorts.place(.init(purpose: .newBook, title: "New Book", prompt: "Create", name: template.bookName, types: [UTType(BookDocument.type)].compactMap(\.self), needsFreePlace: true), on: window)
     }
 }
 
