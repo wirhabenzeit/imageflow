@@ -2,7 +2,11 @@ import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { UpdateNotice } from './UpdateNotice';
 import './styles.css';
+import { setNativeAppRuns } from './newer-format';
 
+// What the main process said of this Mac, before any window reads a book or lists one. A page without the app's API
+// (a render frame) reads no book of its own.
+setNativeAppRuns(window.imageflow?.nativeAppRuns?.() ?? false);
 const root = document.getElementById('root')!;
 const show = (view: ReactNode) => createRoot(root).render(<>{view}{window.location.pathname !== "/settings" && <UpdateNotice api={window.imageflow} />}</>);
 // Render frames: the book's own host, and the thumbnails' (src/desktop.ts).

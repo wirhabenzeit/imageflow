@@ -380,6 +380,8 @@ export const canvasCaptureSize = { width: 1200, height: 2800 };
 export type DesktopApi = {
   /** The surfaces this host lacks (`hostSurfaces`): none, but with the test switch `IMAGEFLOW_NO_TEMPLATE_FRAMES=1` the template frames of the panel (ADR 0016). */
   hostWithout(): readonly HostSurface[];
+  /** Whether this Mac can run ImageFlow 1.2, the native app (`runsNativeApp`): what a book that version saved or synced says here (src/newer-format.ts). */
+  nativeAppRuns(): boolean;
   layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutArtworkResult>;
   /** The artwork of up to `maxThumbnailIds` sheets (spread IDs or `.cover`), in the order asked. */
   thumbnailArtwork(project: string, ids: string[]): Promise<ThumbnailArtworkResult>;

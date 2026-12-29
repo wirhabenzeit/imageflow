@@ -3,7 +3,8 @@ import { useBookLibrary } from './useBookLibrary';
 import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { bookTitle } from './book-name';
-import { libraryRows, remoteAction, remoteActionLabel, remoteTitle } from './book-library';
+import { libraryRows, newerAction, remoteAction, remoteActionLabel, remoteTitle } from './book-library';
+import { nativeAppRuns } from './newer-format';
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
 import { RowTitleField } from './RowTitleField';
@@ -142,14 +143,15 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     if (downloading(row)) items.push({ id: 'cancel-download', label: 'Cancel Download' });
     else if (row.kind === 'remote' || row.state === 'missing') {
       const action = remoteAction(row, bookId ? details[bookId] : undefined);
-      if (!action) return;
+      // Nothing to choose either for a book ImageFlow 1.2 synced, on a Mac that cannot run it.
+      if (!action || action === 'newer') return;
       items.push({ id: action, label: remoteActionLabel(action, updateLabel) });
       if (action === 'download') items.push({ type: 'separator' }, { id: 'delete', label: 'Delete from Sync…' });
     } else {
       const on = syncSwitch(row);
       if (row.state === 'removed') items.push({ id: 'keep-here', label: 'Keep Here Only' }, { id: 'sync-again', label: 'Sync Again' });
       else items.push(on ? { id: 'stop', label: 'Stop Syncing on This Mac…' } : { id: 'start', label: 'Start Syncing' });
-      if (row.state === 'newer') items.push({ id: 'update', label: updateLabel });
+      if (row.state === 'newer') { if (nativeAppRuns()) items.push({ id: 'update', label: updateLabel }); }
       else if (row.onRemote) items.push({ id: 'delete', label: 'Delete from Sync…' });
       items.push({ type: 'separator' }, { id: 'open', label: 'Open' }, { id: 'reveal', label: 'Show in Finder' },
         // A book a newer ImageFlow synced is that version's to rename, so it waits until sync has said which those are.
@@ -272,7 +274,7 @@ function Row({ row, place, details, size, unused, look, download, state, disable
   renaming?: (title: string | undefined) => void; cancel: () => void;
   menu?: (point?: { x: number; y: number }) => void; updateLabel: string }) {
   const loaded = details && 'title' in details ? details : undefined;
-  const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : remoteTitle(state.action === 'update', details);
+  const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : remoteTitle(newerAction(remoteAction(row, details)), details);
   const cover = row.kind === 'local' ? row.book.cover : loaded?.cover;
   // A book that is being downloaded will sync here.
   const on = syncSwitch(row) ?? (download ? true : undefined);

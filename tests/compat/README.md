@@ -21,11 +21,13 @@ calendar 1.5.1 and Typography 0.2.1.
 
 - `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
   source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer
-  `schemaVersion` is refused with a request to update ImageFlow and left unchanged.
+  `schemaVersion` is refused and left unchanged: with a request to update ImageFlow on a Mac that can run the version that saved
+  it, and otherwise with the reason why this Mac cannot open it (#802).
 - `scripts/smoke-compat-books.mjs` (desktop smoke suite): each book renders without errors, and without warnings other than those
   `expected.json` records for it (the starter's sample shows two empty example boxes on purpose), keeps the
   format, page count and trim size in `expected.json`, exports a print PDF with one trimmed page per book page, and no
-  file changes. It also opens a newer-format book in the app and checks the update message.
+  file changes. It also opens a newer-format book in the app and checks the update message;
+  `scripts/smoke-newer-book.mjs` does the same as on a Mac that has no update to take.
 
 If one of these fails, the app no longer opens an existing book the way it did. Fix the app. Recreating the books
 hides the break from every book people have already made.

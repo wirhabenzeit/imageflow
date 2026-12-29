@@ -8,6 +8,7 @@ import { adoptedEntry, fileNameOf, sharedEntry, unlocatedPath } from './source-l
 import type { LocatorFields } from './source-locator';
 import { sourceLinked, sourcePath } from './source-locations';
 import type { SourceReference } from './source-locations';
+import { newerSyncMessage } from './newer-format';
 
 /**
  * Immutable sync snapshots (ADR 0010, Milestone 1). A sync remote keeps two kinds of immutable record per book, all
@@ -53,12 +54,13 @@ export type CommitHeader = z.infer<typeof commitHeaderSchema>;
 
 /**
  * Sync records a newer ImageFlow wrote: a higher `version`, or fields this version does not know. They are never
- * skipped, which would hide commits and make an older app push a fork; sync stops and asks for an update instead.
+ * skipped, which would hide commits and make an older app push a fork; sync of that book stops instead, and says to
+ * update or, on a Mac the newer app does not run on, why it cannot go on (`newerSyncMessage`).
  */
 export class NewerSyncFormatError extends Error {
   readonly code = 'SYNC_FORMAT_NEWER';
   constructor() {
-    super('This book was synced by a newer version of ImageFlow. Update ImageFlow to sync it. The book was not changed.');
+    super(newerSyncMessage());
     this.name = 'NewerSyncFormatError';
   }
 }
@@ -118,7 +120,7 @@ export const stateBlobSchema = z.object({
   // When a commit first named each owned original's version and from which Mac (#283), carried forward while the version
   // stays: a commit names its originals before they upload (ADR 0012), so one that never arrives can be reported as never
   // uploaded from that Mac. A field of its own, so a build that does not know it reads the blob as one a newer version
-  // wrote (`NewerSyncFormatError`, "Update ImageFlow") rather than as damaged.
+  // wrote (`NewerSyncFormatError`) rather than as damaged.
   named: z.record(z.string(), z.object({ digest: sha256, at: z.iso.datetime(), by: z.string().max(100).optional() }).strict()).optional(),
   // Screen proxies by the original's digest: `books/<bookId>/proxies/<originalDigest>-preview-v1<ext>`, with the proxy's own SHA-256.
   proxies: z.record(sha256, z.object({ sha256, ext: z.enum(['.jpg', '.png']) }).strict()),

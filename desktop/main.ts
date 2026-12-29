@@ -6,7 +6,7 @@ import { AppUpdater, downloadPage } from './updates';
 import { copySample } from './sample-book.mjs';
 import { updateUnavailable } from './update-environment';
 import { checkUpdateFeed, updateTestConfiguration } from './update-feed';
-import { updateBaseURL, releaseChannel } from '../src/update-feed';
+import { updateBaseURL, releaseChannel, runsNativeApp } from '../src/update-feed';
 import { defaultSettings } from '../src/settings';
 import { MarkdownWindows } from './markdown-windows';
 import { PresentationWindows } from './presentation-windows';
@@ -101,7 +101,8 @@ import type { ImportPlan, ResolvedTemplate } from './template-library';
 import { describeImport, templatePicturePath, templatePictureURL } from '../src/library';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice, NewBookStart } from '../src/library';
 import { capabilities, surfacesWithoutFrames } from '../src/runtime-exports';
-import { hostWithout, setHostWithout, withoutArguments } from './host-surfaces';
+import { hostWithout, nativeAppArgument, setHostWithout, withoutArguments } from './host-surfaces';
+import { nativeAppRuns, newerLibraryRefusal, setNativeAppRuns } from '../src/newer-format';
 import { newSpread, openingSpreadStates } from '../src/editing';
 import { templateFolder, textSourcePath } from './document-actions';
 import { configureRenditionCache, pruneRenditions } from './rendition-cache';
@@ -220,6 +221,10 @@ let ready = false;
 let lastDocument: DocumentSession | undefined;
 // Test switch: no template frames in the panel; its fallbacks are drawn instead (ADR 0016). Not in a release.
 if (!app.isPackaged) setHostWithout(surfacesWithoutFrames(process.env.IMAGEFLOW_NO_TEMPLATE_FRAMES));
+// Whether this Mac can run ImageFlow 1.2, by the rule that decides the hand-over (`runsNativeApp`): what the app says of
+// a book that version saved or synced follows it (issue 802). A test says which kind of Mac it runs on.
+const testNativeApp = app.isPackaged ? undefined : process.env.IMAGEFLOW_TEST_NATIVE_APP;
+setNativeAppRuns(testNativeApp === '0' || testNativeApp === '1' ? testNativeApp === '1' : runsNativeApp(process.platform + '-' + process.arch, process.getSystemVersion()));
 const devServer = app.isPackaged ? undefined : process.env.IMAGEFLOW_DEV_SERVER;
 const devState = devServer ? process.env.IMAGEFLOW_DEV_STATE : undefined;
 const devSample = devServer ? process.env.IMAGEFLOW_DEV_SAMPLE : undefined;
@@ -492,7 +497,7 @@ async function openDocumentLocation(document: DocumentSession, action: 'reveal' 
 }
 function windowOptions() {
   return { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'preload.cjs'), backgroundThrottling: !hidden,
-    additionalArguments: withoutArguments() };
+    additionalArguments: [...withoutArguments(), ...(nativeAppRuns() ? [nativeAppArgument] : [])] };
 }
 function secureWindow(owner: BrowserWindow) {
   owner.webContents.on('context-menu', (_event, params) => {
@@ -1605,7 +1610,7 @@ async function renameRecentBook(entry: { path: string; bookId?: string }, title:
   // Never the sample or a template preview; nor a book a newer ImageFlow synced, which is that version's (as Remove is).
   if (await syncExcludedBook(folder)) throw new Error('This book cannot be renamed. Use File → New Book… to make an editable copy.');
   const there = entry.bookId ? (await libraryRemote().catch(() => null))?.books.find((book) => book.bookId === entry.bookId) : undefined;
-  if (there?.newer) throw new Error('“' + await folderTitle(folder) + '” was synced by a newer ImageFlow. Update ImageFlow to rename it.');
+  if (there?.newer) throw new Error(newerLibraryRefusal(await folderTitle(folder), 'rename'));
   // A window that is closing lets go of the book first: renamed just after closing it, the book is renamed closed.
   let open = identities.get(identity);
   const wasClosing = !!open?.closing;
@@ -1790,7 +1795,9 @@ async function syncBooks(): Promise<SyncBook[]> {
       ...(uploads.uploading?.total ? { uploading: uploads.uploading } : {}),
       ...(uploads.full ? { storageFull: { message: uploads.full.message, notUploaded: uploads.full.left, ...manage } } : failed?.full ? { storageFull: { message: failed.message, ...manage } } : {}),
       ...(!uploads.uploading && uploads.failed && uploads.failed.left !== 0 ? { uploadFailed: uploads.failed } : {}),
-      ...(failed && !failed.full ? { status: unavailableStatus(failed.message, failed.access) } : {}) } }];
+      // A book ImageFlow 1.2 or later synced is in a state of its own, not one that cannot sync now (issue 802).
+      ...(failed?.newer ? { status: { state: 'newer' as const, detail: failed.message, pendingOriginals: 0 } }
+        : failed && !failed.full ? { status: unavailableStatus(failed.message, failed.access) } : {}) } }];
   });
 }
 /** Books downloaded from the library and not opened yet: their first open names the sites their template reaches, and brings their originals. */
@@ -1955,7 +1962,7 @@ async function removeSyncingBook(owner: BrowserWindow, entry: { id: string; titl
   // A book the listing read last lacks may have synced since (closed-book sync, or another Mac): the remote is read again,
   // so a book in sync is never just dropped from the list to come back as one not on this Mac.
   const there = find(await libraryRemote().catch(unreadable)) ?? (bookId ? find(await libraryRemote(true).catch(unreadable)) : undefined);
-  if (there?.newer) throw new Error('“' + bookTitle(entry.title, folder) + '” was synced by a newer ImageFlow. Update ImageFlow to remove it.');
+  if (there?.newer) throw new Error(newerLibraryRefusal(bookTitle(entry.title, folder), 'remove'));
   if (bookId && there && !there.deleted) return deleteFromSync(owner, bookId, entry, true);
   const session = openSession(folder);
   if (session) await session.stopSyncing();

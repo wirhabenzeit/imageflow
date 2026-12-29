@@ -12,6 +12,7 @@ import { loadProject } from '../desktop/project';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
 import { withDefaultCover } from '../src/default-cover';
 import { bookFormatVersion, projectSchema } from '../src/project';
+import { setNativeAppRuns } from '../src/newer-format';
 import { applyProjectCommands } from '../src/project-commands';
 import { chooseFormat, normalizeTemplate, runtime, templateInfo, templateSchema } from '../src/template';
 
@@ -19,14 +20,15 @@ import { chooseFormat, normalizeTemplate, runtime, templateInfo, templateSchema 
 // Rendering, checking and exporting them is covered by scripts/smoke-compat-books.mjs in the desktop suite.
 const books = resolve('tests/compat/books');
 
-// Every file of a book except the app's private `.imageflow/` folder, with its content hash.
-async function contents(folder: string) {
+// Every file of a book except the app's private `.imageflow/` folder, with its content hash; with `all`, that folder
+// too. A folder that is not there has no files.
+async function contents(folder: string, all = false) {
   const files: Record<string, string> = {};
   const walk = async (directory: string) => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
-        if (path !== join(folder, '.imageflow')) await walk(path);
+        if (all || path !== join(folder, '.imageflow')) await walk(path);
       } else {
         files[relative(folder, path).split(sep).join('/')] = createHash('sha256').update(await readFile(path)).digest('hex');
       }
@@ -108,23 +110,31 @@ for (const name of names) {
   });
 }
 
-test('a book saved in a newer book format asks for an ImageFlow update and is left unchanged', async (t) => {
+test('a book saved in a newer book format says why it cannot be opened and is left unchanged (#802)', async (t) => {
   const { folder, cache } = await copy(t, names[0]);
   const file = join(folder, 'project.json');
   const project = JSON.parse(await readFile(file, 'utf8'));
   await writeFile(file, JSON.stringify({ ...project, schemaVersion: bookFormatVersion + 1, futureField: true }, null, 2) + '\n');
-  const before = await contents(folder);
-  await assert.rejects(loadProject(folder, cache), (error: Error) => {
-    assert.match(error.message, /saved by a newer version of ImageFlow/);
-    assert.match(error.message, /Update ImageFlow/);
-    assert.doesNotMatch(error.message, /schemaVersion/);
-    return true;
-  });
-  assert.deepEqual(await contents(folder), before);
+  // Everything in the package, its `.imageflow` folder too, and what the app keeps for the book beside it (`cache`).
+  const everything = async () => ({ book: await contents(folder, true), state: await contents(cache, true) });
+  const before = await everything();
+  const cannot = 'This book was saved by ImageFlow 1.2 or later (book format ' + (bookFormatVersion + 1) + '), which needs macOS 15 or later on a Mac with Apple silicon. ' +
+    'This Mac can no longer open it. The book was not changed.';
+  const update = 'This book was saved by ImageFlow 1.2 or later (book format ' + (bookFormatVersion + 1) + '). Update ImageFlow to open it. The book was not changed.';
+  // The only message: no schema path beside it. 1.1 is the last release for a Mac that cannot run 1.2, so it is not told to update.
+  await assert.rejects(loadProject(folder, cache), { message: cannot });
+  assert.deepEqual(await everything(), before);
   // Validation elsewhere (saves, revisions) gives the same guidance.
-  const parsed = projectSchema.safeParse({ ...project, schemaVersion: bookFormatVersion + 1 });
-  assert.equal(parsed.success, false);
-  assert.match(parsed.error!.issues[0].message, /Update ImageFlow/);
+  const parsed = () => projectSchema.safeParse({ ...project, schemaVersion: bookFormatVersion + 1 });
+  assert.equal(parsed().success, false);
+  assert.equal(parsed().error!.issues[0].message, cannot);
+  // A Mac with Apple silicon and macOS 15 can run 1.2: there the update is the answer, and the book is as untouched.
+  setNativeAppRuns(true);
+  try {
+    await assert.rejects(loadProject(folder, cache), { message: update });
+    assert.equal(parsed().error!.issues[0].message, update);
+  } finally { setNativeAppRuns(false); }
+  assert.deepEqual(await everything(), before);
   // An older or malformed version is not mistaken for a newer book.
   assert.doesNotMatch(projectSchema.safeParse({ ...project, schemaVersion: 0 }).error!.issues[0].message, /newer/);
 });

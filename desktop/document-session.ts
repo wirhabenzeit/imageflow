@@ -780,6 +780,13 @@ export class DocumentSession {
    * next sync that finishes, and as soon as either side changes.
    */
   private autoFailure?: { revision: string; tip?: string; detail: string };
+  /**
+   * A sync found that ImageFlow 1.2 or later synced the book (`NewerSyncFormatError`), in the engine's words, at the
+   * remote tip the first status read after it sees. A status read tells this only from a commit header of a later
+   * version; a snapshot of a later format under a header this version reads shows as changes to fetch, which no sync
+   * here can take. So it stays the status while the remote's tip is the same, as a state of its own (issue 802).
+   */
+  private newerSync?: { tip?: string; detail: string };
   /** States whose detail already says what is wrong, or that sync nothing: the failure is not added to them. */
   private static readonly ownDetail = new Set<SyncStatus['state']>(['abandoned', 'removed', 'newer', 'unavailable']);
   /** `status` without the failure in its detail, where `refreshSync` added it: at the end, on lines of its own. */
@@ -935,6 +942,16 @@ export class DocumentSession {
     // A sync that found the book deleted from sync stays the status until the user decides: over a store without a
     // change feed a status read does not see a tombstone over commits another Mac pushed after the deletion (#283).
     let status = this.removed && described.state !== 'unavailable' ? { state: 'removed' as const, pendingOriginals: 0 } : described;
+    const newer = this.newerSync;
+    if (newer && status.state !== 'unavailable' && status.state !== 'removed' && status.state !== 'newer') {
+      const tip = status.tipId ?? '';
+      // A sync that failed meanwhile recorded its own finding, which this read says nothing about.
+      if (this.newerSync === newer) {
+        if (newer.tip === undefined) this.newerSync = { ...newer, tip };
+        else if (newer.tip !== tip) this.newerSync = undefined;
+      }
+      if (this.newerSync) status = { state: 'newer', detail: newer.detail, pendingOriginals: 0 };
+    }
     let matchedConflicts: MergeConflict[] | undefined;
     if (status.state === 'diverged' && status.tipId && this.autoConflict) {
       const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
@@ -1150,7 +1167,7 @@ export class DocumentSession {
         this.autoConflict = undefined;
         this.activeConflicts = undefined;
       }
-      if (result.action !== 'deferred') this.autoFailure = undefined;
+      if (result.action !== 'deferred') { this.autoFailure = undefined; this.newerSync = undefined; }
       synced = result.action !== 'deferred' && !(result.action === 'diverged' && !result.pulled);
       resumeUploads = synced || !automatic;
       if (synced) this.removed = false;
@@ -1158,6 +1175,7 @@ export class DocumentSession {
     } catch (error) {
       if (error instanceof SyncStoppedError) { await this.stopTask?.catch(() => {}); return undefined; }
       if (error instanceof BookDeletedError) this.removed = true;
+      if (error instanceof NewerSyncFormatError) this.newerSync = { detail: error.message };
       // A failure that is tried again as it is (not a busy book, an edit, a full remote or a stop, which say so
       // themselves) stays the status's detail until something changes (`autoFailure`).
       // An edit made during the sync is no failure either: the save that made it syncs again.

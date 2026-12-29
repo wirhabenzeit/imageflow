@@ -1,5 +1,6 @@
 import type { BookDownload, LibraryBook, SyncStatus, SyncView } from './desktop';
-import { remoteAction, type LibraryRow } from './book-library';
+import { newerAction, remoteAction, type LibraryRow } from './book-library';
+import { nativeAppRuns, newerStateDetail, newerStateLabel } from './newer-format';
 
 /**
  * The Sync window's rows (#307), pure so what they say is tested without a window: which books are listed, whether the
@@ -20,20 +21,27 @@ export function syncSwitch(row: LibraryRow): boolean | undefined {
 export type SyncRowState = { text?: string; detail?: string; tone?: 'muted' | 'problem'; bar?: { done: number; total: number };
   action?: 'retry' | 'download' | 'update' | 'manage-storage' | 'settings' };
 
-const statusTexts: Record<SyncStatus['state'], SyncRowState> = {
+const statusTexts: Record<Exclude<SyncStatus['state'], 'newer'>, SyncRowState> = {
   'in-sync': { text: 'Up to date' },
   'ahead': { text: 'Changes to send' },
   'behind': { text: 'Changes to fetch' },
   'diverged': { text: 'Changed on two Macs', tone: 'problem', detail: 'Open the book and choose File → Sync → Sync Now to merge changes and resolve conflicts.' },
   'remote-syncing': { text: 'Still arriving', detail: 'Another Mac has not sent everything yet.' },
   'abandoned': { text: 'Sync stopped', tone: 'problem', detail: 'The last sync could not be finished. Open the book and choose File → Sync → Sync Now.' },
-  'newer': { text: 'Needs an update', action: 'update' },
   'unavailable': { text: 'Cannot sync now', tone: 'problem' },
   'removed': { text: 'Removed on another Mac', tone: 'problem', detail: 'Turn it on to sync it again as a new book.' },
 };
 
+/**
+ * A book that ImageFlow 1.2 or later synced (issue 802): a state of its own, which no sync of this app ends. Where this
+ * Mac can run 1.2 the row offers the update; where it cannot, it says so and offers nothing, in the color of a fact
+ * rather than of a failure, since nothing went wrong and nothing is tried again.
+ */
+const newerState = (): SyncRowState => nativeAppRuns() ? { text: newerStateLabel(), action: 'update' } : { text: newerStateLabel(), tone: 'muted', detail: newerStateDetail() };
+
 /** A status as a row says it. */
 function statusState(status: SyncStatus): SyncRowState {
+  if (status.state === 'newer') return { ...newerState(), ...(status.detail ? { detail: status.detail } : {}) };
   const state = statusTexts[status.state];
   if (status.signIn) return { text: 'Sign-in needed', tone: 'problem', detail: status.detail, action: 'settings' };
   if (status.checkSettings) return { text: 'Check settings', tone: 'problem', detail: status.detail, action: 'settings' };
@@ -50,14 +58,14 @@ export function syncRowState(row: LibraryRow, { download, view, status, details,
   if (download) return { bar: { done: download.done ?? 0, total: download.total ?? 0 }, text: download.waiting ? 'Waiting…' : download.total === undefined ? 'Starting…' : count(download.done ?? 0, download.total) };
   if (row.kind === 'remote' || row.state === 'missing') {
     const action = remoteAction(row, details);
-    if (action === 'update') return statusTexts.newer;
+    if (newerAction(action)) return newerState();
     if (details && 'error' in details) return { text: 'Cannot be read now', tone: 'problem', detail: details.error, action: 'retry' };
     return action ? { action } : { text: 'Loading…', tone: 'muted' };
   }
   if (switching) return { text: 'One moment…', tone: 'muted' };
   if (row.state === 'not-syncing') return { text: 'Not syncing', tone: 'muted' };
   if (row.state === 'removed') return statusTexts.removed;
-  if (row.state === 'newer') return statusTexts.newer;
+  if (row.state === 'newer') return newerState();
   if (view?.syncing) return view.sending?.total ? { bar: view.sending, text: 'Uploading ' + count(view.sending.done, view.sending.total) } : { text: 'Syncing…' };
   if (view?.storageFull) return { text: view.storageFull.manage ? 'iCloud full' : 'Storage full', tone: 'problem', detail: view.storageFull.message, ...(view.storageFull.manage ? { action: 'manage-storage' as const } : {}) };
   if (view?.uploading && view.uploading.done < view.uploading.total) return { bar: view.uploading, text: 'Uploading ' + count(view.uploading.done, view.uploading.total) };

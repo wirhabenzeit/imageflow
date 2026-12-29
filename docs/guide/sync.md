@@ -69,7 +69,8 @@ The Welcome window (**Window → Welcome to ImageFlow**) lists the books on this
 | On this Mac, not syncing | **Not syncing** | Open |
 | Only in your sync | Its cover, title and last change | Download… |
 | Deleted from sync on another Mac | **Removed from sync** | Keep Here Only, Sync Again |
-| Synced by a newer ImageFlow | **Needs an update** | Update ImageFlow…, or Restart to Update |
+| Synced by a newer ImageFlow, on a Mac that can run it | **Needs an update** | Update ImageFlow…, or Restart to Update |
+| Synced by ImageFlow 1.2 or later, on a Mac that cannot run it | **Needs ImageFlow 1.2** | Nothing: see below |
 
 Right-click a book or press Shift-F10 for its actions. **Manage Synced Books…** opens the Synced Books window, which lists the same books to turn them on and off. Right-click a book there for **Delete from Sync…** and the rest.
 
@@ -77,6 +78,15 @@ Right-click a book or press Shift-F10 for its actions. **Manage Synced Books…*
 - **Stop Syncing on This Mac…** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.
 - **Delete from Sync…** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
 - **Update ImageFlow…** checks for a newer ImageFlow in **Settings → General**. Once an update is downloaded the button reads **Restart to Update**, and restarts into it.
+
+### A book that ImageFlow 1.2 has saved
+
+ImageFlow 1.2 needs macOS 15 or later on a Mac with Apple silicon. ImageFlow 1.1 is the last version for macOS 13 and 14 and for Intel Macs. Once 1.2 has saved or synced a book, 1.1 no longer opens that version of it and no longer syncs the book:
+
+- On a Mac that can run 1.2, the book shows **Needs an update**, and the status bar of the open book **Update to sync**. Update ImageFlow and the book syncs again.
+- On any other Mac it shows **Needs ImageFlow 1.2**, with the reason when you point at it. There is no update to take there. The copy of the book on that Mac stays as it is and still opens; it no longer receives changes, and changes made to it there are not sent. A book that is only in your sync cannot be downloaded to that Mac.
+
+Nothing is written in either case: not to the book, and not to your sync. Your other books go on syncing. Such a book cannot be deleted from sync from a Mac on 1.1; do that on a Mac with 1.2.
 
 A book that syncs on this Mac stays in the list, however many books you open. **Remove from Recents** takes any book off it: one that is in your sync is deleted from sync too, after the same question **Delete from Sync…** asks, because it would otherwise come back as a book not on this Mac. One that has not synced yet, or was deleted from sync on another Mac, just stops syncing here. A book synced by a newer ImageFlow can be removed only after updating. To remove a book from your Mac, move it to the Trash in Finder.
 

@@ -28,7 +28,7 @@ export const bySpeed = words(`thumbnail-text-chain book-status project-lifecycle
   template-library-sync spread-text thumbnail-artwork layout-picture-cache starter-credits ui-round2 ui-polish
   fallback-controls presentation-reload ui-details background markdown-editor photo-render sync-settings inline-editors
   mcp-context template-previews cover-text library page-layouts documents rotate presentation-pictures lightroom mcp
-  reorder-motion template-library sync-sending draft files compat-books inline-text layouts quit sync-poll cover
+  reorder-motion template-library sync-sending draft files compat-books inline-text layouts quit sync-poll newer-book cover
   calendar-starter starter-pages photo-sets proof sync sync-auto linked-sources document-registration`);
 
 export const areas = [
@@ -60,8 +60,10 @@ export const areas = [
   // Sync, before the library and settings rules its files would also match.
   [/(^|\/)sync[a-z-]*\.ts$|^src\/(Sync[A-Za-z]+\.(tsx|css)|pull-summary\.ts)$|^(src|desktop)\/mirror\.ts$/,
     'sync sync-auto sync-sending sync-settings sync-poll library'],
+  // What a book that ImageFlow 1.2 saved or synced says, and to which Macs.
+  [/^src\/newer-format\.ts$/, 'newer-book compat-books library'],
   [/^(src\/(library\.ts|useBookLibrary\.ts|useLibrary\.ts|book-name\.ts|book-library\.ts|StartWindow\.tsx|StarterPicker\.tsx)|desktop\/book-library\.ts)$/,
-    'library documents template-library quit-new-book'],
+    'library documents template-library quit-new-book newer-book'],
   [/^(desktop\/(template-(library|archive|preview)[a-z-]*|released-templates|template-trust)\.ts|src\/(Template(Window|Preview)\.tsx|(template-library-sync|template-preview|starters)\.ts))$/,
     'template-library template-library-sync template-previews'],
   // Opening, saving and closing books.

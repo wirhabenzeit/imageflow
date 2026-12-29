@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { libraryRows, libraryStateLabels, remoteAction } from '../src/book-library';
+import { libraryRows, libraryStateLabel, remoteAction, remoteActionLabel, remoteStep } from '../src/book-library';
+import { setNativeAppRuns } from '../src/newer-format';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from '../src/sync-rows';
 import { channels } from '../src/desktop';
 import type { LibraryRemote, RecentDocument } from '../src/desktop';
@@ -27,6 +28,12 @@ const book = (fields: Partial<RecentDocument> = {}): RecentDocument => ({ id: ra
 const syncing = (fields: Partial<RecentDocument> = {}) => book({ sync: { remoteId, enabled: true }, ...fields });
 const listing = (books: LibraryRemote['books']): LibraryRemote => ({ remoteId, name: 'books', books });
 const states = (rows: ReturnType<typeof libraryRows>) => rows.map((row) => (row.kind === 'local' ? row.book.id : row.bookId) + ':' + row.state);
+
+/** Runs `check` as on a Mac that can run ImageFlow 1.2 (Apple silicon, macOS 15): the tests' own Mac is one that cannot. */
+function onMacThatUpdates(check: () => void) {
+  setNativeAppRuns(true);
+  try { check(); } finally { setNativeAppRuns(false); }
+}
 
 test('the library lists each state: synced, not syncing, on the remote only, removed elsewhere and synced by a newer ImageFlow', () => {
   const synced = syncing();
@@ -73,8 +80,12 @@ test('the Sync window lists books here and on the remote together, switched on o
     assert.equal(syncRowState(row).action, undefined, 'wait for details before offering a download');
     assert.equal(syncRowState(row, { details: { bookId: remoteOnly, title: 'Book', versions: 1 } }).action, 'download');
   }
-  assert.equal(syncRowState(remoteRow, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } }).action, 'update');
-  assert.equal(syncRowState(awayRow, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } }).action, 'update');
+  // A book ImageFlow 1.2 synced: nothing to do on a Mac that cannot run it, the update on one that can (issue 802).
+  for (const row of [remoteRow, awayRow]) {
+    const newer = () => syncRowState(row, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } });
+    assert.deepEqual(newer(), { text: 'Needs ImageFlow 1.2', tone: 'muted', detail: 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer open or sync it.' });
+    onMacThatUpdates(() => assert.deepEqual(newer(), { text: 'Needs an update', action: 'update' }));
+  }
   assert.equal(syncRowState(remoteRow, { details: { error: 'offline' } }).text, 'Cannot be read now');
   assert.deepEqual(syncRowState(remoteRow, { download: { bookId: remoteOnly, done: 124, total: 200 } }), { text: '124 of 200', bar: { done: 124, total: 200 } });
   assert.equal(syncRowState(remoteRow, { download: { bookId: remoteOnly, waiting: true } }).text, 'Waiting…');
@@ -90,7 +101,9 @@ test('the Sync window lists books here and on the remote together, switched on o
   assert.equal(view({ storageFull: { message: 'The bucket is full.' } }).action, undefined);
   assert.equal(view({ status: { state: 'diverged', pendingOriginals: 0 } }).text, 'Changed on two Macs');
   assert.deepEqual(view({ status: { state: 'unavailable', signIn: true, detail: 'Sign-in needed: …', pendingOriginals: 0 } }), { text: 'Sign-in needed', tone: 'problem', detail: 'Sign-in needed: …', action: 'settings' });
-  assert.equal(view({ status: { state: 'newer', pendingOriginals: 0 } }).action, 'update');
+  // The engine's own sentence is the detail where the status has one; it is no problem to retry, so not in that color.
+  assert.deepEqual(view({ status: { state: 'newer', detail: 'Synced by 1.2.', pendingOriginals: 0 } }), { text: 'Needs ImageFlow 1.2', tone: 'muted', detail: 'Synced by 1.2.' });
+  onMacThatUpdates(() => assert.equal(view({ status: { state: 'newer', pendingOriginals: 0 } }).action, 'update'));
   for (const state of ['in-sync', 'ahead', 'behind', 'diverged', 'remote-syncing', 'abandoned', 'newer', 'unavailable', 'removed'] as const) {
     assert.ok(view({ status: { state, pendingOriginals: 0 } }).text!.length <= 24, 'short words');
   }
@@ -205,8 +218,12 @@ test('a library row shows the latest version’s title, time and cover, and how 
   const newer = randomUUID();
   await remote.store.putIfAbsent('books/' + newer + '/snapshots/' + randomUUID() + '.json', new TextEncoder().encode(JSON.stringify({ ...header(newer), version: 3 })));
   assert.deepEqual(await libraryBook(remote, newer), { bookId: newer, title: '', versions: 0, newer: true });
-  // Download reads its versions first, and is refused with the update message.
-  await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /Update ImageFlow/.test(error.message));
+  // Download reads its versions first, and is refused: with the reason on a Mac that cannot run that version, with the
+  // update on one that can.
+  await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /ImageFlow 1\.2 or later, which needs macOS 15.*This Mac can no longer open or sync it/.test(error.message));
+  setNativeAppRuns(true);
+  try { await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /Update ImageFlow to sync it/.test(error.message)); }
+  finally { setNativeAppRuns(false); }
   assert.deepEqual(states(libraryRows([], { ...listing([{ bookId: newer, newer: true }]) })), [newer + ':newer']);
 });
 
@@ -280,7 +297,7 @@ test('a book that syncs here by its record but that the remote does not have rea
   const first = syncing();
   const unnamed = syncing({ bookId: undefined });
   assert.deepEqual(states(libraryRows([first, unnamed], listing([]))), [first.id + ':unsynced', unnamed.id + ':unsynced']);
-  assert.equal(libraryStateLabels.unsynced, 'Not synced yet');
+  assert.equal(libraryStateLabel('unsynced'), 'Not synced yet');
 });
 
 test('a book counts as syncing here only with the configured remote: not with sync off or another remote, and unknown while the remote cannot be read', () => {
@@ -325,8 +342,18 @@ test('remote actions agree for remote-only and missing local books, whichever re
       [row, undefined, undefined], [row, details, 'download'], [row, { error: 'offline' }, 'retry'],
       [row, { ...details, newer: true }, 'update'], [newer, details, 'update'], [newer, undefined, 'update'],
     ] as const) {
-      assert.equal(remoteAction(entry, info), action);
-      assert.equal(syncRowState(entry, { details: info }).action, action);
+      onMacThatUpdates(() => {
+        assert.equal(remoteAction(entry, info), action);
+        assert.equal(syncRowState(entry, { details: info }).action, action);
+      });
+      // Where ImageFlow 1.2 does not run, such a book is `newer`: listed with its state, and with nothing to choose.
+      const here = action === 'update' ? 'newer' : action;
+      assert.equal(remoteAction(entry, info), here);
+      assert.equal(syncRowState(entry, { details: info }).action, remoteStep(here));
     }
   }
+  assert.equal(remoteActionLabel('newer', 'Update ImageFlow…'), 'Needs ImageFlow 1.2');
+  assert.equal(remoteActionLabel('update', 'Update ImageFlow…'), 'Update ImageFlow…');
+  assert.equal(libraryStateLabel('newer'), 'Needs ImageFlow 1.2');
+  onMacThatUpdates(() => assert.equal(libraryStateLabel('newer'), 'Needs an update'));
 });
