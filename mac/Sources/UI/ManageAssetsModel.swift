@@ -39,7 +39,10 @@ public final class ManageAssetsModel {
     @ObservationIgnored public var onTrash: (([String]) -> Void)?
     @ObservationIgnored public var onRevealUnused: ((String) -> Void)?
 
-    public init() {}
+    /// What the device can do, and its words.
+    let platform: PlatformCapabilities
+
+    public init(platform: PlatformCapabilities = .current) { self.platform = platform }
 
     public func show(_ items: [AssetItem]) {
         guard self.items != items else { return }
@@ -90,8 +93,10 @@ public final class ManageAssetsModel {
         }
         func offers(_ repair: String) -> (AssetItem) -> Bool { { !$0.isAvailable && !$0.isPending && $0.repairs.contains(repair) } }
         add(.locateFolder, { _ in "Locate Folder…" }, offers("locate-folder"))
-        add(.refresh, { "Refresh \($0) Photo\($0 == 1 ? "" : "s") from Lightroom Classic" }) { $0.isOutOfDate && $0.provider == "lightroom" }
-        add(.launchLightroom, { _ in "Open Lightroom Classic" }, offers("launch"))
+        if platform.supportsLightroom {
+            add(.refresh, { "Refresh \($0) Photo\($0 == 1 ? "" : "s") from Lightroom Classic" }) { $0.isOutOfDate && $0.provider == "lightroom" }
+            add(.launchLightroom, { _ in "Open Lightroom Classic" }, offers("launch"))
+        }
         add(.allowPhotos, { _ in "Allow Access to Photos…" }, offers("allow"))
         let chosen = self.chosen
         if chosen.isEmpty { add(.copy, { "Copy All \($0) into Book…" }) { !$0.isInBook } } else {
@@ -117,9 +122,9 @@ public final class ManageAssetsModel {
         let outside = some.filter { !$0.isInBook }
         if !outside.isEmpty { add(.copy, outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…", outside) }
         groups.append([])
-        add(.reveal, "Show in Finder", isEnabled: some.allSatisfy { $0.path != nil })
+        add(.reveal, platform.showInFileBrowser, isEnabled: some.allSatisfy { $0.path != nil })
         if one, first.kind == .text { add(.open, "Open in Its App", isEnabled: first.path != nil) }
-        let lightroom = some.filter { $0.provider == "lightroom" }, photos = some.filter { $0.provider == "photos" }
+        let lightroom = platform.supportsLightroom ? some.filter { $0.provider == "lightroom" } : [], photos = some.filter { $0.provider == "photos" }
         if !lightroom.isEmpty { add(.showInLightroom, "Show in Lightroom Classic", isEnabled: lightroom.contains { !["offline", "missing"].contains($0.state) }, lightroom) }
         if lightroom.contains(where: \.isAvailable) { add(.refresh, "Refresh from Lightroom Classic", lightroom.filter(\.isAvailable)) }
         if !photos.isEmpty { add(.showInPhotos, "Show in Photos", isEnabled: photos.contains { !["denied", "missing"].contains($0.state) }, photos) }

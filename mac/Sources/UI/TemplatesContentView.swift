@@ -58,8 +58,16 @@ public final class TemplatesState {
     }
 }
 
+extension TemplatesState.Action {
+    /// What its button says here.
+    public func title(on platform: PlatformCapabilities) -> String { self == .showInFinder ? platform.showInFileBrowser : rawValue }
+    /// Those there are for a template here, whether or not they can be used now.
+    static func all(on platform: PlatformCapabilities, isBuiltIn: Bool) -> [Self] { allCases.filter { ($0 != .remove || !isBuiltIn) && ($0 != .export || platform.supportsExport) } }
+}
+
 public struct TemplatesContentView: View {
     @Bindable var state: TemplatesState
+    @Environment(\.platformCapabilities) private var platform
     public init(state: TemplatesState) { self.state = state }
 
     public var body: some View {
@@ -71,14 +79,16 @@ public struct TemplatesContentView: View {
                     ProgressView("Loading templates…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if state.templates?.isEmpty == false {
                     ContentUnavailableView.search(text: state.search)
-                } else { ContentUnavailableView("No Templates", systemImage: "square.grid.2x2", description: Text("Import a template to start a new book.")) }
+                } else { ContentUnavailableView("No Templates", systemImage: "square.grid.2x2", description: platform.supportsTemplateAuthoring ? Text("Import a template to start a new book.") : nil) }
                 ForEach(state.syncNotices, content: notice)
                 results
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Import…", systemImage: "square.and.arrow.down") { state.onImport?(nil) }.help("Import a template from a folder or an .imageflow-template file").disabled(state.isBusy)
-                    Button("Export…", systemImage: "square.and.arrow.up") { perform(.export) }.help("Export the template to a file").disabled(!offers(.export))
+                    if platform.supportsTemplateAuthoring {
+                        Button("Import…", systemImage: "square.and.arrow.down") { state.onImport?(nil) }.help("Import a template from a folder or an .imageflow-template file").disabled(state.isBusy)
+                    }
+                    if platform.supportsExport { Button("Export…", systemImage: "square.and.arrow.up") { perform(.export) }.help("Export the template to a file").disabled(!offers(.export)) }
                     Button("New Book…", systemImage: "book.closed") { perform(.newBook) }.help("Start a book from this template").disabled(!offers(.newBook))
                 }
             }
@@ -86,7 +96,7 @@ public struct TemplatesContentView: View {
         .searchable(text: $state.search, placement: .sidebar, prompt: "Search")
         .frame(minWidth: 680, minHeight: 420)
         .dropDestination(for: URL.self) { urls, _ in
-            guard !state.isBusy, urls.contains(where: \.isFileURL) else { return false }
+            guard platform.supportsTemplateAuthoring, !state.isBusy, urls.contains(where: \.isFileURL) else { return false }
             state.onImport?(urls.filter(\.isFileURL))
             return true
         }
@@ -101,9 +111,9 @@ public struct TemplatesContentView: View {
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let template = state.templates?.first(where: { $0.id == id }) {
-                ForEach(TemplatesState.Action.allCases.filter { $0 != .remove || !template.isBuiltIn }, id: \.self) { action in
+                ForEach(TemplatesState.Action.all(on: platform, isBuiltIn: template.isBuiltIn), id: \.self) { action in
                     if action == .remove { Divider() }
-                    Button(action.rawValue) { state.perform(action, on: id) }.disabled(!state.offers(action, template))
+                    Button(action.title(on: platform)) { state.perform(action, on: id) }.disabled(!state.offers(action, template))
                 }
             }
         } primaryAction: { ids in if let id = ids.first { state.perform(.newBook, on: id) } }
@@ -152,6 +162,7 @@ public struct TemplatesContentView: View {
 /// What a template is, and what may be done with it.
 private struct TemplateDetail: View {
     let state: TemplatesState, template: LibraryTemplate
+    @Environment(\.platformCapabilities) private var platform
 
     var body: some View {
         ScrollView {
@@ -176,7 +187,7 @@ private struct TemplateDetail: View {
                         .help("Books made from this version reach these sites without asking. Books there are already keep what you allowed them.").disabled(state.isBusy)
                 }
                 HStack {
-                    Button(TemplatesState.Action.showInFinder.rawValue) { state.perform(.showInFinder, on: template.id) }
+                    Button(TemplatesState.Action.showInFinder.title(on: platform)) { state.perform(.showInFinder, on: template.id) }
                     if !template.isBuiltIn { Button(TemplatesState.Action.remove.rawValue, role: .destructive) { state.perform(.remove, on: template.id) }.disabled(!state.offers(.remove, template)) }
                 }
             }

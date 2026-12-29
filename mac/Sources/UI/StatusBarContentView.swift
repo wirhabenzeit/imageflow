@@ -1,6 +1,8 @@
 import ImageFlowSyncSetup
 import SwiftUI
 
+extension PlatformCapabilities { var stopSyncing: String { "Stop Syncing on \(capitalizedDeviceName)…" } }
+
 /// The book window's bottom status bar in cross-platform SwiftUI, driven by `BookChromeState`:
 /// asset-panel toggle, spinner or task progress, status line, book-check badge, spread position,
 /// edit-location notice and sync status.
@@ -8,6 +10,7 @@ public struct StatusBarContentView: View {
     public static let barHeight: CGFloat = 26
 
     public let chrome: BookChromeState
+    @Environment(\.platformCapabilities) private var platform
     private let spaceName = "imageflow.statusBar"
 
     public init(chrome: BookChromeState) { self.chrome = chrome }
@@ -156,7 +159,7 @@ public struct StatusBarContentView: View {
                     .truncationMode(.tail)
             }
 
-            if let agents = chrome.agents {
+            if platform.supportsAgents, let agents = chrome.agents {
                 Button { chrome.onShowAgents() } label: {
                     Image(systemName: "sparkles")
                         .font(.footnote)
@@ -208,7 +211,7 @@ public struct StatusBarContentView: View {
                         Button("Manage Synced Books…") { chrome.onManageSyncedBooks() }
                         Button("Sync Settings…") { chrome.onShowSyncSettings() }
                         Divider()
-                        Button("Stop Syncing on This Mac…") { chrome.onStopSyncing() }
+                        Button(platform.stopSyncing) { chrome.onStopSyncing() }
                     }
                 }
             }

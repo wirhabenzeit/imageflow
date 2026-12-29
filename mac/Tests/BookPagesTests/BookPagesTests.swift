@@ -39,7 +39,7 @@ final class BookPagesTests: XCTestCase {
     }
 
     /// The book of the fixture, with the server that has it.
-    private func open(originals: [String: PageContent.Original]? = nil) throws -> (book: PageBook, server: BookPageServer, content: PageContent, key: String) {
+    private func open(originals: [String: PageContent.Original]? = nil, origins: PageOrigins = .current) throws -> (book: PageBook, server: BookPageServer, content: PageContent, key: String) {
         let store = try PicturePreviewStore(folder: folder.appendingPathComponent("proxies")), digest = String(repeating: "a", count: 64)
         try store.put(digest, jpeg(1000, 750))
         let drawn = PictureSource(try XCTUnwrap(PictureRenditions.Source(preview: digest, in: store)))
@@ -79,7 +79,7 @@ final class BookPagesTests: XCTestCase {
         try FileManager.default.createDirectory(at: app.appendingPathComponent("assets"), withIntermediateDirectories: true)
         try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("index.html"))
         try Data("1".utf8).write(to: app.appendingPathComponent("assets/index-1.js"))
-        let server = BookPageServer(app: app, files: PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions"))), store: PageStore(limit: 100, largest: 60, most: 4))
+        let server = BookPageServer(app: app, files: PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions"))), store: PageStore(limit: 100, largest: 60, most: 4), origins: origins)
         let book = try PageBook(content, id: given.string("id")!, scope: given.string("scope")!, files: OwnFiles())
         server.add(book)
         return (book, server, content, drawn.key)
@@ -126,16 +126,20 @@ final class BookPagesTests: XCTestCase {
         XCTAssertNil(sources.object("photo:7")?["outOfDate"])
     }
 
-    func testAddresses() async throws {
-        let (book, server, content, key) = try open(), own = "https://render/render/" + book.id, keyed = "https://render/render/photos/\(book.scope)/0-\(key)/"
+    func testAddresses() async throws { try await checkAddresses(.https) }
+    /// WebKit's, on an iPad: the same answers and the same policy.
+    func testAddressesOfTheAppsOwnSchemes() async throws { try await checkAddresses(.app) }
+    private func checkAddresses(_ origins: PageOrigins) async throws {
+        let render = origins.render
+        let (book, server, content, key) = try open(origins: origins), own = render + "/render/" + book.id, keyed = "\(render)/render/photos/\(book.scope)/0-\(key)/"
         func ask(_ url: String, _ upload: BookPageServer.Upload? = nil) async throws -> BookPageServer.Answer { let answer = await server.answer(url, upload: upload); return try XCTUnwrap(answer) }
         func file(_ url: String) async throws -> URL { if case .file(let file) = try await ask(url).body { return file }; throw CocoaError(.fileNoSuchFile) }
 
         let page = try await ask(own + "?view=sheet&spread=one")
         XCTAssertEqual(page.headers["content-type"], "text/html; charset=utf-8")
         XCTAssertEqual(page.headers["content-security-policy"], "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' https://tiles.example.org; connect-src 'self' https://tiles.example.org; "
-            + "img-src 'self' data: blob: https://tiles.example.org; worker-src 'self' blob:; child-src blob:; frame-ancestors https://editor; base-uri 'self'")
-        for (url, type) in [(own + "/data", "application/json; charset=utf-8"), ("https://render/assets/index-1.js", "text/javascript"), ("https://render/render/\(given.string("hash")!)/template/template.js", "text/javascript"),
+            + "img-src 'self' data: blob: https://tiles.example.org; worker-src 'self' blob:; child-src blob:; frame-ancestors \(origins.editor); base-uri 'self'")
+        for (url, type) in [(own + "/data", "application/json; charset=utf-8"), ("\(render)/assets/index-1.js", "text/javascript"), ("\(render)/render/\(given.string("hash")!)/template/template.js", "text/javascript"),
                             (own + "/template/template.css", "text/css"), (keyed + "photo/ph-file", "image/jpeg")] {
             let answer = try await ask(url)
             XCTAssertEqual([String(answer.status), answer.headers["content-type"], answer.headers["x-content-type-options"]], ["200", type, "nosniff"], url)
@@ -143,13 +147,16 @@ final class BookPagesTests: XCTestCase {
         // Mirrored first, then turned: red, on the left before, is at the bottom.
         let turned = try await file(keyed + "turned/90m/photo/ph-file"), thumb = try await file(own + "/thumb/ph-file"), print = try await file(keyed + "proof-photo/ph-file/300"), whole = try await file(own + "/proof-photo/ph-file/5000")
         XCTAssertEqual(try [size(turned), size(thumb), size(print), size(whole)], [[750, 1000], [240, 180], [300, 225], [1000, 750]])
-        for url in ["https://render/", "https://render/assets/..%2Findex.html", "https://render/assets/none.js", "https://render/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
+        for url in ["\(render)/", "\(render)/assets/..%2Findex.html", "\(render)/assets/none.js", "\(render)/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
                     own + "/turned/45/photo/ph-file", keyed.replacingOccurrences(of: key, with: String(repeating: "0", count: 64)) + "photo/ph-file", keyed + "photo/none"] {
             let answer = try await ask(url)
             XCTAssertEqual(answer.status, 404, url)
         }
-        let elsewhere = await server.answer("https://example.org/render/" + book.id)
-        XCTAssertNil(elsewhere)
+        let other = origins == .https ? PageOrigins.app : .https, path = "/render/" + book.id
+        for origin in ["https://example.org", "http://render", "file://render", render + ":8443", render.replacingOccurrences(of: "://", with: "://me@"), origins.editor, other.render] {
+            let elsewhere = await server.answer(origin + path)
+            XCTAssertNil(elsewhere, origin)
+        }
 
         // Pictures that the pages keep: of any book of this window, as long as the template reaches the same sites.
         let picture = own + "/picture/" + String(repeating: "1", count: 64), png = BookPageServer.Upload(type: "image/png", body: Data(repeating: 1, count: 40))

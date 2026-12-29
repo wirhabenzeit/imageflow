@@ -1,5 +1,27 @@
 import Foundation
 
+/// Lightroom Classic where it cannot run, as on an iPad. The photos that a book has from it are out of reach, as they are on a Mac without it: their previews are
+/// shown, and nothing is asked of anybody.
+final class AbsentLightroom: PictureProvider {
+    static let colors: Set<String> = ["red", "yellow", "green", "blue", "purple"]
+    static let words = "Lightroom Classic runs only on a Mac."
+
+    let kind = PictureProviderKind.lightroom
+    var status: PictureProviderStatus { .unsupported(Self.words) }
+    private static var away: PictureProblem { PictureProblem(state: .offline, text: words) }
+
+    func observe(_ pictures: [PictureReference]) async -> [PictureObservation] { pictures.map { _ in .failure(Self.away) } }
+    func previews(of pictures: [PictureReference], rendering: PreviewRendering, staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
+        for picture in pictures { await deliver(picture.id, .unavailable(Self.away)) }
+    }
+    func originals(of pictures: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
+        for picture in pictures { await deliver(picture.id, .unavailable(Self.away)) }
+    }
+    func watch(_ pictures: [PictureReference], report: @escaping @Sendable (PictureProviderEvent) -> Void) -> PictureWatch { PictureWatch {} }
+    func repairs(for state: PictureUnavailable) -> [PictureRepair] { [] }
+}
+
+#if os(macOS)
 /// Pictures in a Lightroom Classic catalog (ADR 0011), read through the plugin over the `LightroomListener`: the jobs and
 /// rules of desktop/providers/lightroom.ts and desktop/lightroom/protocol.ts.
 ///
@@ -11,7 +33,7 @@ import Foundation
 final class LightroomProvider: PictureProvider, @unchecked Sendable {
     let kind = PictureProviderKind.lightroom
 
-    static let colors: Set<String> = ["red", "yellow", "green", "blue", "purple"]
+    static let colors = AbsentLightroom.colors
     // An export session cannot be cancelled, so an abort takes effect between them: small ones at full size, larger ones
     // for previews, where each photo costs less the more there are.
     static let originalsPerJob = 5
@@ -24,7 +46,7 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
 
     private struct Watcher { let ids: [String: Set<String>]; let all: Set<String>; let report: @Sendable (PictureProviderEvent) -> Void }
 
-    private let listener: LightroomListener
+    let listener: LightroomListener
     private let places: PlaceZones?
     private let lock = NSLock()
     // The develop hash last read of each photo, by catalog and UUID: a photo whose preview the book lacks is observed with
@@ -382,3 +404,6 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
         return (shown, (answer["missing"]?.array ?? []).compactMap(\.string))
     }
 }
+#else
+typealias LightroomProvider = AbsentLightroom
+#endif
