@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     /// Checks choose where a book is without the panel.
-    static var place: URL?
+    static var place: URL? { get { AppPorts.presetPlaces[.locateBook] } set { AppPorts.presetPlaces[.locateBook] = newValue } }
 
     let state = WelcomeState()
     private let recents: RecentBooks, synced: SyncedBooks, books: BookDocumentController
@@ -99,7 +99,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     private func tell(_ error: any Error) {
         Logs.app("told the user: " + LogFile.words(of: error))
         guard (error as? CocoaError)?.code != .userCancelled, let window, window.isVisible else { return }
-        NSAlert(error: error).beginSheetModal(for: window)
+        AppPorts.tell(error, on: window)
     }
 
     private func perform(_ action: WelcomeBook.Action, _ book: WelcomeBook) {
@@ -131,12 +131,8 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         recents.move(id, to: BookPlace.canonical(place))
     }
     private func place(of book: WelcomeBook, _ window: NSWindow) async -> URL? {
-        if BookJobs.automated { return Self.place }
-        let panel = NSOpenPanel()
-        (panel.title, panel.message, panel.prompt) = ("Locate Book", "Where is “\(book.title)” now?", "Locate")
-        if let type = UTType(BookDocument.type) { panel.allowedContentTypes = [type] }
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.url : nil
+        let asked = AppPorts.Opening(purpose: .locateBook, title: "Locate Book", message: "Where is “\(book.title)” now?", prompt: "Locate", types: [UTType(BookDocument.type)].compactMap(\.self))
+        return await AppPorts.open(asked, on: window)?.first
     }
 }
 

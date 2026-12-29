@@ -1,0 +1,155 @@
+#if canImport(ImageFlow)
+import AppKit
+@testable import ImageFlow
+import ImageFlowSyncSetup
+import ImageFlowUI
+import ImageFlowUpdates
+import XCTest
+
+/// The Settings window over settings in a folder of its own: its panes, and what each choice writes (mac/checks/settings.mjs).
+@MainActor
+final class SettingsAppTests: AppTestCase {
+    /// A window of Settings with all that is behind it, apart from the app's own.
+    @MainActor private struct Made { let window: SettingsWindow, kept: NativeSettings, sync: AppSync, agents: AgentAccess, updates: AppUpdates; var state: AppSettingsState { window.state } }
+    private var made: Made?
+    private var appearance: NSAppearance?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        appearance = NSApp.appearance
+    }
+    override func tearDown() async throws {
+        if let made {
+            made.window.close()
+            made.agents.stop()
+            await made.sync.stop()
+            NSApp.appearance = appearance
+        }
+        made = nil
+        try await super.tearDown()
+    }
+
+    private func make(_ prepare: (NativeSettings) throws -> Void = { _ in }) throws -> Made {
+        let userData = folder.appendingPathComponent("settings", isDirectory: true), kept = NativeSettings.ofApp(userData), setup = try XCTUnwrap(controller.setup)
+        try prepare(kept)
+        let templates = AppTemplates(userData, engine: setup.engine)
+        let sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil) { templates }
+        let agents = AgentAccess(userData, controller) { templates }, updates = AppUpdates(kept)
+        agents.start()
+        updates.start()
+        let made = Made(window: SettingsWindow(agents, sync, updates.state, userData: userData, pictures: nil), kept: kept, sync: sync, agents: agents, updates: updates)
+        self.made = made
+        made.window.showWindow(nil)
+        return made
+    }
+    private func written() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("settings/preferences.json"))) as? [String: Any])
+    }
+
+    func testEachPaneIsATabAndTheWindowIsAsTallAsIt() throws {
+        let made = try make(), window = try XCTUnwrap(made.window.window)
+        XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Sources", "Sync", "Agents"])
+        XCTAssertLessThan(window.level.rawValue, NSWindow.Level.normal.rawValue)
+        var heights: Set<CGFloat> = []
+        let top = window.frame.maxY
+        for pane in SettingsPane.allCases {
+            made.window.select(pane)
+            XCTAssertEqual([made.window.pane.title, window.title], [pane.title, pane.title])
+            XCTAssertEqual(window.frame.maxY, top, accuracy: 1, "The top edge stays")
+            heights.insert(window.frame.height)
+        }
+        XCTAssertGreaterThan(heights.count, 1)
+        window.performClose(nil)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    func testTheAppearanceIsAppliedAndKept() throws {
+        let made = try make { try $0.set(appearance: .dark) }
+        func isDark() -> Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        XCTAssertEqual(made.state.appearance, .dark)
+        XCTAssertTrue(made.state.press("Light", in: .general))
+        XCTAssertEqual([made.state.appearance, made.kept.appearance], [.light, .light])
+        XCTAssertFalse(isDark())
+        XCTAssertEqual(try written()["appearance"] as? String, "light")
+        made.state.press("Dark", in: .general)
+        XCTAssertTrue(isDark())
+        made.state.press("System", in: .general)
+        XCTAssertNil(NSApp.appearance)
+        XCTAssertNil(try written()["appearance"], "The system's is what there is without a choice")
+    }
+
+    func testUpdatesShowWhatWasChosenAndThatADevelopmentBuildHasNone() throws {
+        let made = try make {
+            try $0.set(automaticUpdates: false)
+            try $0.set(updateChannel: .beta)
+        }
+        XCTAssertEqual([made.state.updates.isAutomatic, made.state.updates.channel == .beta], [false, true])
+        XCTAssertEqual(made.state.updates.phase, .unavailable(UpdateLocation.development))
+        XCTAssertTrue(made.state.texts(of: .general).contains(UpdateLocation.development))
+        XCTAssertEqual(made.state.buttonTitles(of: .general), [])
+    }
+
+    func testAgentAccessIsTurnedOnAndOff() throws {
+        let made = try make(), connection = folder.appendingPathComponent("settings/mcp-connection.json")
+        made.window.select(.agents)
+        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess], [false, false])
+        made.state.onSetAgents?(true)
+        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess, made.agents.isOn], [true, true, true])
+        XCTAssertEqual(made.state.agentsStatus, "On. No agent is connected.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: connection.path), "Agents find the app by it")
+        made.state.onSetAgents?(false)
+        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess, made.agents.isOn], [false, false, false])
+        XCTAssertEqual(made.state.agentsStatus, "Off")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: connection.path))
+    }
+
+    func testSyncGoesThroughTheFolderThatIsChosen() async throws {
+        let made = try make(), user = Answers(), storage = folder.appendingPathComponent("Storage", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        made.window.select(.sync)
+        XCTAssertEqual(made.state.syncChoice, .off)
+        try await user.whileAsked {
+            XCTAssertTrue(made.state.choose(buttonTitle: "Folder"))
+            XCTAssertEqual(made.state.syncChoice, .off, "The panel was cancelled")
+            user.places = [storage]
+            made.state.choose(buttonTitle: "Folder")
+            XCTAssertEqual([made.state.syncChoice == .folder, made.state.folderName == "Storage", made.state.syncIsConfigured], [true, true, true])
+            try await wait(for: "the storage is there") { made.sync.place != nil && !made.state.syncHasProblem }
+        }
+        let asked = try XCTUnwrap(user.openings.first)
+        XCTAssertEqual([asked.purpose == .syncFolder, asked.folders, asked.makesFolders, asked.files, asked.several], [true, true, true, false, false])
+        XCTAssertEqual(user.openings.count, 2)
+        XCTAssertEqual(made.kept.sync, made.sync.setting)
+        XCTAssertEqual((try written()["sync"] as? [String: Any])?["kind"] as? String, "folder")
+
+        for (title, key) in [("Sync automatically", "syncAutomatically"), ("Keep originals on this Mac", "keepOriginals")] {
+            XCTAssertTrue(made.state.chosenButtonTitles.contains(title))
+            made.state.choose(buttonTitle: title)
+            XCTAssertFalse(made.state.chosenButtonTitles.contains(title))
+            XCTAssertEqual(try written()[key] as? Bool, false)
+            made.state.choose(buttonTitle: title)
+            XCTAssertNil(try written()[key], "On is what there is without a choice")
+        }
+        made.state.choose(buttonTitle: "Off")
+        XCTAssertEqual([made.state.syncChoice == .off, made.state.syncIsConfigured, made.kept.sync == nil], [true, false, true])
+    }
+
+    func testAFolderInsideABookIsRefusedInWords() async throws {
+        let made = try make(), user = Answers(), book = try starterBook()
+        made.window.select(.sync)
+        user.places = [book.appendingPathComponent("texts", isDirectory: true)]
+        try await user.whileAsked {
+            made.state.choose(buttonTitle: "Folder")
+            try await wait(for: "the refusal") { !user.alerts.isEmpty }
+        }
+        XCTAssertEqual(user.alerts.count, 1)
+        XCTAssertEqual([made.state.syncChoice == .off, made.kept.sync == nil], [true, true])
+    }
+
+    func testTheWaysOutLeadToSystemSettings() async throws {
+        let made = try make(), user = Answers()
+        await user.whileAsked { made.state.onSource?(.openSystemSettings) }
+        XCTAssertEqual(user.handed, [.open(BookWindowController.photosPrivacySettings)])
+    }
+}
+#endif

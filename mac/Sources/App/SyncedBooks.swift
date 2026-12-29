@@ -105,11 +105,11 @@ final class SyncedBooks {
     // MARK: Doing
 
     /// Checks choose the place of a download without the panel.
-    static var place: URL?
+    static var place: URL? { get { AppPorts.presetPlaces[.downloadBook] } set { AppPorts.presetPlaces[.downloadBook] = newValue } }
 
     func perform(_ action: SyncedBookRow.Action, on row: SyncedBookRow, _ window: NSWindow) {
         Task {
-            do { try await self.perform(action, row, window) } catch is CancellationError {} catch { _ = await NSAlert(error: error).beginSheetModal(for: window) }
+            do { try await self.perform(action, row, window) } catch is CancellationError {} catch { _ = await AppPorts.answer(to: NSAlert(error: error), on: window) }
             look()
         }
     }
@@ -125,7 +125,7 @@ final class SyncedBooks {
         case .keepHere: try await turnOff(row, app.asked().storage)
         case .stop:
             let (place, storage) = try app.asked()
-            if await SyncQuestion.stop(row.title, place).ask(on: window) == 0 { try await turnOff(row, storage) }
+            if await AppPorts.answer(to: SyncQuestion.stop(row.title, place), on: window) == 0 { try await turnOff(row, storage) }
         case .forget: if let folder = row.folder { try app.settings.note(folder, syncs: false) }
         case .delete: try await delete(row, app.asked(), window)
         case .download: try await download(row, window)
@@ -161,7 +161,7 @@ final class SyncedBooks {
             let warning = if let sync = document(row) { try await app.scheduler.deletionWarning(sync.id, on: storage) }
                 else if let folder = row.folder { try await app.scheduler.deletionWarning(closed: folder, on: storage) } else { try await app.scheduler.deletionWarning(of: id, on: storage) }
             let question = SyncQuestion.delete(row.title, place, warning, isHere: row.folder != nil, again: again)
-            switch question.buttons[await question.ask(on: window)] {
+            switch question.buttons[await AppPorts.answer(to: question, on: window)] {
             case SyncQuestion.originalsFirst: return try await open(row)?.downloadOriginals() ?? ()
             case question.buttons[0]: break
             default: return
@@ -186,7 +186,7 @@ final class SyncedBooks {
             DockProgress.show("download " + id, nil)
             Logs.sync("download", failure.map(LogFile.words(of:)) ?? "done", book: id)
             look()
-            if let failure, !(failure is CancellationError), !Self.isOver(failure), window.isVisible { _ = await NSAlert(error: failure).beginSheetModal(for: window) }
+            if let failure, !(failure is CancellationError), !Self.isOver(failure), window.isVisible { _ = await AppPorts.answer(to: NSAlert(error: failure), on: window) }
         }, nil)
         refresh()
     }
@@ -198,11 +198,7 @@ final class SyncedBooks {
         refresh()
     }
     private func choosePlace(_ title: String, _ window: NSWindow) async -> URL? {
-        if BookJobs.automated { return Self.place }
-        let panel = NSSavePanel()
-        (panel.title, panel.prompt, panel.nameFieldStringValue) = ("Download Book", "Download", BookDownload.name(for: title))
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.url : nil
+        await AppPorts.place(.init(purpose: .downloadBook, title: "Download Book", prompt: "Download", name: BookDownload.name(for: title)), on: window)
     }
 
     // MARK: Clean Up
@@ -222,7 +218,7 @@ final class SyncedBooks {
                 let (place, storage) = try app.asked(), plan = try await app.scheduler.planCleanUp(on: storage)
                 say(StorageWords.plan(plan))
                 guard let question = StorageWords.question(plan, place) else { return }
-                guard await question.ask(on: window) == 0 else { return say(nil) }
+                guard await AppPorts.answer(to: question, on: window) == 0 else { return say(nil) }
                 say("Cleaning up…")
                 say(StorageWords.freed(try await app.scheduler.cleanUp(plan, on: storage).bytes))
                 usage = [:]

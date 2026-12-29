@@ -35,6 +35,18 @@
       {
         "key" : "IMAGEFLOW_TEST_CONTROL",
         "value" : "1"
+      },
+      {
+        "key" : "IMAGEFLOW_TEST_HOME",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/home"
+      },
+      {
+        "key" : "IMAGEFLOW_PREVIEW_CACHE",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/cache"
+      },
+      {
+        "key" : "IMAGEFLOW_FAKE_PHOTOS",
+        "value" : "$(SRCROOT)\/..\/.build\/xcode\/app-tests\/photos.json"
       }
     ],
     "targetForVariableExpansion" : {

@@ -287,21 +287,15 @@ enum MainMenu {
     }
 }
 
-/// What the app hands to other programs: pages of the site, files to show. A check only notes it.
+/// What the app hands to other programs: pages of the site, files to show. A check only notes it (`AppPorts`).
 @MainActor
 enum Outside {
     /// For checks: what would have been opened.
-    private(set) static var opened: [String] = []
+    static var opened: [String] { AppPorts.handed }
 
-    static func note(_ what: String) { opened.append(what) }
-    static func open(_ url: URL) {
-        opened.append(url.absoluteString)
-        if !BookJobs.automated { NSWorkspace.shared.open(url) }
-    }
-    static func show(_ file: URL) {
-        opened.append(file.path)
-        if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-    }
+    static func note(_ what: String) { AppPorts.note(what) }
+    static func open(_ url: URL) { AppPorts.current.openOutside(.open(url)) }
+    static func show(_ file: URL) { AppPorts.current.openOutside(.show(file)) }
 }
 
 extension DocumentAppDelegate {
