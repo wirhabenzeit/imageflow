@@ -112,6 +112,10 @@ const pageEditBasis = named('PageEditBasis', z.object({
   values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: string.optional() }))).optional(),
 }));
 
+/** An edit is asked for again, with the same `operationId`, for its answer alone: other edits have been sent since, so one that the app never got
+ * is not carried out any more, now or later, and refused as `NOT_MADE`. */
+const answerOnly = boolean.optional();
+
 /** How an edit the page asked for ended. `label` is what Undo calls it; `code` and `message` say why it was refused. */
 const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }));
 
@@ -122,18 +126,18 @@ export const appAsks = {
   /** An edit of a book the app edits itself (docs/decisions/0018, decision 2). `operations` is
    * the JSON of a list of operations of src/project-commands.ts. `basedOn` is the revision the edit was made against: a session that has
    * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
-   * that holds there. The same `operationId` is never carried out twice.
+   * that holds there. The same `operationId` is never carried out twice: sent again, by a page that got no answer, it has the answer of the first.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: string, label: string.optional(), expects: pageEditBasis.optional() },
+  requestEdit: asks({ operationId: string, basedOn: string, operations: string, label: string.optional(), expects: pageEditBasis.optional(), answerOnly },
     pageEditAnswer),
   /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
    * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
    * `ofPhoto` it was typed for the photo itself, beside the page: it is saved whatever the box holds by then, and only the switch is a matter of the box.
    * Answered as `requestEdit`. */
   saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional(),
-    ofPhoto: boolean.optional() },
+    ofPhoto: boolean.optional(), answerOnly },
     pageEditAnswer),
   /** Shows a menu of the system at the pointer. The answer comes when it closes: the entry that was chosen, if there is one. */
   showMenu: asks({ items: z.array(pageMenuItem),
@@ -188,6 +192,8 @@ export const pageAsks = {
   /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
    * fails if one was refused meanwhile, and the editor is then still open. */
   finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
+  /** The user goes on without knowing what became of the edits whose answer did not come (`pending`): the page asks for them no more. */
+  discardEdits: asks({}, done),
   /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. */
   openSheet: asks({ spread: string, /** The page of it to select. */ page: page.optional() }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
   /** Selects a page of the sheet that is open. */
@@ -204,8 +210,9 @@ export const pageEvents = {
   /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. An
    * editor has a label and says where it is (`ActiveBookEditor`): an agent may change the other sheets meanwhile. */
   editing: named('PageEditing', z.object({ active: boolean, label: string.optional(), spread: string.optional(), page: string.optional(), field: string.optional() })),
-  /** Whether the page has edits that it has not asked the app for yet, or that were not answered. */
-  pending: named('PagePending', z.object({ active: boolean })),
+  /** Whether the page has edits that it has not asked the app for yet, or that were not answered. `unconfirmed`: what the first of those is called
+   * whose answer did not come, so that the page does not know whether the book has it. It asks again until it does. */
+  pending: named('PagePending', z.object({ active: boolean, unconfirmed: string.optional() })),
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
   /** The page of the open sheet that is selected, on a sheet of two pages: the panels are about that one. */

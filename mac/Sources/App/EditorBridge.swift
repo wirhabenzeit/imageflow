@@ -100,6 +100,10 @@ final class EditorBridge {
     private(set) var pageTyping = false { didSet { host.editorWorkStateDidChange() } }
     /// The page has edits the app has not answered, or has not even been asked for.
     private(set) var pageHasEdits = false { didSet { host.editorWorkStateDidChange() } }
+    /// What the first of them is called whose answer did not reach the page: it does not know whether the book has it.
+    private(set) var pageUnconfirmed: String?
+    /// The user is asked what to do about a page that cannot finish.
+    private var isAskingToDiscard = false
     /// Where on its sheet the box, element or text is that the page's open editor edits.
     private var pageEdited: PageEdited?
     var pageHasEditor: Bool { pageEditing != nil || editBarState.kind != .none }
@@ -529,7 +533,14 @@ final class EditorBridge {
             self?.pageEdited = edited.place == nil ? nil : edited
             self?.showEditedBox()
         }
-        next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
+        next.observe(PageEventPending.self) { [weak self] pending in
+            self?.pageUnconfirmed = pending.unconfirmed
+            self?.pageHasEdits = pending.active
+        }
+        next.onFailure = { [weak self, weak next] kind, failure in
+            guard let self, let next, self.page === next, kind == PageAsksFinishEditing.operation else { return }
+            self.finishFailed(failure)
+        }
         next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
@@ -558,11 +569,16 @@ final class EditorBridge {
         }
         next.onChange = { [weak self, weak next] connected in
             guard let self, let next, self.page === next, !connected else { return }
+            // What of its edits the app was asked for goes on. Whether that is all of them only the page knew.
+            if self.pageHasEdits, !self.coordinator.isClosing {
+                self.host.showNotice("The editor ended before the book confirmed your last change\(self.pageUnconfirmed.map { " “\($0)”" } ?? ""). Look at the sheet: the change may be missing.", isError: true)
+            }
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
             self.pageBar = nil
             self.pageEditing = nil
             self.pageEdited = nil
             self.pageTyping = false
+            self.pageUnconfirmed = nil
             self.pageHasEdits = false
             self.hideEditBar()
         }
@@ -614,7 +630,49 @@ final class EditorBridge {
         pageEditing = nil
         pageEdited = nil
         pageTyping = false
+        pageUnconfirmed = nil
         pageHasEdits = false
+    }
+
+    // MARK: - Edits without an answer
+
+    /// The page could not finish, so the book was not closed or saved, or the sheet stays. A refused edit is the user's to correct on the page. But an edit that the book does not
+    /// confirm, or a page that does not answer, would hold up every attempt: the user can go on without it.
+    private func finishFailed(_ failure: PageFailure) {
+        let isStuck = failure.code == .timeout && (pageHasEdits || pageHasEditor)
+        guard !isAskingToDiscard, isStuck || failure.code == .failed && pageUnconfirmed != nil else { return }
+        isAskingToDiscard = true
+        let alert = NSAlert(), change = pageUnconfirmed.map { "the change “\($0)”" }
+        alert.messageText = change.map { "ImageFlow could not confirm \($0)." } ?? "The editor does not answer."
+        alert.informativeText = change == nil
+            ? "What you did last on this sheet may not be in the book. You can try again, or discard it and go on with the book as it is."
+            : "The book may have it or not. You can try again, or discard it and go on with the book as it is. If the book has the change by then, it stays."
+        for title in ["Try Again", "Discard", "Cancel"] { alert.addButton(withTitle: title) }
+        alert.buttons[1].hasDestructiveAction = true
+        Task { [weak self, bookWindow] in
+            let answer = await AppPorts.answer(to: alert, on: bookWindow)
+            guard let self else { return }
+            isAskingToDiscard = false
+            switch answer {
+            case .alertFirstButtonReturn: page?.send(PageAsksFinishEditing(), timeout: .seconds(30), mustGo: true) { _ in }
+            case .alertSecondButtonReturn: discardEdits()
+            default: break
+            }
+        }
+    }
+
+    /// The user goes on without what the page cannot finish. A page that does not even answer this is replaced by another one; what was typed in it is offered there
+    /// from its backup.
+    func discardEdits() {
+        guard let page, page.isConnected else { return }
+        page.send(PageAsksDiscardEdits(), timeout: .seconds(3), mustGo: true) { [weak self] result in
+            guard let self, self.page === page, !coordinator.isClosing else { return }
+            if case .success(let reply) = result, reply.ok { return }
+            (pageHasEdits, pageUnconfirmed) = (false, nil)
+            dropEditor()
+            if let active { perform(coordinator.openFailed(active, message: "The editor did not answer and was opened anew.")) }
+            select(requested)
+        }
     }
 
     // MARK: - Edit bar

@@ -110,6 +110,46 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// The page had no answer, has sent other edits since, and asks what became of the first (`answerOnly` of src/page-protocol.ts).
+    func testTheAnswerToAnEditThatMayNotHaveCome() async throws {
+        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
+        let came = EditRequest(basedOn: start, edit: .operations([count(1)])), lost = EditRequest(basedOn: start, edit: .operations([count(2)]), ifStale: .apply)
+        let first = book.queue.submit(came)
+        _ = await gate.begun(1)
+        // While it is carried out, and after it.
+        let asked = book.queue.answer(to: came.operationID)
+        await gate.letGo()
+        let made = try await applied(first).revision
+        for answer in [asked, book.queue.answer(to: came.operationID)] {
+            let revision = try await applied(answer).revision
+            XCTAssertEqual(revision, made)
+        }
+        // One that did not come is not made when it comes after all. (It would wait at the gate for ever.)
+        for answer in [book.queue.answer(to: lost.operationID), book.queue.submit(lost), book.queue.answer(to: lost.operationID)] {
+            let outcome = try await soon("the refusal") { await answer.value }
+            XCTAssertEqual(outcome.refusal?.code, EditRefusal.notMade)
+        }
+        let now = await book.session.current
+        XCTAssertEqual(now.snapshot.revision, made)
+        _ = await book.ask(.undo)
+        let history = await book.session.current.history
+        XCTAssertFalse(history.canUndo, "it was one step")
+        await book.session.abandon()
+    }
+
+    /// The answers of an edit long ago are given up, but not that it was made.
+    func testTheAnswerToAnEditOfLongAgo() async throws {
+        let book = try await open(EditGolden("everything")), queue = EditQueue(book.session, rules: book.queue.rules, maximumAnswers: 1), start = await book.revision
+        let old = EditRequest(basedOn: start, edit: .operations([count(1)]))
+        _ = await queue.request(old)
+        _ = await queue.request(EditRequest(basedOn: start, edit: .operations([count(2)]), ifStale: .apply))
+        let now = await book.revision
+        for outcome in [await queue.answer(to: old.operationID).value, await queue.request(old)] { XCTAssertEqual(outcome.refusal?.code, EditRefusal.answered) }
+        let after = await book.revision
+        XCTAssertEqual(after, now)
+        await book.session.abandon()
+    }
+
     /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
     /// Electron's editor writes the file itself; here it is an edit like the others.
     func testTheContentsOfAText() async throws {

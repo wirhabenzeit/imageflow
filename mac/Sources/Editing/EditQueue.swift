@@ -28,6 +28,8 @@ public final class EditQueue: @unchecked Sendable {
     private var answered: [OperationID] = []
     /// Requests whose answers, with the bytes in them, were given up.
     private var forgotten: Set<OperationID> = []
+    /// Requests that were asked about and had not come (`answer(to:)`).
+    private var missed: Set<OperationID> = []
     private let maximumAnswers: Int
     /// The last books that edits met or left, the newest last (`StaleRule.applyBeside`). The session's history keeps their files anyway.
     private var books: [BookSnapshot] = []
@@ -62,7 +64,7 @@ public final class EditQueue: @unchecked Sendable {
                 }
                 return EditAnswer(known.task)
             }
-            if forgotten.contains(id) { return EditAnswer(EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.")) }
+            if let refusal = refusal(of: id) { return EditAnswer(refusal) }
             let task = Task { [before = last?.task] in
                 _ = await before?.value
                 let outcome = await self.carryOut(request, terms)
@@ -72,6 +74,21 @@ public final class EditQueue: @unchecked Sendable {
             (answers[id], last) = ((request, task), (id, task))
             return EditAnswer(task)
         }
+    }
+
+    /// The answer to a request that was sent before, for a sender who had none and has gone on since. One that never came is refused, also if it
+    /// comes later: over what the sender did meanwhile it could take that back.
+    public func answer(to id: OperationID) -> EditAnswer {
+        lock.withLock {
+            if let known = answers[id] { return EditAnswer(known.task) }
+            if !forgotten.contains(id) { missed.insert(id) }
+            return EditAnswer(refusal(of: id)!)
+        }
+    }
+    /// Only with `lock`.
+    private func refusal(of id: OperationID) -> EditRefusal? {
+        if forgotten.contains(id) { return EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.") }
+        return missed.contains(id) ? EditRefusal(EditRefusal.notMade, "One of your changes did not reach the book and was not made. Make it again if you still want it.") : nil
     }
 
     public func request(_ request: EditRequest, terms: EditTerms = EditTerms()) async -> EditOutcome { await submit(request, terms: terms).value }

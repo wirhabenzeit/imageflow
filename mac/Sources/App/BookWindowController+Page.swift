@@ -33,6 +33,7 @@ extension BookWindowController {
     var pageEditing: PageEditing? { editorBridge.pageEditing }
     var pageTyping: Bool { editorBridge.pageTyping }
     var pageHasEdits: Bool { editorBridge.pageHasEdits }
+    var pageUnconfirmed: String? { editorBridge.pageUnconfirmed }
     var pageHasEditor: Bool { editorBridge.pageHasEditor }
     var pageNote: String { editorBridge.pageNote }
     var isEditingInPage: Bool { editorBridge.isEditingInPage }

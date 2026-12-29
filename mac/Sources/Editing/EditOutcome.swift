@@ -110,6 +110,8 @@ public struct EditRefusal: Error, Equatable, Sendable {
     public static let template = "TEMPLATE_UNAVAILABLE"
     /// The request was answered too long ago for the answer to be remembered.
     public static let answered = "ALREADY_ANSWERED"
+    /// The request had not come when its sender asked for the answer (`EditQueue.answer(to:)`). The page knows this one (mac/web/sheet/edits.ts).
+    public static let notMade = "NOT_MADE"
     /// Another reason of the session or the rules.
     public static let failed = "EDIT_FAILED"
 

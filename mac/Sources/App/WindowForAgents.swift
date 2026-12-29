@@ -16,13 +16,19 @@ final class WindowForAgents: AgentWindow {
     func state() async -> WindowState {
         guard let document, let book = document.book else { return .free }
         // First: the user's edits on their way were chosen in the book as it is, also those of an editor that is still open.
+        // One whose answer did not reach the page is among them: whether the book has it is not known. The page goes on asking.
+        if let change = book.pageUnconfirmed { return .busy("confirming the change “" + change + "”") }
         if book.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
         if let open = book.pageEditing {
             guard let label = open.label else { return .busy("a drag") }
             return .editing(OpenEditor(label: label, spread: open.spread, page: open.page, field: open.field))
         }
         // A field of the window itself has no sheet to keep: like a focused field of the Electron app it holds back the whole book.
-        if let inspector = book.inspector, inspector.uncommittedNotice != nil { return .editing(OpenEditor(label: "Inspector", field: inspector.uncommittedParameter?.field.label)) }
+        if let inspector = book.inspector, inspector.uncommittedNotice != nil {
+            // Its fields for a setting, for the selected photo and for what is selected in the asset panel.
+            let sections = inspector.sections
+            return .editing(OpenEditor(label: "Inspector", field: inspector.uncommittedParameter?.field.label ?? sections.photo.uncommittedEdit?.field.label ?? sections.asset.uncommitted?.field.label))
+        }
         return .free
     }
 

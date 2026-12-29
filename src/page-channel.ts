@@ -20,11 +20,25 @@ export const pageRequestTimeoutMs = 10_000;
 
 export class PageChannelError extends Error {
   readonly code: PageErrorCode;
-  constructor(code: PageErrorCode, message: string) {
+  /** The other side has certainly not begun what it was asked: the request never left, or was turned away unread. Otherwise
+   * the error does not say whether the work was done. */
+  readonly notTaken: boolean;
+  constructor(code: PageErrorCode, message: string, notTaken = false) {
     super(message);
     this.name = 'PageChannelError';
     this.code = code;
+    this.notTaken = notTaken;
   }
+}
+/** What the other side answers to a request that it does not carry out. */
+const notTakenCodes: ReadonlySet<string> = new Set<PageErrorCode>(['busy', 'refused', 'unknown-kind', 'bad-payload', 'too-large']);
+
+/** Whether a request that failed with this may have been carried out all the same, or may be yet. An answer that refuses
+ * it is none of these: the app's own codes for that are in capitals (`EditRefusal`). */
+export function isOutcomeUnknown(error: unknown): boolean {
+  if (error instanceof PageChannelError) return !error.notTaken;
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return code === 'timeout' || code === 'unavailable' || code === 'page-gone';
 }
 
 /** What a message starts with: one line of JSON. The rest is its payload, as JSON of its own. */
@@ -113,7 +127,7 @@ export function createPageChannel({ page, post, log = (message) => console.warn(
   // The header is short; it is counted so that no message of any kind is over the limit.
   const fits = (body: string) => body.length + 512 <= maxPageMessage;
   const tooLarge = (what: string, body: string) => new PageChannelError('too-large', what + ' is ' + body.length
-    + ' characters long, more than the ' + maxPageMessage + ' one message may have.');
+    + ' characters long, more than the ' + maxPageMessage + ' one message may have.', true);
 
   function settle(id: number): Waiting | undefined {
     const found = waiting.get(id);
@@ -186,7 +200,7 @@ export function createPageChannel({ page, post, log = (message) => console.warn(
     try {
       const value = JSON.parse(body) as { code: PageErrorCode; message: string } | null;
       if (type === 'reply') request.resolve(value);
-      else request.reject(new PageChannelError(value!.code, value!.message));
+      else request.reject(new PageChannelError(value!.code, value!.message, notTakenCodes.has(value!.code)));
     } catch { request.reject(new PageChannelError('bad-payload', 'The answer to ' + request.kind + ' cannot be read.')); }
   }
 
@@ -198,7 +212,7 @@ export function createPageChannel({ page, post, log = (message) => console.warn(
         if (refusedReason) return reject(new PageChannelError('unavailable', refusedReason));
         const body = JSON.stringify(params) ?? 'null';
         if (!fits(body)) return reject(tooLarge('The request ' + kind, body));
-        if (waiting.size >= maxPageRequests) return reject(new PageChannelError('busy', 'Too many requests are in flight.'));
+        if (waiting.size >= maxPageRequests) return reject(new PageChannelError('busy', 'Too many requests are in flight.', true));
         const id = ++lastID;
         const request: Waiting = { kind, body, sent: false, resolve: resolve as (value: unknown) => void, reject };
         request.timer = setTimeout(() => settle(id)?.reject(new PageChannelError('timeout', 'No answer to ' + kind + ' after ' + timeoutMs + ' ms.')), timeoutMs);
