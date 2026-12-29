@@ -116,8 +116,7 @@ final class AssetStripCentreTests: XCTestCase {
     func testAListThatJustFitsStaysAtItsBeginningAndALongerOneKeepsItsMiddle() throws {
         let (window, strip) = strip(of: 6, width: 400)
         defer { window.close() }
-        let scroll = try XCTUnwrap(strip.descendant(NSScrollView.self)), tiles = try XCTUnwrap(scroll.documentView as? NSCollectionView)
-        let content = try XCTUnwrap(tiles.collectionViewLayout).collectionViewContentSize.width
+        let content = strip.tiles.layout.width
         XCTAssertGreaterThan(content, 400)
         for (width, fits) in [(content, true), (content - 40, false)] {
             let (other, strip) = self.strip(of: 6, width: width)
@@ -136,11 +135,9 @@ final class AssetStripCentreTests: XCTestCase {
         defer { window.close() }
         strip.select(ids: ["p59"])
         strip.layoutSubtreeIfNeeded()
-        let scroll = try XCTUnwrap(strip.descendant(NSScrollView.self)), tiles = try XCTUnwrap(scroll.documentView as? NSCollectionView)
         for (width, height) in [(CGFloat(900), CGFloat(400)), (900, 126), (1600, 126), (500, 300)] {
             resize(strip, width: width, height: height)
-            let content = try XCTUnwrap(tiles.collectionViewLayout).collectionViewContentSize.width
-            XCTAssertLessThanOrEqual(strip.scrolledBy, content - scroll.contentView.bounds.width + 1, "\(width) x \(height)")
+            XCTAssertLessThanOrEqual(strip.scrolledBy, strip.tiles.layout.width - width + 1, "\(width) x \(height)")
             XCTAssertGreaterThan(strip.scrolledBy, 0)
         }
     }
@@ -151,52 +148,5 @@ final class AssetStripCentreTests: XCTestCase {
         // Its own height and the window's width come after its assets.
         resize(strip, width: 700, height: 300)
         XCTAssertEqual(strip.scrolledBy, 0)
-    }
-
-    private final class UsedWindow: NSWindow {
-        var isUsed = true
-        override var isMainWindow: Bool { isUsed }
-    }
-
-    func testTheRingOfASelectedTile() throws {
-        _ = NSApplication.shared
-        for look in [NSAppearance.Name.aqua, .darkAqua] {
-            let window = UsedWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 90), styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            window.appearance = NSAppearance(named: look)
-            let item = AssetPhotoItem()
-            item.view.frame = NSRect(x: 0, y: 0, width: 120, height: 90)
-            window.contentView = item.view
-            item.configure(photo: PhotoAsset(id: "p", title: "p", fileName: "p.jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: nil), at: 0, selected: true, detail: AssetTileDetail())
-            // Both captured alike, as a capture has the colour space of the display.
-            func edge(of view: NSView) throws -> NSColor {
-                view.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds)), scale = bitmap.pixelsWide / 120
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                return try XCTUnwrap(bitmap.colorAt(x: scale, y: 45 * scale))
-            }
-            func assertEdge(_ wanted: NSColor, _ what: String) throws {
-                let plain = NSBox(frame: item.view.bounds)
-                (plain.boxType, plain.borderWidth, plain.fillColor, plain.appearance) = (.custom, 0, wanted, window.appearance)
-                item.view.superview?.addSubview(plain)
-                defer { plain.removeFromSuperview() }
-                let drawn = try edge(of: item.view), reference = try edge(of: plain)
-                XCTAssertEqual(drawn.redComponent, reference.redComponent, accuracy: 0.03, what)
-                XCTAssertEqual(drawn.greenComponent, reference.greenComponent, accuracy: 0.03, what)
-                XCTAssertEqual(drawn.blueComponent, reference.blueComponent, accuracy: 0.03, what)
-            }
-            try assertEdge(.controlAccentColor, "\(look.rawValue) in use")
-            window.isUsed = false
-            NotificationCenter.default.post(name: NSWindow.didResignMainNotification, object: window)
-            try assertEdge(.systemGray, "\(look.rawValue) not in use")
-        }
-    }
-}
-
-private extension NSView {
-    func descendant<View: NSView>(_ type: View.Type) -> View? {
-        for view in subviews { if let found = view as? View ?? view.descendant(type) { return found } }
-        return nil
     }
 }

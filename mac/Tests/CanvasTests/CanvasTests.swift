@@ -360,6 +360,19 @@ final class AssetStripTests: XCTestCase {
         XCTAssertFalse(viewTitles.contains("Show Source Indicators"), "only once photos come from several sources")
     }
 
+    func testTheCardsSayWhereTheirPartsAre() throws {
+        let (_, strip) = makeStrip()
+        var plain = text("plain")
+        plain.provider = "linked"
+        strip.model.apply(AssetState(photos: [], texts: [plain, TextAsset(id: "named", title: "A headline", fileName: "named.md", excerpt: "We left early", words: 3, originalPath: nil, usage: "", unused: true)]))
+        strip.model.setTab(.text)
+        let cards = strip.cardParts
+        XCTAssertEqual(cards["plain"]?.map(\.name), ["edit", "excerpt", "file", "line", "title"])
+        XCTAssertEqual(cards["named"]?.first { $0.name == "line" }?.text, "3 words · Not placed")
+        let card = NSRect(origin: .zero, size: try XCTUnwrap(strip.tileFrames.first).size)
+        for part in try XCTUnwrap(cards["named"]) { XCTAssertTrue(card.contains(part.frame), part.name) }
+    }
+
     func testStripAppliesStateTabsAndFilters() {
         let (_, strip) = makeStrip()
         XCTAssertEqual(strip.preferredHeight, 170)

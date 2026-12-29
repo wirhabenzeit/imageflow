@@ -1,4 +1,5 @@
-import AppKit
+import CoreGraphics
+import Foundation
 import ImageIO
 
 /// Downsampled asset thumbnails for the asset strip, decoded off the main thread with ImageIO.
@@ -51,7 +52,7 @@ public final class AssetThumbnailCache {
         return image
     }
 
-    func hasFailed(_ path: String) -> Bool {
+    public func hasFailed(_ path: String) -> Bool {
         failed.contains(path)
     }
 

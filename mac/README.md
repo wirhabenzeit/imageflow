@@ -38,7 +38,7 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
 ### Checks
 
 `node mac/checks/run.mjs` runs the checks in `mac/checks` with the built app, up to four at a time, and `node mac/checks/run.mjs zoom sync` these two. The app stays in the background meanwhile:
-it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance.
+it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps is one: no view then scrolls by the wheel (`caffeinate -du` wakes it and keeps it awake).
 
 A check that fails is run once more by itself. One that then passes is listed as `UNSTEADY`: the check needs work, or is to go. No check may take longer than five minutes.
 
@@ -320,7 +320,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | Path | What it is |
 | --- | --- |
 | `Sources/SyncConnection` | `ImageFlowSyncConnection`: the one place that chooses iCloud and opens its store. The settings (`ImageFlowSyncSetup`), their views and the agents' tools are without CloudKit. |
-| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetStripModel` (what the asset strip lists: tab, search, filters, sort, sections), `AssetHeaderState`/`AssetHeaderContentView`, `AssetFilterState`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `LayoutPickerModel`/`LayoutPickerView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.mjs`). |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetStripModel` (what the asset strip lists: tab, search, filters, sort, sections), `AssetPhotoTile`/`AssetPhotoTileModel` (a photo of the strip, with its badges and its picture from `AssetThumbnailCache`), `AssetTextCard` and `AssetFileCard` (its texts and files), `AssetTilesModel`/`AssetTilesView` (the row of them: what is in sight, selected and scrolled to, over the places that `AssetTileLayout` works out), `AssetHeaderState`/`AssetHeaderContentView`, `AssetFilterState`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `LayoutPickerModel`/`LayoutPickerView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 26 and iPadOS 18 (`bash mac/check-ios.mjs`). |
 | `Sources/Canvas` | Part of `ImageFlowMacViews` (which also holds `Sidebar`, `Assets` and `Inspector`): `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
@@ -542,7 +542,11 @@ labels, favorites); a rejected photo is dimmed while its flag shows.
 **Manage Assets** (Assets menu, `ManageAssetsWindow` around `ManageAssetsView`) lists all assets of a book in a table, with filters by kind and by what needs attention. Its commands are those of the strip, for all that is selected, and its questions appear in it. It never becomes the main
 window: menu bar and Undo stay those of the book.
 
-The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
+**The tiles** are SwiftUI, in a row whose places are known before anything is drawn (`AssetTileLayout`): a photo's width follows from its shape and the height of the strip. So only the tiles in sight and a few on either side are made, a resize scrolls to the right place in
+the same step, and clicks and scrolls need no collection view. `AssetStripView` around them keeps what only AppKit has: the files dropped on the strip, the wheel over its header, the keys, the context menu, Quick Look and the drag of tiles (`AssetTilesHost`: SwiftUI drags several only from macOS 26 on). A drag of a selected tile takes the whole selection along,
+one of any other tile that tile alone. There is no selecting with a box: ⇧ and ⌘ extend the selection, and a click on a heading takes its group.
+
+The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files a larger icon. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
 of the tiles stays there (`AssetStripCentre`): held by the asset, not by a distance, until the user scrolls. A list that is all in view stays at its beginning. The height
 is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`). `checks/asset-panel.mjs` holds all of this.
 
@@ -2360,7 +2364,7 @@ placeholder.
 
 ## Interaction notes
 
-- A selected tile of the assets has a ring of 3 pt in the accent colour, grey while its window is not in use (`AssetSelectionRing`).
+- A selected tile of the assets has a ring of 3 pt in the accent colour, grey while its window is not in use (`AssetTileRing`).
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
   ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a

@@ -2,9 +2,8 @@ import AppKit
 import ImageFlowUI
 
 extension AssetKind {
-    /// What a tile of the strip has on the pasteboard while it is dragged: its kind and its ID. A type of its own, so that no text field takes it.
-    static let pasteboardType = NSPasteboard.PasteboardType("ch.wirhabenzeit.imageflow.asset")
-    func pasteboardText(_ id: String) -> String { rawValue + ":" + id }
+    /// What a tile of the strip has on the pasteboard while it is dragged: `AssetDragItem.text`.
+    static let pasteboardType = NSPasteboard.PasteboardType(AssetDragItem.type)
 }
 
 public struct DraggedAsset: Equatable {
@@ -17,9 +16,7 @@ public struct DraggedAsset: Equatable {
 
     static func all(_ pasteboard: NSPasteboard) -> [DraggedAsset] {
         (pasteboard.pasteboardItems ?? []).compactMap { item in
-            guard let parts = item.string(forType: AssetKind.pasteboardType)?.split(separator: ":", maxSplits: 1), parts.count == 2,
-                  let kind = AssetKind(rawValue: String(parts[0])) else { return nil }
-            return DraggedAsset(kind: kind, id: String(parts[1]))
+            item.string(forType: AssetKind.pasteboardType).flatMap(AssetDragItem.init).map { DraggedAsset(kind: $0.id.kind, id: $0.id.id) }
         }
     }
 }
