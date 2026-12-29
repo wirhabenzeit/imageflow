@@ -15,6 +15,7 @@ import type { RenderStatus, SyncStatus, SyncView } from '../src/desktop';
 import { mm } from '../src/format';
 import { checkedOutput } from './mcp-output-check';
 import './persistence-root';
+import { NewerSyncFormatError } from '../src/sync-snapshot';
 
 // A book's sync between Macs as agents see it (API-025).
 
@@ -33,6 +34,12 @@ test('the sync state follows the app\'s own words, and is left out for a book th
   const offline = view('unavailable');
   offline.status!.detail = 'The Internet connection appears to be offline.';
   assert.equal(agentSyncState(offline, { automatic: true })!.detail, 'The Internet connection appears to be offline.');
+  // A book ImageFlow 1.2 synced says why it no longer syncs here: on a Mac that cannot run 1.2, `needs-update` alone
+  // would point to an update there is none of (issue 802).
+  const newer = view('newer');
+  newer.status!.detail = new NewerSyncFormatError().message;
+  assert.deepEqual(agentSyncState(newer, { automatic: true }), { state: 'needs-update', automatic: true,
+    detail: 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open or sync it. The book was not changed.' });
 });
 
 test('a write to a book with changes to fetch pulls first only when the book syncs by itself; otherwise the reply warns', () => {

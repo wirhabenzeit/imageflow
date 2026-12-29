@@ -42,7 +42,7 @@ import { AutomaticRuns, AutoSync, autoSyncTiming, SyncInterruptedError } from '.
 import { SettingsStore } from '../desktop/settings';
 import { syncPatchError, syncSetupPatch } from '../desktop/sync-settings';
 import type { FolderSyncBackend, SyncBackend } from '../src/settings';
-import { blobKeyPattern, bookPrefix, capturedAhead, changedProperties, commitKey, contentBlobKey, coverBlobKey, decideSync, deletedMarkerKey, deriveTips, factsAhead, isUnlocatedPath, NewerSyncFormatError, noProperties, originalBlobKey, portableManifests, projectManifests, proxyBlobKey, readBookTombstone, readCommitHeader, readRemoteIdentity, stateBlobSchema, tombstoneKey, withCaptureOf } from '../src/sync-snapshot';
+import { blobKeyPattern, bookPrefix, capturedAhead, changedProperties, commitHeaderVersion, commitKey, contentBlobKey, coverBlobKey, decideSync, deletedMarkerKey, deriveTips, factsAhead, isUnlocatedPath, NewerSyncFormatError, noProperties, originalBlobKey, portableManifests, projectManifests, proxyBlobKey, readBookTombstone, readCommitHeader, readRemoteIdentity, stateBlobSchema, tombstoneKey, withCaptureOf } from '../src/sync-snapshot';
 import type { CommitHeader, StateBlob } from '../src/sync-snapshot';
 import type { PhotoIndex, ProjectFiles } from '../src/project';
 import { printProblem } from '../src/source-locations';
@@ -52,6 +52,7 @@ import { canonicalJson } from '../src/canonical-json';
 import { computeBookStateRevision, computeLegacyMergeRevision } from '../src/book-revision';
 import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
 import { persistenceRoot } from './persistence-root';
+import { setNativeAppRuns } from '../src/newer-format';
 import { importProvidedPhotos } from '../desktop/project';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
 import { lightroomProvider } from '../desktop/providers/lightroom';
@@ -837,7 +838,65 @@ each('commits and snapshots from a newer version stop sync with a request to upd
   await assert.rejects(sync(a, remote), NewerSyncFormatError);
 });
 
-core('a book in a newer book format on the remote asks for an update and is left as it is (#361)', async (t) => {
+/** Every file below `folder` with the hash of its bytes: what a refusal must leave as it was. */
+async function filesBelow(folder: string) {
+  const files: Record<string, string> = {};
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) files[join(entry.parentPath, entry.name).slice(folder.length + 1)] = sha(await readFile(join(entry.parentPath, entry.name)));
+  }
+  return files;
+}
+/** Every object of a remote with the hash of its bytes. */
+async function objectsOf(remote: Remote) {
+  const objects: Record<string, string> = {};
+  for (const { key } of await remote.store.list('')) objects[key] = sha(await stored(remote, key));
+  return objects;
+}
+
+coreEach('a commit of a later header version makes the book one ImageFlow 1.2 synced: nothing is written, and other books go on syncing (#802)', async (t) => {
+  const { a, b, remote } = await world(t);
+  // Two books of their own on one remote.
+  await copyLeanStarter(b.folder);
+  await sync(a, remote);
+  await sync(b, remote);
+  assert.notEqual(await bookId(a), await bookId(b));
+  const [tip] = await tips(remote, a);
+  // What ImageFlow 1.2 pushes after the format cut: a commit whose header has a later version (#805).
+  await putHeader(remote, tip.bookId, 'from-1.2', { ...tip, version: commitHeaderVersion + 1, commitId: crypto.randomUUID(), parents: [tip.commitId], layout: 'next' });
+  // The book's package, its state folder with the sync record, and the remote. Not this Mac's caches: opening the book
+  // for the sync, as the test does, notes its sources there again, whatever the sync then does.
+  const everything = async () => ({ book: await filesBelow(a.folder), state: await filesBelow((await bookStateFolder(a.folder, false))!), remote: await objectsOf(remote) });
+  const before = await everything();
+  assert.ok(before.state['sync/sync.json'], 'the sync record is among what is compared');
+  const cannot = 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open or sync it. The book was not changed.';
+  // A state of its own, with the reason: not changes to fetch, not a remote that is still syncing or cannot be read.
+  await use(a);
+  assert.deepEqual(await describeSync(a.folder, remote), { state: 'newer', detail: cannot, pendingOriginals: 0 });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(sync(a, remote), (error: Error) => error instanceof NewerSyncFormatError && error.message === cannot);
+  }
+  assert.deepEqual(await everything(), before);
+  // A Mac that can run 1.2 is pointed to the update, and writes as little.
+  setNativeAppRuns(true);
+  try {
+    const update = 'This book was synced by ImageFlow 1.2 or later. Update ImageFlow to sync it. The book was not changed.';
+    await use(a);
+    assert.deepEqual(await describeSync(a.folder, remote), { state: 'newer', detail: update, pendingOriginals: 0 });
+    await assert.rejects(sync(a, remote), { message: update });
+  } finally { setNativeAppRuns(false); }
+  assert.deepEqual(await everything(), before);
+  // An edit made here stays here: it is not pushed beside the newer commit.
+  await edit(a, caption('shore', 'Edited on the Mac that stays on 1.1'));
+  await assert.rejects(sync(a, remote), NewerSyncFormatError);
+  assert.deepEqual(await objectsOf(remote), before.remote);
+  // The other book on the same remote syncs as before.
+  await edit(b, caption('shore', 'Another book'));
+  assert.deepEqual(await outcome(b, remote), { action: 'push', pushed: 1 });
+  await use(b);
+  assert.equal((await describeSync(b.folder, remote)).state, 'in-sync');
+});
+
+core('a book in a newer book format on the remote is refused as one a newer ImageFlow synced and is left as it is (#361)', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await copyBook(a, b);
@@ -852,7 +911,7 @@ core('a book in a newer book format on the remote asks for an update and is left
   await remote.putCommit({ ...tip, commitId: crypto.randomUUID(), parents: [tip.commitId], stateDigest: sha(bytes), bookStateRevision: 'f'.repeat(64), createdAt: new Date().toISOString() });
   const before = await manifests(b);
   for (let attempt = 0; attempt < 2; attempt++) {
-    await assert.rejects(sync(b, remote), (error: Error) => error instanceof NewerSyncFormatError && /Update ImageFlow/.test(error.message));
+    await assert.rejects(sync(b, remote), (error: Error) => error instanceof NewerSyncFormatError && /This Mac can no longer open or sync it/.test(error.message));
   }
   assert.deepEqual(await manifests(b), before);
   // An edit made here is not pushed over the newer book either.
@@ -1840,10 +1899,14 @@ test('the marks’ digests stay out of sync.json, which a build before them read
   // A field this build does not know is a newer build's: the book asks for an update, not for its record to go (27 Nov).
   const synced = await readFile(path, 'utf8');
   await writeFile(path, JSON.stringify({ ...JSON.parse(synced), fromANewerBuild: true }));
-  await assert.rejects(readSyncState(a.folder), /synced by a newer version of ImageFlow.*Update ImageFlow/);
+  await assert.rejects(readSyncState(a.folder), /synced by ImageFlow 1\.2 or later, which needs macOS 15 or later on a Mac with Apple silicon\. This Mac can no longer open it\.$/);
+  // On a Mac that can run that version, it asks for the update.
+  setNativeAppRuns(true);
+  try { await assert.rejects(readSyncState(a.folder), /synced by ImageFlow 1\.2 or later\. Update ImageFlow to open it\. If an older copy of ImageFlow opened/); }
+  finally { setNativeAppRuns(false); }
   // So is a later version of the record, whatever else it holds.
   await writeFile(path, JSON.stringify({ ...JSON.parse(synced), version: 2, enabled: 'yes' }));
-  await assert.rejects(readSyncState(a.folder), /synced by a newer version of ImageFlow/);
+  await assert.rejects(readSyncState(a.folder), /synced by ImageFlow 1\.2 or later/);
   await writeFile(path, JSON.stringify({ ...JSON.parse(synced), enabled: 'yes' }));
   await assert.rejects(readSyncState(a.folder), /sync record is damaged\. Keep a copy of .*sync\.json/);
   await writeFile(path, synced);

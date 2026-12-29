@@ -55,7 +55,7 @@ let app;
 try {
   app = await _electron.launch({ executablePath: packaged ? packagedMacExecutable(root) : electron,
     args: [...(packaged ? [] : [join(build, 'desktop')]), '--user-data-dir=' + join(work, 'profile')],
-    env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, timeout: 15000 });
+    env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1', IMAGEFLOW_TEST_NATIVE_APP: '1' }, timeout: 15000 });
   for (const name of Object.keys(expected)) {
     const want = expected[name];
     const folder = join(work, name + '.imageflow');
@@ -94,7 +94,9 @@ try {
     console.log('Compatibility book ' + name + ': ' + status.pages + ' pages, ' + pdf.getPageCount() + ' PDF pages.');
   }
 
-  // A book saved by a newer ImageFlow is refused with a request to update, and left as it was.
+  // A book saved by a newer ImageFlow is refused, and left as it was: with a request to update on a Mac that can run
+  // that version, which this run says it is (`IMAGEFLOW_TEST_NATIVE_APP`); smoke-newer-book covers one that cannot. A
+  // packaged app goes by the Mac it runs on.
   const newer = join(work, 'newer.imageflow');
   const first = Object.keys(expected)[0];
   await cp(join(books, first), newer, { recursive: true });
@@ -102,7 +104,7 @@ try {
   // The compatibility books are format 1, which is not the newest format this app reads, so use one far beyond it.
   await writeFile(join(newer, 'project.json'), JSON.stringify({ ...project, schemaVersion: 99 }, null, 2) + '\n');
   const before = await contents(newer);
-  await assert.rejects(testBook(app, newer), /newer version of ImageFlow.*Update ImageFlow/s);
+  await assert.rejects(testBook(app, newer), packaged ? /saved by ImageFlow 1\.2 or later \(book format 99\)/ : /saved by ImageFlow 1\.2 or later \(book format 99\)\. Update ImageFlow to open it/);
   assert.deepEqual(await contents(newer), before);
 
   // So is a template that needs more than this app has: a later template contract, or a capability it does not know.

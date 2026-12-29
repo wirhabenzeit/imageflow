@@ -15,6 +15,7 @@ import { AssetFacts, readAssetFacts } from './asset-facts';
 import { bookStateFolder, persistProjectManifests } from './persistence';
 import { captureBookState, captureBookStateRevision, ignoredName } from './revisions';
 import { computeBookStateRevision } from '../src/book-revision';
+import { newerSyncRecordMessage } from '../src/newer-format';
 
 /**
  * The local half of a sync pull (ADR 0010, Milestone 1): this Mac's sync record of a book, and projecting a snapshot
@@ -185,13 +186,14 @@ export async function forgetOfferedCover(folder: string) {
 /**
  * Why a sync record does not read. A later `version`, or fields this build does not know, mean a newer ImageFlow wrote
  * it: on 27 Nov an old build that macOS opened instead of the current one told the user to remove a sound record.
- * Updating opens the book again; removing the record is only for one that is damaged.
+ * Updating opens the book again, where this Mac can run that version (`newerSyncRecordMessage`); removing the record is
+ * only for one that is damaged.
  */
 export function unreadableSyncRecord(path: string, issues: readonly { code: string }[], value?: unknown) {
   const version = value && typeof value === 'object' ? (value as { version?: unknown }).version : undefined;
   const newer = typeof version === 'number' && version > 1;
   if (newer || (issues.length && issues.every(({ code }) => code === 'unrecognized_keys'))) {
-    return new Error('This book was synced by a newer version of ImageFlow than this one. Update ImageFlow to open it. If an older copy of ImageFlow opened instead of the current one, quit it and open the current one.');
+    return new Error(newerSyncRecordMessage());
   }
   return new Error('This book’s sync record is damaged. Keep a copy of ' + path + ', then remove it to sync the book again from scratch.');
 }

@@ -59,10 +59,10 @@ test('books with stored page states, replaced content and shown pages open as fo
   assert.match(unsupportedBookMessage(book([spread], 8))!, /book format 8/);
 });
 
-test('a newer format than 7 asks for an update', () => {
+test('a newer format than 7 is refused as a book ImageFlow 1.2 saved', () => {
   const result = projectSchema.safeParse(book([spread], 8));
   assert.equal(result.success, false);
-  assert.match(result.error!.issues[0].message, /book format 8; this version reads formats up to 7/);
+  assert.match(result.error!.issues[0].message, /saved by ImageFlow 1\.2 or later \(book format 8\)/);
 });
 
 test('saved cover artwork requires format 3 and stays separate from interior layouts', () => {
@@ -157,7 +157,7 @@ test('unknown keys of photos.json entries are kept, reserved ones and capture fi
 test('a newer book format is still refused, unknown keys or not', () => {
   const result = projectSchema.safeParse({ ...withUnknown(), schemaVersion: bookFormatVersion + 1 });
   assert.equal(result.success, false);
-  assert.match(result.error!.issues[0].message, /newer version/);
+  assert.match(result.error!.issues[0].message, /saved by ImageFlow 1\.2 or later/);
 });
 
 const lineage = '3f0c2d5e-8a41-4c3b-9d57-0b1e6a7f2c90';

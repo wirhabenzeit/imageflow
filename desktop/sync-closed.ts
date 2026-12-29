@@ -6,10 +6,12 @@ import { limited } from './sync-library';
 import type { SyncService } from './sync-service';
 import { StoreAccessError, StoreFullError } from './sync-store';
 import type { StoreAccessReason } from './sync-store';
+import { NewerSyncFormatError } from '../src/sync-snapshot';
 
 /** What a closed book's first sync is doing, or why the last one failed, for the Sync window. */
 export type ClosedSyncState = { syncing?: true; sending?: { done: number; total: number };
-  failed?: { message: string; full?: true; access?: StoreAccessReason } };
+  /** `newer`: ImageFlow 1.2 or later synced the book (`NewerSyncFormatError`), which is how the book stands and no failure to try again. */
+  failed?: { message: string; full?: true; access?: StoreAccessReason; newer?: true } };
 
 /** A closed book loaded to sync it, with its writer lock. */
 export type HeldBook = { book: OpenProject; close: () => Promise<void> };
@@ -86,7 +88,7 @@ export class ClosedBookSyncs {
     entry.task = Promise.race([running, ended]).catch((error: unknown) => {
       if (job.signal.aborted) return;
       this.failures.set(folder, { message: error instanceof Error ? error.message : String(error), ...(error instanceof StoreFullError ? { full: true as const } : {}),
-        ...(error instanceof StoreAccessError ? { access: error.reason } : {}) });
+        ...(error instanceof StoreAccessError ? { access: error.reason } : {}), ...(error instanceof NewerSyncFormatError ? { newer: true as const } : {}) });
     }).finally(() => {
       if (this.jobs.get(folder) === entry) this.jobs.delete(folder);
       this.options.changed(folder);

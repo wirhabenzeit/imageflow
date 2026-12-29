@@ -1,4 +1,5 @@
 import type { LibraryBook, LibraryRemote, RecentDocument } from './desktop';
+import { nativeAppRuns, newerStateLabel } from './newer-format';
 
 /**
  * The Start window as the library (ADR 0012, section 5; #283): the books on this Mac and the books on the remote in one
@@ -50,21 +51,31 @@ export function libraryRows(local: readonly RecentDocument[], remote?: LibraryRe
   return [...rows.filter((row) => !missing(row)), ...remoteOnly, ...rows.filter(missing)];
 }
 
-/** What a row's state says under its title. */
-export const libraryStateLabels: Record<LocalLibraryState | 'remote', string> = {
-  synced: 'Synced', unsynced: 'Not synced yet', 'not-syncing': 'Not syncing', removed: 'Removed from sync', newer: 'Needs an update', checking: 'Synced',
+const stateLabels: Record<Exclude<LocalLibraryState, 'newer'> | 'remote', string> = {
+  synced: 'Synced', unsynced: 'Not synced yet', 'not-syncing': 'Not syncing', removed: 'Removed from sync', checking: 'Synced',
   unavailable: 'Sync unavailable', missing: 'Not found', remote: 'Not on this Mac',
 };
+/** What a row's state says under its title. */
+export const libraryStateLabel = (state: LocalLibraryState | 'remote') => state === 'newer' ? newerStateLabel() : stateLabels[state];
 
-/** A listing can flag a newer format before details arrive, or the detail read can discover it first. */
+/**
+ * What a book that is not on this Mac offers. A listing can flag a newer format before details arrive, or the detail
+ * read can discover it first: such a book offers the `update` where this Mac can run ImageFlow 1.2, and is `newer`,
+ * with nothing to do, where it cannot (issue 802).
+ */
 export function remoteAction(row: LibraryRow, details?: LibraryBook | { error: string }) {
-  if (row.state === 'newer' || (row.kind === 'local' && row.remoteNewer) || (details && 'newer' in details && details.newer)) return 'update';
+  if (row.state === 'newer' || (row.kind === 'local' && row.remoteNewer) || (details && 'newer' in details && details.newer)) return nativeAppRuns() ? 'update' : 'newer';
   return !details ? undefined : 'error' in details ? 'retry' : 'download';
 }
 
 export type RemoteAction = NonNullable<ReturnType<typeof remoteAction>>;
+/** Whether `action` is of a book a newer ImageFlow synced, with or without an update to take. */
+export const newerAction = (action?: string) => action === 'update' || action === 'newer';
+/** The actions that do something: every one but `newer`, which only says how the book stands. */
+export type RemoteStep = Exclude<RemoteAction, 'newer'>;
+export const remoteStep = (action?: RemoteAction): RemoteStep | undefined => action === 'newer' ? undefined : action;
 export function remoteActionLabel(action: RemoteAction | undefined, updateLabel: string) {
-  return action === 'update' ? updateLabel : action === 'retry' ? 'Retry' : 'Download…';
+  return action === 'update' ? updateLabel : action === 'newer' ? newerStateLabel() : action === 'retry' ? 'Retry' : 'Download…';
 }
 
 export function remoteTitle(newer: boolean, details?: LibraryBook | { error: string }) {

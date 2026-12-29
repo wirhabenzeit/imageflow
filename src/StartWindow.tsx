@@ -3,7 +3,9 @@ import { useBookLibrary } from './useBookLibrary';
 import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { bookTitle } from './book-name';
-import { libraryRows, libraryStateLabels, remoteAction, remoteActionLabel, remoteTitle } from './book-library';
+import { libraryRows, libraryStateLabel, newerAction, remoteAction, remoteActionLabel, remoteStep, remoteTitle } from './book-library';
+import type { RemoteStep } from './book-library';
+import { nativeAppRuns, newerOpenHint, newerRemoveHint } from './newer-format';
 import type { LibraryRow, RemoteAction } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
 import { Icon } from './Icon';
@@ -59,7 +61,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     if ('error' in result) setError(result.error);
   }
   const cancelDownload = (id: string) => void transfer('cancel-download', id);
-  const openRemote = (action: RemoteAction, bookId: string) => {
+  const openRemote = (action: RemoteStep, bookId: string) => {
     if (action === 'retry') return load?.(bookId);
     return action === 'download' ? transfer(action, bookId) : library({ action, bookId });
   };
@@ -76,10 +78,12 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     const bookId = row.kind === 'remote' ? row.bookId : row.book.bookId;
     if (bookId && downloading(bookId)) return { items: [{ id: 'cancel', label: 'Cancel Download' }], run: () => cancelDownload(bookId) };
     const action = remoteAction(row, bookId ? books[bookId] : undefined);
-    const item: PopupItem = { id: action ?? 'download', label: remoteActionLabel(action, updateLabel), enabled: !!action };
+    const step = remoteStep(action);
+    // A book ImageFlow 1.2 synced, on a Mac that cannot run it, has its state in place of an action, and nothing to choose.
+    const item: PopupItem = { id: action ?? 'download', label: remoteActionLabel(action, updateLabel), enabled: !!step };
     if (row.kind === 'remote') {
-      return { items: action === 'update' ? [item] : [item, { type: 'separator' }, manage],
-        run: (id) => { if (id === 'manage') void api?.showSync(); else if (action && id === action) void openRemote(action, row.bookId); } };
+      return { items: newerAction(action) ? [item] : [item, { type: 'separator' }, manage],
+        run: (id) => { if (id === 'manage') void api?.showSync(); else if (step && id === step) void openRemote(step, row.bookId); } };
     }
     const { book, state } = row;
     const items: PopupItem[] = [{ id: 'open', label: 'Open', enabled: book.available }, { id: 'reveal', label: 'Show in Finder', enabled: book.available },
@@ -97,7 +101,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       if (id === 'open' || id === 'reveal' || id === 'remove' || id === 'locate') void act(id, book.id);
       else if (id === 'rename') setRenaming(book.id);
       else if (id === 'manage') void api?.showSync();
-      else if (action && id === action && book.bookId) void openRemote(action, book.bookId);
+      else if (step && id === step && book.bookId) void openRemote(step, book.bookId);
       else if (id === 'keep-here' || id === 'sync-again') void library({ action: id, id: book.id });
     } };
   }
@@ -106,7 +110,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
    * (`removeSyncingBook`); a book a newer ImageFlow synced stays, as only that version deletes it.
    */
   function removeItem({ book, state }: Extract<LibraryRow, { kind: 'local' }>): PopupItem {
-    if (configured && state === 'newer') return { id: 'remove', label: 'Remove from Recents', enabled: false, toolTip: 'Update ImageFlow to remove this book.' };
+    if (configured && state === 'newer') return { id: 'remove', label: 'Remove from Recents', enabled: false, toolTip: newerRemoveHint() };
     return { id: 'remove', label: configured && book.available && state === 'synced' ? 'Remove from Recents…' : 'Remove from Recents' };
   }
   async function menu(row: LibraryRow, point?: { x: number; y: number }) {
@@ -123,7 +127,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
   function localRow(row: Extract<LibraryRow, { kind: 'local' }>) {
     const { book, state } = row;
     const name = bookTitle(book.title, book.path);
-    const syncState = configured && book.available && state !== 'not-syncing' ? libraryStateLabels[state] : configured && book.available && listing ? libraryStateLabels['not-syncing'] : undefined;
+    const syncState = configured && book.available && state !== 'not-syncing' ? libraryStateLabel(state) : configured && book.available && listing ? libraryStateLabel('not-syncing') : undefined;
     const progress = downloading(book.bookId);
     const info = book.bookId ? books[book.bookId] : undefined;
     const action = remoteAction(row, info);
@@ -146,12 +150,12 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       <div className="recent-actions">
         {progress && <DownloadProgress download={progress} title={name} cancel={() => cancelDownload(progress.bookId)} />}
         {!book.available && !progress && <button disabled={busy} onClick={() => void act('locate', book.id)}>Locate…</button>}
-        {!book.available && !progress && row.onRemote && book.bookId && <button disabled={busy || !action} onClick={() => action && void openRemote(action, book.bookId!)}>{remoteActionLabel(action, updateLabel)}</button>}
+        {!book.available && !progress && row.onRemote && book.bookId && action !== 'newer' && <button disabled={busy || !action} onClick={() => { const step = remoteStep(action); if (step) void openRemote(step, book.bookId!); }}>{remoteActionLabel(action, updateLabel)}</button>}
         {state === 'removed' && configured && <>
           <button disabled={busy} title="Stop syncing this book on this Mac. It stays here." onClick={() => void library({ action: 'keep-here', id: book.id })}>Keep Here Only</button>
           <button disabled={busy} title="Sync this book again, as a new book." onClick={() => void library({ action: 'sync-again', id: book.id })}>Sync Again</button>
         </>}
-        {state === 'newer' && configured && book.bookId && <button disabled={busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>{updateLabel}</button>}
+        {state === 'newer' && configured && book.bookId && nativeAppRuns() && <button disabled={busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>{updateLabel}</button>}
         {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title={remove.label} disabled={busy} onClick={() => void act('remove', book.id)}>×</button>}
       </div>
     </li>;
@@ -188,7 +192,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
 /** A book only on the remote: its title and cover load as it comes into view. */
 function RemoteRow({ row, book, name, load, action, busy, handlers, progress, cancel, open, updateLabel }: { row: Extract<LibraryRow, { kind: 'remote' }>; book?: LibraryBook | { error: string }; name?: string;
   load: (bookId: string) => void; action?: RemoteAction; busy: boolean; handlers: Record<string, unknown>; progress?: BookDownload; cancel: () => void;
-  open: (action: RemoteAction) => void; updateLabel: string }) {
+  open: (action: RemoteStep) => void; updateLabel: string }) {
   const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
     const node = item.current;
@@ -199,17 +203,17 @@ function RemoteRow({ row, book, name, load, action, busy, handlers, progress, ca
     return () => observer.disconnect();
   }, [row.bookId, load]);
   const details = book && 'title' in book ? book : undefined;
-  const newer = action === 'update';
+  const newer = newerAction(action), step = remoteStep(action);
   const title = remoteTitle(newer, book);
-  const line: ReactNode = newer ? libraryStateLabels.newer : details?.updatedAt ? 'In ' + (name ?? 'sync') + ' · changed ' + day(details.updatedAt) + (details.versions > 1 ? ' · ' + details.versions + ' versions' : '')
+  const line: ReactNode = newer ? libraryStateLabel('newer') : details?.updatedAt ? 'In ' + (name ?? 'sync') + ' · changed ' + day(details.updatedAt) + (details.versions > 1 ? ' · ' + details.versions + ' versions' : '')
     : book && 'error' in book ? book.error : 'In ' + (name ?? 'sync');
   return <li ref={item} className="library-remote" data-state={newer ? 'newer' : 'remote'} data-book={row.bookId} {...handlers}>
-    <button className={'recent-open' + (progress ? ' recent-downloading' : '')} disabled={busy || !!progress || !action} onClick={() => action && open(action)} title={progress ? 'Downloading to this Mac.' : newer ? 'Update ImageFlow to open this book.' : action === 'retry' ? 'Read this book again.' : action ? 'Download this book to this Mac.' : 'Loading…'}>
+    <button className={'recent-open' + (progress ? ' recent-downloading' : '')} disabled={busy || !!progress || !step} onClick={() => step && open(step)} title={progress ? 'Downloading to this Mac.' : newer ? newerOpenHint() : action === 'retry' ? 'Read this book again.' : action ? 'Download this book to this Mac.' : 'Loading…'}>
       <span className="recent-cover">{details?.cover ? <img src={details.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
       <span className="recent-description"><strong>{title}</strong><span>{line}</span></span>
     </button>
     <div className="recent-actions">
-      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : <button disabled={busy || !action} onClick={() => action && open(action)}>{remoteActionLabel(action, updateLabel)}</button>}
+      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : action !== 'newer' && <button disabled={busy || !step} onClick={() => step && open(step)}>{remoteActionLabel(action, updateLabel)}</button>}
     </div>
   </li>;
 }

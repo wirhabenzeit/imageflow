@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopApi, SyncStatus as Status, SyncView } from './desktop';
 import { TaskStatus } from './TaskStatus';
+import { nativeAppRuns, newerStatusLabel } from './newer-format';
 
-const labels: Record<Status['state'], string> = {
+const labels: Record<Exclude<Status['state'], 'newer'>, string> = {
   'in-sync': 'In sync', 'ahead': 'Changes to sync', 'behind': 'Changes to fetch', 'diverged': 'Changed on two Macs',
-  'remote-syncing': 'Remote catching up', 'abandoned': 'Sync stopped', 'newer': 'Update to sync', 'unavailable': 'Sync unavailable',
+  'remote-syncing': 'Remote catching up', 'abandoned': 'Sync stopped', 'unavailable': 'Sync unavailable',
   'removed': 'Removed from sync',
 };
 const explanations: Record<Status['state'], string> = {
@@ -14,7 +15,8 @@ const explanations: Record<Status['state'], string> = {
   'diverged': 'The book has conflicting edits on two Macs, so it does not sync by itself. Sync merges non-conflicting changes and lets you choose which version to keep for each conflict.',
   'remote-syncing': 'The remote does not have everything another Mac synced yet. Sync again once it has caught up.',
   'abandoned': 'The last sync could not be finished, so the book may be partly updated. Sync again to continue with the version on the remote.',
-  'newer': 'A newer version of ImageFlow synced this book.',
+  // The status's own detail says the rest: to update, or why this Mac cannot (src/newer-format.ts).
+  'newer': 'ImageFlow 1.2 or later synced this book, so this version no longer syncs it.',
   'unavailable': 'The remote cannot be read.',
   'removed': 'This book was deleted from sync on another Mac. Keep it on this Mac only, or sync it again as a new book.',
 };
@@ -51,7 +53,7 @@ export function SyncStatus({ api, notice }: { api?: DesktopApi; notice: (message
   // A remote that refuses this Mac's access key: the click opens Settings → Sync instead of syncing.
   const signIn = !view.syncing && status?.state === 'unavailable' && status.signIn;
   const settings = signIn || (!view.syncing && status?.state === 'unavailable' && status.checkSettings);
-  const label = view.syncing ? (view.sending ? 'Syncing ' + view.sending.done.toLocaleString('en') + ' of ' + view.sending.total.toLocaleString('en') : 'Syncing…') : signIn ? 'Sign-in needed' : settings ? 'Check sync settings' : status ? labels[status.state] : 'Sync';
+  const label = view.syncing ? (view.sending ? 'Syncing ' + view.sending.done.toLocaleString('en') + ' of ' + view.sending.total.toLocaleString('en') : 'Syncing…') : signIn ? 'Sign-in needed' : settings ? 'Check sync settings' : status ? (status.state === 'newer' ? newerStatusLabel() : labels[status.state]) : 'Sync';
   const pending = status?.pendingOriginals ? ' ' + status.pendingOriginals + (status.pendingOriginals === 1 ? ' original is' : ' originals are') + ' only a preview on this Mac.' : '';
   // Named by a commit but not on the remote yet: still uploading from another Mac, which is no sync error.
   const elsewhere = status?.neverUploaded ?? (status?.notUploaded ? status.notUploaded + (status.notUploaded === 1 ? ' original is' : ' originals are') + ' still uploading from another Mac.' : '');
@@ -63,8 +65,10 @@ export function SyncStatus({ api, notice }: { api?: DesktopApi; notice: (message
   // Without a count when the upload failed before it could read the remote.
   const failedCount = failed ? (failed.left === undefined ? 'Originals' : failed.left + (failed.left === 1 ? ' original' : ' originals')) + ' not uploaded' : '';
   const failedText = failed ? failedCount + ': ' + failed.message.replace(/\.?$/, '.') : '';
+  // A book ImageFlow 1.2 synced, on a Mac that cannot run it: no click makes it sync, so none is suggested.
+  const stuck = status?.state === 'newer' && !nativeAppRuns();
   const title = view.syncing ? 'Syncing with ' + view.folder : settings ? [status!.detail ?? '', 'Click to open Settings → Sync.'].filter(Boolean).join('\n')
-    : [status ? explanations[status.state] : '', status?.detail ?? '', uploadingHere, failedText, pending.trim(), elsewhere, 'Click to sync with ' + view.folder + '.'].filter(Boolean).join('\n');
+    : [status ? explanations[status.state] : '', status?.detail ?? '', uploadingHere, failedText, pending.trim(), elsewhere, stuck ? '' : 'Click to sync with ' + view.folder + '.'].filter(Boolean).join('\n');
   // Originals downloading in the background: how far, with Cancel, beside the status.
   const download = view.downloading && <span className="sync-download" role="status"><TaskStatus progress={{ text: 'Downloading originals', ...view.downloading }}
     cancel={() => void api.syncAction('cancel-download')} /></span>;

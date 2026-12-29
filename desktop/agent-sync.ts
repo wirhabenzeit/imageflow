@@ -11,8 +11,9 @@ import { AuthoringError } from './authoring-service';
  *
  * The states follow the app's own words (the status bar and the Sync window): `in-sync` "In sync", `to-fetch` "Changes
  * to fetch", `to-send` "Changes to send", `diverged` "Changed on two Macs", `arriving` "Still arriving", `interrupted`
- * "Sync stopped", `needs-update` "Needs an update", `unavailable` "Cannot sync now", `removed` "Removed on another Mac";
- * `syncing` while a sync runs, `unknown` before the status was first read.
+ * "Sync stopped", `needs-update` "Needs an update" (or "Needs ImageFlow 1.2" on a Mac that cannot run it), `unavailable`
+ * "Cannot sync now", `removed` "Removed on another Mac"; `syncing` while a sync runs, `unknown` before the status was
+ * first read.
  */
 export type AgentSyncStateName = typeof agentSyncStates[number];
 export type AgentSyncConflict = {
@@ -32,7 +33,7 @@ export type AgentSyncState = {
   checked?: string;
   /** When this window last took changes from another Mac, and last sent its own. */
   lastPull?: string; lastPush?: string;
-  /** Why the remote cannot be read (`unavailable`), or a summary of conflicting edits (`diverged`). */
+  /** Why the remote cannot be read (`unavailable`), a summary of conflicting edits (`diverged`), or why the book no longer syncs here (`needs-update`). */
   detail?: string;
   /** Structured conflicting edits when `state` is `diverged` and known from the last sync attempt. */
   conflicts?: AgentSyncConflict[];
@@ -53,7 +54,8 @@ export function agentSyncState(view: SyncView | undefined, { automatic, checked,
   { automatic: boolean; checked?: number; lastPull?: string; lastPush?: string; conflicts?: readonly MergeConflict[] }): AgentSyncState | undefined {
   if (!view) return undefined;
   const state = view.syncing ? 'syncing' : view.status ? names[view.status.state] : 'unknown';
-  const detail = state === 'unavailable' || state === 'diverged' ? view.status?.detail : undefined;
+  // `needs-update` on a Mac that cannot run ImageFlow 1.2 has no update to take: the detail says so (src/newer-format.ts).
+  const detail = state === 'unavailable' || state === 'diverged' || state === 'needs-update' ? view.status?.detail : undefined;
   const list = state === 'diverged' && conflicts?.length ? conflicts.map((conflict) => toAgentConflict(conflict)) : undefined;
   return { state, automatic, ...(checked ? { checked: new Date(checked).toISOString() } : {}),
     ...(lastPull ? { lastPull } : {}), ...(lastPush ? { lastPush } : {}),

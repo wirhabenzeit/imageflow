@@ -6,6 +6,7 @@ import { captureFields } from './photo-metadata';
 import type { CaptureMetadata } from './photo-metadata';
 import type { HostSurface } from './runtime-exports';
 import { namesFile, readLocator } from './source-locator';
+import { newerBookMessage } from './newer-format';
 
 export const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'Use letters, digits, underscores, or hyphens.')
   .refine((id) => !Object.hasOwn(Object.prototype, id), 'This identifier is reserved.');
@@ -55,7 +56,8 @@ const box = object({
 
 
 // The book formats this app reads and writes (`project.json` → `schemaVersion`). A book saved by a newer app with a
-// higher number is refused with a request to update ImageFlow, and is left as it is. Format 2 adds page states (ADR
+// higher number is refused and left as it is: with a request to update ImageFlow where this Mac can run that app, and
+// otherwise with the reason why it cannot (`newerBookMessage`, src/newer-format.ts). Format 2 adds page states (ADR
 // 0009), format 3 adds saved exterior covers, and format 4 adds photos that are not files (ADR 0011): a `photos.json`
 // entry without a `path`, read through a source provider. A book is written in the lowest format that holds all its
 // data, so the format follows `photos.json` as well as `project.json`. Format 5 adds photos turned or mirrored in
@@ -65,8 +67,6 @@ const box = object({
 // adds photo sets (issue 423): a spread or page state with `sets`, whose items a build that predates them would report
 // as content no box shows.
 export const bookFormatVersion = 7;
-export const newerBookMessage = (version: number) => 'This book was saved by a newer version of ImageFlow (book format ' +
-  version + '; this version reads formats up to ' + bookFormatVersion + '). Update ImageFlow to open it. The book was not changed.';
 // Release gates (ADR 0009). Format 2 is defined before this version can handle what it stores, so a book that uses
 // it is refused with a request to update rather than opened with parts the app does not yet see:
 // - Stored page states and replaced content (`pages`, `displaced`) hold references to photos, texts and files. Every
@@ -90,7 +90,7 @@ const gated = (spread: GatedSpread | null | undefined) => !!spread && ((!pageSta
 // schema accepts it and it leaves the book's format alone (`bookFormatOf`), so it is not refused either.
 const setsGated = (spread: GatedSpread | null | undefined) => !photoSetsSupported && !!spread &&
   [spread, ...pageSides.map((side) => (spread.pages as Record<string, GatedSpread | null> | null | undefined)?.[side])].some((state) => !!state && !!state.sets && typeof state.sets === 'object' && Object.keys(state.sets).length > 0);
-/** Why this app cannot open a `project.json` at all, before validation, so the message is only the request to update. */
+/** Why this app cannot open a `project.json` at all, before validation, so the message is only the refusal and not a schema path. */
 export function unsupportedBookMessage(value: unknown): string | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const { schemaVersion: version, spreads } = value as { schemaVersion?: unknown; spreads?: unknown };

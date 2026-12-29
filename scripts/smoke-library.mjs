@@ -31,7 +31,8 @@ async function launch(name, extra = {}) {
   const saved = JSON.parse(await readFile(settings, 'utf8').catch(() => '{}'));
   await writeFile(settings, JSON.stringify({ ...saved, sync: { kind: 'folder', path: backend } }));
   const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + profile],
-    env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1', ...extra } });
+    // As on a Mac that can run ImageFlow 1.2, where a book it synced offers the update; smoke-newer-book covers one that cannot.
+    env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1', IMAGEFLOW_TEST_NATIVE_APP: '1', ...extra } });
   app.process().stderr.on('data', (bytes) => stderr.push(String(bytes)));
   // Questions are answered by their message; anything else takes the default button.
   await app.evaluate(({ dialog }) => {

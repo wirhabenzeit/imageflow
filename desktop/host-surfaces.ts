@@ -10,3 +10,7 @@ export const hostWithout = () => without;
 /** The start-up argument that names the surfaces a window's host lacks. */
 export const withoutArgument = '--imageflow-without=';
 export const withoutArguments = () => without.length ? [withoutArgument + without.join(',')] : [];
+
+// Whether this Mac can run ImageFlow 1.2, the native app, as a window learns it (src/newer-format.ts): a start-up
+// argument too, so the first row a window draws already says the right thing about a book that version synced.
+export const nativeAppArgument = '--imageflow-native-app';
