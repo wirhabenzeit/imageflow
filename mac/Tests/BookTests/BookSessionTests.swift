@@ -318,7 +318,9 @@ final class BookSessionTests: BookTestCase {
         await assertThrows(.notABook("There is nothing at \(work.path)/None.")) { try await self.open(self.work.appendingPathComponent("None")) }
         await assertThrows(.notABook("project.json is not a folder.")) { try await self.open(folder.appendingPathComponent("project.json")) }
         await assertThrows(.notABook("Missing book file: project.json.")) { try await self.open(self.work) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: locations.books.path), "state for a folder that is no book")
+        // A folder is locked across both apps before it is known to be a book, since the bridge may be putting its manifests
+        // back (BridgeLock.swift). That lock's file stays; nothing else is made.
+        XCTAssertEqual(try names(), [], "state for a folder that is no book")
 
         for (project, expected) in [(Self.project("Future", version: 8), BookError.newerFormat(8)),
                                     ("{ \"schemaVersion\": 1", .unreadable(file: "project.json", reason: "It contains invalid JSON.")),

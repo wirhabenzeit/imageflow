@@ -26,9 +26,10 @@ class BookDownloadTests: EngineTestCase {
         do { try await call(); XCTFail("no error", line: line) } catch { XCTAssertTrue(check(error), "\(error)", line: line) }
     }
     /// What lies beside the place of the book, and the state of books.
+    /// Not the locks: `claims.lock`, and `writers`, the locks across both apps, whose files stay (BridgeLock.swift).
     private func leftovers() throws -> [String] {
         let beside = try files(in: place.deletingLastPathComponent()).filter { !["downloads", "state"].contains($0) }
-        return beside + ((try? files(in: locations.books)) ?? []).filter { $0 != "claims.lock" }
+        return beside + ((try? files(in: locations.books)) ?? []).filter { !["claims.lock", "writers"].contains($0) }
     }
 
     func testABookOfTheListBecomesASyncedBook() async throws {
