@@ -161,7 +161,7 @@ jobs:
           bash mac/build.sh --release
       # An artifact by itself keeps neither links nor which files are programs.
       - name: Pack the unsigned app and its debug information
-        run: COPYFILE_DISABLE=1 tar -C .build/mac-release -czf .build/ImageFlow-unsigned.tar.gz ImageFlow.app ImageFlow.app.dSYM "ImageFlow Helper.dSYM"
+        run: COPYFILE_DISABLE=1 tar -C .build/mac-release -czf .build/ImageFlow-unsigned.tar.gz ImageFlow.app ImageFlow.app.dSYM "ImageFlow Helper.dSYM" "ImageFlowThumbnail.appex.dSYM"
       # Not named like the artifacts of a release, all of which `draft` takes.
       - uses: actions/upload-artifact@v7
         with:
@@ -215,7 +215,7 @@ jobs:
       - name: Unpack the unsigned app
         run: |
           mkdir -p .build/mac-release
-          tar -C .build/mac-release -xzf .build/unsigned/ImageFlow-unsigned.tar.gz ImageFlow.app ImageFlow.app.dSYM "ImageFlow Helper.dSYM"
+          tar -C .build/mac-release -xzf .build/unsigned/ImageFlow-unsigned.tar.gz ImageFlow.app ImageFlow.app.dSYM "ImageFlow Helper.dSYM" "ImageFlowThumbnail.appex.dSYM"
       - name: Sign with temporary credentials
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}

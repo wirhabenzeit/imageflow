@@ -159,11 +159,19 @@ helpers() {
 PLIST
   done
 }
-# Which app this is, in the property lists of the app and its helpers.
+# The extension that draws the covers of books for the Finder, which Xcode has put into the app (the target ImageFlowThumbnail).
+thumbnail_extension() {
+  # $1 Contents folder
+  # As the helpers' program. Debug keeps what a debugger needs.
+  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then strip -S "$1/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail"; fi
+}
+# Which app this is, in the property lists of the app, its helpers and its extension.
 identity() {
   # $1 Contents folder
   node mac/identity.mjs "$1" "${IMAGEFLOW_CONFIGURATION:-development}"
   for helper in "$1/Frameworks/ImageFlow Helper"*.app; do codesign -fs - "$helper/Contents/MacOS/$(basename "$helper" .app)"; done
+  # With its sandbox, without which macOS does not start it: a development build is not signed again (mac/sign.mjs).
+  codesign -fs - --entitlements mac/entitlements/thumbnail-extension.plist "$1/PlugIns/ImageFlowThumbnail.appex"
 }
 # The browser's framework, copied when it is another one than before.
 framework() {
@@ -271,6 +279,7 @@ bundle() {
   sparkle_framework "$1" "$2"
   acknowledgements "$1"
   helpers "$1" "$2" "$3"
+  thumbnail_extension "$1"
   identity "$1"
 }
 

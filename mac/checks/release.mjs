@@ -1,6 +1,7 @@
 // The app as users get it: `mac/build.sh --release`, signed ad hoc with the hardened runtime and the entitlements of mac/entitlements (mac/sign.mjs).
 //
-// 1. The bundle: its ID, versions, icons and documents, nothing in the program of what only checks may do, and beside it the debug information of the app and Chromium's helpers.
+// 1. The bundle: its ID, versions, icons and documents, nothing in the program of what only checks may do, and beside it the debug information of the app, Chromium's helpers
+//    and the extension that draws the covers of books for the Finder.
 // 2. It runs, is given all that a check would give it, and takes none of it: no command, no folder, no switch of Chromium. The editor draws a sheet, and the agent helper answers and
 //    has the book checked, for which the template is compiled, its types are checked and its sheets are drawn.
 // 3. Nobody can tell a release build to export, so a development build signed in the same way opens a book and exports a proof.
@@ -20,7 +21,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
-import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
+import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey } from '../update-key.mjs';
 import { developmentDocuments, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
@@ -44,6 +45,7 @@ async function rehearsal(source, name, opensNone = false) {
   setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true,
     ...opensNone ? developmentDocuments({ UTImportedTypeDeclarations }) : {} });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(id, suffix) });
+  setKeys(join(app, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { CFBundleIdentifier: thumbnailExtensionId(id) });
   await signApp(app);
   return app;
 }
@@ -64,6 +66,10 @@ async function inspect(app) {
     const helper = plist(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'));
     assert.deepEqual([helper.CFBundleIdentifier, helper.CFBundleVersion], [helperId(bundleId, suffix), buildNumber(version)]);
   }
+  const extension = join(app, 'Contents', thumbnailExtension), about = plist(join(extension, 'Contents/Info.plist'));
+  assert.deepEqual([about.CFBundleIdentifier, about.CFBundleShortVersionString, about.CFBundleVersion, about.LSMinimumSystemVersion], [thumbnailExtensionId(bundleId), version, buildNumber(version), '15.0']);
+  assert.deepEqual([about.NSExtension.NSExtensionPointIdentifier, about.NSExtension.NSExtensionPrincipalClass], ['com.apple.quicklook.thumbnail', 'ImageFlowThumbnail.ThumbnailProvider']);
+  assert.ok(about.NSExtension.NSExtensionAttributes.QLSupportedContentTypes.includes(bundleId + '.book'), 'The extension draws no covers of books');
   const program = join(app, 'Contents/MacOS/ImageFlow'), read = (tool, ...args) => execFileSync(tool, [...args, program], { encoding: 'utf8', maxBuffer: 1 << 29 });
   const names = read('nm').split('\n'), words = read('strings', '-a').split('\n');
   assert.ok(names.some((name) => name.includes('BookWindowController')), 'the program has its symbols');
@@ -85,6 +91,7 @@ async function inspect(app) {
     const symbols = join(dirname(app), 'ImageFlow Helper.dSYM');
     for (const suffix of helperSuffixes) same(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/MacOS/ImageFlow Helper' + suffix), symbols);
     assert.match(execFileSync('xcrun', ['dwarfdump', '--name', 'EnterSandbox', symbols], { encoding: 'utf8' }), /Helper\.mm/, 'The debug information of the helpers has no files and lines');
+    same(join(extension, 'Contents/MacOS/ImageFlowThumbnail'), join(dirname(app), 'ImageFlowThumbnail.appex.dSYM'));
   }
   console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks' + (signed ? '' : ', and the debug information is of its programs'));
 }

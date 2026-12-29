@@ -17,6 +17,10 @@ export const developmentId = bundleId + '.native';
 export const helperSuffixes = ['', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)'];
 export const helperId = (app, suffix) => app + '.helper' + suffix.replace(/[^a-zA-Z]/g, '');
 
+/** The extension that draws the covers of books for the Finder. macOS takes one only if its ID begins with that of its app. */
+export const thumbnailExtensionId = (app) => app + '.thumbnail';
+export const thumbnailExtension = 'PlugIns/ImageFlowThumbnail.appex';
+
 export function identity(configuration, version) {
   if (configuration === 'development') return { CFBundleIdentifier: developmentId, CFBundleShortVersionString: version, CFBundleVersion: '1', ...bundleIcons };
   if (configuration !== 'release') throw new Error('Choose development or release, not ' + configuration);
@@ -44,6 +48,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     setKeys(join(contents, 'Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'),
       { CFBundleIdentifier: helperId(values.CFBundleIdentifier, suffix), CFBundleShortVersionString: version, CFBundleVersion: values.CFBundleVersion });
   }
+  setKeys(join(contents, thumbnailExtension, 'Contents/Info.plist'),
+    { CFBundleIdentifier: thumbnailExtensionId(values.CFBundleIdentifier), CFBundleShortVersionString: version, CFBundleVersion: values.CFBundleVersion });
   await mkdir(join(contents, 'Resources'), { recursive: true });
   for (const file of iconFiles) await copyFile(join(root, 'resources', file), join(contents, 'Resources', file));
 }

@@ -28,15 +28,18 @@ const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
 /**
  * The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. That of the app, and that of
- * the program of Chromium's helpers, for a renderer, the GPU or the network process.
+ * the program of Chromium's helpers, for a renderer, the GPU or the network process, and that of the extension for the Finder.
  */
 async function keepSymbols(to) {
-  const helpers = join(dirname(releaseApp), 'ImageFlow Helper.dSYM'), work = await mkdtemp(join(tmpdir(), 'imageflow-symbols-'));
+  const others = [['ImageFlow Helper.dSYM', 'the helpers'], ['ImageFlowThumbnail.appex.dSYM', 'the thumbnail extension']], work = await mkdtemp(join(tmpdir(), 'imageflow-symbols-'));
   try {
-    // Of a folder, as ditto takes only one: both lie side by side in the archive.
+    // Of a folder, as ditto takes only one: all lie side by side in the archive.
     await cp(releaseApp + '.dSYM', join(work, basename(releaseApp) + '.dSYM'), { recursive: true });
-    if (await access(helpers).then(() => true, () => false)) await cp(helpers, join(work, basename(helpers)), { recursive: true });
-    else console.warn('No ' + helpers + ': crash reports of the helpers of this release will have no files and lines.');
+    for (const [name, whose] of others) {
+      const symbols = join(dirname(releaseApp), name);
+      if (await access(symbols).then(() => true, () => false)) await cp(symbols, join(work, name), { recursive: true });
+      else console.warn('No ' + symbols + ': crash reports of ' + whose + ' of this release will have no files and lines.');
+    }
     await run('ditto', ['-c', '-k', work, to]);
   } finally { await rm(work, { recursive: true, force: true }); }
 }
