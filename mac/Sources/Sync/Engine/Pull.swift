@@ -13,6 +13,9 @@ extension SyncEngine {
         try addFacts(blob.facts, photos: blob.photos, local, changedHere.originals, to: &version)
         version.previousCommit = synced?.commitId
         try await stage(blob.content, [:], local)
+        // Before the version is in place: whoever shows the book asks for its template then, and an iPad cannot compile it.
+        await syncTemplateBundle(blob.content, local, staging: try await session.stagingFolder())
+        try Task.checkCancellation()
         guard try await take(version, &outcome) else { return false }
         if outcome.pulled.last != tip.commitID, !outcome.pushed.contains(tip.commitID) { outcome.pulled.append(tip.commitID) }
         return true
