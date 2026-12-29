@@ -269,13 +269,22 @@ final class WebPagesTests: XCTestCase {
     private func sheet(_ body: String, height: CGFloat = 400) async throws -> (window: NSWindow, view: WebSheetView) {
         let editor = PageOrigins.app.editor + "/"
         let view = WebSheetView(frame: NSRect(x: 0, y: 0, width: 600, height: height), url: editor, frames: PageOrigins.app.render + "/", sites: nil, channel: PageChannel(log: { _ in }), answer: { url, _ in
-            let own = "<!doctype html><style>body { margin: 0; font: 17px/1.4 Georgia } iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }</style>"
+            // Neither the page nor a sheet scrolls (render.css): scroll bars that are always shown, as with a mouse and on the Macs that run the checks, would take from their width.
+            let own = "<!doctype html><style>html { overflow: hidden } body { margin: 0; font: 17px/1.4 Georgia } iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }</style>"
             return HiddenPageResponse(status: 200, headers: ["content-type": "text/html"], body: Data((own + (url == editor ? "<iframe src='\(Self.page)'></iframe><script>addEventListener('message', ({ data }) => { window.said = data; })</script>" : body)).utf8))
         })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView?.addSubview(view)
         return (window, view)
+    }
+    /// Until the page says so: a busy Mac takes its time to bring a page up.
+    private func wait(for what: String, in view: WebSheetView, _ isSo: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<200 {
+            if (try? await view.page.evaluate(isSo)) == "true" { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail("Not within 10 s: " + what, file: file, line: line)
     }
     private func said(_ view: WebSheetView, _ isIt: (String) -> Bool) async throws -> String? {
         var said: String?
@@ -348,20 +357,24 @@ final class WebPagesTests: XCTestCase {
         let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let view = WebSheetView(frame: NSRect(x: 0, y: 0, width: 600, height: 300), url: editor, frames: PageOrigins.app.render + "/", sites: nil, channel: PageChannel(log: { _ in }), answer: { url, _ in
-            let body = url == editor ? "<main tabindex=0 style='position: fixed; inset: 0'></main><script>addEventListener('message', ({ data }) => { if (data !== 'ready') window.said = data; });"
-                + "document.querySelector('main').addEventListener('click', () => { const f = document.createElement('iframe'); f.src = '\(field)'; document.body.append(f); })</script>"
+            let body = url == editor ? "<main tabindex=0 style='position: fixed; inset: 0'></main><script>addEventListener('message', ({ data }) => { if (data === 'ready') window.ready = true; else window.said = data; });"
+                + "document.querySelector('main').addEventListener('click', () => { const f = document.createElement('iframe'); f.src = '\(field)'; document.body.append(f); }); window.here = true</script>"
                 : "<div contenteditable=true>old</div><script>const n = document.querySelector('div'); setTimeout(() => { parent.postMessage('ready', '*'); n.focus(); getSelection().selectAllChildren(n); }, 1200); n.addEventListener('input', () => parent.postMessage('has ' + n.textContent, '*'))</script>"
             return HiddenPageResponse(status: 200, headers: ["content-type": "text/html"], body: Data(("<!doctype html><body>" + body).utf8))
         })
         defer { view.page.close(); window.close() }
         window.contentView?.addSubview(view)
         view.fit(scale: 2)
-        try await Task.sleep(for: .milliseconds(700))
+        // Not after a time that this Mac needs: the page is there before the click, and the field has asked for the keys before anything is typed.
+        try await wait(for: "the page", in: view, "window.here === true")
+        try await Task.sleep(for: .milliseconds(200))
         view.click(at: CGPoint(x: 900, y: 500))
-        try await Task.sleep(for: .milliseconds(2000))
+        try await wait(for: "the field", in: view, "window.ready === true")
+        try await Task.sleep(for: .milliseconds(200))
         view.page.web.insertText("new")
         let has = try await said(view) { $0.hasPrefix("has") }
-        XCTAssertEqual(has, "has new")
+        let state = try? await view.page.evaluate("[document.querySelectorAll('iframe').length + ' frames', 'in ' + document.activeElement?.tagName, document.hasFocus() ? 'has the focus' : 'no focus', window.ready ? 'the field is ready' : 'no field yet'].join(', ')")
+        XCTAssertEqual(has, "has new", state ?? "the page does not answer")
     }
 
     /// A right click on a sheet is the app's, which has its own menu for what is there, although the sheet is drawn by a frame that lies there and takes no clicks.
