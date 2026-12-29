@@ -257,7 +257,7 @@ public actor BookSession {
             // `openNotices` has them.
             if let state = opened.state {
                 KeptFiles.forget(state)
-                try? await offMain { try ElectronPull.forget(opened.folder.path, locations, into: state) }
+                try? await offMain { try locations.former?.forgetPull(opened.folder.path, locations, into: state) }
             }
         }
         await session.watch()
@@ -316,12 +316,11 @@ public actor BookSession {
                     do { try BookFiles.checkWritable(url.path) } catch BookError.notWritable { return }
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish it.")
                 }
-                let (mine, electron) = (try BookClaim.existing(path, locations), try ElectronState(path, locations))
-                let theirs = electron.state
+                let (mine, former) = (try BookClaim.existing(path, locations), try locations.former?.book(at: path, locations))
                 (state, home, lock, acrossApps, notices) = (mine?.0, nil, nil, nil, [])
-                approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (try electron.isTaken ? nil : electron.approvals())
-                for state in [state, theirs] where try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
-                if let pending = try PendingSave.findElectron(folder: path, state: theirs) ?? state.flatMap(PendingSave.find) {
+                approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (try former?.isTaken == false ? former?.approvals() : nil)
+                if try state?.sync()?.unfinished == true || former?.sync()?.unfinished == true { throw BookError.unfinishedSync }
+                if let pending = try former?.unfinishedSave(in: path) ?? state.flatMap(PendingSave.find) {
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish \(pending.path).")
                 }
                 let known = state
@@ -962,7 +961,7 @@ public actor BookSession {
         try await withFiles {
             let (state, folder, locations) = (self.state, snapshot.folder.path, self.locations)
             return try await offMain {
-                let lines = try state?.bytes(SaveLedger.name) ?? ElectronState(folder, locations).ledger(of: folder)
+                let lines = try state?.bytes(SaveLedger.name) ?? locations.former?.book(at: folder, locations).ledger(of: folder)
                 func digest(_ name: String) -> String? { (try? BookFiles.read(folder + "/" + name, maximum: BookPath.maximumSize(name))).map(BookFiles.digest) }
                 return SavedHistory(lines: lines ?? Data(), project: digest(BookPath.project), photos: digest(BookPath.photos))
             }
@@ -1532,7 +1531,7 @@ public actor BookSession {
                 let state = try BookClaim.existing(path, locations)?.0
                 do {
                     try PullSign.check(source.path, state: state, locations)
-                    guard try ElectronState(path, locations).state?.sync()?.unfinished == true else { throw BookError.nothingToAnswer }
+                    guard try locations.former?.book(at: path, locations).sync()?.unfinished == true else { throw BookError.nothingToAnswer }
                 } catch BookError.unfinishedSync {} catch BookError.unfinishedSyncElsewhere {}
                 let documents = try BookDisk.read(source, aside: true).documents
                 try BookFormat.check(documents)

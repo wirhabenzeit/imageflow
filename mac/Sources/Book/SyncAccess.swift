@@ -47,7 +47,7 @@ public struct SavedBook: Sendable {
 
 /// How a book syncs on this Mac: `sync.json`, in the form of Electron's `syncStateSchema`.
 public struct SyncRecord: Equatable, Sendable {
-    /// A pull of Electron's that was given up when the book was opened (`ElectronPull`): the book is as far as that got.
+    /// A pull of the app before this one that was given up when the book was opened (`FormerApp.resumePull`): the book is as far as that got.
     public struct Abandoned: Codable, Equatable, Sendable {
         public let targetCommit: String, error: String, at: String
         /// The state the book had then. While it still has it, there is nothing of the user's in it that is nowhere else.

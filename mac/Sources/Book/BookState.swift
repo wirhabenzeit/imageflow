@@ -45,39 +45,33 @@ final class FolderHandle: @unchecked Sendable {
 public struct BookLocations: Sendable {
     /// The store's own: one folder per book, named by its `bookId`.
     public var books: URL
-    /// Electron's `persistence` folder, for the state and the unfinished saves it left. nil where there is none, as for a
-    /// disposable copy.
-    public var electronState: URL?
-    /// Electron's `source-access` folder: which linked originals, folders and sites the user allowed each book.
-    public var electronApprovals: URL?
-    /// Electron's `source-cache/books` folder: where its previews of each book's linked pictures are.
-    public var electronSources: URL?
+    /// What the app before this one left of the books. nil where there is nothing of it, as for a disposable copy.
+    package var former: (any FormerApp)?
 
-    public init(books: URL, electronState: URL? = nil, electronApprovals: URL? = nil, electronSources: URL? = nil) {
-        (self.books, self.electronState, self.electronApprovals, self.electronSources) = (books, electronState, electronApprovals, electronSources)
-    }
+    public init(books: URL) { self.books = books }
+    package init(books: URL, former: (any FormerApp)?) { (self.books, self.former) = (books, former) }
 }
 
 /// One folder of state for one book.
-struct StateFolder: Sendable, Equatable {
+package struct StateFolder: Sendable, Equatable {
     let url: URL
-    var path: String { url.path }
+    package var path: String { url.path }
     var name: String { url.lastPathComponent }
 
     /// nil when there is none.
-    init?(existing url: URL) throws {
+    package init?(existing url: URL) throws {
         guard let info = try BookFiles.infoIfPresent(url.path) else { return nil }
         guard BookFiles.isDirectory(info) else { throw BookFiles.failure("Opening", url.path, ENOTDIR) }
         self.url = url
     }
 
-    func bytes(_ name: String) throws -> Data? {
+    package func bytes(_ name: String) throws -> Data? {
         do { return try BookFiles.read(path + "/" + name, maximum: 256 << 20) } catch where BookFiles.isMissing(error) { return nil }
     }
 }
 
 /// A lock the kernel holds and drops when the process ends, however it ends, so there is no stale lock to judge.
-final class FileLock: @unchecked Sendable {
+package final class FileLock: @unchecked Sendable {
     private let file: Int32
 
     /// `patience` is how long to wait for another holder.
@@ -101,7 +95,7 @@ final class FileLock: @unchecked Sendable {
     }
 
     /// One writer per book on this Mac.
-    static func writer(_ state: StateFolder) throws -> FileLock { try FileLock(state.path + "/writer.lock") }
+    package static func writer(_ state: StateFolder) throws -> FileLock { try FileLock(state.path + "/writer.lock") }
 
     deinit { Darwin.close(file) }
 }

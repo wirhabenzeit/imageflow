@@ -1,6 +1,7 @@
 import CryptoKit
 import XCTest
 @testable import ImageFlowBook
+@testable import ImageFlowLegacyImport
 
 /// What ImageFlow 1.0 left on this Mac, and 1.0 while it still runs.
 final class BookElectronTests: BookTestCase {

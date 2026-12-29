@@ -1,6 +1,7 @@
 import CryptoKit
 import XCTest
 @testable import ImageFlowBook
+@testable import ImageFlowLegacyImport
 
 /// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
 let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
@@ -63,9 +64,7 @@ class BookTestCase: XCTestCase {
     var work: URL!
     private var local: URL!
     var locations: BookLocations {
-        BookLocations(books: local.appendingPathComponent("books"), electronState: local.appendingPathComponent("persistence"),
-                      electronApprovals: local.appendingPathComponent("source-access"),
-                      electronSources: local.appendingPathComponent("source-cache/books"))
+        LegacyImport.locations(books: local.appendingPathComponent("books"), userData: local)
     }
 
     override func setUpWithError() throws {

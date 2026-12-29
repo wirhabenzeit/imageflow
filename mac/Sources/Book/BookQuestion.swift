@@ -52,8 +52,11 @@ public struct BookQuestion: Codable, Equatable, Sendable {
     public let id: String
     /// The folder of that book's state, if there is one, by its name.
     var state: String?
-    /// Or the key of that state in 1.0.
-    var electronKey: String?
+    /// Or the key of that state in the app before this one (`FormerBook`).
+    var formerKey: String?
+
+    /// The names in `home.json` are those of the first release.
+    private enum CodingKeys: String, CodingKey { case kind, id, state, formerKey = "electronKey" }
 }
 
 public enum BookAnswer: Sendable {

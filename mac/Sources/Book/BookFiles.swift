@@ -7,17 +7,17 @@ extension FileStamp {
     }
 }
 
-func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
+package func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
 
 /// The POSIX calls of the store. Everything here blocks, so it runs on `offMain`'s queue.
-enum BookFiles {
-    static func failure(_ call: String, _ path: String, _ code: Int32 = errno) -> NSError {
+package enum BookFiles {
+    package static func failure(_ call: String, _ path: String, _ code: Int32 = errno) -> NSError {
         NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [
             NSLocalizedDescriptionKey: "\(call) \((path as NSString).lastPathComponent): \(String(cString: strerror(code)))",
         ])
     }
 
-    static func isMissing(_ error: Error) -> Bool {
+    package static func isMissing(_ error: Error) -> Bool {
         let error = error as NSError
         return error.domain == NSPOSIXErrorDomain && (error.code == Int(ENOENT) || error.code == Int(ENOTDIR))
     }
@@ -39,7 +39,7 @@ enum BookFiles {
     }
 
     /// nil for an error, but not for one that says nothing.
-    static func answer<T>(_ body: () throws -> T) throws -> T? {
+    package static func answer<T>(_ body: () throws -> T) throws -> T? {
         do { return try body() } catch where isTransient(error) { throw error } catch { return nil }
     }
 
@@ -80,7 +80,7 @@ enum BookFiles {
 
     /// 0, or the error, after which nothing was renamed. `flags` as for `renamex_np`; with `RENAME_SWAP` nobody else may touch `source`.
     /// Throws only `Unsure`.
-    static func move(_ source: String, _ target: String, _ flags: UInt32 = 0) throws -> Int32 {
+    package static func move(_ source: String, _ target: String, _ flags: UInt32 = 0) throws -> Int32 {
         let file = Result { try infoIfPresent(source)?.st_ino }
         var doubt: Unsure?
         // Made twice, an exchange would undo itself, and another rename would not find its file.
@@ -103,7 +103,7 @@ enum BookFiles {
 
     /// True also when nothing was there.
     @discardableResult
-    static func remove(_ path: String) -> Bool { call(.remove, path) { unlink(path) == 0 } || errno == ENOENT }
+    package static func remove(_ path: String) -> Bool { call(.remove, path) { unlink(path) == 0 } || errno == ENOENT }
 
     static func opened(_ path: String, _ flags: Int32, mode: mode_t = 0, _ what: String = "Opening") throws -> Int32 {
         var file: Int32 = -1
@@ -112,7 +112,7 @@ enum BookFiles {
     }
 
     /// Makes a folder, unless there is one.
-    static func makeFolder(_ path: String, mode: mode_t) throws {
+    package static func makeFolder(_ path: String, mode: mode_t) throws {
         guard call(.write, path, { mkdir(path, mode) == 0 }) || errno == EEXIST else { throw failure("Creating", path) }
     }
 
@@ -121,14 +121,14 @@ enum BookFiles {
         guard call(.write, path, { mkdir(path, mode) == 0 }) else { throw failure("Creating", path) }
     }
 
-    static func info(of file: Int32, _ path: String) throws -> stat {
+    package static func info(of file: Int32, _ path: String) throws -> stat {
         var info = stat()
         guard call(.look, path, { fstat(file, &info) == 0 }) else { throw failure("Reading", path) }
         return info
     }
 
     /// Whether this process may do so with what is at `path`.
-    static func allows(_ path: String, _ mode: Int32) throws -> Bool {
+    package static func allows(_ path: String, _ mode: Int32) throws -> Bool {
         if call(.look, path, { access(path, mode) == 0 }) { return true }
         if isTransient(errno) { throw failure("Reading", path) }
         return false
@@ -136,14 +136,14 @@ enum BookFiles {
 
     // MARK: - Looking
 
-    static func info(_ path: String, following: Bool = false) throws -> stat {
+    package static func info(_ path: String, following: Bool = false) throws -> stat {
         var info = stat()
         guard call(.look, path, { (following ? stat(path, &info) : lstat(path, &info)) == 0 }) else { throw failure("Reading", path) }
         return info
     }
 
     /// nil when nothing is there.
-    static func infoIfPresent(_ path: String, following: Bool = false) throws -> stat? {
+    package static func infoIfPresent(_ path: String, following: Bool = false) throws -> stat? {
         do { return try info(path, following: following) } catch where isMissing(error) { return nil }
     }
 
@@ -153,8 +153,8 @@ enum BookFiles {
         return Date(timeIntervalSinceReferenceDate: Double(time.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate + 1.0e-9 * Double(time.tv_nsec))
     }
 
-    static func isRegular(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFREG }
-    static func isDirectory(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFDIR }
+    package static func isRegular(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFREG }
+    package static func isDirectory(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFDIR }
 
     static func realPath(_ path: String) throws -> String {
         var found: UnsafeMutablePointer<CChar>?
@@ -166,7 +166,7 @@ enum BookFiles {
     /// A regular file's bytes, never through a link, at most `maximum`, and only if nobody wrote to it meanwhile. One that was replaced or
     /// written to while it was read is read again, a few times; then the error is EAGAIN.
     /// `exactName`: a file whose name differs in case is not this one, also where the volume finds it.
-    static func read(_ path: String, maximum: Int, exactName: Bool = false) throws -> Data {
+    package static func read(_ path: String, maximum: Int, exactName: Bool = false) throws -> Data {
         try whole(path) {
             let file = try opened(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             defer { Darwin.close(file) }
@@ -183,7 +183,7 @@ enum BookFiles {
     }
 
     /// The same of an open file.
-    static func read(_ file: Int32, _ path: String, maximum: Int) throws -> Data {
+    package static func read(_ file: Int32, _ path: String, maximum: Int) throws -> Data {
         try whole(path) { try readOnce(file, path, maximum: maximum) }
     }
 
@@ -235,7 +235,7 @@ enum BookFiles {
     }
 
     /// Writes a new file and waits until the disk has it.
-    static func writeDurably(_ bytes: Data, to path: String, mode: mode_t = 0o600) throws {
+    package static func writeDurably(_ bytes: Data, to path: String, mode: mode_t = 0o600) throws {
         let file = try opened(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: mode, "Creating")
         defer { Darwin.close(file) }
         do {
@@ -311,7 +311,7 @@ enum BookFiles {
     /// Tests see here which folders are flushed, and when, and which files after they were written.
     @TaskLocal static var flushed: (@Sendable (String) -> Void)?
 
-    static func syncDirectory(_ path: String) throws {
+    package static func syncDirectory(_ path: String) throws {
         flushed?(path)
         let folder = try opened(path, O_RDONLY | O_DIRECTORY)
         defer { Darwin.close(folder) }
@@ -319,7 +319,7 @@ enum BookFiles {
     }
 
     /// Throws when a save of the book in `folder` could not write. A file's own permissions do not matter, as it is replaced.
-    static func checkWritable(_ folder: String) throws {
+    package static func checkWritable(_ folder: String) throws {
         for name in ["", BookPath.project, BookPath.photos, BookPath.texts] {
             let path = name.isEmpty ? folder : folder + "/" + name
             guard let info = try infoIfPresent(path) else { continue }
@@ -351,18 +351,18 @@ enum BookFiles {
         return error.domain == NSPOSIXErrorDomain && [EPERM, EACCES, EROFS].contains(Int32(truncatingIfNeeded: error.code))
     }
 
-    static func digest(_ bytes: Data) -> String {
+    package static func digest(_ bytes: Data) -> String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Empty for a folder that is not there.
-    static func names(in folder: String) throws -> [String] {
+    package static func names(in folder: String) throws -> [String] {
         guard try infoIfPresent(folder, following: true) != nil else { return [] }
         return try entries(of: folder)
     }
 
     /// The names in a folder, in no order. An error in the middle is not its end: what comes after would count as gone.
-    static func entries(of folder: String) throws -> [String] {
+    package static func entries(of folder: String) throws -> [String] {
         var list: UnsafeMutablePointer<DIR>?
         guard call(.open, folder, { list = opendir(folder); return list != nil }), let stream = list else { throw failure("Reading", folder) }
         defer { closedir(stream) }

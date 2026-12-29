@@ -54,19 +54,21 @@ public struct SavedHistory: Sendable {
 }
 
 /// The file with the history of a book's saves, in its state folder: `history/ledger.jsonl`, in Electron's format, whose lines it goes on from.
-struct SaveLedger {
+package struct SaveLedger {
     static let name = "history/ledger.jsonl"
     /// `ledgerLimits`: when it would become larger than the first, the newest lines that fit into the second stay.
     static let maximumSize = 4 << 20, keptSize = 2 << 20
     let state: StateFolder
     let legacyFolder: String
 
-    static func checkpoint(of line: Data) -> String? {
+    package init(state: StateFolder, legacyFolder: String) { (self.state, self.legacyFolder) = (state, legacyFolder) }
+
+    package static func checkpoint(of line: Data) -> String? {
         JSONObject(line)?.string("checkpoint")
     }
 
     /// Adds lines, all or none. Those up to the one that is the last already, because an earlier attempt was not known to have succeeded, are not added again.
-    func append(_ lines: [String]) throws {
+    package func append(_ lines: [String]) throws {
         var lines = lines
         let folder = state.path + "/history", path = state.path + "/" + Self.name
         try BookFiles.makeFolder(folder, mode: 0o700)

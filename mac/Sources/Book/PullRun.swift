@@ -3,7 +3,7 @@ import Foundation
 /// Finds out, without changing the book, what taking in a version would do to it, and has everything ready that it takes.
 ///
 /// It writes only staging files into the book folder, which the next opening sweeps, and the version's manifests into `sync/staged/`.
-struct PullPreparation: Sendable {
+package struct PullPreparation: Sendable {
     let plan: PullPlan, marker: Data
     /// The contents of the documents of the plan; nil for one that goes.
     let documents: [String: Data?]
@@ -146,7 +146,7 @@ struct PullPreparation: Sendable {
         guard try hasRoom(documents: size, resources: 0, folder, state) else { throw SyncRefusal.book(.diskFull) }
     }
     /// `resources`: of those that are still to be copied into the book folder.
-    static func hasRoom(documents: Int, resources: Int, _ folder: String, _ state: StateFolder) throws -> Bool {
+    package static func hasRoom(documents: Int, resources: Int, _ folder: String, _ state: StateFolder) throws -> Bool {
         // The journal has the documents in Base64, beside the staging files of a save.
         let needed = UInt64(documents * 3 + (1 << 20))
         return try room(folder) > needed + UInt64(resources) && room(state.path) > needed
@@ -210,7 +210,7 @@ struct PullPreparation: Sendable {
 
     /// Refuses what could not be put in place, as long as nothing has been changed.
     /// `movesLinks`: a link where the version has no file is moved away and kept, and does not stop it.
-    static func checkPlaces(_ files: [PullPlan.File], folder: String, version: some Collection<String>, movesLinks: Bool = false) throws {
+    package static func checkPlaces(_ files: [PullPlan.File], folder: String, version: some Collection<String>, movesLinks: Bool = false) throws {
         var bad: Set<String> = []
         // Two names that this volume takes for one, and a file where another needs a folder.
         let ignoresCase = pathconf(folder, _PC_CASE_SENSITIVE) != 1
@@ -262,11 +262,11 @@ struct PullPreparation: Sendable {
 /// (`BookNotice.kept`). A file is never replaced after a look at it, since it could change in between: it is moved to such a name first, and looked at there.
 ///
 /// Only by the writer of the book, in its turn for the folder.
-struct PullRun {
+package struct PullRun {
     let folder: String
     /// Where the store writes what it needs for this: the plan, the journal of its save, what it kept.
     let state: StateFolder
-    /// Where the marker and the staged files are. The same folder, but for a pull of Electron's.
+    /// Where the marker and the staged files are. The same folder, but for a pull of the app before this one (`FormerApp`).
     let record: StateFolder
     let plan: PullPlan
     /// The marker itself, when the session that made it goes on. An opening found it on the disk.
@@ -275,10 +275,10 @@ struct PullRun {
     var probe: @Sendable (SaveStep) throws -> Void = { _ in }
     var found = BookSaver.Found()
     /// Copies in the book folder that are ready to be renamed, by path. One that is lacking is made.
-    var slots: [String: String] = [:]
+    package var slots: [String: String] = [:]
     private var saver: BookSaver { BookSaver(folder: folder, state: state, way: way, probe: probe, found: found) }
 
-    init(folder: String, state: StateFolder, record: StateFolder? = nil, plan: PullPlan, marker: Data? = nil, way: BookSaver.Way? = nil, probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in },
+    package init(folder: String, state: StateFolder, record: StateFolder? = nil, plan: PullPlan, marker: Data? = nil, way: BookSaver.Way? = nil, probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in },
          found: BookSaver.Found = .init(), slots: [String: String] = [:]) {
         (self.marker, self.record) = (marker, record ?? state)
         (self.folder, self.state, self.plan, self.way, self.probe, self.found, self.slots) = (folder, state, plan, way, probe, found, slots)
@@ -289,7 +289,7 @@ struct PullRun {
 
     /// Throws with the marker in place, or with the pull concluded and only not known to be on the disk: either way it can be run again. Returns the resources as they are after it.
     /// `settled` runs when every file is in place and flushed, right before the marker goes: the last moment at which a crash leads back here.
-    mutating func finish(settled: () throws -> Void = {}) throws -> [String: FileStamp] {
+    package mutating func finish(settled: () throws -> Void = {}) throws -> [String: FileStamp] {
         try assertMarked()
         // The documents' own journal goes first, as at every opening.
         if try PendingSave.find(state: state) != nil { try saver.recover() }
@@ -415,7 +415,7 @@ struct PullRun {
     }
 
     /// For a pull that is given up: what a run had moved away goes back where nothing is, and else is kept, but for what the version has too.
-    func putBack() throws {
+    package func putBack() throws {
         for file in plan.resources + plan.documents {
             let aside = at(file.aside)
             guard let info = try BookFiles.infoIfPresent(aside), try !saver.exclusiveRename(aside, at(file.path)) else { continue }
@@ -555,7 +555,7 @@ struct PullRun {
     private func isRespelled(_ file: PullPlan.File) -> Bool { plan.resources.contains { $0.after != nil && $0.path == file.path } }
 
     /// Whether the path is there in just this case. Many volumes find a file under another one, too.
-    static func isListed(_ path: String, in folder: String, exactly: Bool = false) throws -> Bool {
+    package static func isListed(_ path: String, in folder: String, exactly: Bool = false) throws -> Bool {
         var parent = folder
         for name in path.split(separator: "/").map(String.init) {
             guard let info = try BookFiles.infoIfPresent(parent), BookFiles.isDirectory(info) else { return false }
@@ -578,7 +578,7 @@ struct PullRun {
     ///
     /// `here`: the user says that the book was moved to this folder, where that cannot be told (`Other.doubtful`).
     ///
-    /// `reader` reads what Electron staged: with it a pull of Electron's is ended here, too (`ElectronPull`).
+    /// `reader` reads what the app before this one staged: with it a pull of that app's is ended here, too (`FormerApp.resumePull`).
     ///
     /// `notices` has what earlier runs kept, too: `KeptFiles.forget` once the user has them.
     static func resume(_ folder: String, _ locations: BookLocations, here: Bool = false, reader: (any StagedStateReader)? = nil,
@@ -596,13 +596,14 @@ struct PullRun {
             switch elsewhere {
             case .begun(let state, let home): result = try finish(folder, state, locations, probe, moved: home)
             // From here on it is as if it had always been in this folder.
-            case .begunInElectron(let key, let home) where reader != nil: try ElectronPull.follow(folder, from: key, home, locations)
+            case .begunBefore(let key, let home) where reader != nil: try locations.former?.followPull(folder, from: key, home, locations)
             default: break
             }
         }
-        // Later than one of the store's own: the store opens no book whose pull in Electron is unfinished. And before the sign is judged, which may be of this one.
-        let electron = try ElectronPull.resume(folder, locations, reader: reader, probe: probe)
-        result = (result.notices + electron.notices, result.finished.union(electron.finished))
+        // Later than one of the store's own: the store opens no book whose pull in the app before this one is unfinished. And before the sign is judged, which may be of this one.
+        if let former = try locations.former?.resumePull(folder, locations, reader: reader, probe: probe) {
+            result = (result.notices + former.notices, result.finished.union(former.finished))
+        }
         // Looked for again: the state may have become this folder's just now.
         let state = try BookClaim.existing(folder, locations)?.0
         var standing = try PullSign.standing(of: folder, state: state)
@@ -635,8 +636,8 @@ struct PullRun {
         case none
         /// It is unfinished, and was begun in this very folder, which was moved to another disk: nothing is at the old place.
         case begun(StateFolder, BookHome)
-        /// The same of a pull of Electron's, which this store was finishing: the key of the old folder, and what is known of that.
-        case begunInElectron(String, BookHome)
+        /// The same of a pull of the app before this one, which this store was finishing: the key of the old folder, and what is known of that.
+        case begunBefore(String, BookHome)
         /// It has ended, or never began, and the old place is gone: the sign was left over, and the book moved with it.
         case over
         /// The state is there, but whether the old folder is gone cannot be told: its disk is not connected, or cannot say. If it is not, this one is a copy.
@@ -646,11 +647,11 @@ struct PullRun {
     /// If the old folder is there, this one is a copy, the state is not its own, and this is `none`. `here`: the user has said that a doubtful one was moved.
     static func other(than own: StateFolder?, by sign: PullSign, in folder: String, _ locations: BookLocations, here: Bool = false) throws -> Other {
         var found = Other.none
-        for (key, home) in try ElectronPull.begun(by: sign, locations) {
+        for (key, home) in try locations.former?.pullsBegun(by: sign, locations) ?? [] {
             switch try home.folder.place(lastSeen: home.path) {
             case .at: continue
             case .unknown where !here: found = .doubtful(URL(fileURLWithPath: home.path, isDirectory: true))
-            case .gone, .unknown: return .begunInElectron(key, home)
+            case .gone, .unknown: return .begunBefore(key, home)
             }
         }
         for name in try BookFiles.names(in: locations.books.path) where UUID(uuidString: name) != nil {
@@ -670,7 +671,7 @@ struct PullRun {
     private static func finish(_ folder: String, _ state: StateFolder, _ locations: BookLocations, _ probe: @escaping @Sendable (SaveStep) throws -> Void,
                                moved: BookHome? = nil) throws -> (notices: [BookNotice], finished: Set<String>) {
         try BookFiles.checkWritable(folder)
-        guard try !ElectronState(folder, locations).isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try locations.former?.book(at: folder, locations).isOpen(folder) != true else { throw BookError.alreadyOpen }
         let lock = try FileLock.writer(state)
         defer { withExtendedLifetime(lock) {} }
         // Now that nobody else can be at it.

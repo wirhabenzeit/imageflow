@@ -5,10 +5,10 @@ import Foundation
 /// no step of Undo, in no revision, and `BookDisk` does not read it.
 ///
 /// The bytes are the ones Electron writes: `{assets, version}` and what else was there, keys in order, indented by two spaces.
-enum PictureFactsFile {
-    static let name = "assets-meta.json"
+package enum PictureFactsFile {
+    package static let name = "assets-meta.json"
     /// As in desktop/asset-facts.ts, which reads nothing larger and writes over no other version.
-    static let maximumSize = 16 << 20
+    package static let maximumSize = 16 << 20
     static let version = 1
 
     /// The file with `facts`, by picture, and without those that are nil. Everything else in it stays, also what this version does not know. nil when a newer version wrote it.
@@ -27,7 +27,7 @@ enum PictureFactsFile {
     }
 
     /// As JavaScript's `toISOString`.
-    static func instant(_ date: Date) -> String {
+    package static func instant(_ date: Date) -> String {
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return format.string(from: date)

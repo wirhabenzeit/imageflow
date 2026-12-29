@@ -2,30 +2,38 @@ import Foundation
 
 /// A save that was written down before it began to replace files, and has not been crossed out.
 ///
-/// The store's own record is `pending-save.json` in the book's state folder, for every save of several files. Electron's
-/// journal of the same name is only read: a save that Electron left unfinished is finished when the book is opened.
-struct PendingSave: Sendable {
-    struct File: Sendable {
-        enum Content: Sendable { case keep, write(Data), remove }
-        let path: String
+/// The store's own record is `pending-save.json` in the book's state folder, for every save of several files. The journal of the same name of
+/// the app before this one is read by `ImageFlowLegacyImport`, which finishes a save that app left.
+package struct PendingSave: Sendable {
+    package struct File: Sendable {
+        package enum Content: Sendable { case keep, write(Data), remove }
+        package let path: String
         /// SHA-256 of the file before and after the save; nil where there is no file. A digest, since what was there before
         /// may be anything, also a half-written file.
         let before: String?
-        let after: String?
+        package let after: String?
         let content: Content
         /// The staging file it is exchanged with, which holds what was displaced.
         var slot: String?
+
+        package init(path: String, before: String?, after: String?, content: Content, slot: String? = nil) {
+            (self.path, self.before, self.after, self.content, self.slot) = (path, before, after, content, slot)
+        }
     }
 
-    let path: String
-    let files: [File]
+    package let path: String
+    package let files: [File]
     let transaction: String
-    /// The line Electron adds to the book's history with this save (journal version 3).
-    var checkpoint: String?
+    /// The line that the app before this one adds to the book's history with such a save of its own.
+    package var checkpoint: String?
 
-    static let name = "pending-save.json"
-    static let asidePrefix = "set-aside-save-"
-    private static let maximumBytes = 256 << 20
+    package static let name = "pending-save.json"
+    package static let asidePrefix = "set-aside-save-"
+    package static let maximumBytes = 256 << 20
+
+    package init(path: String, files: [File], transaction: String, checkpoint: String? = nil) {
+        (self.path, self.files, self.transaction, self.checkpoint) = (path, files, transaction, checkpoint)
+    }
 
     // MARK: - Writing
 
@@ -67,7 +75,7 @@ struct PendingSave: Sendable {
         return PendingSave(path: path, files: [], transaction: transaction)
     }
 
-    func forget() throws {
+    package func forget() throws {
         guard BookFiles.remove(path) else { throw BookFiles.failure("Removing", path) }
         try BookFiles.syncDirectory((path as NSString).deletingLastPathComponent)
     }
@@ -96,7 +104,7 @@ struct PendingSave: Sendable {
         return save
     }
 
-    private static func damaged(_ path: String) -> BookError {
+    package static func damaged(_ path: String) -> BookError {
         .interruptedSave("The record of an interrupted save is damaged or of an unknown version. Preserve \(path) before repairing this book.")
     }
 
@@ -122,66 +130,5 @@ struct PendingSave: Sendable {
                               content: after.map { .write($0) } ?? .remove, slot: slot))
         }
         return PendingSave(path: path, files: files, transaction: transaction)
-    }
-
-    // MARK: - Electron's
-
-    /// In Electron's state folder, or where releases before ADR 0010 kept it, inside the book.
-    static func findElectron(folder: String, state: StateFolder?) throws -> PendingSave? {
-        var places = state.map { [$0.path + "/" + name] } ?? []
-        let legacy = folder + "/.imageflow/persistence"
-        if let info = try BookFiles.infoIfPresent(legacy), BookFiles.isDirectory(info) { places.append(legacy + "/" + name) }
-        for path in places {
-            let bytes: Data
-            do { bytes = try BookFiles.read(path, maximum: maximumBytes) } catch where BookFiles.isMissing(error) { continue }
-            guard let save = readElectron(bytes, path) else { throw damaged(path) }
-            return save
-        }
-        return nil
-    }
-
-    /// Finishes what Electron left, as Electron would, with the history line it promised.
-    static func finishElectron(folder: String, state: StateFolder?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws {
-        while let pending = try findElectron(folder: folder, state: state) {
-            let saver = BookSaver(folder: folder, state: nil, probe: probe)
-            let foreign = try saver.bring(pending)
-            guard foreign.isEmpty else {
-                throw BookError.interruptedSave("\(foreign.joined(separator: " and ")) changed outside ImageFlow during an interrupted save. "
-                    + "Preserve \(pending.path) and restore the file to its recorded original or saved bytes before reopening.")
-            }
-            try saver.flush(pending.files.map(\.path))
-            if let checkpoint = pending.checkpoint, let state {
-                try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append([checkpoint])
-            }
-            try pending.forget()
-        }
-    }
-
-    /// `journalSchema` in desktop/persistence.ts, versions 1 to 3.
-    private static func readElectron(_ bytes: Data, _ path: String) -> PendingSave? {
-        guard let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let version = value["version"] as? Int, (1...3).contains(version),
-              let transaction = value["transaction"] as? String, UUID(uuidString: transaction) != nil,
-              let manifests = value["manifests"] as? [String: [String: String]], Set(manifests.keys) == BookPath.manifests,
-              Set(value.keys) == Set(["version", "transaction", "manifests"] + (version == 3 ? ["checkpoint"] : [])) else { return nil }
-        var files: [File] = []
-        for (name, entry) in manifests {
-            if version > 1, Set(entry.keys) == ["sha256"], let digest = entry["sha256"] {
-                files.append(File(path: name, before: digest, after: digest, content: .keep))
-            } else if Set(entry.keys) == ["before", "after"], let before = manifest(entry["before"]), let after = manifest(entry["after"]) {
-                files.append(File(path: name, before: BookFiles.digest(before), after: BookFiles.digest(after), content: .write(after)))
-            } else {
-                return nil
-            }
-        }
-        let checkpoint = value["checkpoint"] as? String
-        if version == 3 { guard let checkpoint, SaveLedger.checkpoint(of: Data(checkpoint.utf8)) == transaction else { return nil } }
-        return PendingSave(path: path, files: files, transaction: transaction, checkpoint: checkpoint)
-    }
-
-    private static func manifest(_ text: String?) -> Data? {
-        guard let text, let data = Data(base64Encoded: text), data.count <= BookPath.maximumSize(BookPath.project),
-              JSONObject(data) != nil else { return nil }
-        return data
     }
 }
