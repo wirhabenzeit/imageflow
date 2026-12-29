@@ -148,9 +148,13 @@ final class CommandRulesAppTests: AppTestCase {
             var photos = shown.photos
             guard let index = photos.firstIndex(where: { $0.id == "hiker" }) else { return XCTFail("No such photo") }
             (photos[index].sourceState, photos[index].sourcePending, photos[index].repairs) = (state, isPending ? true : nil, ["locate", "locate-folder"])
-            strip.model.apply(AssetState(photos: photos, texts: shown.texts, files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+            book.apply(assets: AssetState(photos: photos, texts: shown.texts, files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         }
         func repairs() -> [String] { (strip.contextMenu()?.items.map(\.title) ?? []).filter { ["Locate…", "Locate Folder…", "Retry"].contains($0) } }
+        func menuRepairs() -> [Bool] {
+            [#selector(BookWindowController.retrySources), #selector(BookWindowController.locateMissingAssets), #selector(BookWindowController.locateChosenAsset)]
+                .map { book.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
+        }
         var located: [String] = []
         strip.onLocate = { located.append($1) }
         strip.model.setTab(.photo)
@@ -159,13 +163,16 @@ final class CommandRulesAppTests: AppTestCase {
         become("unreadable", isPending: true)
         XCTAssertEqual(strip.selectedIDs, ["hiker"])
         XCTAssertEqual(repairs(), [], "It is loading")
+        XCTAssertEqual(menuRepairs(), [false, false, false], "Menu bar Assets repair items stay disabled while loading")
         become("unreadable", isPending: false)
         XCTAssertEqual(repairs(), ["Locate…", "Locate Folder…"])
+        XCTAssertEqual(menuRepairs(), [true, true, true], "Menu bar Assets repair items enable on failure")
         let locate = try XCTUnwrap(strip.contextMenu()?.items.first { $0.title == "Locate…" } as? AssetMenuItem)
         locate.fire()
         XCTAssertEqual(located, ["hiker"])
         become("available", isPending: false)
         XCTAssertEqual(repairs(), [], "It is back")
+        XCTAssertEqual(menuRepairs(), [false, false, false], "Menu bar Assets repair items disable after recovery")
         locate.fire()
         XCTAssertEqual(located, ["hiker"], "The menu was open while the photo came back")
     }

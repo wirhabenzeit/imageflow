@@ -322,28 +322,7 @@ extension BookWindowController {
     }
 
     /// Whether the book takes this command for the selected spread now.
-    func canRun(_ op: String) -> Bool {
-        guard acceptsEdits, let state = sidebar.state else { return false }
-        if op == "add", state.isWithoutSpreads { return true }
-        guard let all = state.actions, all.indices.contains(requested) else { return false }
-        var actions = all[requested]
-        if sidebar.sheets.isGroup, op != "add" {
-            if op == "swap" { return false }
-            guard let group = sidebar.model.groupActions?(sidebar.sheets.selection) else { return false }
-            actions = group
-        }
-        return switch op {
-        case "add": actions.add
-        case "duplicate": actions.duplicate
-        case "delete": actions.delete
-        case "up": actions.up
-        case "down": actions.down
-        case "start": actions.start
-        case "end": actions.end
-        case "swap": state.swappable.indices.contains(requested) && state.swappable[requested]
-        default: false
-        }
-    }
+    func canRun(_ op: String) -> Bool { SpreadCommand(op).map { allows($0) } ?? false }
 
     @objc func checkBook() { jobs.checkByHand() }
     @objc func deleteSelectedSpread() {

@@ -518,26 +518,29 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     // MARK: - Menu
 
     /// Whether an item of the Assets menu that is about the book's sources has something to act on; nil for every other item. Retry and Locate Folder… need a
-    /// source that is not available; Locate… needs the strip's one selection to be one its provider offers.
+    /// source that is genuinely unavailable (never while still loading); Locate… asks `AssetCommandRules` for the strip's single selection.
     func offers(_ menuItem: NSMenuItem) -> Bool? {
-        func isAway(_ state: String?) -> Bool { state != nil && state != "available" }
+        func subjects(in state: AssetState) -> [AssetSubject] {
+            state.photos.map { AssetSubject(.photo($0)) } + state.texts.map { AssetSubject(.text($0)) } + state.fileList.map { AssetSubject(.file($0)) }
+        }
+        let context = AssetCommandContext(acceptsEdits: book.acceptsEdits)
         switch menuItem.action {
         case #selector(BookWindowController.toggleCopiesImports):
             menuItem.state = book.assets?.importPolicy == "link" ? .off : .on
             return book.assets != nil
         case #selector(BookWindowController.copyChosenIntoBook): return canCopyChosen && editing.copying == nil
         case #selector(BookWindowController.copyAllIntoBook): return !question(of: nil).keys.isEmpty && editing.copying == nil
-        case #selector(BookWindowController.retrySources), #selector(BookWindowController.locateMissingAssets):
+        case #selector(BookWindowController.retrySources):
             guard let state = book.assets else { return false }
-            return state.photos.contains { isAway($0.sourceState) } || state.texts.contains { isAway($0.sourceState) } || state.fileList.contains { isAway($0.sourceState) }
+            return subjects(in: state).contains(where: \.isBroken)
+        case #selector(BookWindowController.locateMissingAssets):
+            guard let state = book.assets else { return false }
+            return AssetCommandRules.allows(.locateFolder, for: subjects(in: state), in: context)
         case #selector(BookWindowController.locateChosenAsset):
             let selected = book.assetStrip.selectedIDs
             guard let state = book.assets, selected.count == 1 else { return false }
-            let isLocated = { (source: String?, repairs: [String]?) in isAway(source) && (repairs ?? ["locate", "locate-folder"]).contains("locate") }
-            if let photo = state.photos.first(where: { $0.id == selected[0] }) { return isLocated(photo.sourceState, photo.repairs) }
-            if let text = state.texts.first(where: { $0.id == selected[0] }) { return isLocated(text.sourceState, text.repairs) }
-            if let file = state.fileList.first(where: { $0.id == selected[0] }) { return isLocated(file.sourceState, file.repairs) }
-            return false
+            let chosen = subjects(in: state).filter { $0.id == selected[0] }
+            return AssetCommandRules.allows(.locate, for: chosen, in: context)
         default: return nil
         }
     }
