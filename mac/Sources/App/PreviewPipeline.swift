@@ -80,7 +80,7 @@ final class PreviewPipeline {
     /// Decodes a replacement preview for the sidebar and canvas before it is installed, so neither shows a
     /// placeholder for a frame. Off-screen sidebar rows skip eager decoding and decode lazily when scrolled into view.
     private func prepareReplacement(_ item: SheetItem, at index: Int) async {
-        if sidebar.list.needsPreparedThumbnail(at: index) {
+        if sidebar.sheets.isNear(index) {
             await SidebarThumbnailStore.shared.prepare(item)
         }
         let document = canvas.document

@@ -436,7 +436,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         } else {
             // In the list the tile is enough to see.
             guard isDelete, sidebar.list.hasKeysForUnseenTile, !isSelectionVisible else { return false }
-            sidebar.list.showSelectedTile()
+            sidebar.showSelectedTile()
             revealSelection()
         }
         heldBackKey = event.keyCode
@@ -509,7 +509,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                     let sheets = try? await editing.panels.sheets(), snapshot = await editing.session.current.snapshot
                     guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = editing.panels.drawing else { return }
                     self.startFailure = nil
-                    self.sidebar.list.bookSettings.book = snapshot.bookID ?? snapshot.folder.path
+                    self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
                     let info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
                     self.jobs.note(revision: drawing.id, info: info)
                     self.showSheetWidth()
@@ -600,7 +600,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if menuItem.action == #selector(exportProofPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(runSpreadCommand(_:)) {
             let op = menuItem.representedObject as? String ?? ""
-            if let verb = ["duplicate": "Duplicate", "delete": "Delete"][op] { menuItem.title = sidebar.list.spreadTitle(verb) }
+            if let verb = ["duplicate": "Duplicate", "delete": "Delete"][op] { menuItem.title = sidebar.model.spreadTitle(verb) }
             return canRun(op)
         }
         if menuItem.action == #selector(checkBook) { return coordinator.ready && !coordinator.isClosing }

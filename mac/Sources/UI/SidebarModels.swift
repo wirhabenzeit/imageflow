@@ -1,5 +1,4 @@
 import Foundation
-import ImageFlowUI
 
 // The sidebar's view of the book: spread IDs in order (the cover is ".cover"), what each may do, its labels, its quick
 // actions, the book facts the header shows, and history.

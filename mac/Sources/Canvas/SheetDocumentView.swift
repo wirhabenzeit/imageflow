@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import ImageFlowUI
 
 /// The sheets of the book, drawn from `SheetImageCache`. Scrolls to a sheet without showing undecoded previews,
 /// and slides sheets to their new places after a reorder.

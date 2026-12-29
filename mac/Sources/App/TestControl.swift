@@ -170,6 +170,8 @@ final class TestControl {
                 view.subviews.forEach(look)
             }
             book.bookWindow.contentView.map(look)
+            // The tiles of the list are no views of AppKit: what they say is asked of their model.
+            said += book.sidebar.sheets.descriptions
             reply(["descriptions": said])
         case "page": await page(command, book)
         case "presentation": await presentation(command, book)
@@ -800,25 +802,26 @@ final class TestControl {
     private func sidebar(_ command: [String: Any], _ book: BookWindowController) {
         let sidebar = book.sidebar!
         guard let state = sidebar.state else { return reply(["ready": false]) }
-        let list = sidebar.list
+        let list = sidebar.list, model = sidebar.model, sheets = sidebar.sheets
         let sheet = command["sheet"] as? Int ?? book.requested
         switch command["op"] as? String {
-        case "select": list.onSelect?(sheet)
+        case "select": model.onSelect?(sheet)
         case "press", "click":
-            // A key to the list, or a click on a row with ⌘ or ⇧, by the way of real events.
+            // A key to the list as an event, or what a click on a row with ⌘ or ⇧ does.
             var flags: NSEvent.ModifierFlags = []
             if command["command"] as? Bool == true { flags.insert(.command) }
             if command["shift"] as? Bool == true { flags.insert(.shift) }
             if command["op"] as? String == "click" {
-                guard list.click(row: sheet, modifiers: flags) else { return reply(["error": "no row"]) }
+                guard state.ids.indices.contains(sheet) else { return reply(["error": "no row"]) }
+                sheets.click(sheet, flags.contains(.command) ? .toggles : flags.contains(.shift) ? .extends : .only)
             } else {
                 guard let code = command["code"] as? Int, let characters = command["characters"] as? String else { return reply(["error": "key needs code and characters"]) }
                 list.press(code: UInt16(code), characters: characters, modifiers: flags)
             }
-            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing.undoLabel ?? NSNull()])
+            return reply(["selected": sheets.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing.undoLabel ?? NSNull()])
         case "selection":
-            let can = list.groupActions?(Set(list.selectedIDs))
-            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing.undoLabel ?? NSNull(),
+            let can = model.groupActions?(sheets.selection)
+            return reply(["selected": sheets.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing.undoLabel ?? NSNull(),
                           "can": can.map { ["duplicate": $0.duplicate, "delete": $0.delete, "up": $0.up, "down": $0.down, "start": $0.start, "end": $0.end] } ?? NSNull(),
                           "menu": list.contextMenu(forRow: sheet)?.items.filter { !$0.isSeparatorItem }.map { ["title": $0.title, "enabled": $0.isEnabled] as [String: Any] } ?? []])
         case "previewClick":
@@ -839,19 +842,19 @@ final class TestControl {
                 if type == .leftMouseDown { document.mouseDown(with: event) }
                 else { document.mouseUp(with: event) }
             }
-        case "move": if let target = command["target"] as? Int { list.onMove?(sheet, target) }
+        case "move": if let target = command["target"] as? Int { model.onMove?(sheet, target) }
         case "swap":
-            list.onSwap?(sheet)
+            model.onSwap?(sheet)
             // The window as it is at once.
             if let path = command["path"] as? String { try? Self.cacheCapture(book.bookWindow)?.write(to: URL(fileURLWithPath: path)) }
-        case let op? where op == "undo" || op == "redo": list.onHistory?(op)
+        case let op? where op == "undo" || op == "redo": model.onHistory?(op)
         case let op? where op == "add" || op == "duplicate" || op == "delete" || op == "start" || op == "end":
-            list.onAction?(op, sheet)
+            model.onAction?(op, sheet)
         case "changeLayout":
             // The Change Layout submenu's own path, for the sheet the menu belongs to.
-            if let definition = command["definition"] as? String { list.onChangeLayout?(sheet, definition) }
-        case "up": list.moveSelection(by: -1)
-        case "down": list.moveSelection(by: 1)
+            if let definition = command["definition"] as? String { model.onChangeLayout?(sheet, definition) }
+        case "up": model.moveSelection(by: -1)
+        case "down": model.moveSelection(by: 1)
         case "menu":
             // The sheet's context menu: its titles in order, or `choose` fires the item with that title.
             guard let menu = list.contextMenu(forRow: sheet) else { return reply(["error": "no menu for sheet \(sheet)"]) }
@@ -874,7 +877,7 @@ final class TestControl {
             return reply(["menu": Self.menuTitles(menu.items)])
         case "settings":
             // The sidebar's Book settings section: fold or unfold it, read its fields, or set one.
-            let section = list.bookSettings
+            let section = model.settings
             if let collapsed = command["collapsed"] as? Bool { section.isOpen = !collapsed }
             if let key = command["set"] as? String, let raw = command["value"],
                let value = Self.value(raw) {
@@ -914,9 +917,9 @@ final class TestControl {
         let layouts: [[String: Any]] = (state.layouts ?? []).map {
             ["current": $0.current.map { $0 as Any } ?? NSNull(), "choices": $0.choices.map { ["id": $0.id, "label": $0.label] }]
         }
-        let formats = list.bookSettings.formatChoices
+        let formats = model.settings.formatChoices
         let format: Any = formats.isEmpty ? NSNull() : ["ids": formats.map(\.id), "labels": formats.map(\.label),
-            "selected": list.bookSettings.format.map { $0 as Any } ?? NSNull()] as [String: Any]
+            "selected": model.settings.format.map { $0 as Any } ?? NSNull()] as [String: Any]
         var bookInfo: [String: Any] = [:]
         if let known = state.book {
             bookInfo = ["title": known.title, "pages": known.pages, "spreads": known.spreads,
@@ -931,9 +934,9 @@ final class TestControl {
                "canvasSelection": document.selection,
                "revision": book.currentRevision ?? "", "canvasWidth": book.canvas.frame.width,
                "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden, "focus": sidebar.hasFocus,
-               "settingsOpen": list.bookSettings.isOpen, "panelLabels": PanelLabel.heights ?? [:],
+               "settingsOpen": model.settings.isOpen, "panelLabels": PanelLabel.heights ?? [:],
                "settingsVisible": sidebar.mode == .expanded,
-               "settingsFields": list.bookSettings.visibleFields.map(\.target.key.text),
+               "settingsFields": model.settings.visibleFields.map(\.target.key.text),
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
                    && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
@@ -1392,7 +1395,7 @@ final class TestControl {
         case "type":
             // Types into the field of that key, or picks a colour (#rrggbb), without committing it, as a user in the middle of an edit.
             guard let key = command["key"] as? String, let text = command["text"] as? String,
-                  form.beginTyping(key: key, text: text) || book.sidebar.list.bookSettings.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
+                  form.beginTyping(key: key, text: text) || book.sidebar.model.settings.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
         case "set":
             guard let key = command["key"] as? String, let raw = command["value"],
                   let value = Self.value(raw), !form.state.spreadId.isEmpty else {
@@ -1490,7 +1493,7 @@ final class TestControl {
             "notice": state.notice ?? NSNull(),
             "axes": state.axes.map { ["tag": $0.tag, "current": $0.current ?? NSNull(), "layouts": $0.options.map(\.layout)] as [String: Any] },
             "fields": Self.fields(form.visibleFields),
-            "bookFields": Self.fields(book.sidebar.list.bookSettings.visibleFields),
+            "bookFields": Self.fields(book.sidebar.model.settings.visibleFields),
             "inspectorHeight": inspector.sections.showsParameters ? form.fold.height : 0,
             "contentsTitle": contents.title,
             "contentsCount": contents.items.count,
@@ -1644,7 +1647,7 @@ final class TestControl {
         book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         reply([
             "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden,
-                        "compact": sidebar.list.compact, "savedWidth": sidebar.savedWidth],
+                        "compact": sidebar.model.isCompact, "savedWidth": sidebar.savedWidth],
             "inspector": ["mode": inspector.mode.rawValue, "width": inspector.occupiedWidth,
                           "hidden": !inspector.isShown, "savedWidth": inspector.savedWidth,
                           "templateCollapsed": !inspector.sections.layouts.isOpen,

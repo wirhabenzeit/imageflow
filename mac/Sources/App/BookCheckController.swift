@@ -75,7 +75,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         let canLocate = !book.isReadOnly
         if state.canLocate != canLocate { state.canLocate = canLocate }
         let marks = jobs.rows.marks
-        if book.sidebar.list.marks != marks { book.sidebar.list.marks = marks }
+        if book.sidebar.sheets.marks != marks { book.sidebar.sheets.marks = marks }
     }
 
     private func make() -> BookCheckPanel {

@@ -315,7 +315,7 @@ extension BookWindowController {
     @objc func runSpreadCommand(_ sender: NSMenuItem) {
         guard let op = sender.representedObject as? String, canRun(op) else { return NSSound.beep() }
         // Several selected spreads are the list's to say.
-        if sidebar.list.isGroup, op != "add" { return sidebar.list.runAction(op) }
+        if sidebar.sheets.isGroup, op != "add" { return sidebar.model.run(op) }
         let sheet = requested
         // As the arrow keys of the list: past the spread beside it.
         if op == "up" || op == "down" { sidebar.perform("move", sheet: sheet, target: sheet + (op == "up" ? -1 : 1)) } else { sidebar.perform(op, sheet: sheet) }
@@ -327,9 +327,9 @@ extension BookWindowController {
         if op == "add", state.isWithoutSpreads { return true }
         guard let all = state.actions, all.indices.contains(requested) else { return false }
         var actions = all[requested]
-        if sidebar.list.isGroup, op != "add" {
+        if sidebar.sheets.isGroup, op != "add" {
             if op == "swap" { return false }
-            guard let group = sidebar.list.groupActions?(Set(sidebar.list.selectedIDs)) else { return false }
+            guard let group = sidebar.model.groupActions?(sidebar.sheets.selection) else { return false }
             actions = group
         }
         return switch op {
@@ -348,6 +348,6 @@ extension BookWindowController {
     @objc func checkBook() { jobs.checkByHand() }
     @objc func deleteSelectedSpread() {
         guard canRun("delete") else { return }
-        if sidebar.list.isGroup { sidebar.list.runAction("delete") } else { sidebar.perform("delete", sheet: requested) }
+        if sidebar.sheets.isGroup { sidebar.model.run("delete") } else { sidebar.perform("delete", sheet: requested) }
     }
 }

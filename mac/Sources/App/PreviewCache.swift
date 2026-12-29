@@ -3,6 +3,7 @@ import CryptoKit
 import ImageFlowBookCore
 import ImageFlowMacViews
 import ImageFlowPageChannel
+import ImageFlowUI
 
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content (from its

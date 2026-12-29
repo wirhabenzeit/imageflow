@@ -160,7 +160,7 @@ final class BookDocument: NSDocument {
         note(isOpening: false)
     }
     private func showNameInWindow() {
-        guard let header = book?.sidebar.list.header else { return }
+        guard let header = book?.sidebar.model.header else { return }
         (header.fileName, header.canRename, header.isReadOnly) = (fileStem, !session.isReadOnly, session.isReadOnly)
         book?.assetStrip.isReadOnly = session.isReadOnly
         header.rename = { [weak self] in self?.retitle($0) }

@@ -389,7 +389,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             let label = (sections.parameters.state.field(target.editPath)?.label ?? target.key.text) + " updated"
             editing.begin { [self] in
                 if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: target.scope)) { return }
-                if target.sheet == nil { book.sidebar.list.bookSettings.revert(target.editPath) } else { sections.parameters.revert(target.editPath) }
+                if target.sheet == nil { book.sidebar.model.settings.revert(target.editPath) } else { sections.parameters.revert(target.editPath) }
                 book.refreshInspector()
             }
         case .selectedParameter(let target, let value, _):
@@ -447,7 +447,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Without waiting for the book.
     func commitPending() {
         sections.parameters.commitPending()
-        book.sidebar.list.bookSettings.commitPending()
+        book.sidebar.model.settings.commitPending()
         sections.photo.commitPending()
         sections.asset.commitPending()
     }
@@ -462,7 +462,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// Such a setting of the sheet or the book.
     var uncommittedParameter: (field: InspectorModel.Field, value: Value)? {
-        sections.parameters.state.spreadId.isEmpty ? nil : sections.parameters.uncommittedEdit ?? book.sidebar.list.bookSettings.uncommittedEdit
+        sections.parameters.state.spreadId.isEmpty ? nil : sections.parameters.uncommittedEdit ?? book.sidebar.model.settings.uncommittedEdit
     }
     private static func notTaken(_ text: String?, label: String) -> String {
         "Your change to “\(label)”" + (text.map { " (" + InlineDraft.shown($0) + ")" } ?? "") + " was not applied, because the book cannot be changed now."

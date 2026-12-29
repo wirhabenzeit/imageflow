@@ -76,52 +76,33 @@ public final class SidebarHeaderModel {
     }
 }
 
-/// What stands above the sheets: the book, its settings, and what can be done with the selected sheet. A rail has none of it.
-public struct SidebarHeaderView: View {
-    public let header: SidebarHeaderModel
-    public let settings: BookSettings
+/// The sidebar: the book, its settings, and the list of its sheets.
+public struct SidebarView: View {
+    let model: SidebarModel
+    /// What `SheetListModel.frame` is measured in.
+    static let space = "sidebar"
 
-    public init(header: SidebarHeaderModel, settings: BookSettings) { (self.header, self.settings) = (header, settings) }
+    public init(_ model: SidebarModel) { self.model = model }
 
     public var body: some View {
-        if !header.isCompact {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if !model.header.isCompact {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            BookTitleField(model: header)
-                            PanelLabel(header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                        }
+                    VStack(alignment: .leading, spacing: 1) {
+                        BookTitleField(model: model.header)
+                        PanelLabel(model.header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, PanelMetrics.inset)
                     .padding(.top, 2)
                     .padding(.bottom, 8)
-                    BookSettingsView(model: settings)
-                    SpreadsHeader(model: header).padding(.leading, PanelMetrics.inset).padding(.trailing, PanelMetrics.inset - 5)
+                    BookSettingsView(model: model.settings)
+                    SpreadsHeader(model: model.header).padding(.leading, PanelMetrics.inset).padding(.trailing, PanelMetrics.inset - 5)
                 }
                 Divider()
             }
+            SheetListView(model: model.list)
         }
-    }
-}
-
-/// The sidebar in SwiftUI: the header above a list of sheets that the platform provides. On the Mac `ThumbnailSidebar` stacks the two in AppKit instead, as its list is an `NSTableView`.
-public struct SidebarView<ListContent: View>: View {
-    public let header: SidebarHeaderModel
-    public let settings: BookSettings
-    @ViewBuilder public let list: () -> ListContent
-
-    public init(header: SidebarHeaderModel, settings: BookSettings, @ViewBuilder list: @escaping () -> ListContent) {
-        self.header = header
-        self.settings = settings
-        self.list = list
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            SidebarHeaderView(header: header, settings: settings)
-            list()
-        }
+        .coordinateSpace(.named(Self.space))
         // Plain colours, as those of the labels in the list.
         .environment(\.backgroundMaterial, nil)
     }

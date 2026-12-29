@@ -408,9 +408,9 @@ extension BookWindowController {
             switch op {
             case "delete": await editing.editSheets(spreads.map { .removeSpread($0) }, label: count + "deleted", basedOn: shown, ifStale: .apply)
             case "duplicate":
-                sidebar.list.selectsNewRows = true
+                sidebar.model.selectsNewSheets = true
                 if await editing.editSheets(spreads.map { .duplicateSpread($0) }, label: count + "duplicated", basedOn: shown, ifStale: .apply) { return }
-                sidebar.list.selectsNewRows = false
+                sidebar.model.selectsNewSheets = false
             default:
                 // The canvas goes along with the sheet on show. Left behind, it would show whatever now stands there.
                 if let ids = sidebar.state?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }

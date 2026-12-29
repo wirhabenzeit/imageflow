@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowMacViews
 import UniformTypeIdentifiers
+import ImageFlowUI
 
 /// The live sheet with its pages swapped, over the editor until that has drawn the change. Clicks go through to the editor.
 final class SwappedSheetView: NSImageView {
