@@ -67,7 +67,7 @@ Configure `release` to allow only **tags matching `v*`**, require approval from 
 
 The [release workflow](../.github/workflows/release.yml) checks that the tagged commit belongs to `origin/main` before the protected job is scheduled, then checks it again after approval. The reviewer should inspect the tagged commit and workflow before approving credential access.
 
-Credential access is limited to individual steps:
+Credential access is limited to individual steps. These are of the Electron app; the native one is built in a job without any secret and signed in another without npm packages ([The workflow](development/native-release.md#the-workflow)):
 
 1. `release-secrets.mjs` validates the six signing and notarization secrets before the build, decoding and parsing the API key in memory. An empty or invalid key fails here without writing it to disk.
 2. The app is built with no Apple credential variables or signing keychain available.

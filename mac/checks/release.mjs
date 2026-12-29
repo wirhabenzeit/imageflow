@@ -8,7 +8,8 @@
 // What is launched is a copy with an ID of its own, which owns no documents: with ImageFlow's, macOS might take it for the installed app. It has a home folder of its own, too.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/release.mjs
 //        node mac/checks/release.mjs --built        with the release build that is there
-//        node mac/checks/release.mjs --signed APP   1 and 2 with this app as it is, for one that is signed with a Developer ID, on a Mac without the user's ImageFlow (CI)
+//        node mac/checks/release.mjs --signed APP   1 and 2 with this app as it is, for one that is signed with a Developer ID, on a Mac without the user's ImageFlow (CI).
+//                                                   Needs no npm package: the job that signs installs none
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -16,9 +17,8 @@ import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
 import { throwawayKey } from '../update-key.mjs';
@@ -73,6 +73,10 @@ async function inspect(app) {
   const feed = 'https://imageflow.uk/updates/native', development = resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow');
   assert.ok(words.includes(feed), 'The program does not have the address of its updates');
   if (!signed) assert.ok(!execFileSync('strings', ['-a', development], { encoding: 'utf8', maxBuffer: 1 << 29 }).includes('imageflow.uk/updates'), 'A development build has the address of the real updates');
+  // The page of the sheet has no handle for checks either (mac/web/sheet/testHook.ts), and a development build has it, so the search is for the right name.
+  const hook = '__imageflowSheetTest', page = (bundle) => readFile(join(bundle, 'Contents/Resources/editor/sheet-editor.js'), 'utf8');
+  assert.ok(!(await page(app)).includes(hook), 'The page of the sheet has “' + hook + '”');
+  if (!signed) assert.ok((await page(resolve('.build/mac/ImageFlow.app'))).includes(hook), 'The page of a development build does not have “' + hook + '”');
   console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks');
 }
 
@@ -83,6 +87,32 @@ async function until(what, read, seconds, log = () => '') {
     if (Date.now() > end) throw new Error('Not within ' + seconds + ' s: ' + what + '\n' + log().slice(-3000));
     await sleep(100);
   }
+}
+
+/** Speaks MCP with the agent helper, one JSON message a line, as agents do. Without the MCP SDK, which the other checks use, as this one runs where no package is installed. */
+async function agent(command, args, env) {
+  const helper = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'ignore'] }), waiting = new Map();
+  running.add(helper);
+  let last = 0, gone;
+  const end = (why) => { gone ??= new Error('The agent helper ' + why); for (const { reject } of waiting.values()) reject(gone); waiting.clear(); };
+  helper.on('error', (error) => end('did not start: ' + error.message));
+  helper.on('exit', (code, signal) => { running.delete(helper); end('ended with ' + (signal ?? code)); });
+  helper.stdin.on('error', () => {});
+  createInterface({ input: helper.stdout }).on('line', (line) => {
+    const { id, method, result, error } = JSON.parse(line), one = method ? undefined : waiting.get(id);
+    if (!one) return;
+    waiting.delete(id);
+    if (error) one.reject(new Error(JSON.stringify(error))); else one.resolve(result);
+  });
+  const send = (message) => helper.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  const ask = async (method, params, seconds = 120) => {
+    if (gone) throw gone;
+    const id = ++last, timer = setTimeout(() => { waiting.get(id)?.reject(new Error('No answer to ' + method + ' within ' + seconds + ' s')); waiting.delete(id); }, seconds * 1000);
+    try { return await new Promise((resolve, reject) => { waiting.set(id, { resolve, reject }); send({ id, method, params }); }); } finally { clearTimeout(timer); }
+  };
+  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Release check', version: '1.0.0' } });
+  send({ method: 'notifications/initialized' });
+  return { ask, close: () => helper.kill() };
 }
 
 /** Starts the release build with the arguments and variables of a check. */
@@ -107,11 +137,10 @@ async function runRelease(app) {
 
   const connection = join(userData, 'mcp-connection.json');
   await step('the app listens to agents', () => there(connection), 20);
-  const client = new Client({ name: 'Release check', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: join(app, 'Contents/Helpers/imageflow-mcp'), args: ['--connection', connection], env: { HOME: home }, stderr: 'ignore' }));
+  const client = await agent(join(app, 'Contents/Helpers/imageflow-mcp'), ['--connection', connection], { PATH: process.env.PATH, HOME: home });
   try {
     const call = async (name, args) => {
-      const answer = await client.callTool({ name, arguments: args }, { timeout: 120_000 });
+      const answer = await client.ask('tools/call', { name, arguments: args });
       assert.notEqual(answer.isError, true, JSON.stringify(answer).slice(0, 1000));
       return answer;
     };
@@ -120,7 +149,7 @@ async function runRelease(app) {
     const checked = await call('check_book', { project: project.project, typescript: true, preview: { target: { spread } } }), { checks } = checked.structuredContent;
     assert.ok(checked.content.some((part) => part.type === 'image' && part.data.length > 10_000), 'a picture of the spread');
     assert.deepEqual([checks.bundle, checks.declarations, checks.layout, checks.typescript], ['passed', 'passed', 'completed', 'passed'], JSON.stringify(checked.structuredContent).slice(0, 1500));
-  } finally { await client.close(); }
+  } finally { client.close(); }
   assert.ok(!/^TEST /m.test(log), 'the app answers no test command');
   assert.equal(ended, undefined, 'and does not quit on one');
   assert.deepEqual(await readdir(untouched), [], 'no folder of a check is used, and no switch of Chromium');

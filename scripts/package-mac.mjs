@@ -2,6 +2,7 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { notarize } from '@electron/notarize';
 import { packager } from '@electron/packager';
 import electronChecksums from 'electron/checksums.json' with { type: 'json' };
 import metadata from '../package.json' with { type: 'json' };
@@ -98,7 +99,7 @@ async function packageApp() {
 }
 
 if (options.notarization) {
-  await notarizeMacRelease({ root, version: metadata.version, ...options }, packageApp);
+  await notarizeMacRelease({ root, version: metadata.version, notarize, ...options }, packageApp);
 } else {
   const app = await packageApp();
   if (options.identity) await verifyMacSigning(app, options.identity, { icloud: !fixture && !!options.provisioningProfile });

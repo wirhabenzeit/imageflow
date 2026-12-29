@@ -253,7 +253,7 @@ the panels, the edit bar, the guides and the outline of what is edited. It lays 
 - **A press** is worked out from where the boxes of the drawn sheet are (`geometry.ts`), and does something only while what is drawn is the book as it is (`data-ready`). A click opens the editor of what it is on (`useEditors.ts`), a double click on a
   text shows it in Quick Look, and a drag moves what is in a box to another box or into a photo set (`useMove.ts`, `moves.ts`).
 - **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
-- **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it.
+- **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it, and a release build does not have it: `bundle.sh` gives `web/build.mjs` `--release` for one.
 
 `checks/page-boxes.mjs` drags photos onto a photo set until it is full, opens Quick Look, chooses a text from the disk, and opens a book whose cover names an unknown layout.
 

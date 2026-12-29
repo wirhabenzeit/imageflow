@@ -46,6 +46,26 @@ jobs:
             .build/electron-cache
             ~/Library/Caches/electron
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
+      # What mac/bundle.sh downloads and verifies, unpacked. The version is in that file, and it gets another one itself if these are not of it.
+      - name: Cache CEF and Sparkle
+        if: steps.app.outputs.app == 'native'
+        uses: actions/cache@v5
+        with:
+          path: |
+            .build/cef
+            .build/sparkle
+          key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-app-sdks-
+      - name: Cache the agent helper
+        if: steps.app.outputs.app == 'native'
+        uses: actions/cache@v5
+        with:
+          path: .build/mac-agent-helper
+          key: ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-
       - run: npm ci
       - name: Install PDF test tools
         if: steps.app.outputs.app == 'electron'
