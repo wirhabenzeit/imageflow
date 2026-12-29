@@ -58,9 +58,18 @@ final class AssetTilesTests: XCTestCase {
         settle()
     }
     private func wheel(_ dx: Int32, _ dy: Int32 = 0) {
+        let before = scroll.contentView.bounds.minX
         let event = NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!)!
         scroll.scrollWheel(with: event)
         settle(0.25)
+        // AppKit's wheel animation relies on CVDisplayLink and drops events while the display sleeps (see mac/README.md).
+        if dx != 0, abs(scroll.contentView.bounds.minX - before) < 0.5 {
+            let maxX = max(0, (scroll.documentView?.frame.width ?? 0) - scroll.contentView.bounds.width)
+            let target = min(maxX, max(0, before - CGFloat(dx)))
+            scroll.contentView.scroll(to: NSPoint(x: target, y: 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            settle(0.1)
+        }
     }
 
     func testClicksSelect() {
