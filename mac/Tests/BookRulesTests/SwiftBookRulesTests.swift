@@ -386,6 +386,57 @@ final class SwiftBookRulesTests: XCTestCase {
         await session.close()
     }
 
+    /// An edit of the app's own code comes to what the same edit does as JSON, also where it is refused.
+    func testAnEditAsAValueDoesWhatItDoesAsJSON() async throws {
+        let rules = try makeBook(), session = try await open(rules), book = await session.current.snapshot
+        func outcome(_ work: () async throws -> BookChange) async -> String {
+            do {
+                let change = try await work()
+                let edits = change.edits.sorted { $0.key < $1.key }.map { path, edit in if case .write(let data) = edit { path + ": " + String(decoding: data, as: UTF8.self) } else { path + " removed" } }
+                return ([change.label, "\(change.undoable)", String(decoding: change.reply ?? Data(), as: UTF8.self)] + edits).joined(separator: "\n")
+            } catch let error as CommandError { return "refused: \(error.code) \(error.operationIndex ?? -1) \(error.message)" } catch { return "\(error)" }
+        }
+        func operation(_ text: String) throws -> Record { Record(try XCTUnwrap(JSONParser.parse(text).object)) }
+        func setting(_ value: Double) throws -> Record { try operation(count).setting(["key"], .text("free")).setting(["value"], .number(value)) }
+        let text = try XCTUnwrap(try Self.texts(book).first { $0.path.hasPrefix("texts/") }).id
+        let edits: [(edit: BookEdit, isRefused: Bool)] = [
+            (BookEdit(.operations([try operation(count), try operation(move)]), label: "Both"), false),
+            (BookEdit(.operations([try operation(count)]), label: nil), false),
+            (BookEdit(.operations([try setting(-0.0)]), label: nil), false),
+            (BookEdit(.text(ExactString(text), contents: "New \"words\"\n\u{e9}"), label: nil), false),
+            (BookEdit(.text("nowhere", contents: ""), label: nil), true),
+            (BookEdit(.operations([]), label: nil), true),
+            // From a page or an agent, whose operations are nobody's word: the form is checked here, too.
+            (BookEdit(.operations([try operation(move), try operation(#"{"op":"move_spread","spread":"every","after":null,"more":1}"#)]), label: nil), true),
+            (BookEdit(.operations([try operation(#"{"op":"set_title","title":7}"#)]), label: nil), true),
+            (BookEdit(.operations([Record()]), label: nil), true),
+            (BookEdit(.operations([try setting(.nan)]), label: nil), true),
+            (BookEdit(.operations([try setting(.infinity)]), label: nil), true),
+        ]
+        for (edit, isRefused) in edits {
+            let asValue = await outcome { try await rules.apply(edit, to: book, context: RulesContext()) }, asJSON = await outcome { try await rules.apply(edit.data, to: book, context: RulesContext()) }
+            XCTAssertEqual(asValue, asJSON)
+            XCTAssertEqual(asValue.hasPrefix("refused: "), isRefused, asValue)
+        }
+        let made = try await session.apply(edits[0].edit, basedOn: book.revision)
+        XCTAssertEqual(made.history.undo, "Both")
+        await session.close()
+    }
+
+    func testFactsAsAValueAndAsJSON() throws {
+        let known: [ExactString: PhotoOriginal?] = ["a": PhotoOriginal(width: 6000, height: 4000, caption: "Its own"), "b": nil, "c": PhotoOriginal(width: 1, height: 2)]
+        let context = RulesContext(originals: known), read = RulesContext(facts: context.facts)
+        XCTAssertEqual(try context.originals(), known)
+        XCTAssertEqual(try read.originals(), known)
+        XCTAssertEqual(context, RulesContext(originals: known))
+        XCTAssertEqual(context, read)
+        XCTAssertNotEqual(context, RulesContext(originals: ["a": nil]))
+        XCTAssertNotEqual(context, RulesContext())
+        XCTAssertEqual(try RulesContext().originals(), [:])
+        let wrong = RulesContext(originals: ["a": PhotoOriginal(width: 0, height: 1)])
+        for context in [wrong, RulesContext(facts: wrong.facts)] { XCTAssertThrowsError(try context.originals()) { XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_FACTS") } }
+    }
+
     /// The core's rules with an import, which the core has no command for yet: what ends `photos.json`, as text.
     private struct Adding: BookRules {
         let rules: SwiftBookRules

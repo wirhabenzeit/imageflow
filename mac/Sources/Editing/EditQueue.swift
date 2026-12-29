@@ -19,7 +19,10 @@ public final class EditQueue: @unchecked Sendable {
 
     private let lock = NSLock()
     /// All below only with `lock`.
-    private var last: Task<EditOutcome, Never>?
+    /// The newest edit, until it has its answer: a finished one would keep the books in its answer for as long as nobody edits.
+    private var last: (id: OperationID, task: Task<EditOutcome, Never>)?
+    /// Whether an edit is kept for the next one to wait for.
+    var keepsLast: Bool { lock.withLock { last != nil } }
     private var answers: [OperationID: (request: EditRequest, task: Task<EditOutcome, Never>)] = [:]
     /// Those that have their answer, in order.
     private var answered: [OperationID] = []
@@ -60,13 +63,13 @@ public final class EditQueue: @unchecked Sendable {
                 return EditAnswer(known.task)
             }
             if forgotten.contains(id) { return EditAnswer(EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.")) }
-            let task = Task { [last] in
-                _ = await last?.value
+            let task = Task { [before = last?.task] in
+                _ = await before?.value
                 let outcome = await self.carryOut(request, terms)
                 self.finish(id)
                 return outcome
             }
-            (answers[id], last) = ((request, task), task)
+            (answers[id], last) = ((request, task), (id, task))
             return EditAnswer(task)
         }
     }
@@ -78,6 +81,8 @@ public final class EditQueue: @unchecked Sendable {
 
     private func finish(_ id: OperationID) {
         lock.withLock {
+            // Not if another edit came since. No two edits have the same id.
+            if last?.id == id { last = nil }
             answered.append(id)
             guard answered.count > maximumAnswers else { return }
             let oldest = answered.removeFirst()
@@ -198,7 +203,7 @@ public final class EditQueue: @unchecked Sendable {
     }
 
     private func editsSubmitted() async {
-        let before: Task<EditOutcome, Never>? = lock.withLock { last }
+        let before: Task<EditOutcome, Never>? = lock.withLock { last?.task }
         _ = await before?.value
     }
 
