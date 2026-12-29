@@ -106,7 +106,10 @@ final class BookDurabilityContractTests: BookTestCase {
             let problem = BookError.unresolvedConflict(["texts/intro.md"])
             await assertThrows(problem) { try await session.save() }
             let state = await session.current
-            XCTAssertEqual(state.durability, BookDurability(current: edited.snapshot.revision, durable: nil, writing: nil, pending: ["texts/intro.md"], hasUnsavedEdits: true, problem: problem))
+            // The revision that is shown, which need not be the edit's: a look that finds that another program touched a picture, if only its change
+            // time, makes a new one of the same documents.
+            XCTAssertEqual(state.snapshot.documents, edited.snapshot.documents)
+            XCTAssertEqual(state.durability, BookDurability(current: state.snapshot.revision, durable: nil, writing: nil, pending: ["texts/intro.md"], hasUnsavedEdits: true, problem: problem))
             // Neither closing nor another try writes over it.
             let end = await session.close()
             XCTAssertEqual(end, .notSaved(problem))

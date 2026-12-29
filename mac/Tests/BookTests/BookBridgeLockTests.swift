@@ -113,6 +113,24 @@ final class BookBridgeLockTests: BookTestCase {
         }
     }
 
+    /// An opening that ends in an error gives the lock back, whether that comes before the claim, in it or after it; and a book has one
+    /// lock file, however often it is opened.
+    func testABookThatCouldNotBeOpenedIsFree() async throws {
+        let folder = try makeBook(), file = try lockFile(folder)
+        for project in ["{", Self.project("Future", version: 8), Self.project("rules-refuse")] {
+            try write(project, folder, "project.json")
+            do {
+                _ = try await open(folder)
+                XCTFail("opened")
+            } catch { XCTAssertNotEqual(error as? BookError, .alreadyOpen) }
+            XCTAssertTrue(try isFree(file), project)
+        }
+        try write(Self.project("Before"), folder, "project.json")
+        for _ in 0..<3 { try await open(folder).close() }
+        XCTAssertEqual(try BookFiles.names(in: (file as NSString).deletingLastPathComponent), [(file as NSString).lastPathComponent])
+        XCTAssertEqual(try BookFiles.info(file).st_size, 0)
+    }
+
     /// Without the lock there is no editing: nothing else keeps the bridge out.
     func testABookThatCannotBeLockedIsNotOpenedForEditing() async throws {
         let folder = try makeBook()

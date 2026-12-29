@@ -290,6 +290,9 @@ public actor BookSession {
             identity = try FolderIdentity(path)
             if access == .edit {
                 let result = try Coordinated().write(folder) { url in
+                    // Only read, and asked again below: a folder that is no book gets no lock file either. One whose manifests are aside is a
+                    // book, and they are put back once the lock is held.
+                    if try !BookSaver.isManifestAside(url.path) { try Self.checkIsBook(url.path) }
                     var claim = BookClaim(url.path, locations)
                     // Before manifests are put back and a pull is finished: the Electron bridge may have the book.
                     try claim.hold()
@@ -331,7 +334,7 @@ public actor BookSession {
             }
         }
 
-        /// Before anything is written for it anywhere: a folder that is no book gets no state folder.
+        /// Before anything is written for it anywhere: a folder that is no book gets no state folder and no lock file.
         private static func checkIsBook(_ path: String) throws {
             for name in [BookPath.project, BookPath.photos] where try BookFiles.infoIfPresent(path + "/" + name) == nil {
                 throw BookError.notABook("Missing book file: \(name).")
