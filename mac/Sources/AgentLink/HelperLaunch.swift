@@ -4,6 +4,10 @@ import Foundation
 /// Agents that were connected to the Electron app start its executable as Node, with the path of its bridge:
 ///   ELECTRON_RUN_AS_NODE=1 …/ImageFlow.app/Contents/MacOS/ImageFlow …/mcp-bridge.cjs --connection FILE
 /// This app is no Node. Asked in exactly this way it becomes its own helper, and only that: the path of the bridge is not used, and nothing else can be started so.
+///
+/// Kept by #803, which removes the rest of what was there for the Electron app. It goes with the release after the one that rewrites the agents' configuration to start the helper
+/// itself (`Contents/Helpers/imageflow-mcp --connection FILE`): until every agent that was connected then has been started once by such a release, its configuration still names this
+/// executable as Node.
 public enum HelperLaunch {
     public static let helper = "imageflow-mcp"
 

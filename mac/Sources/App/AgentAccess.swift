@@ -11,7 +11,7 @@ import ImageFlowSyncSetup
 /// Whether agents may use the open books, and what they get. While it is on, the app listens for its helper (Contents/Helpers/imageflow-mcp), which agents start.
 @MainActor
 final class AgentAccess {
-    /// Of this app only: the Electron app has a switch of its own in settings.json, and both may be in use for now.
+    /// Of this app: `agentAccess` in preferences.json.
     private let settings: NativeSettings
     private let connectionFile: String
     private let controller: BookDocumentController
