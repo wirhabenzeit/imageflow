@@ -57,7 +57,7 @@ private final class KeyWindow: NSWindow {
 
 @MainActor
 final class WebPagesTests: XCTestCase {
-    private static let page = PageOrigins.app.render + "/render/book"
+    private nonisolated static let page = PageOrigins.app.render + "/render/book"
     private var host: WebHiddenPages!
     override func setUp() async throws { host = WebHiddenPages(on: WebStage()) }
     override func tearDown() async throws { host.closeAll() }

@@ -59,7 +59,7 @@ public final class BookEditing: DocumentHistory {
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
-        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, syntheticPhotos: syntheticPhotos)
+        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, previews: parts.previews, origins: parts.origins, syntheticPhotos: syntheticPhotos)
         pages.synced = { [session] in
             (try? await session.syncRecord())?.lastSynced.map { PageContent.Synced(photos: $0.photoDigests, local: $0.localDigests) }
         }
@@ -426,15 +426,22 @@ public struct BookObserver {
 public struct BookParts {
     public let rules: SwiftBookRules
     public let declarations: TemplatePages
-    /// For all that shows the book, and not only its template.
+    /// For all that draws the whole book, and not only its template.
     public let pages: HiddenPageHost
+    /// For its previews, where another engine shows the book (`HiddenPageProviding`).
+    public let previews: HiddenPageHost?
+    public let origins: PageOrigins
 
     /// For a host that knows what the template declares: `rules` need not ask `declarations`.
-    public init(rules: SwiftBookRules, declarations: TemplatePages, pages: HiddenPageHost) { (self.rules, self.declarations, self.pages) = (rules, declarations, pages) }
+    public init(rules: SwiftBookRules, declarations: TemplatePages, pages: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current) {
+        (self.rules, self.declarations, self.pages, self.previews, self.origins) = (rules, declarations, pages, previews, origins)
+    }
     @MainActor
     public init(_ engine: HiddenPageProviding) {
         declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
         pages = engine.makeHiddenPages()
+        previews = engine.makePreviewPages()
+        origins = engine.origins
     }
 }

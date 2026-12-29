@@ -4,6 +4,13 @@ import AppKit
 @MainActor
 func makeEditorEngine(webKit: Bool = false) -> any EditorEngine { webKit ? WebKitEngine() : CEFEngine() }
 
+#if !IMAGEFLOW_RELEASE
+enum EditorPresentation {
+    /// Lets in-app zoom tests pin a Retina backing scale regardless of the host display.
+    @MainActor static var backingScale: CGFloat?
+}
+#endif
+
 extension BookWindowController {
     func prepareEditor(_ view: NSView, container: NSView, rect: CGRect) {
         if container.superview == nil { canvas.document.addSubview(container) }
@@ -12,7 +19,7 @@ extension BookWindowController {
         #if IMAGEFLOW_RELEASE
         engine.fit(view, scale: canvas.magnification * bookWindow.backingScaleFactor)
         #else
-        engine.fit(view, scale: canvas.magnification * (TestControl.backingScale ?? bookWindow.backingScaleFactor))
+        engine.fit(view, scale: canvas.magnification * (EditorPresentation.backingScale ?? bookWindow.backingScaleFactor))
         #endif
     }
 
