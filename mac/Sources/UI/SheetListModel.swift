@@ -366,7 +366,7 @@ public final class SheetListModel {
         guard let (since, last, y) = edge else { return edge = (now, now, offset) }
         // Only after a short rest, and then faster and faster, so that passing by an edge does nothing.
         let ramp = min(1, max(0, (now.timeIntervalSince(since) - 0.35) / 0.4))
-        let next = min(max(0, y + pull * ramp * 600 * min(0.05, now.timeIntervalSince(last))), max(0, height - viewport.height))
+        let next: CGFloat = min(max(0, y + pull * ramp * 600 * min(0.05, now.timeIntervalSince(last))), max(0, height - viewport.height))
         edge = (since, now, next)
         scroll(to: next)
     }
