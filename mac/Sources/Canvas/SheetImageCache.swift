@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 import ImageIO
 
 /// Downsampled sheet previews, decoded off the main thread. Only the sheets the canvas retains (visible ones and
@@ -35,10 +36,20 @@ public final class SheetImageCache {
     /// so one animation finishing never unpins a sheet another still-running animation depends on.
     private var pinCounts: [UUID: Int] = [:]
     public var pinnedItemIDs: Set<UUID> { Set(pinCounts.keys) }
+    private var memoryPressure: MemoryPressureWatch?
 
     public init(maxEntries: Int = 12, maxCost: Int = 96 * 1024 * 1024) {
         self.maxEntries = max(1, maxEntries)
         self.maxCost = max(1, maxCost)
+        memoryPressure = MemoryPressureWatch { [weak self] in self?.relieve($0) }
+    }
+
+    /// Gives memory back: on a warning every image that no canvas and no animation holds, and all of them when it is critical. What is retained and
+    /// pinned stays so, unlike after `clear`: the canvas decodes those sheets again when it next lays its tiles out, and keeps them.
+    func relieve(_ pressure: DispatchSource.MemoryPressureEvent) {
+        for key in Array(images.keys) where pressure.contains(.critical) || !retainedItemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
+            removeEntry(key)
+        }
     }
 
     public static func bucket(forPixelWidth width: CGFloat) -> Int {
@@ -237,4 +248,28 @@ public final class SheetImageCache {
         let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         return isExchanged ? image.flatMap(exchangingHalves) : image
     }
+}
+
+/// Which write of each preview file came last, and who made it. The pages of a preview pass and a capture of the live sheet write at the same time, each
+/// another sheet mostly: what one of them does is noted for its own file and says nothing of the others.
+public struct PreviewWrites {
+    public enum Source: Sendable { case pass, capture }
+    public struct Token: Equatable, Sendable {
+        public let file: URL
+        fileprivate let number: Int
+    }
+    private var latest: [URL: (number: Int, source: Source)] = [:]
+
+    public init() {}
+
+    /// Claims the next write of `file`: every one before it is out of date from now on.
+    public mutating func begin(_ file: URL, by source: Source) -> Token {
+        let number = (latest[file]?.number ?? 0) + 1
+        latest[file] = (number, source)
+        return Token(file: file, number: number)
+    }
+
+    public func isLatest(_ token: Token) -> Bool { latest[token.file]?.number == token.number }
+    /// Whether the last write of `file` was of a capture.
+    public func isCaptured(_ file: URL) -> Bool { latest[file]?.source == .capture }
 }

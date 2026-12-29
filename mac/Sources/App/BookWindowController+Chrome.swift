@@ -8,6 +8,9 @@ extension BookWindowController {
     /// Every panel is hidden.
     private var panelsAllHidden: Bool { sidebar.mode == .hidden && assetsMode == .hidden && inspector.mode == .hidden }
 
+    /// Focus Mode has the panels as they are now, and not the user: their modes are not to be remembered. Of this window alone.
+    var remembersPanels: Bool { focusRestore == nil }
+
     /// Focus Mode is on: it hid the panels, and none has come back.
     var isFocusMode: Bool { focusRestore != nil && panelsAllHidden }
 
@@ -16,10 +19,9 @@ extension BookWindowController {
     func endFocusIfBroken() {
         guard focusRestore != nil, !focusTransition, !panelsAllHidden else { return }
         focusRestore = nil
-        PanelPreferences.suspended = false
-        PanelPreferences.save("sidebar", mode: sidebar.mode)
-        PanelPreferences.save("assets", mode: assetsMode)
-        PanelPreferences.save("inspector", mode: inspector.mode)
+        PanelPreferences.save("sidebar", mode: sidebar.mode, persists: remembersPanels)
+        PanelPreferences.save("assets", mode: assetsMode, persists: remembersPanels)
+        PanelPreferences.save("inspector", mode: inspector.mode, persists: remembersPanels)
     }
 
     /// Hides the sidebar, the assets and the inspector, or brings them back in the modes they had.
@@ -28,7 +30,6 @@ extension BookWindowController {
         defer { focusTransition = false; refreshChrome() }
         if isFocusMode, let saved = focusRestore {
             focusRestore = nil
-            PanelPreferences.suspended = false
             sidebar.setMode(saved.sidebar)
             setAssetsMode(saved.assets)
             inspector.setMode(saved.inspector)
@@ -40,7 +41,6 @@ extension BookWindowController {
             inspector.toggle()
         } else {
             focusRestore = (sidebar.mode, assetsMode, inspector.mode)
-            PanelPreferences.suspended = true
             sidebar.setMode(.hidden)
             setAssetsMode(.hidden)
             inspector.setMode(.hidden)
