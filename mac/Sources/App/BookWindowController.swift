@@ -6,6 +6,27 @@ import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 
+/// What macOS keeps of a book's window, to open it again with the app: which book it shows, and the sheet that is selected.
+struct BookWindowState: Equatable {
+    static let window = NSUserInterfaceItemIdentifier("ImageFlow.BookWindow")
+    private static let bookKey = "ImageFlow.book", sheetKey = "ImageFlow.sheet"
+
+    let book: URL
+    /// The spread's ID, or ".cover".
+    let sheet: String?
+
+    init(book: URL, sheet: String?) { (self.book, self.sheet) = (book, sheet) }
+    /// nil for what is no state of a book. The coder is a secure one: it gives only what is of the class that is asked for.
+    init?(_ coder: NSCoder) {
+        guard let book = coder.decodeObject(of: NSURL.self, forKey: Self.bookKey) as URL?, book.isFileURL else { return nil }
+        self.init(book: book, sheet: coder.decodeObject(of: NSString.self, forKey: Self.sheetKey) as String?)
+    }
+    func encode(with coder: NSCoder) {
+        coder.encode(book as NSURL, forKey: Self.bookKey)
+        if let sheet { coder.encode(sheet as NSString, forKey: Self.sheetKey) }
+    }
+}
+
 /// One book window: the native canvas and sidebar, with the embedded editor placed over the selected sheet.
 ///
 /// It arranges the panes and goes between what works in them: `EditorBridge` has the editor, its page and which sheet is live, `PreviewPipeline` draws
@@ -31,6 +52,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var isReadingAssets = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
+    /// The book opens on this sheet, if it still has it: nil once it is open.
+    private var sheetToRestore: String?
+    /// The canvas is to begin at the selected sheet, which may be far down.
+    private var beginsAtSelection = false
     var previewsDue: DispatchWorkItem?
     var assetsDue: DispatchWorkItem?
     let canvas = CanvasScrollView(frame: .zero)
@@ -368,6 +393,24 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.sync()
         bookWindow.contentView!.layoutSubtreeIfNeeded()
         canvas.updateDocumentLayout(preservingViewport: false)
+        if beginsAtSelection, !items.isEmpty {
+            beginsAtSelection = false
+            canvas.focusSheetForEditing(requested)
+        }
+    }
+
+    // MARK: - Opened again by macOS
+
+    /// AppKit asks when the state is out of date (`invalidateRestorableState`), and as the app quits, before the books are closed.
+    func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
+        guard window === bookWindow, let book = (document as? BookDocument)?.fileURL else { return }
+        BookWindowState(book: book, sheet: sheetToRestore ?? selectedSpread).encode(with: state)
+    }
+    /// The sheet that the book is to open on. In a book that is open already the user's own choice stays.
+    func restore(sheet: String?) {
+        guard let sheet, !coordinator.ready, !coordinator.isClosing else { return }
+        sheetToRestore = sheet
+        bookWindow.invalidateRestorableState()
     }
 
     func report(_ message: String) {
@@ -469,6 +512,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func selectionMoved() {
         selectionInView = isSelectionVisible
         editBar.isAway = !selectionInView && !editBar.hasKeys
+        bookWindow.invalidateRestorableState()
     }
 
     /// A panel changed its mode or size: lay the window out, keep the edited sheet in view if it was, and let the live
@@ -536,9 +580,18 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         showFirst(sheets)
         coordinator.hasSheets = sidebar.state?.ids.isEmpty == false
         showEmptyBook()
-        guard coordinator.hasSheets else { return report("This book has no spreads yet.") }
-        // A book opens on its first spread, as Electron's does, the cover being one click above it.
-        if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
+        let restored = sheetToRestore
+        sheetToRestore = nil
+        guard coordinator.hasSheets else {
+            // They may still come, once the template's declarations are known.
+            sheetToSelect = restored
+            return report("This book has no spreads yet.")
+        }
+        // A book opens on its first spread, as Electron's does, the cover being one click above it. One that macOS opens again is where it was.
+        if let restored, let index = sidebar.state?.ids.firstIndex(of: restored) {
+            coordinator.setRequested(index)
+            beginsAtSelection = true
+        } else if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
             coordinator.setRequested(1)
         }
         drawFirstPreviews()
@@ -555,6 +608,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             editorBridge.forgetSheets()
             // As the page does for a selected sheet that is gone: the sheet now in its place.
             coordinator.sheetsChanged(selected: place(requested) ?? max(0, min(requested, next.ids.count - 1)), place: place)
+            bookWindow.invalidateRestorableState()
         }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
         sidebar.bookChanged(next, dirty: dirty)

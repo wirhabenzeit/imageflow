@@ -39,9 +39,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     init(engine: any EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
         controller = BookDocumentController()
         assert(NSDocumentController.shared === controller)
+        // Also a release build that a check started leaves the windows of the user's app alone.
+        controller.restoresBooks = BookDocumentController.isOfUser(launch, isCheck: CheckMode.isAsked, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
+        // The books that were open come back with the app, unless the user chose in System Settings that windows are closed with their app.
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": controller.restoresBooks])
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -67,12 +70,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures) { [unowned self] in templates }
         sync.start()
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
-        controller.listsInSystem = !BookJobs.automated && launch.copies == nil && launch.settings == launch.userData
-            // That list belongs to the bundle ID, which a build for testing iCloud shares with the installed app.
-            && CloudKitEntitlements.ofThisProcess()?.environment != "Development"
+        controller.listsInSystem = BookDocumentController.isOfUser(launch, isCheck: BookJobs.automated, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
         controller.onShow = { [weak self] in self?.welcome.close() }
         RecentsMenu.shared.recents = recents
+        // macOS has asked before this for the books that were open, and `isOpening` counts them. If none of them opens, Welcome comes when macOS has the last answer.
         if launch.books.isEmpty, !controller.isOpening { showWelcome(nil) }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowsRestored), name: NSApplication.didFinishRestoringWindowsNotification, object: nil)
         for url in launch.books {
             controller.openDocument(withContentsOf: url, display: true) { [controller, unowned self] _, _, error in
                 guard let error else { return }
@@ -137,6 +140,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         library.importTemplates(files)
     }
     private func welcomeIfEmpty() { if !controller.isOpening, controller.documents.isEmpty { showWelcome(nil) } }
+
+    @objc private func windowsRestored(_ notification: Notification) { if welcome.window?.isVisible != true { welcomeIfEmpty() } }
 
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 

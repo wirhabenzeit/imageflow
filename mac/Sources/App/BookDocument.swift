@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowOpenBook
@@ -155,6 +156,7 @@ final class BookDocument: NSDocument {
     private func nameChanged() {
         guard let folder = fileURL, noted?.title != title || noted?.folder != folder else { return }
         noted = (folder, title)
+        book?.bookWindow.invalidateRestorableState()
         for controller in windowControllers { controller.synchronizeWindowTitleWithDocumentName() }
         showNameInWindow()
         note(isOpening: false)
@@ -376,8 +378,10 @@ final class BookDocument: NSDocument {
         self.book = book
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-        // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
-        book.bookWindow.isRestorable = false
+        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`. The windows of a check are never kept, whoever may open books again there.
+        book.bookWindow.identifier = BookWindowState.window
+        book.bookWindow.restorationClass = BookDocumentController.self
+        book.bookWindow.isRestorable = !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
         book.show()
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
@@ -389,6 +393,11 @@ final class BookDocument: NSDocument {
         }
         LaunchClock.note("window")
     }
+
+    /// What macOS keeps is the window's (`BookWindowState`). `super` would keep a bookmark of the folder and what it believes of unsaved edits.
+    override func encodeRestorableState(with coder: NSCoder) {}
+    override func encodeRestorableState(with coder: NSCoder, backgroundQueue queue: OperationQueue) {}
+    override func restoreState(with coder: NSCoder) {}
 
     // MARK: - Closing
 
