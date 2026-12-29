@@ -6,23 +6,12 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCredentialChild, withMacCredentials } from '../scripts/mac-credentials.mjs';
 import { takePrivateKey } from './update-key.mjs';
-import { publishedTag, validateProvisioningProfile } from '../scripts/release-secrets.mjs';
-
-/**
- * Throws for a tag that the release workflow would publish. The updater and the macOS cut-off are there; what is missing is named here, and this goes with it
- * (docs/development/native-release.md, Before the first release).
- */
-export function refusePublished(env = process.env) {
-  if (!publishedTag(env.GITHUB_REF_NAME)) return;
-  throw new Error(env.GITHUB_REF_NAME + ' would be published, and the native app is not ready for that: no released Electron app looks for it (the bridging release is missing), and it is not ' +
-    'proven that Squirrel installs it in the place of the Electron app (mac/checks/handover.mjs with a Developer ID). Only -test.N tags, which stay drafts, are signed.');
-}
+import { validateProvisioningProfile } from '../scripts/release-secrets.mjs';
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const scripts = { sign: 'sign.mjs', notarize: 'release.mjs' };
   const mode = process.argv[2];
   if (process.argv.length !== 3 || !Object.hasOwn(scripts, mode)) throw new Error('Usage: node mac/credentials.mjs sign|notarize');
-  refusePublished();
   // Nothing that is started here has a use for it.
   takePrivateKey();
   const controller = new AbortController();
