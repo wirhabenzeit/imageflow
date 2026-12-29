@@ -39,6 +39,20 @@
 			remoteGlobalIDString = 1F1000000000000000000012;
 			remoteInfo = ImageFlow;
 		};
+		1F1000000000000000000085 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000013;
+			remoteInfo = Prepare;
+		};
+		1F1000000000000000000086 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = ImageFlowCEFHelper;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +68,8 @@
 		1F1000000000000000000065 /* ImageFlow.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = ImageFlow.xctestplan; sourceTree = "<group>"; };
 		1F100000000000000000007A /* ImageFlowAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ImageFlowAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000007B /* ImageFlowMac */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = ImageFlowMac; path = .; sourceTree = "<group>"; };
+		1F100000000000000000008B /* ImageFlow Helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "ImageFlow Helper"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000008C /* CEFHelper.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelper.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -71,6 +87,13 @@
 			);
 			target = 1F1000000000000000000012 /* ImageFlow */;
 		};
+		1F100000000000000000008D /* Exceptions for "Editor" folder in "ImageFlowCEFHelper" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/Helper.mm,
+			);
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -83,6 +106,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				1F100000000000000000000A /* Exceptions for "Editor" folder in "ImageFlow" target */,
+				1F100000000000000000008D /* Exceptions for "Editor" folder in "ImageFlowCEFHelper" target */,
 			);
 			path = Editor;
 			sourceTree = "<group>";
@@ -105,6 +129,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		1F1000000000000000000077 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000082 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -135,6 +166,7 @@
 			children = (
 				1F100000000000000000000E /* ImageFlow.app */,
 				1F100000000000000000007A /* ImageFlowAppTests.xctest */,
+				1F100000000000000000008B /* ImageFlow Helper */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -153,6 +185,7 @@
 			isa = PBXGroup;
 			children = (
 				1F1000000000000000000061 /* Base.xcconfig */,
+				1F100000000000000000008C /* CEFHelper.xcconfig */,
 				1F1000000000000000000062 /* Debug.xcconfig */,
 				1F1000000000000000000063 /* Profile.xcconfig */,
 				1F1000000000000000000064 /* Release.xcconfig */,
@@ -175,6 +208,7 @@
 			);
 			dependencies = (
 				1F1000000000000000000014 /* PBXTargetDependency */,
+				1F1000000000000000000084 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1F1000000000000000000001 /* App */,
@@ -207,6 +241,23 @@
 			productName = ImageFlowAppTests;
 			productReference = 1F100000000000000000007A /* ImageFlowAppTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		1F1000000000000000000080 /* ImageFlowCEFHelper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F100000000000000000008A /* Build configuration list for PBXNativeTarget "ImageFlowCEFHelper" */;
+			buildPhases = (
+				1F1000000000000000000081 /* Sources */,
+				1F1000000000000000000082 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000083 /* PBXTargetDependency */,
+			);
+			name = ImageFlowCEFHelper;
+			productName = ImageFlowCEFHelper;
+			productReference = 1F100000000000000000008B /* ImageFlow Helper */;
+			productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
 
@@ -241,6 +292,7 @@
 			targets = (
 				1F1000000000000000000012 /* ImageFlow */,
 				1F1000000000000000000079 /* ImageFlowAppTests */,
+				1F1000000000000000000080 /* ImageFlowCEFHelper */,
 				1F1000000000000000000013 /* Prepare */,
 			);
 		};
@@ -260,7 +312,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it, or Homebrew, or nvm's\n# default. Never an interactive shell (-i): what .zshrc does for one can wait for a terminal, or fail.\npath=\"$(/bin/zsh -lc 'path+=(/opt/homebrew/bin /usr/local/bin); nvm=\"${NVM_DIR:-$HOME/.nvm}/nvm.sh\"; command -v node >/dev/null || [[ ! -s $nvm ]] || . $nvm; print -r -- $PATH' 2>/dev/null </dev/null | tail -1 || true)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
 		};
 		1F100000000000000000003F /* Fill the bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -270,13 +322,14 @@
 			);
 			inputPaths = (
 				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+				"$(BUILT_PRODUCTS_DIR)/ImageFlow Helper",
 			);
 			name = "Fill the bundle";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\"\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it, or Homebrew, or nvm's\n# default. Never an interactive shell (-i): what .zshrc does for one can wait for a terminal, or fail.\npath=\"$(/bin/zsh -lc 'path+=(/opt/homebrew/bin /usr/local/bin); nvm=\"${NVM_DIR:-$HOME/.nvm}/nvm.sh\"; command -v node >/dev/null || [[ ! -s $nvm ]] || . $nvm; print -r -- $PATH' 2>/dev/null </dev/null | tail -1 || true)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$SRCROOT/../.build/xcode/update-key\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\" \"$BUILT_PRODUCTS_DIR/ImageFlow Helper\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -295,6 +348,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1F1000000000000000000081 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -307,6 +367,16 @@
 			isa = PBXTargetDependency;
 			target = 1F1000000000000000000012 /* ImageFlow */;
 			targetProxy = 1F1000000000000000000074 /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000083 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000013 /* Prepare */;
+			targetProxy = 1F1000000000000000000085 /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000084 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000086 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -426,6 +496,27 @@
 			};
 			name = Profile;
 		};
+		1F1000000000000000000087 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000088 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000089 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -465,6 +556,16 @@
 				1F1000000000000000000070 /* Debug */,
 				1F1000000000000000000071 /* Release */,
 				1F1000000000000000000072 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F100000000000000000008A /* Build configuration list for PBXNativeTarget "ImageFlowCEFHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000087 /* Debug */,
+				1F1000000000000000000088 /* Release */,
+				1F1000000000000000000089 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

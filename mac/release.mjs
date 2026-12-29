@@ -6,8 +6,9 @@
 // It uses Node and the tools of macOS and Xcode, and no npm package: the job that has the credentials installs none (tests/sign-update.test.ts).
 // With SPARKLE_ED_PRIVATE_KEY (mac/update-key.mjs) both also start mac/sign-update.mjs at the end, as on the owner's Mac. The release job does that in a step of its own.
 import { execFileSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { macBuildOptions } from '../scripts/mac-build-options.mjs';
@@ -25,11 +26,19 @@ const key = takePrivateKey();
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
-/** The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. */
+/**
+ * The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. That of the app, and that of
+ * the program of Chromium's helpers, for a renderer, the GPU or the network process.
+ */
 async function keepSymbols(to) {
-  const folder = releaseApp + '.dSYM';
-  await access(folder);
-  await run('ditto', ['-c', '-k', '--keepParent', folder, to]);
+  const helpers = join(dirname(releaseApp), 'ImageFlow Helper.dSYM'), work = await mkdtemp(join(tmpdir(), 'imageflow-symbols-'));
+  try {
+    // Of a folder, as ditto takes only one: both lie side by side in the archive.
+    await cp(releaseApp + '.dSYM', join(work, basename(releaseApp) + '.dSYM'), { recursive: true });
+    if (await access(helpers).then(() => true, () => false)) await cp(helpers, join(work, basename(helpers)), { recursive: true });
+    else console.warn('No ' + helpers + ': crash reports of the helpers of this release will have no files and lines.');
+    await run('ditto', ['-c', '-k', work, to]);
+  } finally { await rm(work, { recursive: true, force: true }); }
 }
 /** Only this process gets the key. */
 function signForUpdates(folder) {

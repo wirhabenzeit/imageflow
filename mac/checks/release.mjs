@@ -1,6 +1,6 @@
 // The app as users get it: `mac/build.sh --release`, signed ad hoc with the hardened runtime and the entitlements of mac/entitlements (mac/sign.mjs).
 //
-// 1. The bundle: its ID, versions, icons and documents, and nothing in the program of what only checks may do.
+// 1. The bundle: its ID, versions, icons and documents, nothing in the program of what only checks may do, and beside it the debug information of the app and Chromium's helpers.
 // 2. It runs, is given all that a check would give it, and takes none of it: no command, no folder, no switch of Chromium. The editor draws a sheet, and the agent helper answers and
 //    has the book checked, for which the template is compiled, its types are checked and its sheets are drawn.
 // 3. Nobody can tell a release build to export, so a development build signed in the same way opens a book and exports a proof.
@@ -16,7 +16,7 @@ import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
@@ -77,7 +77,16 @@ async function inspect(app) {
   const hook = '__imageflowSheetTest', page = (bundle) => readFile(join(bundle, 'Contents/Resources/editor/sheet-editor.js'), 'utf8');
   assert.ok(!(await page(app)).includes(hook), 'The page of the sheet has “' + hook + '”');
   if (!signed) assert.ok((await page(resolve('.build/mac/ImageFlow.app'))).includes(hook), 'The page of a development build does not have “' + hook + '”');
-  console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks');
+  // A crash report names a program by its UUID, and is read with the debug information that has the same one. The job that signs a release checks only the app.
+  if (!signed) {
+    const uuids = (path) => [...execFileSync('xcrun', ['dwarfdump', '--uuid', path], { encoding: 'utf8' }).matchAll(/^UUID: (\S+ \S+)/gm)].map((match) => match[1]);
+    const same = (path, symbols) => { const own = uuids(path); assert.equal(own.length, 1, path); assert.deepEqual(uuids(symbols), own, 'The debug information is of another build: ' + symbols); };
+    same(program, app + '.dSYM');
+    const symbols = join(dirname(app), 'ImageFlow Helper.dSYM');
+    for (const suffix of helperSuffixes) same(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/MacOS/ImageFlow Helper' + suffix), symbols);
+    assert.match(execFileSync('xcrun', ['dwarfdump', '--name', 'EnterSandbox', symbols], { encoding: 'utf8' }), /Helper\.mm/, 'The debug information of the helpers has no files and lines');
+  }
+  console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks' + (signed ? '' : ', and the debug information is of its programs'));
 }
 
 async function until(what, read, seconds, log = () => '') {
