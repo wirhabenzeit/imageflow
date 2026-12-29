@@ -133,6 +133,8 @@ public actor BookSession {
     private var identity: FolderIdentity
     private var home: BookHome?
     private var lock: FileLock?
+    /// The lock of the folder across both apps (BridgeLock.swift), held as long as `lock`.
+    private var acrossApps: FileLock?
     private var watcher: BookWatcher?
     private var coordination = Coordinated()
     private let edits = Turns()
@@ -273,6 +275,7 @@ public actor BookSession {
         let approvals: Data?
         let home: BookHome?
         let lock: FileLock?
+        let acrossApps: FileLock?
         let disk: BookDisk
         let notices: [BookNotice]
         var bookID: String? { home == nil ? nil : state?.name }
@@ -288,6 +291,8 @@ public actor BookSession {
             if access == .edit {
                 let result = try Coordinated().write(folder) { url in
                     var claim = BookClaim(url.path, locations)
+                    // Before manifests are put back and a pull is finished: the Electron bridge may have the book.
+                    try claim.hold()
                     // Here, since a save of another session may be under way until now.
                     if try BookSaver.isManifestAside(url.path) {
                         try BookFiles.checkWritable(url.path)
@@ -300,6 +305,7 @@ public actor BookSession {
                     return (try claim.settle(), pulled.notices)
                 }
                 (state, home, lock, disk, notices) = (result.0.state, result.0.home, result.0.lock, result.0.disk, result.1 + result.0.notices)
+                acrossApps = result.0.acrossApps
                 approvals = try result.0.state.bytes(BookClaim.approvals)
             } else {
                 try Coordinated().read(folder) { url in
@@ -310,7 +316,7 @@ public actor BookSession {
                 }
                 let (mine, electron) = (try BookClaim.existing(path, locations), try ElectronState(path, locations))
                 let theirs = electron.state
-                (state, home, lock, notices) = (mine?.0, nil, nil, [])
+                (state, home, lock, acrossApps, notices) = (mine?.0, nil, nil, nil, [])
                 approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (try electron.isTaken ? nil : electron.approvals())
                 for state in [state, theirs] where try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
                 if let pending = try PendingSave.findElectron(folder: path, state: theirs) ?? state.flatMap(PendingSave.find) {
@@ -336,6 +342,7 @@ public actor BookSession {
     private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ access: BookAccess, _ locations: BookLocations,
                  _ rulesPatience: TimeInterval, _ saving: BookSaving) {
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
+        acrossApps = opened.acrossApps
         (openNotices, approvals, identity, self.locations) = (opened.notices, opened.approvals, opened.identity, locations)
         (question, bookID) = (opened.home?.question, opened.bookID)
         (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
@@ -1124,6 +1131,7 @@ public actor BookSession {
         await lookAtNames()
         watcher = nil
         lock = nil
+        acrossApps = nil
         handle.close()
         hold(false)
         LiveSessions.shared.remove(self)
@@ -1448,15 +1456,18 @@ public actor BookSession {
             return
         }
         guard interrupted == nil else { throw BookError.saveInterrupted("The book cannot be moved to another disk before that.") }
-        let (coordination, old, last) = (self.coordination, identity, snapshot.folder)
-        let (handle, identity, found) = try await offMain {
+        let (coordination, old, last, locations, isWriter) = (self.coordination, identity, snapshot.folder, self.locations, acrossApps != nil)
+        let (handle, identity, found, held) = try await offMain {
             if !confirmed, case .unknown = try old.place(lastSeen: last.path) { throw BookError.mayReturn(last) }
-            return (try FolderHandle(place), try FolderIdentity(place.path), try coordination.read(place) { try BookDisk.read($0) })
+            // Another folder, so another lock across the apps: the old one goes when this one is held.
+            let held = isWriter ? try FileLock.acrossApps(place.path, locations) : nil
+            return (try FolderHandle(place), try FolderIdentity(place.path), try coordination.read(place) { try BookDisk.read($0) }, held)
         }
         let sizes = { (disk: BookDisk) in disk.resources.mapValues(\.size) }
         let changed = Self.differing(found.documents, disk.documents).union(Self.differing(sizes(found), sizes(disk)))
         guard changed.isEmpty else { throw BookError.changedOutside(changed.sorted()) }
         (self.handle, self.identity) = (handle, identity)
+        if let held { acrossApps = held }
         disk.resources = found.resources
         home?.folder = identity
         lost = false

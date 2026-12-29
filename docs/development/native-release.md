@@ -168,7 +168,8 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`; `1.1.0` is to follow.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
-   - The Electron app **started second**: from the bridge on it refuses a book whose native lock is held (`desktop/native-lock.ts`). A copy older than the bridge knows nothing of the native app, and can open the same book. Both would then save it.
+   - **One writer per book**, whichever app opens it first: from `1.1.0` on the bridge holds a lock of the kernel while it has a book open for editing, and the native app takes the same one (`desktop/shared-lock.ts`, `mac/Sources/Book/BridgeLock.swift`; `mac/README.md`, *One writer across both apps*). The bridge that has it must be released before the native app stops asking for Electron's own lock (#803).
+   - A copy older than the bridge (1.0.x, and the betas of 1.1 before this lock) takes no such lock and knows nothing of the native app. It can open a book that is open there, and both would then save it. That is accepted.
    - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 
 ## The workflow

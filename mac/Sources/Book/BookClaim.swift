@@ -20,6 +20,8 @@ struct BookClaim: Sendable {
     struct Result: Sendable {
         let state: StateFolder
         let lock: FileLock
+        /// The lock of the folder that the Electron bridge takes too (BridgeLock.swift).
+        let acrossApps: FileLock
         let home: BookHome
         let disk: BookDisk
         let notices: [BookNotice]
@@ -69,12 +71,20 @@ struct BookClaim: Sendable {
     /// Everything here can be interrupted and repeated: a new state folder is built beside its place and renamed into it
     /// when complete, and nothing refers to it before that.
     mutating func settle() throws -> Result {
+        try hold()
         let result = try claim()
         // The older app looks for this lock only after taking its own, and so does this one: whichever came second in
         // a race sees the other. Read anew, since its state folder may be minutes or moments old.
         guard try !ElectronState(folder, locations).isOpen(folder) else { throw BookError.alreadyOpen }
         return result
     }
+
+    /// Takes the lock of the folder that the Electron bridge takes too, if this claim has not yet. Before anything of the
+    /// book is finished or put back, since the bridge may be at just that; so the session calls it ahead of the claim.
+    mutating func hold() throws {
+        if acrossApps == nil { acrossApps = try FileLock.acrossApps(folder, locations) }
+    }
+    private var acrossApps: FileLock?
 
     private mutating func claim() throws -> Result {
         try BookFiles.checkWritable(folder)
@@ -329,7 +339,8 @@ struct BookClaim: Sendable {
         try home.note(disk, in: folder, id: state.name, template: try BookHome.template(of: disk, in: folder))
         let older = found.folder == home.folder && !found.content.isEmpty && found.content != home.content && home.changed < found.changed
         if home != found { try home.write(state.path) }
-        return Result(state: state, lock: lock, home: home, disk: disk, notices: restored.map { .broughtBack(path: $0) } + notices + saver.found.all + (older ? [.olderBook] : []))
+        // `settle` holds it before the claim.
+        return Result(state: state, lock: lock, acrossApps: acrossApps!, home: home, disk: disk, notices: restored.map { .broughtBack(path: $0) } + notices + saver.found.all + (older ? [.olderBook] : []))
     }
 
     // MARK: - Copies that are being made

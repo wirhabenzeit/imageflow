@@ -186,7 +186,7 @@ class BookTestCase: XCTestCase {
     func mark(_ id: String) -> String? { text(BookClaim.url(id, locations), "mark") }
 
     /// The folders of state.
-    func names() throws -> [String] { try BookFiles.names(in: locations.books.path).filter { !["claims.lock", "taken-over"].contains($0) }.sorted() }
+    func names() throws -> [String] { try BookFiles.names(in: locations.books.path).filter { !["claims.lock", "taken-over", "writers"].contains($0) }.sorted() }
 
     /// False on exFAT and FAT, which cannot say where a folder is by its number.
     func findsFolders() throws -> Bool {

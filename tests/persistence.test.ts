@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import sharp from 'sharp';
-import { acquireProjectLock, CommittedProjectSaveError, maximumManifestBytes, persistProjectManifests, readSaveLedger, recoverProjectSave } from '../desktop/persistence';
+import { acquireProjectLock, acquireRecordedLockAlone, CommittedProjectSaveError, maximumManifestBytes, persistProjectManifests, readSaveLedger, recoverProjectSave } from '../desktop/persistence';
 import type { ProjectLock, ProjectManifests } from '../desktop/persistence';
 import { createLockOwner } from '../desktop/lock-owner';
 import { sourceBookKey } from '../desktop/source-identity';
@@ -511,7 +511,8 @@ test('permission errors contacting an owner fail closed and preserve its lock', 
       queueMicrotask(() => socket.emit('error', Object.assign(new Error('Permission denied'), { code: 'EACCES' })));
       return socket;
     }) as typeof net.createConnection;
-    await assert.rejects(acquireProjectLock(folder), /could not contact.*EACCES/);
+    // The owner is asked by this app's own lock; the shared one would have answered before it.
+    await assert.rejects(acquireRecordedLockAlone(folder), /could not contact.*EACCES/);
     assert.deepEqual(await readFile(path), owner);
     net.createConnection = connect;
     await assert.rejects(acquireProjectLock(folder), /already open for editing/);

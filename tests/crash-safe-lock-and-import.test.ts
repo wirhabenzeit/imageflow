@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import sharp from 'sharp';
-import { acquireProjectLock, beginImport, CommittedProjectSaveError, configurePersistence } from '../desktop/persistence';
+import { acquireProjectLock, acquireRecordedLockAlone, beginImport, CommittedProjectSaveError, configurePersistence } from '../desktop/persistence';
 import { createLockOwner } from '../desktop/lock-owner';
 import { sourceBookKey } from '../desktop/source-identity';
 import { importIntoProject, loadProject } from '../desktop/project';
@@ -154,7 +154,7 @@ test('two acquirers of one process racing to take over a dead gate do not both w
   const { root, folder } = await fixture();
   try {
     await leaveGate(folder, await goneOwner(folder));
-    const winners = fulfilled(await Promise.allSettled([acquireProjectLock(folder), acquireProjectLock(folder)]));
+    const winners = fulfilled(await Promise.allSettled([acquireRecordedLockAlone(folder), acquireRecordedLockAlone(folder)]));
     assert.equal(winners.length, 1);
     assert.equal((await deadGates(folder)).length, 1);
     await winners[0].value();
@@ -172,12 +172,12 @@ test('an acquirer that stalls over its gate and resumes after a takeover does no
       return open(...args);
     }) as typeof fs.open, async () => {
       const gate = await gatePath(folder);
-      const stalled = acquireProjectLock(folder);
+      const stalled = acquireRecordedLockAlone(folder);
       await until(1);
       // It stalled for longer than the grace: the gate has no record and is old.
       const old = new Date(Date.now() - 5 * minute);
       await utimes(gate, old, old);
-      const taker = acquireProjectLock(folder);
+      const taker = acquireRecordedLockAlone(folder);
       await until(2);
       const takersGate = await lstat(gate, { bigint: true });
       // The stalled one wakes up first: it is no longer at the gate, so it is refused, and it leaves the taker's gate
@@ -210,12 +210,12 @@ test('the gate of an acquirer that was taken over before it recorded itself cann
       return open(...args);
     }) as typeof fs.open, async () => {
       const gate = await gatePath(folder);
-      const stalled = acquireProjectLock(folder);
+      const stalled = acquireRecordedLockAlone(folder);
       await until(1);
       const old = new Date(Date.now() - 5 * minute);
       await utimes(gate, old, old);
       // The taker goes all the way and holds the lock, then the stalled acquirer wakes up: its link to writer.lock fails.
-      const taker = acquireProjectLock(folder);
+      const taker = acquireRecordedLockAlone(folder);
       await until(2);
       waiting[1]();
       const lock = await taker;
@@ -232,7 +232,7 @@ test('racing acquirers of one process never leave two holders, and a late taker 
   try {
     for (let round = 0; round < 25; round++) {
       await leaveGate(folder, round % 2 ? undefined : await goneOwner(folder), round % 2 ? 5 * minute : 0);
-      const winners = fulfilled(await Promise.allSettled(Array.from({ length: 4 }, () => acquireProjectLock(folder))));
+      const winners = fulfilled(await Promise.allSettled(Array.from({ length: 4 }, () => acquireRecordedLockAlone(folder))));
       assert.equal(winners.length, 1, 'round ' + round);
       await assert.rejects(lstat(await gatePath(folder)), { code: 'ENOENT' });
       await winners[0].value();
@@ -249,11 +249,11 @@ test('separate processes racing to take over a dead gate do not both win', night
   const children: ChildProcess[] = [];
   try {
     await build({ stdin: { contents: `
-      import { acquireProjectLock, configurePersistence } from './desktop/persistence';
+      import { acquireRecordedLockAlone, configurePersistence } from './desktop/persistence';
       configurePersistence(process.argv[3]);
       process.on('message', async (message) => {
         if (message === 'go') {
-          try { const release = await acquireProjectLock(process.argv[2]); process.send({ locked: true });
+          try { const release = await acquireRecordedLockAlone(process.argv[2]); process.send({ locked: true });
             process.on('message', async (m) => { if (m === 'release') { await release(); process.exit(0); } }); }
           catch (error) { process.send({ error: error.message }); process.exit(0); }
         }

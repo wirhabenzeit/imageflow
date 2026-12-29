@@ -1318,6 +1318,36 @@ folder. If another Mac saves such a book first and its id arrives, that one is t
 each other's file, the ids differ, and the user is asked (`otherID`). While a book is open its id is the store's: edits, Undo and other programs do not
 change it. Because `project.json` may still have another id, whoever tells books apart (sync, an agent) must ask `bookID`.
 
+#### One writer across both apps
+
+A Mac may have the Electron app (1.1, the bridge) and this one, and a book is edited by one process. Both take **one lock of the
+kernel**, before anything else is done with a book that is opened for editing, and hold it until the book is closed (#821):
+
+- **The file** is `<books>/writers/<inode>-<birth time in ns>.lock`, empty and never removed. Here `FileLock.acrossApps` takes it with
+  `flock` (`Sources/Book/BridgeLock.swift`), from `BookClaim.hold()`: the session calls that before it puts manifests back or
+  finishes a pull, and `settle()` calls it for everyone else. The bridge has no `flock` and starts `/usr/bin/lockf` on the file, which
+  runs `cat` on a pipe of the app; when the app is gone, however it went, the pipe closes and `lockf` ends (`desktop/shared-lock.ts`).
+- **Its name is the folder's**, not the path's and not the volume's: a rename keeps the lock and a copy has its own. The volume is
+  left out because each app finds its UUID in its own way, some volumes have none, and a device number changes when a disk is
+  connected again. A file of its own, and not `<books>/<bookId>/writer.lock`: the state folder is found only once it is clear whose a
+  `bookId` is, and is renamed and set aside on the way. And not the book folder: the app's folder is on the startup disk, which has locks.
+- **Either order, and both at once:** the kernel gives it to one. The other is refused, `alreadyOpen` here and "already open for
+  editing" there, before it has read anything for recovery or written anything. **A crash frees the book:** the kernel drops the lock
+  with the process. There is no record to judge as stale and no socket to ask.
+- **A lock that cannot be taken** (`<books>` on a volume without locks; in the bridge also a Mac without `/usr/bin/lockf`): the book
+  is not opened for editing, and the error says why. Reading it needs no lock.
+- **A book moved to another disk** while open (`moved(to:)`) is another folder: its lock is taken before the old one is let go.
+- `<books>/<bookId>/writer.lock` stays what it was, the lock of the state, between sessions and syncs of this app. The bridge still
+  looks for it too (`desktop/native-lock.ts`), for the native betas that took only that one.
+- **For now** this app also still asks whether Electron's own lock has a live owner (the table below). That goes once the bridge with
+  this lock has shipped (#803). `PullRun` and `ElectronPull` ask in three more places, outside the claim; what replaces the question
+  there has to hold this lock as well.
+- **Accepted:** a 1.0.x takes no such lock and knows nothing of this app. Once the probe is gone nothing keeps it out of a book that is
+  open here, in either order, and both would save it. The bridge is the release that is meant to stay installed beside this app.
+
+`BookBridgeLockTests` has both orders, both at once and the end of the bridge, with `lockf` and `cat` standing in for it as it starts
+them itself; `tests/shared-lock.test.ts` has the same for the bridge, with `lockf` standing in for this app, and kills the bridge itself.
+
 | The folder that is opened | Its `bookId` | Its state |
 |---|---|---|
 | is the home, also renamed or moved on its disk | stays | the same |
@@ -1354,7 +1384,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 | 1.0 | |
 |---|---|
 | `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed |
-| `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
+| `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book**. The bridge (1.1) is kept out by [the lock both take](#one-writer-across-both-apps), and this question goes with #803 |
 | `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied, and continued in the same format (see [Agent access](#agent-access)) |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |

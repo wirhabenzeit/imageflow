@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
 import { createLockOwner, isLockOwnerAlive } from './lock-owner';
 import { nativeAppHolds } from './native-lock';
+import { holdWriterLock } from './shared-lock';
 import { sourceBookKey } from './source-identity';
 
 const names = ['project.json', 'photos.json'] as const;
@@ -911,10 +912,33 @@ const nativeMessage = 'This book is open for editing in the newer ImageFlow app.
 
 export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   const location = await realpath(folder);
+  // Reading before configuration finds no state, and a lock must not be put somewhere unscoped.
+  if (!nativeBooks) throw new Error('Book persistence is not configured.');
+  // First of all, and held until the book is closed: the lock of the kernel that the native app takes too (shared-lock.ts).
+  // Whoever has it is the one writer, in either order and when both open at once. Nothing of the book or of its state is
+  // read for recovery, swept or replaced before it is held, since the other app may be in the middle of just that.
+  const shared = await holdWriterLock(nativeBooks, location);
+  if (!shared) {
+    throw new Error(await nativeAppHolds(nativeBooks, await sourceBookKey(location)).catch(() => false) ? nativeMessage
+      : 'This book is already open for editing in another ImageFlow session.');
+  }
+  try { return await acquireRecordedLock(location, shared); }
+  catch (error) { await shared(); throw error; }
+}
+
+/** This app's own lock without the shared one, as a 1.0 takes it. For the tests of what keeps such copies apart: they race
+ * acquirers that the shared lock would have decided between before they met. */
+export const acquireRecordedLockAlone = async (folder: string) => acquireRecordedLock(await realpath(folder), async () => {});
+
+// This app's own lock, a record whose owner answers on a socket: what keeps two copies of this app apart, with the
+// messages that say which, and what a native app from before the shared lock (1.2.0-beta.1) looks for. `shared` is the
+// lock of the kernel, given back with this one.
+async function acquireRecordedLock(location: string, shared: () => Promise<void>): Promise<ProjectLock> {
   const rootInfo = await stat(location, { bigint: true });
   const directoryIdentity = { device: String(rootInfo.dev), inode: String(rootInfo.ino) };
   const identity = await sourceBookKey(location);
-  // The native app would not know of this app's edits while it has the book, and both would save it.
+  // A native app from before the shared lock holds only its own. It would not know of this app's edits while it has the
+  // book, and both would save it.
   if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) throw new Error(nativeMessage);
   // A writer from a release before ADR 0010 recorded its lock in the package. Honor a live one, but never write there.
   const legacy = await legacyFolder(location);
@@ -1024,10 +1048,12 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       released = true;
       heldLocks.delete(held);
       await proof!.close();
+      // Last: until here this app was still at the book's state.
+      await shared();
     }
   };
-  // Again, now that this lock is there for the native app to see: it looks for it after taking its own, so of two
-  // opens at once at least one is refused.
+  // Again, now that this lock is there to see, for a native app from before the shared lock: it looks for this one after
+  // taking its own, so of two opens at once at least one is refused.
   if (nativeBooks && await nativeAppHolds(nativeBooks, identity)) {
     await release();
     throw new Error(nativeMessage);
