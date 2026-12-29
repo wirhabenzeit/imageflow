@@ -39,6 +39,8 @@ final class SidePane {
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
+    /// Whether the window's panels are as the user wants them, and not as Focus Mode has them.
+    var persists: () -> Bool = { true }
     var onSettled: (() -> Void)?
 
     init(_ name: String, in chrome: BookChromeState, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
@@ -73,7 +75,7 @@ final class SidePane {
         let isOther = mode != next
         if next != .hidden { lastVisibleMode = next }
         mode = next
-        PanelPreferences.save(name, mode: next, size: savedWidth)
+        PanelPreferences.save(name, mode: next, size: savedWidth, persists: persists())
         syncChrome()
 
         let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
@@ -155,7 +157,7 @@ final class SidePane {
         willChange?(next)
         if next != .hidden { lastVisibleMode = next }
         mode = next
-        PanelPreferences.save(name, mode: next, size: savedWidth)
+        PanelPreferences.save(name, mode: next, size: savedWidth, persists: persists())
         syncChrome()
         onMode?(next)
         onSettled?()
@@ -168,19 +170,26 @@ final class SidePane {
         guard widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
         savedWidth = current
         syncChrome()
-        PanelPreferences.save(name, mode: mode, size: current)
+        PanelPreferences.save(name, mode: mode, size: current, persists: persists())
     }
 
     private func syncChrome() {
         if isLeading {
-            chrome.sidebarLastVisibleMode = lastVisibleMode
-            chrome.sidebarSavedWidth = savedWidth
-            chrome.sidebarMode = mode
+            chrome.set(\.sidebarLastVisibleMode, lastVisibleMode)
+            chrome.set(\.sidebarSavedWidth, savedWidth)
+            chrome.set(\.sidebarMode, mode)
         } else {
-            chrome.inspectorLastVisibleMode = lastVisibleMode
-            chrome.inspectorSavedWidth = savedWidth
-            chrome.inspectorMode = mode
+            chrome.set(\.inspectorLastVisibleMode, lastVisibleMode)
+            chrome.set(\.inspectorSavedWidth, savedWidth)
+            chrome.set(\.inspectorMode, mode)
         }
+    }
+}
+
+extension BookChromeState {
+    /// The bars are read anew with everything that may have changed them: only what did is to draw them again.
+    fileprivate func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<BookChromeState, Value>, _ value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
     }
 }
 
@@ -233,7 +242,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
     var view: NSView { outerSplit.view }
     var onDrag: (() -> Void)?
-    private var openMenu: NSMenu?
     /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
     /// overwrite the user's saved pane widths in `PanelPreferences`.
     private var lastWindowSize: NSSize = .zero
@@ -304,6 +312,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
         super.init()
 
+        for pane in [self.sidebar, self.inspector] { pane.persists = { [weak book] in book?.remembersPanels ?? false } }
         self.sidebar.splitItem = sidebarItem
         self.sidebar.splitView = outerSplit.splitView
         self.inspector.splitItem = inspectorItem
@@ -645,26 +654,26 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         let canIn = zoom < canvas.maxMagnification - 0.001
 
         let chrome = book.chrome
-        chrome.canUndo = canUndo
-        chrome.canRedo = canRedo
-        chrome.zoomLabel = label
-        chrome.isZoomFitted = fitted
-        chrome.zoomApproximate = canvas.displayScale.approximate
-        chrome.zoomTooltip = BookChromeState.makeZoomTooltip(
+        chrome.set(\.canUndo, canUndo)
+        chrome.set(\.canRedo, canRedo)
+        chrome.set(\.zoomLabel, label)
+        chrome.set(\.isZoomFitted, fitted)
+        chrome.set(\.zoomApproximate, canvas.displayScale.approximate)
+        chrome.set(\.zoomTooltip, BookChromeState.makeZoomTooltip(
             fitted: fitted,
             hasSheetWidth: canvas.sheetWidthMM != nil,
             approximate: canvas.displayScale.approximate
-        )
-        chrome.canZoomOut = canOut
-        chrome.canZoomIn = canIn
-        chrome.isExporting = book.jobs.exporting
-        chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
-        chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
-        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExport(cover: false)
-        chrome.canPresent = book.offersPresentation
-        chrome.isFocusMode = book.isFocusMode
-        chrome.sidebarMode = book.sidebar.mode
-        chrome.inspectorMode = book.inspector.mode
+        ))
+        chrome.set(\.canZoomOut, canOut)
+        chrome.set(\.canZoomIn, canIn)
+        chrome.set(\.isExporting, book.jobs.exporting)
+        chrome.set(\.canExportContent, !book.jobs.exporting && book.jobs.canExport(cover: false))
+        chrome.set(\.canExportCover, !book.jobs.exporting && book.jobs.canExport(cover: true))
+        chrome.set(\.canExportProof, !book.jobs.exporting && book.jobs.canExport(cover: false))
+        chrome.set(\.canPresent, book.offersPresentation)
+        chrome.set(\.isFocusMode, book.isFocusMode)
+        chrome.set(\.sidebarMode, book.sidebar.mode)
+        chrome.set(\.inspectorMode, book.inspector.mode)
 
         placeSidebarButton()
         sidebarToolbarItem?.toolTip = chrome.sidebarTooltip
@@ -707,7 +716,10 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         toolbar.insertItem(withItemIdentifier: ToolbarID.sidebar, at: separator)
     }
 
+    #if !IMAGEFLOW_RELEASE
     // MARK: - Test control hooks
+
+    private var openMenu: NSMenu?
 
     var testState: [[String: Any]] {
         let chrome = book.chrome
@@ -777,6 +789,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     private func toolbarItem(id: String) -> NSToolbarItem? {
         toolbar.items.first { $0.itemIdentifier.rawValue == id }
     }
+    #endif
 }
 
 // MARK: - Split-view & toolbar helpers
