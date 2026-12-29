@@ -90,12 +90,12 @@ extension BookWindowController: CanvasDropTarget {
         case .assets(let assets):
             let sources = placeable(assets)
             guard let place = dropPlace(point, for: kinds(sources)) else { return false }
-            let expected = dropSession?.book?.destinationSnapshot(at: place.destination)
+            let expected = dropSession?.book?.destinationSnapshot(at: place.destination, sourceCount: sources.count)
             placeDropped(place, from: before) { [weak self] in try await $0.planPlacement(of: sources, at: place.destination, expecting: expected) { self?.title($0) ?? "" } }
         case .content(let content):
             guard let place = dropPlace(point, for: [content.isPhoto ? "photo" : "markdown"]), takes(content, at: place, nil) else { return false }
             let source = DroppedSource(ExactString(content.source), isPhoto: content.isPhoto)
-            let expected = dropSession?.book?.destinationSnapshot(at: place.destination)
+            let expected = dropSession?.book?.destinationSnapshot(at: place.destination, sourceCount: 1)
             placeDropped(place, from: before) { [weak self] in
                 try await $0.planMove(of: source, from: content.box, on: content.spread, page: content.page.flatMap(PageSide.init), to: place.destination, expecting: expected) { self?.title($0) ?? "" }
             }

@@ -12,9 +12,14 @@ struct BoxContent {
         fields = (kind == .photo ? ["photo", "focus", "rotation", "mirror"] : ["text"]).compactMap { key in box[key].map { (key, $0) } }
     }
 
+    /// Persisted box properties that belong to the assigned content and are cleared on replacement or clear.
+    static let clearedKeys: [ExactString] = ["photo", "text", "crops", "focus", "rotation", "mirror"]
+
     /// A box with this content, or empty: its parameters and what a newer version saved with it stay (`boxBase`).
     static func box(_ box: JObject?, holding content: BoxContent?) -> JSON {
-        let own = (box?.entries ?? []).filter { key, _ in !["photo", "text", "crops", "focus", "rotation", "mirror", "params"].contains { sameBytes($0, key) } }
+        let own = (box?.entries ?? []).filter { key, _ in
+            !Self.clearedKeys.contains(ExactString(key)) && !sameBytes("params", key)
+        }
         return .record(own.map { ($0.key, $0.value) } + [("params", box?["params"] ?? .record())] + (content?.fields ?? []))
     }
 }

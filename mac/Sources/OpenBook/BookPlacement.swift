@@ -50,72 +50,48 @@ extension LiveBook {
         }
         return .init(sheet: place.sheet, page: page, layout: layout, box: box)
     }
-    /// The layout and box/set contents of a destination at the moment a gesture begins, checked again after settlement and before commit.
-    public func destinationSnapshot(at place: PlacementDestination) -> DestinationSnapshot? {
-        guard let sheet = sheet(place.sheet) else { return nil }
+    /// Canonical layout, box content (including rotation/mirror/focus/crop), and photo-set snapshot captured when a gesture begins.
+    public func destinationSnapshot(at place: PlacementDestination, sourceCount: Int = 1) -> DestinationSnapshot? {
         let page = place.page(in: self)
-        guard let state = sheet.state(page), let layout = state["definition"]?.text else { return nil }
-        var boxes: [ExactString: ExactString?] = [:]
-        var sets: [ExactString: [ExactString]] = [:]
         if let box = place.box {
             let key = ExactString(box.id)
-            if box.kind == .set {
-                let ids = state["sets"]?.record?[key]?.list?.compactMap { $0.record?["photo"]?.text } ?? []
-                sets[key] = ids
-            } else {
-                boxes[key] = content(of: key, on: place.sheet, page: page).source
+            if let setID = photoSetID(for: key, on: place.sheet, page: page) {
+                guard let current = photoSetItems(of: setID, on: place.sheet, page: page) else { return nil }
+                return DestinationSnapshot(sheet: place.sheet, page: page, scope: .photoSet(setID, layout: current.layout, items: current.items))
             }
-            return DestinationSnapshot(sheet: place.sheet, page: page, layout: layout, boxes: boxes, sets: sets, allBoxes: false)
-        }
-        if let record = state["boxes"]?.record {
-            for entry in record.entries {
-                boxes[entry.key] = content(of: entry.key, on: place.sheet, page: page).source
+            if sourceCount <= 1 {
+                guard let current = boxContent(of: key, on: place.sheet, page: page) else { return nil }
+                return DestinationSnapshot(sheet: place.sheet, page: page, scope: .box(key, layout: current.layout, content: current.content))
             }
         }
-        if let record = state["sets"]?.record {
-            for entry in record.entries {
-                let ids = entry.value.list?.compactMap { $0.record?["photo"]?.text } ?? []
-                sets[entry.key] = ids
-            }
-        }
-        return DestinationSnapshot(sheet: place.sheet, page: page, layout: layout, boxes: boxes, sets: sets, allBoxes: true)
+        guard let state = destinationState(on: place.sheet, page: page) else { return nil }
+        return DestinationSnapshot(sheet: place.sheet, page: page, scope: .wholePage(state))
     }
     func matches(_ expected: DestinationSnapshot) -> Bool {
-        guard let sheet = sheet(expected.sheet), let state = sheet.state(expected.page),
-              state["definition"]?.text == expected.layout else { return false }
-        for (box, held) in expected.boxes {
-            if content(of: box, on: expected.sheet, page: expected.page).source != held { return false }
+        switch expected.scope {
+        case .wholePage(let state):
+            return destinationState(on: expected.sheet, page: expected.page) == state
+        case .box(let key, let layout, let content):
+            guard let current = boxContent(of: key, on: expected.sheet, page: expected.page) else { return false }
+            return current.layout == layout && current.content == content
+        case .photoSet(let setID, let layout, let items):
+            guard let current = photoSetItems(of: setID, on: expected.sheet, page: expected.page) else { return false }
+            return current.layout == layout && current.items == items
         }
-        let currentSets = state["sets"]?.record
-        for (setKey, ids) in expected.sets {
-            let now = currentSets?[setKey]?.list?.compactMap { $0.record?["photo"]?.text } ?? []
-            if now != ids { return false }
-        }
-        if expected.allBoxes {
-            if let record = state["boxes"]?.record {
-                for entry in record.entries where expected.boxes[entry.key] == nil {
-                    if content(of: entry.key, on: expected.sheet, page: expected.page).source != nil { return false }
-                }
-            }
-            if let currentSets {
-                for entry in currentSets.entries where expected.sets[entry.key] == nil {
-                    if !(entry.value.list?.compactMap { $0.record?["photo"]?.text } ?? []).isEmpty { return false }
-                }
-            }
-        }
-        return true
     }
 }
 
-/// The layout and box/set contents of a destination sheet/page captured when the user initiates a placement or move,
-/// preventing concurrent changes during editor settlement from being silently overwritten.
+/// Canonical layout, box content, and photo-set state captured when the user initiates a placement or move,
+/// preventing concurrent changes during editor settlement or commit from being silently overwritten.
 public struct DestinationSnapshot: Equatable, Sendable {
+    public enum Scope: Equatable, Sendable {
+        case wholePage(DestinationState)
+        case box(ExactString, layout: ExactString, content: BoxContentState)
+        case photoSet(ExactString, layout: ExactString, items: [PhotoSetItemState])
+    }
     public let sheet: ExactString
     public let page: PageSide?
-    public let layout: ExactString
-    public let boxes: [ExactString: ExactString?]
-    public let sets: [ExactString: [ExactString]]
-    public let allBoxes: Bool
+    public let scope: Scope
 }
 
 /// Something that is to be placed, worked out on one state of the book and good for that one: `BookEditing.commit` carries it out, whole and as one step of Undo, or refuses it.
@@ -160,7 +136,7 @@ extension BookEditing {
         let before = try await queue.book().book
         // Never silently drop a missing source and substitute another photo into its slot.
         guard sources.allSatisfy({ before.lists($0) }) else { throw PlacementProblem.sourcesGone }
-        guard let expected = expecting ?? before.destinationSnapshot(at: destination) else { throw PlacementProblem.noPlace }
+        guard let expected = expecting ?? before.destinationSnapshot(at: destination, sourceCount: sources.count) else { throw PlacementProblem.noPlace }
         if await settlePage?() != nil { return nil }
         let (book, snapshot) = try await queue.book()
         guard book.matches(expected) else { throw PlacementProblem.noPlace }
@@ -181,8 +157,8 @@ extension BookEditing {
         let from = ExactString(spread), fromDestination = PlacementDestination(spread: spread, half: side ?? .left, box: .init(box, source.isPhoto ? .photo : .text, page: side))
         let before = try await queue.book().book
         guard before.content(of: ExactString(box), on: from, page: side).source == source.id else { throw PlacementProblem.sourcesGone }
-        guard let sourceExpected = before.destinationSnapshot(at: fromDestination),
-              let expected = expecting ?? before.destinationSnapshot(at: destination) else { throw PlacementProblem.noPlace }
+        guard let sourceExpected = before.destinationSnapshot(at: fromDestination, sourceCount: 1),
+              let expected = expecting ?? before.destinationSnapshot(at: destination, sourceCount: 1) else { throw PlacementProblem.noPlace }
         if await settlePage?() != nil { return nil }
         let (book, snapshot) = try await queue.book()
         guard book.matches(sourceExpected), book.content(of: ExactString(box), on: from, page: side).source == source.id else { throw PlacementProblem.sourcesGone }

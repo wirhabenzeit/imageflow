@@ -330,6 +330,80 @@ final class BookEditingPlacementTests: XCTestCase {
         await editing.session.abandon(within: 5)
         editing.end()
     }
+
+    /// A concurrent 90-degree rotation, mirror, or crop edit landing during settlement must not be silently discarded by replacement.
+    func testPlacementDuringSettlementDoesNotDiscardConcurrentPhotoRotationOrCrop() async throws {
+        for (name, op) in [
+            ("rotation", EditOperation(Record(JObject([("op", .string("turn_photo")), ("spread", .string("full")), ("box", .string("hero")), ("by", .string("right"))])))),
+            ("mirror", EditOperation(Record(JObject([("op", .string("turn_photo")), ("spread", .string("full")), ("box", .string("hero")), ("by", .string("flip-horizontal"))])))),
+            ("crop", EditOperation(Record(JObject([("op", .string("set_crop")), ("spread", .string("full")), ("box", .string("hero")), ("centerX", .number(0.35)), ("centerY", .number(0.65)), ("zoom", .number(1.5))])))),
+        ] {
+            let editing = try await open()
+            let before = try await book(editing).boxContent(of: "hero", on: "full", page: nil)
+            var ran = false
+            editing.settlePage = { [editing] in
+                guard !ran else { return nil }
+                ran = true
+                let rev = await editing.session.current.snapshot.revision
+                let outcome = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([op]), label: "Intervening " + name))
+                guard case .applied = outcome else { XCTFail("Expected \(name) edit to apply: \(outcome)"); return nil }
+                return nil
+            }
+            do {
+                _ = try await editing.planPlacement(of: [photo("light")], at: hero("full"))
+                XCTFail("Expected PlacementProblem.noPlace when concurrent \(name) landed during settlement")
+            } catch let problem as PlacementProblem {
+                XCTAssertEqual(problem, .noPlace, name)
+            }
+            let after = try await book(editing).boxContent(of: "hero", on: "full", page: nil)
+            XCTAssertEqual(after?.content.source, "segla", "\(name): original photo must stay")
+            XCTAssertNotEqual(after?.content, before?.content, "\(name): concurrent framing/orientation edit must remain intact")
+            await editing.session.abandon(within: 5)
+            editing.end()
+        }
+    }
+
+    /// A concurrent insertion into a two-place photo set must reject a pending two-photo drop instead of committing into the remaining slot.
+    func testTwoPhotoDropIntoPhotoSetRejectsConcurrentInsertion() async throws {
+        let strip = PlacementDestination(spread: "empty", box: .init("strip", .set))
+        let concurrentInsert = EditOperation(Record(JObject([("op", .string("add_set_items")), ("spread", .string("empty")), ("box", .string("strip")), ("sources", .list([.string("segla")]))])))
+
+        // Case 1: Concurrent insertion lands during settlement.
+        do {
+            let editing = try await open()
+            var ran = false
+            editing.settlePage = { [editing] in
+                guard !ran else { return nil }
+                ran = true
+                let rev = await editing.session.current.snapshot.revision
+                let outcome = await editing.queue.request(EditRequest(basedOn: rev, edit: .operations([concurrentInsert]), label: "Concurrent set insert"))
+                guard case .applied = outcome else { XCTFail("Expected concurrent insert to apply: \(outcome)"); return nil }
+                return nil
+            }
+            do {
+                _ = try await editing.planPlacement(of: [photo("light"), photo("shore")], at: strip)
+                XCTFail("Expected PlacementProblem.noPlace when photo set changed during settlement")
+            } catch let problem as PlacementProblem {
+                XCTAssertEqual(problem, .noPlace)
+            }
+            let items = try await book(editing).photoSetItems(of: "strip", on: "empty", page: nil)?.items
+            XCTAssertEqual(items?.map(\.content.source), ["segla"])
+            await editing.session.abandon(within: 5)
+            editing.end()
+        }
+
+        // Case 2: Concurrent insertion lands between planning and commit.
+        do {
+            let editing = try await open()
+            let planned = try await plan([photo("light"), photo("shore")], strip, editing)
+            try await edit(concurrentInsert, editing)
+            await expectRefused(planned, editing, "photo set changed before commit")
+            let items = try await book(editing).photoSetItems(of: "strip", on: "empty", page: nil)?.items
+            XCTAssertEqual(items?.map(\.content.source), ["segla"])
+            await editing.session.abandon(within: 5)
+            editing.end()
+        }
+    }
 }
 
 /// A host without a browser: what a page would say of the template is never asked for, as the rules have it already.
