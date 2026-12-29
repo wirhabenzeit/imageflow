@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   render:
-    # Release runs execute in a tag context but render main (release.yml requires tagged
-    # commits on main); manual runs must select main. No PR/feature code gets publishing credentials.
+    # Release runs execute in a tag context but render main, whichever branch the tag is on (a 1.1.x is tagged on the
+    # maintenance branch); manual runs must select main. No PR/feature code gets publishing credentials.
     if: github.ref == 'refs/heads/main' || (github.event_name == 'release' && !github.event.release.prerelease)
     runs-on: macos-latest
     timeout-minutes: 20

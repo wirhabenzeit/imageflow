@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
 type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
@@ -83,4 +85,68 @@ test('the native app is built without a secret, and signed where no package is i
   const names = (job: Job) => job.steps!.filter(({ uses }) => uses?.startsWith('actions/upload-artifact')).map((step) => String(step.with?.name));
   assert.deepEqual([names(build).some((name) => name.startsWith('ImageFlow-release-')), names(sign).every((name) => name.startsWith('ImageFlow-release-'))], [false, true]);
   assert.ok(steps.some((step) => step.uses?.startsWith('actions/download-artifact') && step.with?.name === names(build)[0]));
+});
+
+// Two release lines (#794): the native app from main, 1.1.x from the maintenance branch. The same workflow files are on both branches, and a run takes those of its commit.
+const { maintenanceBranch } = await import(pathToFileURL(resolve('scripts/release-app.mjs')).href) as { maintenanceBranch: string };
+type Workflow = { on: Record<string, { branches?: string[] } | null>; jobs: Record<string, Job & { uses?: string }> };
+const workflows: Record<string, Workflow> = {}, texts: Record<string, string> = {};
+for (const file of (await readdir('.github/workflows')).filter((name) => name.endsWith('.yml'))) {
+  texts[file] = await readFile('.github/workflows/' + file, 'utf8');
+  workflows[file] = parse(texts[file]);
+}
+const branchCheck = 'node scripts/release-branch.mjs';
+
+test('every job with the release credentials first requires the branch of the app, with the whole history', () => {
+  let found = 0;
+  for (const file of ['release.yml', 'upgrade-test.yml']) for (const [name, { environment, steps = [] }] of Object.entries(workflows[file].jobs)) {
+    if (environment !== 'release') { assert.doesNotMatch(JSON.stringify(steps), /secrets\./, name); continue; }
+    const check = steps.findIndex(({ run }) => run === branchCheck), secret = steps.findIndex((step) => JSON.stringify(step).includes('secrets.'));
+    assert.ok(check > 0 && secret > check, file + ' ' + name);
+    // Without the history no branch is fetched, and the check could not tell.
+    assert.equal(steps.find(({ uses }) => uses?.startsWith('actions/checkout'))?.with?.['fetch-depth'], 0, file + ' ' + name);
+    // Nothing of the checkout is installed or built before it.
+    for (const { run = '' } of steps.slice(0, check)) assert.doesNotMatch(run, /\bnpm (?:ci|run|install)\b|\.sh\b/, file + ' ' + name);
+    found += 1;
+  }
+  assert.equal(found, 3, 'mac, sign-and-notarize-native and the upgrade test');
+  // Before the tests are looked up, the tag compared and anything approved.
+  const version = workflows['release.yml'].jobs.version.steps!;
+  assert.equal(version.find(({ run }) => run)!.run, branchCheck);
+  assert.equal(version[0].with?.['fetch-depth'], 0);
+  // The upgrade test builds the Electron app from the checkout, so it asks for a version of it before the credentials too.
+  const upgrade = workflows['upgrade-test.yml'].jobs.upgrade.steps!, electron = upgrade.findIndex(({ run }) => run === 'node scripts/release-app.mjs --require electron');
+  assert.ok(electron > 0 && electron < upgrade.findIndex((step) => JSON.stringify(step).includes('secrets.')));
+  for (const [file, text] of Object.entries(texts)) assert.doesNotMatch(text, /release-main/, file);
+});
+
+test('the packaged app and the checks run on both branches that release an app, and each branch has only versions of its app', () => {
+  for (const file of ['packaged.yml', 'ci.yml']) assert.deepEqual(workflows[file].on.push?.branches, ['main', maintenanceBranch], file);
+  const steps = workflows['packaged.yml'].jobs.packaged.steps!, at = (text: string) => steps.findIndex(({ run }) => run === text);
+  // Before anything is installed or built: a version of the other app gets no passing run, and without one there is no release (scripts/release-packaged.mjs).
+  assert.ok(at(branchCheck + ' --pushed') > 0 && at(branchCheck + ' --pushed') < at('node scripts/release-app.mjs') && at('node scripts/release-app.mjs') < at('npm ci'));
+  // The workflows name the branch as the scripts do.
+  let named = 0;
+  for (const [file, text] of Object.entries(texts)) for (const [name] of text.matchAll(/maintenance\/[\w.*-]+/g)) {
+    assert.equal(name, maintenanceBranch, file);
+    named += 1;
+  }
+  assert.ok(named >= 3);
+  // In a run that is started on the maintenance branch, the nightly suite leaves out the native app.
+  assert.equal(workflows['desktop-full.yml'].jobs.native.if, `github.ref_name != '${maintenanceBranch}'`);
+});
+
+test('the website and the feeds of both apps are published from main alone, whichever branch a release is tagged on', () => {
+  const pages = workflows['pages.yml'], refresh = 'gh workflow run pages.yml --ref main';
+  assert.deepEqual(pages.on.push?.branches, ['main']);
+  // A release of either branch starts the publication on main, and so does the release workflow, whose own publication starts no release event.
+  assert.equal(pages.jobs['release-refresh'].steps![0].run, refresh);
+  assert.equal(workflows['release.yml'].jobs['refresh-feeds'].steps![0].run, refresh);
+  // What is published is built from main, also in a run that was started elsewhere, and nothing is deployed from another branch.
+  assert.match(String(pages.jobs.build.steps![0].with?.ref), /github\.sha \|\| 'main' \}\}$/);
+  for (const name of ['deploy-cloudflare', 'deploy']) assert.match(String(pages.jobs[name].if), /github\.ref == 'refs\/heads\/main'/, name);
+  for (const { uses = '', if: when } of pages.jobs.build.steps as (Step & { if?: string })[]) if (/upload-(?:pages-)?artifact/.test(uses)) assert.match(String(when), /github\.ref == 'refs\/heads\/main'/, uses);
+  assert.deepEqual(pages.jobs.verify.needs, ['build', 'deploy-cloudflare', 'deploy']);
+  // The feeds are made from the list of the published releases, by the version of each, so main needs no file of the maintenance branch for them.
+  assert.match(texts['pages.yml'], /run: node scripts\/generate-update-feeds\.mjs \.build\/site/);
 });

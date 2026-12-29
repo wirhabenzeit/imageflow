@@ -30,8 +30,11 @@ jobs:
         with:
           node-version: '22.x'
           cache: npm
-      - name: Require tested code on main before credential access
-        run: node scripts/release-main.mjs
+      # It packages four versions of the Electron app from this checkout, so a tag of the native app has nothing to test here.
+      - name: Require a version of the Electron app
+        run: node scripts/release-app.mjs --require electron
+      - name: Require tested code on the release branch before credential access
+        run: node scripts/release-branch.mjs
       - name: Require Apple silicon
         run: node -e "if (process.arch !== 'arm64') throw new Error('Upgrade tests require Apple silicon')"
       - name: Cache Electron downloads

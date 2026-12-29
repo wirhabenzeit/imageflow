@@ -13,7 +13,7 @@ function capture(source: string) {
     import { publishRelease } from ${JSON.stringify(script('release-publish'))};
     import { findRelease, publishDraft } from ${JSON.stringify(script('release-draft'))};
     import { retryBookRefresh } from ${JSON.stringify(script('ui-actions'))};
-    import { verifyReleaseMain } from ${JSON.stringify(script('release-main'))};
+    import { verifyReleaseBranch } from ${JSON.stringify(script('release-branch'))};
     import { withMacCredentials, runCredentialChild } from ${JSON.stringify(script('mac-credentials'))};
     const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
     const secrets = {
@@ -211,23 +211,47 @@ test('publication rejects published releases and incomplete stable-release looku
   assert.equal(writes, 0);
 `));
 
-test('release ancestry rejects unmerged commits and accepts commits merged onto origin/main', () => check(`
+test('a release is tagged on the branch of its app: the native app on origin/main, 1.1.x on the maintenance branch, and neither on the other or on an unmerged one', () => check(`
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { execFileSync } = await import('node:child_process');
-  const folder = await mkdtemp(join(tmpdir(), 'imageflow-main-test-'));
+  const folder = await mkdtemp(join(tmpdir(), 'imageflow-branch-test-'));
   const git = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' });
   const commit = message => git('-c', 'user.name=Release Test', '-c', 'user.email=release-test@example.invalid', 'commit', '--allow-empty', '-m', message);
+  const publish = branch => git('update-ref', 'refs/remotes/origin/' + branch, 'HEAD');
+  const native = { version: '1.2.0' }, repair = { version: '1.1.1' }, verify = given => verifyReleaseBranch(folder, given);
+  const onMain = /1\\.2\\.0 is the native app, which is released from main\\. The tagged commit must be on origin\\/main/;
+  const onMaintenance = /1\\.1\\.1 is the Electron app, which is released from maintenance\\/1\\.1\\. The tagged commit must be on origin\\/maintenance\\/1\\.1/;
   try {
-    git('init', '-b', 'main'); commit('Main');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    await verifyReleaseMain(folder);
+    git('init', '-b', 'main'); commit('Before the branches part'); publish('main');
+    assert.equal(await verify(native), 'main');
+    // Without the maintenance branch no 1.1.x is released at all, also from main.
+    await assert.rejects(verify(repair), /Could not verify the tagged commit against origin\\/maintenance\\/1\\.1\\. The branch has to exist/);
+    publish('maintenance/1.1');
+    // What both branches have is of both.
+    assert.equal(await verify(repair), 'maintenance/1.1');
+    commit('Only on main'); publish('main');
+    await verify(native);
+    await assert.rejects(verify(repair), onMaintenance);
+    await assert.rejects(verify({ version: '1.1.0-test.1' }), /must be on origin\\/maintenance\\/1\\.1/);
     git('switch', '-c', 'unmerged'); commit('Unmerged');
-    await assert.rejects(verifyReleaseMain(folder), /Tagged commit must be on origin\\/main/);
-    git('switch', 'main'); git('merge', '--ff-only', 'unmerged');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    await verifyReleaseMain(folder);
+    await assert.rejects(verify(native), onMain);
+    await assert.rejects(verify(repair), onMaintenance);
+    git('switch', '-c', 'maintenance/1.1', 'refs/remotes/origin/maintenance/1.1'); commit('Only on the maintenance branch');
+    await assert.rejects(verify(repair), onMaintenance, 'not pushed there yet');
+    publish('maintenance/1.1');
+    await verify(repair);
+    await assert.rejects(verify(native), onMain);
+    await assert.rejects(verify({ version: '1.2.1-beta.1' }), /must be on origin\\/main/);
+    // The tag of the run and package.json are of one app, and without a version given it is that of package.json.
+    await verify({ ...repair, tag: 'v1.1.1' });
+    await assert.rejects(verify({ ...repair, tag: 'v1.2.0' }), /Tag v1\\.2\\.0 and package\\.json version 1\\.1\\.1 are not of the same app/);
+    await assert.rejects(verify({ ...repair, tag: 'docs' }), /not of the same app/);
+    await writeFile(join(folder, 'package.json'), JSON.stringify({ version: '1.1.2' }));
+    assert.equal(await verify(), 'maintenance/1.1');
+    await writeFile(join(folder, 'package.json'), JSON.stringify({ version: '1.2.0' }));
+    await assert.rejects(verify(), onMain);
   } finally { await rm(folder, { recursive: true, force: true }); }
 `));
 

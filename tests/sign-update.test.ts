@@ -27,7 +27,7 @@ async function reached(entry: string) {
 
 test('no npm package is loaded where the credentials of the native release are', async () => {
   // All that the job `sign-and-notarize-native` starts, which installs none (.github/workflows/release.yml), and what those scripts start.
-  for (const script of ['mac/sign-update.mjs', 'mac/update-key.mjs', 'mac/credentials.mjs', 'mac/sign.mjs', 'mac/release.mjs', 'mac/checks/release.mjs', 'scripts/release-main.mjs', 'scripts/release-secrets.mjs']) assert.deepEqual((await reached(script)).packages, [], script);
+  for (const script of ['mac/sign-update.mjs', 'mac/update-key.mjs', 'mac/credentials.mjs', 'mac/sign.mjs', 'mac/release.mjs', 'mac/checks/release.mjs', 'scripts/release-branch.mjs', 'scripts/release-secrets.mjs']) assert.deepEqual((await reached(script)).packages, [], script);
   assert.ok((await reached('mac/sign-update.mjs')).files.includes('scripts/release-app.mjs'), 'the imports are followed');
   assert.ok((await reached('mac/release.mjs')).files.includes('mac/notarize.mjs'));
   // The Electron app still has Apple notarize it with the package.

@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { run } from './verify-mac-signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
-import { releaseAssets } from './release-app.mjs';
+import { appOfTag, compareVersions, releaseAssets } from './release-app.mjs';
 
 /** Throws unless the files are those of the app that this version is, no more and no less. */
 export function requireReleaseFiles(version, files) {
@@ -30,13 +30,31 @@ export async function findRelease(tag, request) {
   }
 }
 
+/**
+ * The published release of the same app that comes just before `tag`, from which the generated notes start. Left to itself GitHub starts from a release of its own choice,
+ * which with two release lines may be one of the other branch: the notes of 1.1.1 would then list what went into the native app. They are what the updater shows.
+ * Undefined for the first release of an app, where GitHub chooses.
+ */
+export async function previousTag(tag, request) {
+  const app = appOfTag(tag), earlier = [];
+  for (let page = 1; ; page++) {
+    const response = await request('/releases?per_page=100&page=' + page);
+    if (response.status !== 200) throw new Error('Release listing failed with HTTP ' + response.status + '. No release was created.');
+    assert.ok(Array.isArray(response.body), 'Invalid release-list response.');
+    earlier.push(...response.body.filter((release) => release.draft === false && appOfTag(release.tag_name) === app && compareVersions(release.tag_name.slice(1), tag.slice(1)) < 0).map((release) => release.tag_name));
+    if (response.body.length < 100) break;
+  }
+  return earlier.sort((a, b) => compareVersions(b.slice(1), a.slice(1)))[0];
+}
+
 export async function publishDraft({ tag, prerelease, files }, request, execute = run) {
   const existing = await findRelease(tag, request);
   if (existing) {
     assert.equal(existing.draft, true, 'Refusing to modify a published release.');
     await execute('gh', ['release', 'upload', tag, ...files, '--clobber']);
   } else {
-    await execute('gh', ['release', 'create', tag, ...files, '--draft', '--verify-tag', '--generate-notes', '--title', 'ImageFlow ' + tag, ...(prerelease ? ['--prerelease'] : [])]);
+    const previous = await previousTag(tag, request);
+    await execute('gh', ['release', 'create', tag, ...files, '--draft', '--verify-tag', '--generate-notes', ...(previous ? ['--notes-start-tag', previous] : []), '--title', 'ImageFlow ' + tag, ...(prerelease ? ['--prerelease'] : [])]);
   }
   const { stdout } = await execute('gh', ['release', 'view', tag, '--json', 'isDraft,url,assets']);
   const release = JSON.parse(stdout);

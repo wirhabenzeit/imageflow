@@ -1,7 +1,8 @@
 name: Full desktop suite
 
 # Runs nightly on main, so a breakage shows up within a day of the merge that caused it, without slowing down PRs.
-# It can also be started from Actions, for example on a release candidate or a risky branch.
+# It can also be started from Actions, for example on a release candidate or a risky branch. A schedule runs on the default branch only, so before a 1.1.x start it
+# on the maintenance branch (`gh workflow run desktop-full.yml --ref maintenance/1.1`).
 on:
   schedule:
     - cron: '30 2 * * *'
@@ -90,7 +91,8 @@ jobs:
 
   native:
     # The native Mac app's Swift tests, with saves that wait for the disk as the app's do. The checks that drive the app
-    # itself need an unlocked Mac and stay local (`npm run test:mac`).
+    # itself need an unlocked Mac and stay local (`npm run test:mac`). Not in a run started on the maintenance branch of 1.1, which releases the Electron app alone.
+    if: github.ref_name != 'maintenance/1.1'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

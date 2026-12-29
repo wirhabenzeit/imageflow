@@ -10,8 +10,9 @@ import type { PublishedRelease } from '../src/update-feed';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { appOfTag, appOfVersion, releaseAssets } = await load('scripts/release-app.mjs');
-const { requireReleaseFiles } = await load('scripts/release-draft.mjs');
+const { appOfTag, appOfVersion, releaseAssets, maintenanceBranch, branchOfApp, appOfBranch, compareVersions } = await load('scripts/release-app.mjs');
+const { requireReleaseFiles, previousTag, publishDraft } = await load('scripts/release-draft.mjs');
+const { releaseBranch, requireVersionOfBranch } = await load('scripts/release-branch.mjs');
 const { publishRelease } = await load('scripts/release-publish.mjs');
 const { generateUpdateFeeds } = await load('scripts/generate-update-feeds.mjs');
 const { buildNumber } = await load('scripts/mac-identity.mjs');
@@ -22,6 +23,78 @@ test('versions below 1.2 are the Electron app, and 1.2 with its prereleases and 
   for (const version of ['1.2.0-test.1', '1.2.0-beta.1', '1.2.0', '1.2.1-beta.1', '1.10.0', '2.0.0-beta.1', '2.0.0', '10.0.0']) assert.equal(appOfVersion(version), 'native', version);
   for (const version of ['', undefined, '1.2', 'v1.2.0', '1.2.0\n', '1.2.0\napp=electron']) assert.throws(() => appOfVersion(version), /No version of a release/);
   assert.equal(appOfTag('docs-2026'), undefined);
+});
+
+test('each app has one branch that releases it, and a branch only versions of its app', () => {
+  assert.deepEqual([branchOfApp('native'), branchOfApp('electron'), appOfBranch('main'), appOfBranch(maintenanceBranch), appOfBranch('release/1.1.0-beta.7'), appOfBranch('')], ['main', maintenanceBranch, 'native', 'electron', undefined, undefined]);
+  // Not among the branches of single versions, which the repository has many of.
+  assert.doesNotMatch(maintenanceBranch, /^release\//);
+  for (const version of ['1.2.0-beta.1', '1.2.0', '1.2.0-test.3', '2.0.0']) {
+    assert.deepEqual(releaseBranch(version, 'v' + version), { app: 'native', branch: 'main' });
+    assert.equal(requireVersionOfBranch('main', version), 'native');
+    assert.throws(() => requireVersionOfBranch(maintenanceBranch, version), /is the native app, but maintenance\/1\.1 releases the Electron app\. Its releases are tagged on main/);
+    assert.equal(requireVersionOfBranch('some/feature', version), undefined);
+  }
+  for (const version of ['1.1.0', '1.1.1-beta.1', '1.1.9', '1.1.0-test.1', '1.0.3']) {
+    assert.deepEqual(releaseBranch(version, 'v' + version), { app: 'electron', branch: maintenanceBranch });
+    assert.equal(requireVersionOfBranch(maintenanceBranch, version), 'electron');
+    // main never goes back to a version of the Electron app.
+    assert.throws(() => requireVersionOfBranch('main', version), /is the Electron app, but main releases the native app\. Its releases are tagged on maintenance\/1\.1/);
+    assert.equal(requireVersionOfBranch('some/feature', version), undefined);
+  }
+  assert.throws(() => releaseBranch('1.1.1', 'v1.2.0'), /not of the same app/);
+  assert.throws(() => releaseBranch('1.2.0', 'v1.1.1'), /not of the same app/);
+  assert.throws(() => releaseBranch('1.2.0', 'main'), /not of the same app/);
+  assert.throws(() => releaseBranch('next'), /No version of a release/);
+});
+
+test('the check of a pushed branch and the demand for one app go by package.json', async () => {
+  const { version } = JSON.parse(await readFile('package.json', 'utf8')), app = appOfVersion(version), other = app === 'native' ? 'electron' : 'native';
+  const start = (script: string, args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: '', GITHUB_REF_TYPE: '', GITHUB_REF_NAME: '', ...env } });
+  const pushed = (name: string, type = 'branch') => start('scripts/release-branch.mjs', ['--pushed'], { GITHUB_REF_TYPE: type, GITHUB_REF_NAME: name });
+  assert.equal(pushed(branchOfApp(app)).status, 0);
+  const wrong = pushed(branchOfApp(other));
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /Its releases are tagged on/);
+  assert.match(pushed('some/feature').stdout, /no branch that releases an app/);
+  assert.match(pushed('main', 'tag').stdout, /no branch that releases an app/, 'a tag that is named like a branch');
+  assert.equal(start('scripts/release-app.mjs', ['--require', app]).status, 0);
+  const refused = start('scripts/release-app.mjs', ['--require', other]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, new RegExp('this needs a version of the ' + other + ' app'));
+});
+
+test('versions are ordered as semantic versions', () => {
+  const ordered = ['1.0.0', '1.1.0-beta.2', '1.1.0-beta.10', '1.1.0-beta.10.1', '1.1.0-test.1', '1.1.0', '1.1.1-beta.1', '1.1.1', '1.1.10', '1.2.0-beta.1', '1.2.0', '2.0.0'];
+  for (const [i, a] of ordered.entries()) for (const [j, b] of ordered.entries()) assert.equal(Math.sign(compareVersions(a, b)), Math.sign(i - j), a + ' and ' + b);
+  assert.ok(compareVersions('1.1.0-1', '1.1.0-beta') < 0, 'a number before a word');
+});
+
+test('the notes of a release start at the release before it of the same app', async () => {
+  const listed = (tags: [string, boolean?][]) => async (path: string) => ({ status: 200, body: path.endsWith('page=1') ? tags.map(([tag_name, draft = false]) => ({ tag_name, draft })) : [] });
+  const published: [string, boolean?][] = [['v1.2.0'], ['v1.2.0-beta.1'], ['v1.1.1-test.1', true], ['v1.1.0'], ['v1.1.0-beta.8'], ['v1.1.0-beta.10'], ['v1.0.2'], ['docs'], ['v1.1.5', true]];
+  const before = (tag: string, tags = published) => previousTag(tag, listed(tags));
+  // A repair of the bridge after the native app is out: not from 1.2.0, which is on the other branch.
+  assert.equal(await before('v1.1.1'), 'v1.1.0');
+  assert.equal(await before('v1.1.1-beta.1'), 'v1.1.0');
+  assert.equal(await before('v1.1.0'), 'v1.1.0-beta.10', 'by number, and no draft');
+  assert.equal(await before('v1.2.1'), 'v1.2.0');
+  assert.equal(await before('v1.2.0'), 'v1.2.0-beta.1');
+  assert.equal(await before('v1.2.0-beta.1'), undefined, 'the first of its app');
+  assert.equal(await before('v1.2.0', [['v1.2.0', true], ['v1.1.0']]), undefined, 'not itself');
+  // More than one page, and a page that fails.
+  const pages = async (path: string) => ({ status: 200, body: path.endsWith('page=1') ? Array.from({ length: 100 }, () => ({ tag_name: 'v1.0.0', draft: false })) : [{ tag_name: 'v1.1.0', draft: false }] });
+  assert.equal(await previousTag('v1.1.1', pages), 'v1.1.0');
+  await assert.rejects(previousTag('v1.1.1', async (path: string) => path.endsWith('page=1') ? pages(path) : { status: 503 }), /Release listing failed with HTTP 503\. No release was created/);
+  // What `gh release create` is told.
+  const created = async (tag: string) => {
+    let args: string[] = [];
+    await publishDraft({ tag, prerelease: false, files: ['one.zip'] }, async (path: string) => path.includes('/tags/') ? { status: 404 } : listed(published.filter(([name]) => name !== tag))(path),
+      async (_: string, given: string[]) => { if (given[1] === 'create') args = given; return { stdout: JSON.stringify({ isDraft: true, url: 'draft', assets: [{ name: 'one.zip' }] }) }; });
+    return args.join(' ');
+  };
+  assert.match(await created('v1.1.1'), /--generate-notes --notes-start-tag v1\.1\.0 --title/);
+  assert.match(await created('v1.2.0-beta.1'), /--generate-notes --title/);
 });
 
 test('a draft gets exactly the files of its app', () => {
@@ -119,7 +192,7 @@ test('what the release jobs run before or without `npm ci` needs no package', as
     for (const path of ['scripts', 'src', 'desktop', 'package.json']) await cp(path, join(folder, path), { recursive: true });
     await mkdir(join(folder, 'mac'));
     for (const file of ['update-key', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
-    const files = [...['main', 'packaged', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
+    const files = [...['branch', 'packaged', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', files.map((file) => `await import(${JSON.stringify(pathToFileURL(join(folder, file)).href)});`).join('\n')], { cwd: folder, encoding: 'utf8', timeout: 20000 });
     assert.equal(result.status, 0, result.stderr);
   } finally { await rm(folder, { recursive: true, force: true }); }

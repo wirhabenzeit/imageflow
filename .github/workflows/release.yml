@@ -32,8 +32,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22.x'
-      - name: Require the tagged commit on main
-        run: node scripts/release-main.mjs
+      # main for the native app, the maintenance branch for 1.1.x (scripts/release-app.mjs). A tag on the other one is refused.
+      - name: Require the tagged commit on the branch that releases this app
+        run: node scripts/release-branch.mjs
       - name: Require passing packaged-app tests on the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,8 +91,8 @@ jobs:
             .build/electron-cache
             ~/Library/Caches/electron
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
-      - name: Recheck main before credential access
-        run: node scripts/release-main.mjs
+      - name: Recheck the release branch before credential access
+        run: node scripts/release-branch.mjs
       - name: Validate release credentials before building
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -191,8 +192,8 @@ jobs:
           package-manager-cache: false
       - name: Require Apple silicon
         run: node -e "if (process.arch !== 'arm64') throw new Error('Releases are signed on Apple silicon')"
-      - name: Recheck main before credential access
-        run: node scripts/release-main.mjs
+      - name: Recheck the release branch before credential access
+        run: node scripts/release-branch.mjs
       - name: Validate release credentials before signing
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -327,6 +328,7 @@ jobs:
     steps:
       # GITHUB_TOKEN publication does not trigger the release-event workflow.
       # workflow_dispatch does, and Pages must deploy from main rather than a tag.
+      # Also after a 1.1.x of the maintenance branch: main publishes the feeds of both apps, from the list of the published releases.
       - name: Refresh and verify the live update feeds
         env:
           GH_TOKEN: ${{ github.token }}

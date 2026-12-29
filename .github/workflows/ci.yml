@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The maintenance branch of 1.1 too: `check` is the status that its protection requires, as that of main does.
+    branches: [main, maintenance/1.1]
   pull_request:
 
 permissions:
@@ -36,7 +37,7 @@ jobs:
 
   changes:
     # Pull requests that only touch files no desktop smoke script reads (the site, decision records, benchmarks)
-    # skip the macOS job. Pushes to main always run it.
+    # skip the macOS job. Pushes to main and to the maintenance branch always run it.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -55,6 +56,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The branch a pull request is for, or the one that was pushed: the maintenance branch of 1.1 does not test the native app.
+          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: node scripts/ci-changes.mjs
 
   swift:

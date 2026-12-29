@@ -2,12 +2,13 @@
 // tell a changed site page from a changed editor, so only changes that no desktop smoke script reads are skipped.
 //
 //   node scripts/ci-changes.mjs
-// Reads EVENT_NAME, BASE_SHA and HEAD_SHA (set by ci.yml) and writes `desktop=true|false` and `swift=true|false` to
+// Reads EVENT_NAME, BASE_SHA, HEAD_SHA and TARGET_BRANCH (set by ci.yml) and writes `desktop=true|false` and `swift=true|false` to
 // $GITHUB_OUTPUT. Anything unexpected (a push, a missing base, a failed diff) runs the jobs: skipping is only for a
 // known-safe diff.
 import { execFileSync } from 'node:child_process';
 import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { appOfBranch } from './release-app.mjs';
 
 const ignored = [
   /^site\//, /^spikes\//, /^notes\//,
@@ -59,8 +60,14 @@ export function swiftRelevant(files) {
   return files.length === 0 || files.some((file) => swiftFiles.some((pattern) => pattern.test(file)));
 }
 
+// The maintenance branch of 1.1 releases the Electron app alone. Its copy of `mac/` is what `main` had when the branch was made and is never built into a release, so
+// neither a push to it nor a pull request for it waits for a hosted Mac to test that. `target` is the branch that was pushed, or that the pull request is for.
+export function nativeTested(target) {
+  return appOfBranch(target ?? '') !== 'electron';
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { EVENT_NAME, BASE_SHA, HEAD_SHA } = process.env;
+  const { EVENT_NAME, BASE_SHA, HEAD_SHA, TARGET_BRANCH } = process.env;
   let relevant = true, swift = true;
   if (EVENT_NAME === 'pull_request' && BASE_SHA && HEAD_SHA) {
     try {
@@ -78,5 +85,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log('Could not list the changed files (' + (error instanceof Error ? error.message : error) + '); running the desktop and Swift jobs.');
     }
   } else console.log('Not a pull request; running the desktop and Swift jobs.');
+  if (!nativeTested(TARGET_BRANCH)) {
+    swift = false;
+    console.log(TARGET_BRANCH + ' releases the Electron app alone; Swift tests skipped.');
+  }
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, 'desktop=' + relevant + '\nswift=' + swift + '\n');
 }
