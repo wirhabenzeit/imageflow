@@ -20,8 +20,8 @@ let package = Package(
             "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary"]),
     ],
     targets: [
-        .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
-            "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
+        .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookDocument", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
+            "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
@@ -74,7 +74,7 @@ let package = Package(
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
-        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook"], path: "Tests/OpenBookTests"),
+        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateCompiler"], path: "Tests/OpenBookTests"),
         // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.
         .testTarget(name: "AppTests", path: "Tests/AppTests", exclude: ["ImageFlowApp.xctestplan"]),
     ],

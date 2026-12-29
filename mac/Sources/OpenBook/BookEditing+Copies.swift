@@ -4,10 +4,10 @@ import ImageFlowEditing
 import ImageFlowPictures
 
 /// One run of Copy into Book, which the user may end.
-final class CopyTurn: @unchecked Sendable {
+public final class CopyTurn: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false, gathering: Task<BookCopies, Never>?
-    var isCancelled: Bool { lock.withLock { cancelled } }
+    public var isCancelled: Bool { lock.withLock { cancelled } }
     /// Finds the originals and has the libraries make theirs. A turn that is cancelled returns soon, with what there is.
     func gather(_ body: @escaping @Sendable () async -> BookCopies) async -> BookCopies {
         let task = Task(operation: body)
@@ -17,7 +17,7 @@ final class CopyTurn: @unchecked Sendable {
         }
         return await task.value
     }
-    func cancel() {
+    public func cancel() {
         lock.withLock {
             cancelled = true
             gathering?.cancel()
@@ -29,12 +29,12 @@ final class CopyTurn: @unchecked Sendable {
 /// the Electron app: the originals stay where they are, and Locate… can go back to one.
 extension BookEditing {
     /// Which of these originals cannot be read now, so that no copy of them is offered.
-    func unreachable(of keys: [String]) async -> [UnreachableOriginal] {
+    public func unreachable(of keys: [String]) async -> [UnreachableOriginal] {
         guard let pictures else { return [] }
         return await pictures.unreachable(of: Set(keys), in: await session.current.snapshot)
     }
     /// `keys`: as `photo:<id>`; nil for all. Returns what came of it, in words; nil when the user ended it, and then nothing has changed.
-    func copyIntoBook(_ keys: [String]?) async throws -> String? {
+    public func copyIntoBook(_ keys: [String]?) async throws -> String? {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         guard copying == nil else { throw SourceFailure(errorDescription: "ImageFlow is still copying other assets into the book.") }
         let turn = CopyTurn()
@@ -122,7 +122,7 @@ extension BookEditing {
     // MARK: Originals found without the user
 
     /// Originals of linked texts and files that got another name in their folder, or were found in a folder that the user chose before. No step of Undo, and nothing that keeps the user from working.
-    func follow(_ found: [FoundOriginal]) async -> Int {
+    public func follow(_ found: [FoundOriginal]) async -> Int {
         guard !found.isEmpty else { return 0 }
         let now = await session.current.snapshot, places = OpenBookPictures.places(project: now.project, photos: now.photos)
         // Located by the user since, or back after all: an app that saves may have moved it aside for a moment.
@@ -137,7 +137,7 @@ extension BookEditing {
         }
     }
     /// Looks in the folders that were chosen with Locate Folder… for originals that are missing. Says what it found, or nil.
-    func lookInChosenFolders() async -> String? {
+    public func lookInChosenFolders() async -> String? {
         guard let pictures else { return nil }
         let (found, tooLarge) = await pictures.originalsInChosenFolders()
         if !tooLarge.isEmpty { try? await session.approve([], forgetting: tooLarge) }

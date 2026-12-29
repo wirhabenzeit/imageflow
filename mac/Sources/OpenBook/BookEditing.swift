@@ -6,54 +6,58 @@ import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
-import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowPictures
-import ImageFlowTemplateCompiler
 
-/// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
-/// the page and the window. What the panels show of it is `panels`' affair.
+/// What a host shows of an open book beside its pages, as panels and an asset strip. The book keeps it and passes on what it has to hear.
 @MainActor
-final class BookEditing: DocumentHistory {
-    let session: BookSession
-    let queue: EditQueue
-    let panels: BookPanels
-    /// Hears what the live page has marked.
-    private let marked: (PageMarks) -> Void
-    /// Hears what the live page calls the sheets.
-    private let named: (PageNames) -> Void
+public protocol BookEditingViews: AnyObject {
+    /// What the live page has marked.
+    func take(_ marks: PageMarks)
+    /// What the live page calls the sheets.
+    func take(_ names: PageNames)
+    /// The template, or what it declares, is another one.
+    func templateChanged()
+}
+
+/// An open book that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
+/// the page and the host. What a host shows of it besides is the affair of its `views`. It needs no window, and no compiler: the template is given to it.
+@MainActor
+public final class BookEditing: DocumentHistory {
+    public let session: BookSession
+    public let queue: EditQueue
+    /// What the host shows of the book, if anything.
+    public var views: (any BookEditingViews)?
     /// Its drawings, made anew after each change.
-    let drawings: LocalDrawings
-    /// What the asset strip shows.
-    let assets: StripAssets
+    public let drawings: LocalDrawings
     /// Those of Apple Photos and Lightroom Classic, and those that are files; nil where the app could not set up its libraries.
-    let pictures: DocumentPictures?
+    public let pictures: DocumentPictures?
     /// The template, compiled.
-    let template: BookTemplate
+    public let template: BookTemplate
     /// The pages that show the book, as the app answers them itself.
-    let pages: SwiftPages
+    public let pages: SwiftPages
     /// What it declares.
-    let declarations: TemplatePages
+    public let declarations: TemplatePages
     /// Which sites it may reach.
-    let sites: BookSites
+    public let sites: BookSites
     /// The state of the book is that of a disposable copy.
-    let isCopy: Bool
+    public let isCopy: Bool
 
     /// A book has changed: which sheets may look different (nil: all), and whether the photos, texts and files may be others or elsewhere.
     /// Before the page has it.
-    var onChange: ((_ number: Int, _ sheets: Set<String>?, _ concernsSources: Bool) -> Void)?
+    public var onChange: ((_ number: Int, _ sheets: Set<String>?, _ concernsSources: Bool) -> Void)?
     /// An edit was refused, in words for the user.
-    var onRefusal: ((String) -> Void)?
+    public var onRefusal: ((String) -> Void)?
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
-    var settlePage: (() async -> String?)?
+    public var settlePage: (() async -> String?)?
     /// Told of every edit by the app's own controls before it is made, and of Undo and Redo as nil. Not of those of the page and of agents.
-    var willEdit: (([EditOperation]?) -> Void)?
+    public var willEdit: (([EditOperation]?) -> Void)?
     /// Saves what is typed in the windows of these texts (nil: of all), and throws if one is not saved. `holds`: nothing more is typed in them until `releaseTexts`.
-    var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
-    var releaseTexts: (() -> Void)?
+    public var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
+    public var releaseTexts: (() -> Void)?
 
     /// The live page is told of this book: so is what else shows it.
-    var onBook: ((AppBookChanged) -> Void)?
+    public var onBook: ((AppBookChanged) -> Void)?
 
     private weak var page: PageChannel?
     private var latest: FollowerBook?
@@ -62,40 +66,30 @@ final class BookEditing: DocumentHistory {
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
     private var state = BookHistoryState(undo: nil, redo: nil)
     /// For checks: when the page last said that it shows a book.
-    private(set) var pageTook: (number: Int, at: TimeInterval)?
+    public private(set) var pageTook: (number: Int, at: TimeInterval)?
 
-    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?) {
+    /// `template`: with the compiler of a host that has one, else with the compiled templates it came with. `syntheticPhotos`: where the photos of a book that a check makes up are.
+    public init(_ session: BookSession, _ parts: BookParts, template: BookTemplate, syntheticPhotos: URL, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?) {
         self.session = session
         queue = EditQueue(session, rules: parts.rules)
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
-        let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
-                                    packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
-                                    sdk: .inApp(),
-                                    cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
         declarations = parts.declarations
         // Before there is a window to show the book.
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
-        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, syntheticPhotos: PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos"))
+        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, syntheticPhotos: syntheticPhotos)
         pages.synced = { [session] in
             (try? await session.syncRecord())?.lastSynced.map { PageContent.Synced(photos: $0.photoDigests, local: $0.localDigests) }
         }
         drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
-        let panels = SwiftPanels(queue, pictures, declarations, sites, drawings)
-        panels.isReadOnly = session.isReadOnly
-        self.panels = panels
-        marked = { [weak panels] in panels?.take($0) }
-        named = { [weak panels] in panels?.take($0) }
-        assets = StripAssets(queue, pictures)
-        declarations.onTemplate = { [assets, sites, weak panels, weak drawings] in
-            drawings?.templateChanged()
-            sites.lookSoon()
-            assets.templateChanged()
-            panels?.templateChanged()
-        }
         self.isCopy = isCopy
+        declarations.onTemplate = { [weak self] in
+            self?.drawings.templateChanged()
+            self?.sites.lookSoon()
+            self?.views?.templateChanged()
+        }
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
         drawings.onBook = { [weak self] in
@@ -109,7 +103,7 @@ final class BookEditing: DocumentHistory {
     }
 
     /// The window is closed.
-    func end() {
+    public func end() {
         following?.cancel()
         drawings.stop()
         pictures?.close()
@@ -125,7 +119,7 @@ final class BookEditing: DocumentHistory {
     /// An edit by one of the app's controls. `basedOn` is the book the control showed when the user began, never the one there is when the edit is sent; nil, where that
     /// is not known, is no book. What is open in the page is entered first, which makes a newer book.
     @discardableResult
-    func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .applyBeside) async -> Bool {
+    public func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .applyBeside) async -> Bool {
         willEdit?(operations)
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
@@ -134,7 +128,7 @@ final class BookEditing: DocumentHistory {
         return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
     }
     /// Puts photos of a library on the book's list, whatever the book is by then. What came of it, in words; nil if it was refused, which the user has been told.
-    func add(_ photos: [LibraryPhoto]) async -> String? {
+    public func add(_ photos: [LibraryPhoto]) async -> String? {
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return nil
@@ -150,7 +144,7 @@ final class BookEditing: DocumentHistory {
     }
     /// New contents for a text in the book's folder, chosen against the book with `basedOn`. One in which the text is another refuses it: it would lose what the text became there.
     @discardableResult
-    func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
+    public func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
         heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)), ifStale: .applyBeside)))
     }
     /// Whatever came last is meant, also what the page enters just before.
@@ -164,7 +158,7 @@ final class BookEditing: DocumentHistory {
     }
     /// An edit that adds or takes away sheets. The window then goes to the one it is about.
     @discardableResult
-    func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+    public func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
         willEdit?(operations)
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
@@ -175,7 +169,7 @@ final class BookEditing: DocumentHistory {
         }
     }
 
-    typealias Choice = (_ old: [String], _ new: [String]) -> String?
+    public typealias Choice = (_ old: [String], _ new: [String]) -> String?
     /// The edits that may have changed which sheets there are, until the window shows the books they made; `number` once that is known.
     private var choices: [(id: UUID, choose: Choice, number: Int?)] = []
     private var shownNumber = 0
@@ -191,19 +185,19 @@ final class BookEditing: DocumentHistory {
         return heard(outcome)
     }
     /// The sheet the window goes to with the book it is about to show; nil to stay. Changes from outside choose none.
-    func sheetToSelect(from old: [String], to new: [String], number: Int) -> String? {
+    public func sheetToSelect(from old: [String], to new: [String], number: Int) -> String? {
         shownNumber = number
         let chosen = choices.last.flatMap { $0.choose(old, new) }
         choices.removeAll { $0.number.map { $0 <= number } ?? (chosen != nil) }
         return chosen
     }
     /// An edit that the window could not take.
-    func refuse(_ message: String) {
+    public func refuse(_ message: String) {
         refusals = (refusals.count + 1, message)
         onRefusal?(message)
     }
     /// Runs what a control asked for. It counts from now on, not from when the book hears of it (`whenDone`).
-    func begin(_ work: @escaping @MainActor () async -> Void) {
+    public func begin(_ work: @escaping @MainActor () async -> Void) {
         running += 1
         Task {
             await work()
@@ -215,25 +209,25 @@ final class BookEditing: DocumentHistory {
         }
     }
     /// How many of them the book has not answered.
-    private(set) var running = 0
+    public private(set) var running = 0
     private var idle: [CheckedContinuation<Void, Never>] = []
     /// Returns when every edit of the app's own controls has been answered. Not for use in one of them.
-    func whenDone() async {
+    public func whenDone() async {
         if running > 0 { await withCheckedContinuation { idle.append($0) } }
     }
     /// The last edit of the app's controls that is not in the book, and how many there were.
-    private(set) var refusals: (count: Int, words: String) = (0, "")
+    public private(set) var refusals: (count: Int, words: String) = (0, "")
     /// What the last import or relinking came to, for the checks: the status line may say something else by then.
-    var sourceWords = ""
-    enum CopyStage { case importing, preparing, copying }
+    public var sourceWords = ""
+    public enum CopyStage { case importing, preparing, copying }
     /// Told how many of the files of an import, or of Copy into Book, are in the book so far, and nil at its end. `preparing`: of the originals that the libraries make first.
-    var onCopied: (((done: Int, total: Int, stage: CopyStage)?) -> Void)?
+    public var onCopied: (((done: Int, total: Int, stage: CopyStage)?) -> Void)?
     var isCopying = false
     /// The copying of originals into the book that is going on (`copyIntoBook`).
-    var copying: CopyTurn?
+    public var copying: CopyTurn?
 
     /// The book with the last edit of the app's controls in it.
-    private(set) var lastApplied: BookRevision?
+    public private(set) var lastApplied: BookRevision?
 
     @discardableResult
     private func heard(_ outcome: EditOutcome) -> Bool {
@@ -242,32 +236,33 @@ final class BookEditing: DocumentHistory {
         refuse(Self.words(refusal))
         return false
     }
-    static func words(_ refusal: EditRefusal) -> String {
+    public static func words(_ refusal: EditRefusal) -> String {
         if let detail = refusal.detail { fputs("Edit refused (\(refusal.code)): \(detail)\n", stderr) }
         return [refusal.message, refusal.suggestion].compactMap { $0 }.joined(separator: " ")
     }
 
     /// What a control of the window that has no command yet says.
-    static let unsupported = "This change cannot be made in this version of the app yet. The book was not changed."
+    public static let unsupported = "This change cannot be made in this version of the app yet. The book was not changed."
 
     // MARK: Undo and Redo
 
-    /// The document passes on what the session has after each change.
-    func update(_ state: BookHistoryState) { self.state = state }
-    var canUndo: Bool { state.undo != nil }
-    var canRedo: Bool { state.redo != nil }
-    var undoLabel: String? { state.undo }
-    var redoLabel: String? { state.redo }
-    func undo() { step(.undo) }
-    func redo() { step(.redo) }
+    /// What the session has after each change, from a document that passes it on. Without one it is that of the book as it is heard of here.
+    public func update(_ state: BookHistoryState) { (self.state, isToldOfHistory) = (state, true) }
+    private var isToldOfHistory = false
+    public var canUndo: Bool { state.undo != nil }
+    public var canRedo: Bool { state.redo != nil }
+    public var undoLabel: String? { state.undo }
+    public var redoLabel: String? { state.redo }
+    public func undo() { step(.undo) }
+    public func redo() { step(.redo) }
 
     // MARK: The page
 
     /// A page of the window asks for its edits here, and gets every change of the book.
-    func connect(_ page: PageChannel) {
+    public func connect(_ page: PageChannel) {
         self.page = page
-        page.observe(PageEventMarks.self) { [marked] in marked($0) }
-        page.observe(PageEventNames.self) { [named] in named($0) }
+        page.observe(PageEventMarks.self) { [weak self] in self?.views?.take($0) }
+        page.observe(PageEventNames.self) { [weak self] in self?.views?.take($0) }
         page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
         page.answer(AppAsksSaveCaption.self) { [weak self] in await self?.caption(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
     }
@@ -336,6 +331,7 @@ final class BookEditing: DocumentHistory {
     private func follow(_ book: FollowerBook) async {
         let before = latest
         latest = book
+        if !isToldOfHistory { state = book.history }
         defer {
             delivered = book.number
             settle()
@@ -367,14 +363,16 @@ final class BookEditing: DocumentHistory {
 }
 
 /// What a session is opened with, and its window needs too.
-struct BookParts {
-    let rules: SwiftBookRules
-    let declarations: TemplatePages
+public struct BookParts {
+    public let rules: SwiftBookRules
+    public let declarations: TemplatePages
     /// For all that shows the book, and not only its template.
-    let pages: HiddenPageHost
+    public let pages: HiddenPageHost
 
+    /// For a host that knows what the template declares: `rules` need not ask `declarations`.
+    public init(rules: SwiftBookRules, declarations: TemplatePages, pages: HiddenPageHost) { (self.rules, self.declarations, self.pages) = (rules, declarations, pages) }
     @MainActor
-    init(_ engine: HiddenPageProviding) {
+    public init(_ engine: HiddenPageProviding) {
         declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
         pages = engine.makeHiddenPages()

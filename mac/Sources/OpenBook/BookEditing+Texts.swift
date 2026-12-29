@@ -7,9 +7,9 @@ import ImageFlowPictures
 /// A text of the book as the text editor reads and writes it (`openSource` of desktop/markdown-windows.ts). It is looked up by its ID each time: it may be renamed, located or copied into the book
 /// while its window is open.
 @MainActor
-final class BookText {
-    struct Place: Equatable { let name: String, linkedPath: String?, dialect: String? }
-    let id: String
+public final class BookText {
+    public struct Place: Equatable, Sendable { public let name: String, linkedPath: String?, dialect: String? }
+    public let id: String
     /// Its window can outlive the book for a moment.
     private weak var owner: BookEditing?
     private var known: (revision: BookRevision, source: FileSource, place: Place)?
@@ -17,7 +17,7 @@ final class BookText {
     private var run = (id: UUID().uuidString, last: ContinuousClock.now)
     private static let pause = Duration.seconds(60)
 
-    init(_ id: String, in editing: BookEditing) { (self.id, owner) = (id, editing) }
+    public init(_ id: String, in editing: BookEditing) { (self.id, owner) = (id, editing) }
 
     private struct Closed: LocalizedError { var errorDescription: String? { "The book is closed." } }
     private func editing() throws -> BookEditing {
@@ -26,7 +26,7 @@ final class BookText {
     }
     private struct Gone: LocalizedError { var errorDescription: String? { "This text was removed from the book. Copy what you typed here if you still need it." } }
 
-    func place() async throws -> Place { try await source().place }
+    public func place() async throws -> Place { try await source().place }
     private func source() async throws -> (source: FileSource, place: Place, book: BookSnapshot) {
         let editing = try self.editing(), book = await editing.session.current.snapshot
         if let known, known.revision == book.revision { return (known.source, known.place, book) }
@@ -41,7 +41,7 @@ final class BookText {
         return try await Task.detached { try source.original(in: book.folder, approvals: approvals).path }.value
     }
 
-    func read() async throws -> String {
+    public func read() async throws -> String {
         let (source, _, book) = try await source()
         guard source.isLinked else {
             guard let contents = book.documents[source.path] else { throw BookEditing.SourceFailure(errorDescription: "The text’s file is missing from the book.") }
@@ -51,7 +51,7 @@ final class BookText {
         return try await Task.detached { try LinkedText.read(path) }.value
     }
     /// Only over `expected`: a text that has changed meanwhile is not written.
-    func write(_ text: String, over expected: String) async throws {
+    public func write(_ text: String, over expected: String) async throws {
         let editing = try self.editing(), (source, _, book) = try await source()
         if source.isLinked { return try await editing.session.write(text, toLinked: original(source, book), expecting: expected) }
         guard text.utf8.count <= LinkedText.maximum else { throw LinkedText.Problem.tooLarge }
@@ -64,7 +64,7 @@ final class BookText {
         }
     }
     /// Whether it is a text of an original outside the book that cannot be had here: the book then shows its own copy of it.
-    func isAway() async throws -> Bool {
+    public func isAway() async throws -> Bool {
         let (source, _, book) = try await source()
         guard source.isLinked else { return false }
         return (try? await original(source, book)) == nil
