@@ -41,7 +41,7 @@ final class InspectorAsset {
     /// The assets are others, or the book can or cannot be edited now.
     func refresh() {
         guard let shown else { return }
-        let assets = book.editing.assets
+        let assets = book.assetSource
         asked += 1
         let turn = asked
         Task { [weak self] in

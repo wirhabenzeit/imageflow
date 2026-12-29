@@ -124,6 +124,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var assetStripBeforeDrag: CGFloat?
     /// What this window shows of the book: sheets, the Inspector's subject and the panels.
     let workspace: BookWorkspace
+    /// Panel data (sheets, layouts, inspector) owned by this window rather than by portable `BookEditing`.
+    let panels: SwiftPanels
+    /// Asset strip data owned by this window rather than by portable `BookEditing`.
+    let assetSource: StripAssets
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
     private(set) var assetsMode: PanelMode {
@@ -217,6 +221,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.engine = engine
         self.directory = directory
         workspace = BookWorkspace()
+        panels = SwiftPanels(editing.queue, editing.pictures, editing.declarations, editing.sites, editing.drawings)
+        panels.isReadOnly = editing.session.isReadOnly
+        assetSource = StripAssets(editing.queue, editing.pictures)
         chrome = BookChromeState(workspace: workspace)
         super.init(window: bookWindow)
         buildCanvasColumn()
@@ -597,14 +604,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows the book. One that cannot be drawn, because its template does not compile, is tried again after each change.
     private func openBook() {
-        opening = Task { [weak self, editing] in
+        opening = Task { [weak self, editing, panels] in
             var changes = editing.session.updates.makeAsyncIterator()
             _ = await changes.next()
             while !Task.isCancelled {
                 do {
                     try await editing.drawings.open()
-                    let sheets = try? await editing.panels.sheets(), snapshot = await editing.session.current.snapshot
-                    guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = editing.panels.drawing else { return }
+                    let sheets = try? await panels.sheets(), snapshot = await editing.session.current.snapshot
+                    guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = panels.drawing else { return }
                     self.startFailure = nil
                     self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
                     let info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)

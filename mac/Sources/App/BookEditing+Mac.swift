@@ -12,20 +12,6 @@ typealias BookEditing = ImageFlowOpenBook.BookEditing
 typealias BookParts = ImageFlowOpenBook.BookParts
 typealias BookText = ImageFlowOpenBook.BookText
 
-/// What a window of the app shows of its book beside the pages.
-@MainActor
-private final class WindowViews: BookEditingViews {
-    let panels: SwiftPanels, assets: StripAssets
-    init(_ panels: SwiftPanels, _ assets: StripAssets) { (self.panels, self.assets) = (panels, assets) }
-
-    func take(_ marks: PageMarks) { panels.take(marks) }
-    func take(_ names: PageNames) { panels.take(names) }
-    func templateChanged() {
-        assets.templateChanged()
-        panels.templateChanged()
-    }
-}
-
 /// The book of a window on a Mac: with the compiler, the type check and the packages of the app, and its folders in ~/Library/Caches.
 extension BookEditing {
     convenience init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures: PictureLibraries?, facts: Data?) {
@@ -34,16 +20,7 @@ extension BookEditing {
                                     sdk: .inApp(),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.init(session, parts, template: template, syntheticPhotos: PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos"), isCopy: isCopy, pictures: pictures, facts: facts)
-        let panels = SwiftPanels(queue, self.pictures, declarations, sites, drawings)
-        panels.isReadOnly = session.isReadOnly
-        views = WindowViews(panels, StripAssets(queue, self.pictures))
     }
-
-    /// Every one that the app makes has them, by the initializer above.
-    private var windowViews: WindowViews { views as! WindowViews }
-    var panels: any BookPanels { windowViews.panels }
-    /// What the asset strip shows.
-    var assets: StripAssets { windowViews.assets }
 
     /// As `importFiles` of the module, onto the place of a drop.
     func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: DropPlace) async throws -> (words: String, sources: [String], isPlaced: Bool) {

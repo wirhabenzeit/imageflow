@@ -9,25 +9,12 @@ import ImageFlowEditing
 import ImageFlowPageChannel
 import ImageFlowPictures
 
-/// What a host shows of an open book beside its pages, as panels and an asset strip. The book keeps it and passes on what it has to hear.
-@MainActor
-public protocol BookEditingViews: AnyObject {
-    /// What the live page has marked.
-    func take(_ marks: PageMarks)
-    /// What the live page calls the sheets.
-    func take(_ names: PageNames)
-    /// The template, or what it declares, is another one.
-    func templateChanged()
-}
-
 /// An open book that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
-/// the page and the host. What a host shows of it besides is the affair of its `views`. It needs no window, and no compiler: the template is given to it.
+/// the page and the host. It needs no window, and no compiler: the template is given to it.
 @MainActor
 public final class BookEditing: DocumentHistory {
     public let session: BookSession
     public let queue: EditQueue
-    /// What the host shows of the book, if anything.
-    public var views: (any BookEditingViews)?
     /// Its drawings, made anew after each change.
     public let drawings: LocalDrawings
     /// Those of Apple Photos and Lightroom Classic, and those that are files; nil where the app could not set up its libraries.
@@ -58,6 +45,12 @@ public final class BookEditing: DocumentHistory {
 
     /// The live page is told of this book: so is what else shows it.
     public var onBook: ((AppBookChanged) -> Void)?
+    /// What the live page has marked on its sheet.
+    public var onMarks: ((PageMarks) -> Void)?
+    /// What the live page calls the sheets.
+    public var onNames: ((PageNames) -> Void)?
+    /// The template, or what it declares, is another one.
+    public var onTemplateChanged: (() -> Void)?
 
     private weak var page: PageChannel?
     private var latest: FollowerBook?
@@ -88,7 +81,7 @@ public final class BookEditing: DocumentHistory {
         declarations.onTemplate = { [weak self] in
             self?.drawings.templateChanged()
             self?.sites.lookSoon()
-            self?.views?.templateChanged()
+            self?.onTemplateChanged?()
         }
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
@@ -261,8 +254,8 @@ public final class BookEditing: DocumentHistory {
     /// A page of the window asks for its edits here, and gets every change of the book.
     public func connect(_ page: PageChannel) {
         self.page = page
-        page.observe(PageEventMarks.self) { [weak self] in self?.views?.take($0) }
-        page.observe(PageEventNames.self) { [weak self] in self?.views?.take($0) }
+        page.observe(PageEventMarks.self) { [weak self] in self?.onMarks?($0) }
+        page.observe(PageEventNames.self) { [weak self] in self?.onNames?($0) }
         page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
         page.answer(AppAsksSaveCaption.self) { [weak self] in await self?.caption(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
     }
