@@ -66,6 +66,8 @@ public final class PageChannel {
     public var onChange: ((_ connected: Bool) -> Void)?
     /// The user types, or a command of the Edit menu, an input method or dictation is about to change what is typed. Called before the page has it.
     public var onInput: (() -> Void)?
+    /// A request got no reply. Called after its sender has been told.
+    public var onFailure: ((_ kind: String, _ failure: PageFailure) -> Void)?
     /// Called before a request goes, for a sender that holds something back which the request must not overtake.
     public var beforeRequest: (() -> Void)?
 
@@ -273,7 +275,9 @@ public final class PageChannel {
         waiting[id] = Waiting(kind: kind, body: body, mustGo: mustGo, timer: timer) { [weak self] result in
             defer { self?.actionsMayBeDone() }
             switch result {
-            case .failure(let failure): completion(.failure(failure))
+            case .failure(let failure):
+                completion(.failure(failure))
+                self?.onFailure?(kind, failure)
             case .success(let data):
                 do { completion(.success(try JSONDecoder().decode(R.Reply.self, from: data))) }
                 catch { completion(.failure(PageFailure(code: .badPayload, message: "The answer to \(kind) cannot be read."))) }

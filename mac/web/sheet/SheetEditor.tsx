@@ -109,6 +109,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
     channel.answer('selectPage', ({ spread, page }) => ({ ok: lifecycle.selectPage(spread, page) }));
     channel.answer('showFinding', ({ spread, box, page }) => ({ ok: lifecycle.showFinding(spread && box ? { spread, box, page } : undefined) }));
     channel.answer('finishEditing', () => lifecycle.finishEditing());
+    channel.answer('discardEdits', () => ({ ok: queue.discard() }));
     channel.answer('editBarAction', ({ name, payload }) => bar.action(name, payload));
     channel.answer('selectOwner', (owner) => lifecycle.selectOwner(owner));
     const openEditor = async (request: EditorRequest) => ({ opened: await lifecycle.openEditor(request) });

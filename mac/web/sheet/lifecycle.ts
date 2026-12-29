@@ -80,7 +80,8 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
     const { sheet, ready, facts } = view();
     return !!sheet && ready?.spread === sheet.spread && ready.project === facts.summary?.id;
   };
-  /** Saves and closes the editor that is open and waits for every edit. It fails, with the app's words, if one was refused meanwhile. */
+  /** Saves and closes the editor that is open and waits for every edit. It fails, with the app's words, if one was refused meanwhile, and each time as long as the
+   * book has not confirmed what became of one (edits.ts). */
   async function finish(): Promise<{ revision?: string; spread?: string }> {
     // Before there is a book there is nothing to save, and a close does not wait for one.
     if (!view().facts.summary) return {};

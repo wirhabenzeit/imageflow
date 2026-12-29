@@ -48,6 +48,13 @@ public final class AssetStripModel {
     @ObservationIgnored public var viewOptionsBefore: (() -> AssetViewOptions?)?
     /// The key in the user defaults of the book whose View settings are loaded.
     @ObservationIgnored private var viewDefaultsKey: String?
+    /// The assets of each tab in the order of its tiles, whatever the search and the filter hide. A search only filters them; they are made again once `state` or
+    /// the setting they follow is another. Nil until a tab needs its own.
+    @ObservationIgnored private(set) var photoOrder: PhotoOrder?
+    @ObservationIgnored private var textOrder: (sort: AssetViewOptions.TextSort, texts: [TextAsset])?
+    @ObservationIgnored private var fileOrder: [FileAsset]?
+    /// What `sources` was made of; nil once the assets are others.
+    @ObservationIgnored private var sourcesOf: (tab: AssetKind, filter: Set<String>)?
 
     public init() {}
 
@@ -104,6 +111,10 @@ public final class AssetStripModel {
     /// The book or its assets changed.
     public func apply(_ state: AssetState) {
         let before = sections
+        if state.photos != self.state.photos { photoOrder = nil }
+        if state.texts != self.state.texts { textOrder = nil }
+        if state.fileList != self.state.fileList { fileOrder = nil }
+        sourcesOf = nil
         self.state = state
         declaredMarks = Set(state.photos.flatMap { $0.properties ?? [] }.compactMap(AssetViewOptions.Mark.init))
         let hasOtherOptions = loadViewOptions()
@@ -163,30 +174,73 @@ public final class AssetStripModel {
     private func list() {
         // The last file removed while its tab was open takes the tab with it.
         if activeTab == .file && !state.offersFiles { activeTab = .photo }
-        let photos = AssetListing.photos(state, filter: filter(of: .photo), search: searchText, view: viewOptions)
-        let texts = AssetListing.texts(state, filter: filter(of: .text), search: searchText, view: viewOptions)
-        let files = AssetListing.files(state, filter: filter(of: .file), search: searchText)
-        shown = [.photo: photos.count, .text: texts.count, .file: files.count]
-        let providers: [String?]
-        switch activeTab {
-        case .photo:
-            providers = state.photos.map(\.provider)
-            if isGrouped {
-                // The runs come from every photo in strip order, so a hidden photo still holds its day and the count.
-                let groups = AssetListing.groups(all: AssetListing.sorted(state.photos, by: viewOptions.photoSort), shown: photos, view: viewOptions)
-                let onlyUnused = activeFilter.placement == .unused && activeFilter.chips(for: .photo).count == 1
-                sections = groups.map { Section(label: $0.label, count: Self.count(shown: $0.photos.count, total: $0.total, onlyUnused: onlyUnused), assets: $0.photos.map(Asset.photo)) }
-            } else {
-                sections = [Section(label: nil, count: nil, assets: photos.map(Asset.photo))]
-            }
-        case .text:
-            providers = state.texts.map(\.provider)
-            sections = [Section(label: nil, count: nil, assets: texts.map(Asset.text))]
-        case .file:
-            providers = state.fileList.map(\.provider)
-            sections = [Section(label: nil, count: nil, assets: files.map(Asset.file))]
+        let state = state, search = AssetSearch(searchText)
+        // Of the tabs that are not open only the count is needed.
+        let photoFilter = filter(of: .photo), textFilter = filter(of: .text), fileFilter = filter(of: .file)
+        let isShownPhoto = { (photo: PhotoAsset) in photoFilter.matches(photo) && search.matches(photo) }
+        let isShownText = { (text: TextAsset) in textFilter.matches(text) && search.matches(text) }
+        let isShownFile = { (file: FileAsset) in fileFilter.matches(file) && search.matches(file) }
+        let photos: Int, texts: Int, files: Int
+        if activeTab == .photo {
+            let onlyUnused = photoFilter.placement == .unused && photoFilter.chips(for: .photo).count == 1
+            (sections, photos) = orderedPhotos().sections(onlyUnused: onlyUnused, where: isShownPhoto)
+        } else {
+            photos = state.photos.count(where: isShownPhoto)
         }
-        sources = AssetFilter.orderedSources(providers + activeFilter.sources.map { Optional($0) })
+        if activeTab == .text {
+            let shown = orderedTexts().filter(isShownText)
+            texts = shown.count
+            sections = [Section(label: nil, count: nil, assets: shown.map(Asset.text))]
+        } else {
+            texts = state.texts.count(where: isShownText)
+        }
+        if activeTab == .file {
+            let shown = orderedFiles().filter(isShownFile)
+            files = shown.count
+            sections = [Section(label: nil, count: nil, assets: shown.map(Asset.file))]
+        } else {
+            files = state.fileList.count(where: isShownFile)
+        }
+        shown = [.photo: photos, .text: texts, .file: files]
+        listSources()
+    }
+
+    private func listSources() {
+        let filter = activeFilter.sources
+        if let sourcesOf, sourcesOf == (activeTab, filter) { return }
+        let providers: [String?] = switch activeTab {
+        case .photo: state.photos.map(\.provider)
+        case .text: state.texts.map(\.provider)
+        case .file: state.fileList.map(\.provider)
+        }
+        sources = AssetFilter.orderedSources(providers + filter.map { Optional($0) })
+        sourcesOf = (activeTab, filter)
+    }
+
+    private func orderedPhotos() -> PhotoOrder {
+        let sort = viewOptions.photoSort, grouping = isGrouped ? viewOptions.grouping : .none, minutes = viewOptions.gapMinutes
+        if let photoOrder, photoOrder.sort == sort {
+            if photoOrder.grouping == grouping, grouping != .gap || photoOrder.gapMinutes == minutes { return photoOrder }
+            // Other groups of the same order.
+            let order = PhotoOrder(photoOrder.photos, sort: sort, grouping: grouping, gapMinutes: minutes)
+            self.photoOrder = order
+            return order
+        }
+        let order = PhotoOrder(AssetListing.sorted(state.photos, by: sort), sort: sort, grouping: grouping, gapMinutes: minutes)
+        photoOrder = order
+        return order
+    }
+    private func orderedTexts() -> [TextAsset] {
+        if let textOrder, textOrder.sort == viewOptions.textSort { return textOrder.texts }
+        let texts = AssetListing.sorted(state.texts, by: viewOptions.textSort)
+        textOrder = (viewOptions.textSort, texts)
+        return texts
+    }
+    private func orderedFiles() -> [FileAsset] {
+        if let fileOrder { return fileOrder }
+        let files = AssetListing.sorted(state.fileList)
+        fileOrder = files
+        return files
     }
     private static func count(shown: Int, total: Int, onlyUnused: Bool) -> String {
         (shown == total ? "\(total)" : "\(shown) of \(total)") + (onlyUnused ? " unused " : " ") + (shown == 1 && total == 1 ? "photo" : "photos")
@@ -212,6 +266,52 @@ public final class AssetStripModel {
 }
 
 extension AssetStripModel {
+    /// Every photo of the book in the order of the tiles, and the runs that they form: a day or a gap each, or all of them. The runs come from every photo, so a hidden
+    /// photo still holds its day and the count.
+    @MainActor
+    final class PhotoOrder {
+        private struct Run {
+            let label: String?
+            /// Where its photos are in `photos`.
+            let places: [Int]
+            let assets: [Asset]
+        }
+        let photos: [PhotoAsset]
+        let sort: AssetViewOptions.PhotoSort
+        let grouping: AssetViewOptions.Grouping
+        let gapMinutes: Int
+        private let runs: [Run]
+
+        /// `photos`: in the order of `sort`.
+        init(_ photos: [PhotoAsset], sort: AssetViewOptions.PhotoSort, grouping: AssetViewOptions.Grouping, gapMinutes: Int) {
+            (self.photos, self.sort, self.grouping, self.gapMinutes) = (photos, sort, grouping, gapMinutes)
+            guard grouping != .none else {
+                runs = [Run(label: nil, places: Array(photos.indices), assets: photos.map(Asset.photo))]
+                return
+            }
+            let places = Dictionary(zip(photos.map(\.id), photos.indices)) { first, _ in first }
+            runs = AssetListing.runs(photos, by: grouping, gapMinutes: gapMinutes).map { group in
+                Run(label: group.label, places: group.photos.compactMap { places[$0.id] }, assets: group.photos.map(Asset.photo))
+            }
+        }
+
+        /// What is left of the runs, and how many photos.
+        func sections(onlyUnused: Bool, where isShown: (PhotoAsset) -> Bool) -> (sections: [Section], count: Int) {
+            let shown = photos.map(isShown), count = shown.count { $0 }
+            guard grouping != .none else { return ([Section(label: nil, count: nil, assets: assets(of: runs[0], shown))], count) }
+            return (runs.compactMap { run in
+                let assets = assets(of: run, shown)
+                return assets.isEmpty ? nil : Section(label: run.label, count: AssetStripModel.count(shown: assets.count, total: run.assets.count, onlyUnused: onlyUnused), assets: assets)
+            }, count)
+        }
+        private func assets(of run: Run, _ shown: [Bool]) -> [Asset] {
+            let count = run.places.count { shown[$0] }
+            if count == run.places.count { return run.assets }
+            if count == 0 { return [] }
+            return zip(run.places, run.assets).compactMap { shown[$0] ? $1 : nil }
+        }
+    }
+
     /// An asset of any kind, as its tile and its menu need it.
     public enum Asset {
         case photo(PhotoAsset)

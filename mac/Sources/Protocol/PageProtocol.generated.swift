@@ -365,8 +365,10 @@ public struct PageEditing: Codable, Equatable, Sendable {
 
 public struct PagePending: Codable, Equatable, Sendable {
     public let active: Bool
-    public init(active: Bool) {
+    public var unconfirmed: String? = nil
+    public init(active: Bool, unconfirmed: String? = nil) {
         self.active = active
+        self.unconfirmed = unconfirmed
     }
 }
 
@@ -480,12 +482,14 @@ public struct AppAsksRequestEdit: AppAsk {
     public let operations: String
     public var label: String? = nil
     public var expects: PageEditBasis? = nil
-    public init(operationId: String, basedOn: String, operations: String, label: String? = nil, expects: PageEditBasis? = nil) {
+    public var answerOnly: Bool? = nil
+    public init(operationId: String, basedOn: String, operations: String, label: String? = nil, expects: PageEditBasis? = nil, answerOnly: Bool? = nil) {
         self.operationId = operationId
         self.basedOn = basedOn
         self.operations = operations
         self.label = label
         self.expects = expects
+        self.answerOnly = answerOnly
     }
 }
 
@@ -502,7 +506,8 @@ public struct AppAsksSaveCaption: AppAsk {
     public let box: String
     public var label: String? = nil
     public var ofPhoto: Bool? = nil
-    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil, ofPhoto: Bool? = nil) {
+    public var answerOnly: Bool? = nil
+    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil, ofPhoto: Bool? = nil, answerOnly: Bool? = nil) {
         self.operationId = operationId
         self.photo = photo
         self.caption = caption
@@ -513,6 +518,7 @@ public struct AppAsksSaveCaption: AppAsk {
         self.box = box
         self.label = label
         self.ofPhoto = ofPhoto
+        self.answerOnly = answerOnly
     }
 }
 
@@ -709,6 +715,13 @@ public struct PageAsksApplyChange: PageAsk {
 public struct PageAsksFinishEditing: PageAsk {
     public typealias Reply = PageFinished
     public static let operation = "finishEditing"
+    public init() {
+    }
+}
+
+public struct PageAsksDiscardEdits: PageAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "discardEdits"
     public init() {
     }
 }

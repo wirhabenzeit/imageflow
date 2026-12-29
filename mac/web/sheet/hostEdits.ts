@@ -7,6 +7,7 @@
 // the states of the book in both, so whatever is not newer than the page is left out.
 import type { CaptionRequest, EditOperation, HistoryState, ProjectChange, ProjectSummary } from '../../../src/desktop';
 import type { PageChannel } from '../../../src/page-channel';
+import type { AppAsks } from '../../../src/page-protocol';
 import type { PageSide, Project, RenderProject, SpreadState } from '../../../src/project';
 
 /** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what
@@ -18,14 +19,21 @@ export type EditBasis = {
   values?: ({ parameter: string; value?: unknown } | { photo: string; field: string; value?: unknown })[];
 };
 
+/** How an edit is asked for again whose answer did not come. `answerOnly`: another edit was sent since, over which it is not to be carried out now
+ * (`requestEdit` of src/page-protocol.ts). */
+export type AskedAgain = { timeoutMs: number; answerOnly: boolean };
+
 /** What the editor needs of a host that edits the book itself. */
 export type HostEdits = {
   /** The page shows what the edit changed when this resolves; `applied` is false for one that left the book as it was. A
    * refused edit rejects with the app's words and `code`. Without `expects` the edit is refused if its sheet has changed since
-   * the page's book; with it, if what it names is no longer so. */
-  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis }): Promise<{ applied: boolean; label?: string }>;
+   * the page's book; with it, if what it names is no longer so.
+   *
+   * Without an answer it rejects with an error of the channel (`isOutcomeUnknown`). The same object can then be asked `again`: it goes to the app as it
+   * went the first time, whatever the page shows by now, and the app does it once. */
+  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis; operationId?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** As `request`, for a caption. */
-  caption(request: CaptionRequest & { label?: string }): Promise<{ applied: boolean; label?: string }>;
+  caption(request: CaptionRequest & { label?: string; operationId?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;
   /** The editor shows this book from now on. */
@@ -133,20 +141,27 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
     return { applied: answer.outcome === 'applied', ...(answer.label ? { label: answer.label } : {}) };
   };
 
+  /** The edits as they were sent, by what the page asked for. */
+  const sent = new WeakMap<object, AppAsks['requestEdit' | 'saveCaption']['params']>();
+  async function ask<K extends 'requestEdit' | 'saveCaption'>(kind: K, edit: object, again: AskedAgain | undefined, make: (revision: string) => AppAsks[K]['params']) {
+    let params = sent.get(edit) as AppAsks[K]['params'] | undefined;
+    if (!params) {
+      if (revision === undefined) throw new Error('The editor has no open book.');
+      sent.set(edit, params = make(revision));
+    }
+    // The app may wait for the template to be read, up to 20 s, before it answers.
+    return answered(await channel.request(kind, again?.answerOnly ? { ...params, answerOnly: true } : params, { timeoutMs: again?.timeoutMs ?? 30_000 }));
+  }
+
   const edits: HostEdits = {
-    request: async ({ operations, label, expects }) => {
-      if (revision === undefined) throw new Error('The editor has no open book.');
+    request: (edit, again) => ask('requestEdit', edit, again, (basedOn) => {
+      const { operations, label, expects, operationId = crypto.randomUUID() } = edit;
       const { values, ...place } = expects ?? {};
-      const sent = expects && { ...place as Omit<EditBasis, 'values'>,
+      const basis = expects && { ...place as Omit<EditBasis, 'values'>,
         ...(values ? { values: values.map(({ value, ...of }): SentValue => ({ ...of, ...(value === undefined ? {} : { value: JSON.stringify(value) }) })) } : {}) };
-      // The app may wait for the template to be read, up to 20 s, before it answers.
-      return answered(await channel.request('requestEdit', { operationId: crypto.randomUUID(), basedOn: revision, operations: JSON.stringify(operations),
-        ...(label ? { label } : {}), ...(sent ? { expects: sent } : {}) }, { timeoutMs: 30_000 }));
-    },
-    caption: async (request) => {
-      if (revision === undefined) throw new Error('The editor has no open book.');
-      return answered(await channel.request('saveCaption', { operationId: crypto.randomUUID(), ...request }, { timeoutMs: 30_000 }));
-    },
+      return { operationId, basedOn, operations: JSON.stringify(operations), ...(label ? { label } : {}), ...(basis ? { expects: basis } : {}) };
+    }),
+    caption: (edit, again) => ask('saveCaption', edit, again, () => ({ operationId: crypto.randomUUID(), ...edit })),
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },
     adopted(summary) {
       shown = summary;

@@ -268,11 +268,12 @@ final class BookEditing: DocumentHistory {
         self.page = page
         page.observe(PageEventMarks.self) { [marked] in marked($0) }
         page.observe(PageEventNames.self) { [named] in named($0) }
-        page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", message: "The book is closed.") }
-        page.answer(AppAsksSaveCaption.self) { [weak self] in await self?.caption(from: $0) ?? PageEditAnswer(outcome: "refused", message: "The book is closed.") }
+        page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
+        page.answer(AppAsksSaveCaption.self) { [weak self] in await self?.caption(from: $0) ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
     }
 
     private func edit(from request: AppAsksRequestEdit) async -> PageEditAnswer {
+        if request.answerOnly == true { return await answer(await queue.answer(to: OperationID(request.operationId)).value) }
         guard case .array(let list)? = try? JSONParser.parse(request.operations) else { return refuse("INVALID_OPERATION", Self.unsupported) }
         let operations = list.items.map { EditOperation(Record($0.object ?? JObject([]))) }
         // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
@@ -281,8 +282,21 @@ final class BookEditing: DocumentHistory {
                                                       label: request.label, ifStale: rule))
         return await answer(outcome)
     }
-    /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
+    /// The captions that the page asked for, the last ones, with their answers. What a caption changes is worked out from the book as it is when it comes, so one that is
+    /// sent again would be another edit to the queue, which refuses that under the same id.
+    private var captions: [(request: AppAsksSaveCaption, answer: Task<PageEditAnswer, Never>)] = []
     private func caption(from request: AppAsksSaveCaption) async -> PageEditAnswer {
+        let isQuestion = request.answerOnly == true
+        if let known = captions.last(where: { $0.request.operationId == request.operationId && (isQuestion || $0.request == request) }) { return await known.answer.value }
+        if isQuestion { return await answer(await queue.answer(to: OperationID(request.operationId)).value) }
+        let made = Task { await make(request) }
+        captions.append((request, made))
+        // As many as the queue keeps.
+        if captions.count > 100 { captions.removeFirst() }
+        return await made.value
+    }
+    /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
+    private func make(_ request: AppAsksSaveCaption) async -> PageEditAnswer {
         let photo = ExactString(request.photo), sheet = ExactString(request.spread), page = request.page.flatMap(PageSide.init), box = ExactString(request.box), layout = ExactString(request.layout)
         let caption = EditOperation.setPhotoMetadata(request.photo, [(key: "caption", value: request.caption)]), label = request.label ?? "Caption updated"
         do {

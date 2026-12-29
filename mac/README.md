@@ -1087,6 +1087,8 @@ Where the change depends on the book, the page does not work it out but says wha
 first caption of a photo switches on that the box prints it, `LiveBook.captionSwitch`), a layout chosen in the menu of a sheet (`chooseLayout`, carried out as a choice of the Layouts panel),
 and Place on Current Spread, which never reaches the page (`LiveBook.plan(dropping:)`, as a drop). A turn or a flip is an operation of its own (`turn_photo`).
 
+Each page edit carries a client-generated `operationId` (`edits.ts`, `hostEdits.ts`). Confirmed host refusals are reported once, whereas a transport timeout or lost reply stays unresolved until reconciled with the host (`EditQueue`'s per-operation answer cache and `BookEditing`'s caption answer cache guarantee retries and late replies never double-apply or add a second undo step; if later edits already went out, reconciliation queries with `answerOnly` so a dropped older edit cannot overwrite newer work). Save, close, navigation, and agent access (`WindowForAgents`) see unconfirmed edits and offer Try Again / Discard / Cancel recovery when reconciliation fails.
+
 ### Menus of the page
 
 The page has the entries of its menus and their words, the app shows them: the page asks it with `showMenu` (`web/page-menus.ts`, `web/sheet/boxMenu.ts`, `sheetMenu.ts`, `PageMenu`). Its menus are the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
@@ -1530,7 +1532,7 @@ library at each launch.
 ### Under an `NSDocument`
 
 `BookDocument` in `Sources/App` is this class. Its data is the session, and it never lets AppKit write the package:
-AppKit's own `writeSafely` replaces the whole folder.
+AppKit's own `writeSafely` replaces the whole folder. For the full save, file-coordination, close, and termination contract between `BookDocument` and `BookSession`, see [the document save contract](../docs/development/document-save-contract.md).
 
 | `NSDocument` | does |
 |---|---|

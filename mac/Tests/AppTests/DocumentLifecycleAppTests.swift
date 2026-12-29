@@ -8,11 +8,11 @@ import ImageFlowOpenBook
 import ImageFlowUI
 import XCTest
 
-/// A book as a document of the app: opened, saved, moved, changed by other programs, copied and closed, with what the user is asked meanwhile (mac/checks/swift-document.mjs).
+/// Tests of books as documents that make saves fail and answer what the user is asked.
 ///
 /// A save fails here because the folder takes no changes. The app says so with a beep, as it does for a user: `NSSound.beep` goes by no port.
 @MainActor
-final class DocumentLifecycleAppTests: AppTestCase {
+class DocumentAppTestCase: AppTestCase {
     private var refusals: [String] = [], locked: Set<URL> = []
 
     override func setUp() async throws {
@@ -21,7 +21,8 @@ final class DocumentLifecycleAppTests: AppTestCase {
     }
     /// Also after a test that failed: the books can be written again, and no question keeps one open.
     override func tearDown() async throws {
-        for folder in locked { try lock(folder, false) }
+        // One that was moved has been unlocked where it is now.
+        for folder in locked where FileManager.default.fileExists(atPath: folder.path) { try lock(folder, false) }
         for document in controller.books { try await letGo(document) }
         UnsavedSheet.place = nil
         BookDocument.placeOfDuplicate = nil
@@ -29,6 +30,74 @@ final class DocumentLifecycleAppTests: AppTestCase {
         try await super.tearDown()
     }
 
+    /// Closes a book whose test has failed: one that cannot be saved would ask, and stay open for all tests that follow.
+    func letGo(_ document: BookDocument) async throws {
+        guard let window = document.book?.bookWindow, document.problem != nil || window.attachedSheet != nil else { return }
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        try await wait(for: "the question is over") { window.attachedSheet == nil && document.closing == nil && !controller.isQuitting }
+        window.performClose(nil)
+        try await wait(for: "the book is let go") {
+            buttons(window).first { $0.title == "Don’t Save" }?.performClick(nil)
+            return !controller.books.contains { $0 === document }
+        }
+    }
+    /// As `open`, with what the controller answers, and without waiting for the window.
+    func request(_ folder: URL) async -> (document: BookDocument?, wasOpen: Bool, error: (any Error)?) {
+        await withCheckedContinuation { answer in
+            controller.openDocument(withContentsOf: folder, display: true) { document, wasOpen, error in answer.resume(returning: (document as? BookDocument, wasOpen, error)) }
+        }
+    }
+    /// An edit from elsewhere than the window: these words after the title.
+    func append(_ words: String, _ document: BookDocument) async throws {
+        let snapshot = await document.session.current.snapshot
+        let before = (try JSONSerialization.jsonObject(with: snapshot.project) as? [String: Any])?["title"] as? String ?? ""
+        let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(before + " " + words))])))
+        if case .refused(let refusal) = await document.editing.queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([edit]), label: "Add Line", ifStale: .apply)) { throw EditorError(refusal.message) }
+    }
+    func title(_ folder: URL) throws -> String { try project(of: folder)["title"] as? String ?? "" }
+    func write(_ project: [String: Any], _ folder: URL) throws {
+        try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"))
+    }
+    /// The folder of a book takes no new files, and so no save, or takes them again. Not by its permissions: a run that is stopped here would leave a folder that the next one cannot delete.
+    func lock(_ folder: URL, _ isLocked: Bool = true) throws {
+        if isLocked { locked.insert(folder) } else { locked.remove(folder) }
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = (isLocked ? ["+a", "everyone deny add_file,add_subdirectory"] : ["-N"]) + [folder.path, folder.appendingPathComponent("texts").path]
+        try chmod.run()
+        chmod.waitUntilExit()
+        XCTAssertEqual(chmod.terminationStatus, 0)
+    }
+    func move(_ document: BookDocument, to place: URL) async throws {
+        let problem: (any Error)? = await withCheckedContinuation { answer in document.move(to: place) { answer.resume(returning: $0) } }
+        if let problem { throw problem }
+    }
+
+    func saved(_ document: BookDocument) async throws {
+        try await wait(for: "the book is saved") { await !document.session.current.hasUnsavedEdits && !document.hasUnsavedEdits && document.problem == nil && document.book?.bookWindow.isDocumentEdited == false }
+    }
+    func failing(_ document: BookDocument) async throws {
+        try await wait(for: "a save that failed") { document.problem != nil && document.book?.bookWindow.isDocumentEdited == true }
+    }
+    func gone(_ document: BookDocument) async throws { try await wait(for: "the book is closed") { !controller.books.contains { $0 === document } } }
+
+    // The questions about a book are sheets of its window, which no port answers.
+    func all<View: NSView>(_ kind: View.Type, in view: NSView?) -> [View] { view.map { ($0 as? View).map { [$0] } ?? $0.subviews.flatMap { all(kind, in: $0) } } ?? [] }
+    func buttons(_ window: NSWindow) -> [NSButton] { all(NSButton.self, in: window.attachedSheet?.contentView).filter { !$0.title.isEmpty && !$0.isHidden } }
+    func texts(_ window: NSWindow) -> [String] { all(NSTextField.self, in: window.attachedSheet?.contentView).map(\.stringValue) }
+    /// Answers the question that is there or comes, and waits until it is taken down.
+    func press(_ title: String, _ window: NSWindow) async throws {
+        try await wait(for: "the button " + title) { buttons(window).contains { $0.title == title } }
+        let sheet = window.attachedSheet
+        buttons(window).first { $0.title == title }?.performClick(nil)
+        try await wait(for: "the answer is taken") { window.attachedSheet !== sheet }
+    }
+    func redo(_ bar: MenuBar) throws -> NSMenuItem { try XCTUnwrap(bar.items("Edit").first { $0.action == #selector(BookDocumentWindow.redoBook(_:)) }) }
+}
+
+/// A book as a document of the app: opened, saved, moved, changed by other programs, copied and closed, with what the user is asked meanwhile (mac/checks/swift-document.mjs).
+@MainActor
+final class DocumentLifecycleAppTests: DocumentAppTestCase {
     // MARK: Opening
 
     func testABookIsOpenedInPlaceAndOnce() async throws {
@@ -457,71 +526,5 @@ final class DocumentLifecycleAppTests: AppTestCase {
         try await save(second.document)
         XCTAssertTrue(try title(beta).hasSuffix("edit that keeps the app open"))
     }
-}
-
-private extension DocumentLifecycleAppTests {
-    /// Closes a book whose test has failed: one that cannot be saved would ask, and stay open for all tests that follow.
-    func letGo(_ document: BookDocument) async throws {
-        guard let window = document.book?.bookWindow, document.problem != nil || window.attachedSheet != nil else { return }
-        if let sheet = window.attachedSheet { window.endSheet(sheet) }
-        try await wait(for: "the question is over") { window.attachedSheet == nil && document.closing == nil && !controller.isQuitting }
-        window.performClose(nil)
-        try await wait(for: "the book is let go") {
-            buttons(window).first { $0.title == "Don’t Save" }?.performClick(nil)
-            return !controller.books.contains { $0 === document }
-        }
-    }
-    /// As `open`, with what the controller answers, and without waiting for the window.
-    func request(_ folder: URL) async -> (document: BookDocument?, wasOpen: Bool, error: (any Error)?) {
-        await withCheckedContinuation { answer in
-            controller.openDocument(withContentsOf: folder, display: true) { document, wasOpen, error in answer.resume(returning: (document as? BookDocument, wasOpen, error)) }
-        }
-    }
-    /// An edit from elsewhere than the window: these words after the title.
-    func append(_ words: String, _ document: BookDocument) async throws {
-        let snapshot = await document.session.current.snapshot
-        let before = (try JSONSerialization.jsonObject(with: snapshot.project) as? [String: Any])?["title"] as? String ?? ""
-        let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(before + " " + words))])))
-        if case .refused(let refusal) = await document.editing.queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([edit]), label: "Add Line", ifStale: .apply)) { throw EditorError(refusal.message) }
-    }
-    func title(_ folder: URL) throws -> String { try project(of: folder)["title"] as? String ?? "" }
-    func write(_ project: [String: Any], _ folder: URL) throws {
-        try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"))
-    }
-    /// The folder of a book takes no new files, and so no save, or takes them again. Not by its permissions: a run that is stopped here would leave a folder that the next one cannot delete.
-    func lock(_ folder: URL, _ isLocked: Bool = true) throws {
-        if isLocked { locked.insert(folder) } else { locked.remove(folder) }
-        let chmod = Process()
-        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
-        chmod.arguments = (isLocked ? ["+a", "everyone deny add_file,add_subdirectory"] : ["-N"]) + [folder.path, folder.appendingPathComponent("texts").path]
-        try chmod.run()
-        chmod.waitUntilExit()
-        XCTAssertEqual(chmod.terminationStatus, 0)
-    }
-    func move(_ document: BookDocument, to place: URL) async throws {
-        let problem: (any Error)? = await withCheckedContinuation { answer in document.move(to: place) { answer.resume(returning: $0) } }
-        if let problem { throw problem }
-    }
-
-    func saved(_ document: BookDocument) async throws {
-        try await wait(for: "the book is saved") { await !document.session.current.hasUnsavedEdits && !document.hasUnsavedEdits && document.problem == nil && document.book?.bookWindow.isDocumentEdited == false }
-    }
-    func failing(_ document: BookDocument) async throws {
-        try await wait(for: "a save that failed") { document.problem != nil && document.book?.bookWindow.isDocumentEdited == true }
-    }
-    func gone(_ document: BookDocument) async throws { try await wait(for: "the book is closed") { !controller.books.contains { $0 === document } } }
-
-    // The questions about a book are sheets of its window, which no port answers.
-    func all<View: NSView>(_ kind: View.Type, in view: NSView?) -> [View] { view.map { ($0 as? View).map { [$0] } ?? $0.subviews.flatMap { all(kind, in: $0) } } ?? [] }
-    func buttons(_ window: NSWindow) -> [NSButton] { all(NSButton.self, in: window.attachedSheet?.contentView).filter { !$0.title.isEmpty && !$0.isHidden } }
-    func texts(_ window: NSWindow) -> [String] { all(NSTextField.self, in: window.attachedSheet?.contentView).map(\.stringValue) }
-    /// Answers the question that is there or comes, and waits until it is taken down.
-    func press(_ title: String, _ window: NSWindow) async throws {
-        try await wait(for: "the button " + title) { buttons(window).contains { $0.title == title } }
-        let sheet = window.attachedSheet
-        buttons(window).first { $0.title == title }?.performClick(nil)
-        try await wait(for: "the answer is taken") { window.attachedSheet !== sheet }
-    }
-    func redo(_ bar: MenuBar) throws -> NSMenuItem { try XCTUnwrap(bar.items("Edit").first { $0.action == #selector(BookDocumentWindow.redoBook(_:)) }) }
 }
 #endif
