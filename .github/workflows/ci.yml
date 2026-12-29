@@ -109,9 +109,9 @@ jobs:
           path: |
             .build/xcode
             .build/mac-agent-helper
-          key: ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-app-build-
       # The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
       - run: npm run build

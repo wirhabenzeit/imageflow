@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class CanvasAccessibilityTests: XCTestCase {
     private func makeCanvas(sheets count: Int) -> (window: NSWindow, view: CanvasScrollView) {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let rect = NSRect(x: 100, y: 200, width: 700, height: 900)
         let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
