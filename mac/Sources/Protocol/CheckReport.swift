@@ -1,5 +1,5 @@
 /// What a check of the book found.
-public struct CheckReport: Equatable {
+public struct CheckReport: Equatable, Sendable {
     public var state: String? = nil
     public var revision: String? = nil
     public var issues: [CheckFinding]? = nil
@@ -11,7 +11,7 @@ public struct CheckReport: Equatable {
     }
 }
 
-public struct CheckFinding: Equatable {
+public struct CheckFinding: Equatable, Sendable {
     public var code: String? = nil
     public var stage: String? = nil
     public let severity: String
@@ -34,7 +34,7 @@ public struct CheckFinding: Equatable {
     }
 }
 
-public struct FindingPlace: Codable, Equatable {
+public struct FindingPlace: Codable, Equatable, Sendable {
     public var spread: String? = nil
     public var cover: Bool? = nil
     public var page: String? = nil

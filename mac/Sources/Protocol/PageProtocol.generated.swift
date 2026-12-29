@@ -15,7 +15,7 @@ public enum PageProtocol {
     public static let reservedForPage: [String] = []
 }
 
-public enum PageErrorCode: String, Codable, Equatable {
+public enum PageErrorCode: String, Codable, Equatable, Sendable {
     case pageGone = "page-gone"
     case closed
     case tooLarge = "too-large"
@@ -28,7 +28,7 @@ public enum PageErrorCode: String, Codable, Equatable {
     case unavailable
 }
 
-public struct CanvasGuideShape: Codable, Equatable {
+public struct CanvasGuideShape: Codable, Equatable, Sendable {
     public let kind: String
     public let x: Double
     public let y: Double
@@ -43,7 +43,7 @@ public struct CanvasGuideShape: Codable, Equatable {
     }
 }
 
-public struct EditBarButton: Codable, Equatable {
+public struct EditBarButton: Codable, Equatable, Sendable {
     public let id: String
     public let label: String
     public var symbol: String? = nil
@@ -58,7 +58,7 @@ public struct EditBarButton: Codable, Equatable {
     }
 }
 
-public struct EditBarRect: Codable, Equatable {
+public struct EditBarRect: Codable, Equatable, Sendable {
     public let x: Double
     public let y: Double
     public let width: Double
@@ -71,7 +71,7 @@ public struct EditBarRect: Codable, Equatable {
     }
 }
 
-public struct EditBarDraft: Codable, Equatable {
+public struct EditBarDraft: Codable, Equatable, Sendable {
     public let field: String
     public let session: String
     public let text: String
@@ -84,7 +84,7 @@ public struct EditBarDraft: Codable, Equatable {
     }
 }
 
-public struct EditBarReport: Codable, Equatable {
+public struct EditBarReport: Codable, Equatable, Sendable {
     public let kind: String
     public let version: Int
     public var label: String? = nil
@@ -131,21 +131,21 @@ public struct EditBarReport: Codable, Equatable {
     }
 }
 
-public struct PageActionResult: Codable, Equatable {
+public struct PageActionResult: Codable, Equatable, Sendable {
     public let ok: Bool
     public init(ok: Bool) {
         self.ok = ok
     }
 }
 
-public struct PagePong: Codable, Equatable {
+public struct PagePong: Codable, Equatable, Sendable {
     public let text: String
     public init(text: String) {
         self.text = text
     }
 }
 
-public struct PageMenuItem: Codable, Equatable {
+public struct PageMenuItem: Codable, Equatable, Sendable {
     public var id: String? = nil
     public var label: String? = nil
     public var enabled: Bool? = nil
@@ -160,7 +160,7 @@ public struct PageMenuItem: Codable, Equatable {
     }
 }
 
-public struct PageMarkOwner: Codable, Equatable {
+public struct PageMarkOwner: Codable, Equatable, Sendable {
     public let type: String
     public let id: String
     public init(type: String, id: String) {
@@ -169,7 +169,7 @@ public struct PageMarkOwner: Codable, Equatable {
     }
 }
 
-public struct PageMark: Codable, Equatable {
+public struct PageMark: Codable, Equatable, Sendable {
     public let edits: [String]
     public let occurrence: Int
     public let order: Int
@@ -182,7 +182,7 @@ public struct PageMark: Codable, Equatable {
     }
 }
 
-public struct PageMarkedPlace: Codable, Equatable {
+public struct PageMarkedPlace: Codable, Equatable, Sendable {
     public var page: String? = nil
     public let layout: String
     public let targets: [PageMark]
@@ -193,7 +193,7 @@ public struct PageMarkedPlace: Codable, Equatable {
     }
 }
 
-public struct PageMarks: Codable, Equatable {
+public struct PageMarks: Codable, Equatable, Sendable {
     public let spread: String
     public let places: [PageMarkedPlace]
     public init(spread: String, places: [PageMarkedPlace]) {
@@ -202,7 +202,7 @@ public struct PageMarks: Codable, Equatable {
     }
 }
 
-public struct SheetPlace: Codable, Equatable {
+public struct SheetPlace: Codable, Equatable, Sendable {
     public let kind: String
     public let id: String
     public var page: String? = nil
@@ -221,7 +221,7 @@ public struct SheetPlace: Codable, Equatable {
     }
 }
 
-public struct SheetPlaces: Codable, Equatable {
+public struct SheetPlaces: Codable, Equatable, Sendable {
     public let spread: String
     public let places: [SheetPlace]
     public init(spread: String, places: [SheetPlace]) {
@@ -230,7 +230,7 @@ public struct SheetPlaces: Codable, Equatable {
     }
 }
 
-public struct PageEditBasisBox: Codable, Equatable {
+public struct PageEditBasisBox: Codable, Equatable, Sendable {
     public let id: String
     public let kind: String
     public var source: String? = nil
@@ -241,7 +241,7 @@ public struct PageEditBasisBox: Codable, Equatable {
     }
 }
 
-public struct PageEditBasisValue: Codable, Equatable {
+public struct PageEditBasisValue: Codable, Equatable, Sendable {
     public var parameter: String? = nil
     public var photo: String? = nil
     public var field: String? = nil
@@ -254,7 +254,7 @@ public struct PageEditBasisValue: Codable, Equatable {
     }
 }
 
-public struct PageEditBasis: Codable, Equatable {
+public struct PageEditBasis: Codable, Equatable, Sendable {
     public let sheet: String
     public var page: String? = nil
     public let layout: String
@@ -269,7 +269,7 @@ public struct PageEditBasis: Codable, Equatable {
     }
 }
 
-public struct PageEditAnswer: Codable, Equatable {
+public struct PageEditAnswer: Codable, Equatable, Sendable {
     public let outcome: String
     public var label: String? = nil
     public var code: String? = nil
@@ -282,21 +282,21 @@ public struct PageEditAnswer: Codable, Equatable {
     }
 }
 
-public struct PageMenuChoice: Codable, Equatable {
+public struct PageMenuChoice: Codable, Equatable, Sendable {
     public var id: String? = nil
     public init(id: String? = nil) {
         self.id = id
     }
 }
 
-public struct PageSourceAnswer: Codable, Equatable {
+public struct PageSourceAnswer: Codable, Equatable, Sendable {
     public var error: String? = nil
     public init(error: String? = nil) {
         self.error = error
     }
 }
 
-public struct PageSelection: Codable, Equatable {
+public struct PageSelection: Codable, Equatable, Sendable {
     public let opened: Bool
     public var reason: String? = nil
     public var kind: String? = nil
@@ -309,28 +309,28 @@ public struct PageSelection: Codable, Equatable {
     }
 }
 
-public struct PageOpenedEditor: Codable, Equatable {
+public struct PageOpenedEditor: Codable, Equatable, Sendable {
     public let opened: Bool
     public init(opened: Bool) {
         self.opened = opened
     }
 }
 
-public struct PageDrafts: Codable, Equatable {
+public struct PageDrafts: Codable, Equatable, Sendable {
     public let json: String?
     public init(json: String?) {
         self.json = json
     }
 }
 
-public struct PageTookChange: Codable, Equatable {
+public struct PageTookChange: Codable, Equatable, Sendable {
     public let taken: Bool
     public init(taken: Bool) {
         self.taken = taken
     }
 }
 
-public struct PageFinished: Codable, Equatable {
+public struct PageFinished: Codable, Equatable, Sendable {
     public var revision: String? = nil
     public var spread: String? = nil
     public init(revision: String? = nil, spread: String? = nil) {
@@ -339,7 +339,7 @@ public struct PageFinished: Codable, Equatable {
     }
 }
 
-public struct PageOpenedSheet: Codable, Equatable {
+public struct PageOpenedSheet: Codable, Equatable, Sendable {
     public var spread: String? = nil
     public var revision: String? = nil
     public init(spread: String? = nil, revision: String? = nil) {
@@ -348,7 +348,7 @@ public struct PageOpenedSheet: Codable, Equatable {
     }
 }
 
-public struct PageEditing: Codable, Equatable {
+public struct PageEditing: Codable, Equatable, Sendable {
     public let active: Bool
     public var label: String? = nil
     public var spread: String? = nil
@@ -363,21 +363,21 @@ public struct PageEditing: Codable, Equatable {
     }
 }
 
-public struct PagePending: Codable, Equatable {
+public struct PagePending: Codable, Equatable, Sendable {
     public let active: Bool
     public init(active: Bool) {
         self.active = active
     }
 }
 
-public struct PageTyping: Codable, Equatable {
+public struct PageTyping: Codable, Equatable, Sendable {
     public let active: Bool
     public init(active: Bool) {
         self.active = active
     }
 }
 
-public struct PageSelected: Codable, Equatable {
+public struct PageSelected: Codable, Equatable, Sendable {
     public let spread: String
     public var page: String? = nil
     public init(spread: String, page: String? = nil) {
@@ -386,7 +386,7 @@ public struct PageSelected: Codable, Equatable {
     }
 }
 
-public struct PageEditedPlace: Codable, Equatable {
+public struct PageEditedPlace: Codable, Equatable, Sendable {
     public let x: Double
     public let y: Double
     public let width: Double
@@ -399,7 +399,7 @@ public struct PageEditedPlace: Codable, Equatable {
     }
 }
 
-public struct PageEdited: Codable, Equatable {
+public struct PageEdited: Codable, Equatable, Sendable {
     public let spread: String
     public var place: PageEditedPlace? = nil
     public init(spread: String, place: PageEditedPlace? = nil) {
@@ -408,7 +408,7 @@ public struct PageEdited: Codable, Equatable {
     }
 }
 
-public struct PageCarrying: Codable, Equatable {
+public struct PageCarrying: Codable, Equatable, Sendable {
     public let active: Bool
     public var kind: String? = nil
     public var source: String? = nil
@@ -425,7 +425,7 @@ public struct PageCarrying: Codable, Equatable {
     }
 }
 
-public struct PageNames: Codable, Equatable {
+public struct PageNames: Codable, Equatable, Sendable {
     public let revision: String
     public let names: [String: String]
     public init(revision: String, names: [String: String]) {
@@ -434,7 +434,7 @@ public struct PageNames: Codable, Equatable {
     }
 }
 
-public struct PagePresentation: Codable, Equatable {
+public struct PagePresentation: Codable, Equatable, Sendable {
     public var spread: String? = nil
     public let ended: Bool
     public init(spread: String? = nil, ended: Bool) {
@@ -443,14 +443,14 @@ public struct PagePresentation: Codable, Equatable {
     }
 }
 
-public struct PageNote: Codable, Equatable {
+public struct PageNote: Codable, Equatable, Sendable {
     public let text: String
     public init(text: String) {
         self.text = text
     }
 }
 
-public struct AppBookChanged: Codable, Equatable {
+public struct AppBookChanged: Codable, Equatable, Sendable {
     public let id: String
     public let order: Int
     public init(id: String, order: Int) {

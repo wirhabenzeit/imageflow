@@ -126,7 +126,7 @@ public struct EditorRequestRule: Sendable {
 /// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
 /// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
 /// WebRTC over TCP.
-public enum HiddenPageProxy: Equatable {
+public enum HiddenPageProxy: Equatable, Sendable {
     static let nowhere = "127.0.0.1:9"
     /// The allowed origins are reached directly.
     case fixed(bypass: String)
@@ -180,7 +180,7 @@ public final class HiddenPageRule: @unchecked Sendable {
 
     public static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
 
-    public enum Access: Equatable {
+    public enum Access: Equatable, Sendable {
         case refused
         /// Answered by the app: what the page itself made, or what the app serves for it.
         case own
@@ -343,7 +343,7 @@ public final class HiddenPageJob<Value: Sendable> {
 }
 
 /// The deadline and the size a job asked for, within what the app gives any job.
-public struct HiddenPageLimits: Equatable {
+public struct HiddenPageLimits: Equatable, Sendable {
     public let timeout: Duration
     /// In UTF-16 code units, as JavaScript counts a string.
     public let maxLength: Int

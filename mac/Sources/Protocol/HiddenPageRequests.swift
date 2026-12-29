@@ -1,6 +1,6 @@
 // The jobs on a page of the app's browser engine that is never shown (`HiddenPageHost`).
 
-public struct OpenHiddenPageRequest: Equatable {
+public struct OpenHiddenPageRequest: Equatable, Sendable {
     public let page: String
     public let script: String
     public let timeoutMs: Int
@@ -23,7 +23,7 @@ public struct OpenHiddenPageRequest: Equatable {
     }
 }
 
-public struct EvaluateHiddenPageRequest: Equatable {
+public struct EvaluateHiddenPageRequest: Equatable, Sendable {
     public let page: String
     public let script: String
     public let timeoutMs: Int
@@ -37,7 +37,7 @@ public struct EvaluateHiddenPageRequest: Equatable {
     }
 }
 
-public struct PrintHiddenPageRequest: Equatable {
+public struct PrintHiddenPageRequest: Equatable, Sendable {
     public let page: String
     public let path: String
     public let timeoutMs: Int
@@ -60,7 +60,7 @@ public struct PrintHiddenPageRequest: Equatable {
     }
 }
 
-public struct HiddenPageReply: Equatable {
+public struct HiddenPageReply: Equatable, Sendable {
     public var value: String? = nil
     public var failure: String? = nil
     public var message: String? = nil
