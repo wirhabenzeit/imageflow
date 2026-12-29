@@ -150,10 +150,7 @@ public struct SettingControl: View {
         }
     }
 
-    private var name: some View {
-        let view = PanelLabel(label)
-        return isInRow ? AnyView(view.fixedSize()) : AnyView(view)
-    }
+    private var name: some View { PanelLabel(label).fixedSize(horizontal: isInRow, vertical: isInRow) }
 
     @ViewBuilder private var number: some View {
         let field = HStack(spacing: 4) {
@@ -323,6 +320,21 @@ private struct DateField: View {
 }
 #endif
 
+extension SettingList {
+    struct Row: Identifiable, Equatable {
+        /// The item's own ID, with which its row keeps its view and the focus in it wherever the item goes. One without an ID, or with that of an item before it, has its place.
+        enum ID: Hashable { case item(ExactString), place(Int) }
+        let id: ID, index: Int, isOpen: Bool
+    }
+    var rows: [Row] {
+        var known: Set<ExactString> = []
+        return items.enumerated().map { index, item in
+            let own = Self.id(item)
+            return Row(id: own.flatMap { known.insert($0).inserted ? .item($0) : nil } ?? .place(index), index: index, isOpen: own != nil && own == openID)
+        }
+    }
+}
+
 /// A row for each item, which opens to its fields.
 private struct ListControl: View {
     let state: SettingState
@@ -334,9 +346,9 @@ private struct ListControl: View {
             PanelLabel(state.field.label)
             if !list.items.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.items.enumerated()), id: \.offset) { index, item in
-                        if index > 0 { Divider() }
-                        ListItemRow(list: list, index: index, isOpen: list.openID != nil && SettingList.id(item) == list.openID, min: min, max: max)
+                    ForEach(list.rows) { row in
+                        if row.index > 0 { Divider() }
+                        ListItemRow(list: list, index: row.index, isOpen: row.isOpen, min: min, max: max)
                     }
                 }
                 .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))

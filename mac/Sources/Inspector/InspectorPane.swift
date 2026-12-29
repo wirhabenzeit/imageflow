@@ -18,24 +18,13 @@ public final class InspectorPane: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var scrollView: NSScrollView? {
-        func find(_ view: NSView) -> NSScrollView? { view.subviews.lazy.compactMap { $0 as? NSScrollView ?? find($0) }.first }
-        return find(host)
-    }
-    /// The height that the sections need together, that of the whole document, and that of what is in view, for checks.
+    /// The height that the sections need together, that of the whole document, and that of what is in view, for checks. All but the first are 0 outside of them.
     public var contentHeight: CGFloat { sections.height }
-    public var documentHeight: CGFloat { scrollView?.documentView?.frame.height ?? 0 }
-    public var viewportHeight: CGFloat { scrollView?.contentSize.height ?? 0 }
+    public var documentHeight: CGFloat { sections.scrolled?.contentSize.height ?? 0 }
+    public var viewportHeight: CGFloat { sections.scrolled?.visibleRect.height ?? 0 }
     /// Where the first section begins, in the window.
-    public var contentTop: CGFloat { scrollView?.documentView.map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
-    /// The scroll view goes on under the toolbar: at rest its content is that much further down.
-    private var topInset: CGFloat { scrollView?.contentView.contentInsets.top ?? 0 }
-    /// From the first section at the toolbar's lower edge, which is 0.
-    public var scrollOffset: CGFloat { (scrollView?.contentView.bounds.minY ?? 0) + topInset }
-    public func scroll(to y: CGFloat) {
-        guard let scrollView else { return }
-        let furthest = max(0, documentHeight - viewportHeight + topInset)
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), furthest) - topInset))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
+    public var contentTop: CGFloat { sections.scrolled.map { convert(bounds, to: nil).maxY + $0.contentOffset.y } ?? 0 }
+    /// From the first section at the toolbar's lower edge, which is 0: the scroll view goes on under the toolbar, and at rest its content is that much further down.
+    public var scrollOffset: CGFloat { sections.scrolled.map { $0.contentOffset.y + $0.contentInsets.top } ?? 0 }
+    public func scroll(to y: CGFloat) { sections.scroll(to: y) }
 }

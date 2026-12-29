@@ -1,4 +1,3 @@
-import CoreGraphics
 import Observation
 import SwiftUI
 
@@ -35,15 +34,17 @@ public final class KeptContents {
     public var isEnabled = true
     public private(set) var title = ""
     public private(set) var rows: [KeptContentRow] = []
-    public private(set) var thumbnails: [CGImage?] = []
+    /// The thumbnail file of each row, where it has one.
+    public private(set) var thumbnailPaths: [String?] = []
 
     public init(_ preference: String) { fold = PanelFold(preference) }
 
     public func apply(title next: String, rows nextRows: [KeptContentRow]) {
         if title != next { title = next }
-        guard rows != nextRows else { return }
-        thumbnails = nextRows.map { $0.photo.flatMap { thumbnailPath?($0) }.flatMap(ThumbnailLoader.load(contentsOfFile:)) }
-        rows = nextRows
+        // A photo may have its thumbnail only now.
+        let nextPaths = nextRows.map { $0.photo.flatMap { thumbnailPath?($0) } }
+        if thumbnailPaths != nextPaths { thumbnailPaths = nextPaths }
+        if rows != nextRows { rows = nextRows }
     }
 }
 
@@ -55,10 +56,10 @@ public struct KeptContentsView: View {
         @Bindable var fold = model.fold
         PanelSection(title: model.title, isOpen: $fold.isOpen) {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(zip(model.rows, model.thumbnails).enumerated()), id: \.offset) { index, entry in
-                    let (row, image) = entry
+                ForEach(Array(zip(model.rows, model.thumbnailPaths).enumerated()), id: \.offset) { index, entry in
+                    let (row, path) = entry
                     HStack(alignment: .top, spacing: 8) {
-                        PanelThumbnail(image: image, symbol: row.photo == nil ? "doc.text" : "photo")
+                        FileThumbnail(path: path, symbol: row.photo == nil ? "doc.text" : "photo")
                         VStack(alignment: .leading, spacing: 1) {
                             PanelLabel(row.name).help(row.name)
                             Text(row.place).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
