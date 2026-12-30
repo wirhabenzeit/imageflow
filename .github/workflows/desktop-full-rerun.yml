@@ -2,6 +2,7 @@ name: Rerun unstarted nightly jobs
 
 # GitHub sometimes has no macOS arm64 runner for a job of the nightly suite: the job is cancelled after a quarter of an
 # hour without having run a step, and half the smoke scripts then go unchecked that night. This runs such jobs once more.
+# Also when another job of that night really failed, which rerun-unacquired.yml leaves alone; that one takes the later attempts, and stops if this one was first.
 # Only for the scheduled run and only once, so a run someone cancelled by hand, or one started from Actions, stays as it is.
 on:
   workflow_run:

@@ -1,8 +1,8 @@
 name: Signed upgrade test
 
+# By hand, on an existing version tag of the Electron app. A release does the same in its own job `mac` (release.yml), on the Mac that it has anyway.
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
