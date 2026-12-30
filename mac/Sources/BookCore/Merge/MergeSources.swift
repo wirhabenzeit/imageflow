@@ -2,13 +2,14 @@ extension Merger {
     func mergeSourceRefs(_ kind: MergeConflict.Kind, _ section: String, _ noun: String, _ base: JObject?, _ local: JObject?, _ remote: JObject?, removed: inout Set<ExactString>) -> JObject {
         func ownedPath(_ ref: JSON) -> JSON? {
             if ref.string != nil { return ref }
-            guard let o = ref.object, o["linked"]?.bool != true, let path = o["path"], path.string != nil else { return nil }
+            guard let o = ref.object, !o.isLinkedReference, let path = o["path"], path.string != nil else { return nil }
             return path
         }
         let result = JObject()
         for id in unionKeys(base, local, remote) {
-            // A linked path is one Mac's own, so it is left out of the comparison.
-            let l = local?[id], r = remote?[id], bp = base?[id].map(StateRevision.reference), lp = l.map(StateRevision.reference), rp = r.map(StateRevision.reference)
+            // Where a linked source is on one Mac, and what it is called, is left out of the comparison.
+            func portable(_ ref: JSON) -> JSON { ref.object?.object("linked") != nil ? StateRevision.unnamed(ref) : StateRevision.reference(ref) }
+            let l = local?[id], r = remote?[id], bp = base?[id].map(portable), lp = l.map(portable), rp = r.map(portable)
             if same(lp, rp) { result[id] = prefer == .local ? l ?? r : r ?? l; continue }
             if same(lp, bp) { result[id] = r; continue }
             if same(rp, bp) { result[id] = l; continue }
@@ -27,18 +28,21 @@ extension Merger {
         return result
     }
 
-    func splitPhotoEntry(_ entry: JObject) -> (locator: JObject, portable: JObject, meta: JObject) {
-        let fields = LegacyLocator(entry)?.fields ?? ["path", "linked"], locator = JObject(), portable = JObject(), meta = JObject()
+    /// A photo as it is compared.
+    private func portable(_ entry: JObject, _ format: SyncVersion) -> JObject { format == .two ? LegacyLocator.portable(entry) : StateRevision.unnamed(.object(entry)).object ?? entry }
+    private func split(_ entry: JObject, _ format: SyncVersion) -> (locator: JObject, portable: JObject, meta: JObject) {
+        let own = format == .two ? LegacyLocator(entry)?.fields : SourceLocator(entry)?.fields
+        let fields = own ?? ["path", "linked"], locator = JObject(), compared = JObject(), meta = JObject()
         for (key, value) in entry.entries { if fields.contains(ExactString(key)) { locator[key] = value } else { meta[key] = value } }
-        for (key, value) in LegacyLocator.portable(entry).entries where !meta.has(key) { portable[key] = value }
-        return (locator, portable, meta)
+        for (key, value) in portable(entry, format).entries where !meta.has(key) { compared[key] = value }
+        return (locator, compared, meta)
     }
 
-    func mergePhotos(_ base: JObject, _ local: JObject, _ remote: JObject) -> JObject {
+    func mergePhotos(_ base: JObject, _ local: JObject, _ remote: JObject, _ format: SyncVersion) -> JObject {
         let result = JObject()
         for id in unionKeys(base, local, remote) {
             let b = base[id]?.object, l = local[id]?.object, r = remote[id]?.object
-            let bp = b.map(LegacyLocator.portable), lp = l.map(LegacyLocator.portable), rp = r.map(LegacyLocator.portable), place = "Photo “\(id)”"
+            let bp = b.map { portable($0, format) }, lp = l.map { portable($0, format) }, rp = r.map { portable($0, format) }, place = "Photo “\(id)”"
             func put(_ entry: JObject?) { if let entry { result[id] = .object(entry) } }
             if same(lp, rp) { put(prefer == .local ? l ?? r : r ?? l); continue }
             if same(lp, bp) { put(r); continue }
@@ -49,7 +53,7 @@ extension Merger {
                 put(kept)
                 continue
             }
-            let bSplit = b.map(splitPhotoEntry), lSplit = splitPhotoEntry(l), rSplit = splitPhotoEntry(r)
+            let bSplit = b.map { split($0, format) }, lSplit = split(l, format), rSplit = split(r, format)
             let locator: JObject
             if same(lSplit.portable, rSplit.portable) { locator = prefer == .local ? lSplit.locator : rSplit.locator }
             else if same(lSplit.portable, bSplit?.portable) { locator = rSplit.locator }

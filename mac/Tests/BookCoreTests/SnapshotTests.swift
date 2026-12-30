@@ -98,12 +98,14 @@ final class SnapshotTests: XCTestCase {
     func testACommitOfAnOlderMergeIsTaken() throws {
         let photos = #"{"p":{"lightroom":{"catalog":"CATALOG-0001","uuid":"UUID-0000-1"}}}"#, project = #"{"schemaVersion":4,"title":"T","template":{"id":"t","version":"1"},"params":{},"spreads":[]}"#
         let state = try SyncState(LegacySchema.load(project: Array(project.utf8), photos: Array(photos.utf8)), files: [:], template: [:]), blob = try state.snapshot(following: []).blob
-        XCTAssertNotEqual(state.revision, state.betaMergeRevision)
+        let beta = try StateRevision.ofBetaMerge(project: state.project, photos: state.photos, content: state.content)
+        XCTAssertNotEqual(state.revision, beta)
+        XCTAssertTrue(state.isNamed(by: beta))
         func header(_ revision: String) throws -> CommitHeader {
             try CommitHeader(commitID: "11111111-2222-4333-8444-555555555555", bookID: "11111111-2222-4333-8444-555555555555", parents: [], bookStateRevision: revision, createdAt: "2026-12-01T10:20:30Z", title: "T", stateDigest: digest)
         }
         XCTAssertEqual(try blob.revision(for: header(state.revision)), state.revision)
-        XCTAssertEqual(try blob.revision(for: header(state.betaMergeRevision)), state.revision)
+        XCTAssertEqual(try blob.revision(for: header(beta)), state.revision)
         XCTAssertThrowsError(try blob.revision(for: header(digest))) { XCTAssertEqual($0 as? SyncFormatError, .notItsCommit) }
     }
     /// A history the merge walks is made of the same commits.

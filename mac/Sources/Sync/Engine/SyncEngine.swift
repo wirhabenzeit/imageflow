@@ -70,6 +70,8 @@ public actor SyncEngine {
     var syncedState: BookRevision?
     /// The divergence that was decided last in a run that failed after the book, or the remote, had taken that in: there is nothing left to decide of it, though its outcome was lost.
     public private(set) var decided: SyncDivergence.ID?
+    /// Whether a version of the book on the remote is in the newest format, as the step has found it. Then every version that this Mac makes of it is, too: ImageFlow 1.1 cannot go on with it.
+    var isConverted = false
     /// Take every file of a version from the remote, also one that seems to be here.
     var stagesAll = false
 
@@ -226,7 +228,7 @@ public actor SyncEngine {
         try await turns.wait(for: "")
         defer { turns.end("") }
         guard let synced = try await session.syncRecord().lastSynced else { return true }
-        let local = try await localBook(), isEdited = local.revision != synced.bookStateRevision || local.observed.areAhead(of: synced.synced)
+        let local = try await localBook(), isEdited = !local.isNamed(by: synced.bookStateRevision) || local.observed.areAhead(of: synced.synced)
         if !isEdited { syncedState = local.saved.revision } else if syncedState == local.saved.revision { syncedState = nil }
         return isEdited
     }
@@ -308,6 +310,7 @@ public actor SyncEngine {
         if previewsCheckedAt == nil { previewsCheckedAt = synced?.commitId }
         if let bookID = synced?.bookId, bookID.lowercased() != local.id { return .done(.off(.otherRemote)) }
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
+        isConverted = commits.contains { $0.bookFormat != nil }
         // Commits go first when a book is deleted, so without any the marker says whether it was.
         if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
         if isLook { synced = try await lookAtSent(remoteID, synced, commits, tips, local) } else if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
@@ -318,20 +321,36 @@ public actor SyncEngine {
             // The book may be half of one version and half of another. It is never sent as the first version of a book the remote does not have (yet).
             guard let tip = tips.last else { return .done(.remoteBehind) }
             // It is just what the pull made of it, and what it was before is on the remote.
-            if tips.count == 1, abandoned.bookStateRevision == local.revision {
+            if tips.count == 1, abandoned.bookStateRevision.map(local.isNamed) == true {
                 if isLook { throw WouldWrite(look: .takes) }
                 _ = try await pull(tip, local, nil, &outcome)
                 return .again
             }
         }
 
+        if isConverted, local.state.isLegacy, !hasOnly(local, synced, tips) {
+            guard await session.mayConvert else { return .done(.convertedElsewhere) }
+            // The user has said so before, and older manifests have come back.
+            if isLook { throw WouldWrite(look: .settlesFirst) }
+            guard try await session.convertAsAccepted() else { return .done(.convertedElsewhere) }
+            return .again
+        }
         if let last = synced, let caughtUp = await caughtUp(local, last) {
             synced = caughtUp
             if !isLook { try await session.change(syncRecord: .synced(caughtUp)) }
         }
         let knowsMore = synced.map { local.observed.areAhead(of: $0.synced) } ?? false
-        let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, revision: local.revision,
-                                         betaMergeRevision: local.state.betaMergeRevision, isAhead: knowsMore)
+        let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, isNamed: local.isNamed, isAhead: knowsMore)
+        if isConverted, local.state.isLegacy {
+            switch decision {
+            case .push(let tip), .inSync(let tip):
+                // Nothing of it was changed here, so it is that version in the newest format. What this Mac knows of the photos goes after that.
+                if isLook { throw WouldWrite(look: .takes) }
+                _ = try await pull(tip, local, synced, &outcome)
+                return .again
+            default: break
+            }
+        }
         if isLook {
             switch decision {
             case .initialPush, .push: throw WouldWrite(look: .sends)
@@ -366,6 +385,11 @@ public actor SyncEngine {
         }
     }
 
+    /// Whether a book that nobody has converted here has nothing that the remote lacks: it is as it was last synced, or just the one version that is there.
+    private func hasOnly(_ local: LocalBook, _ synced: SyncedRecord?, _ tips: [CommitHeader]) -> Bool {
+        if let synced, local.isNamed(by: synced.bookStateRevision) { return true }
+        return (synced == nil || tips.count == 1) && tips.contains { local.isNamed(by: $0.bookStateRevision) }
+    }
     /// Whether a commit is lacking that may lie between these versions: they look like several while one follows the other. What is lacking behind all of them does not matter.
     static func isArriving(_ tips: [CommitHeader], _ commits: [CommitHeader]) -> Bool {
         guard tips.count > 1 else { return false }

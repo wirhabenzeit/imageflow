@@ -1,0 +1,943 @@
+{
+ "content": {
+  "texts/intro.md": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+  "template/index.tsx": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+ },
+ "blobOfVersion1": "dc5a17cbb5fdb266c436b37b61faba56ed845485d2674dddb6cac86e003d19ba",
+ "states": [
+  {
+   "id": "worked",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "d269f5b998c34272951d168e7b4d7035108293e5b548f409260d31a9b23dc9d8",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43"
+  },
+  {
+   "id": "not located",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/imageflow-unlocated/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/imageflow-unlocated/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "d269f5b998c34272951d168e7b4d7035108293e5b548f409260d31a9b23dc9d8",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43"
+  },
+  {
+   "id": "in a snapshot",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "d269f5b998c34272951d168e7b4d7035108293e5b548f409260d31a9b23dc9d8",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43"
+  },
+  {
+   "id": "located under other names",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/bert/todo.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Volumes/Photos/IMG_1.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "d269f5b998c34272951d168e7b4d7035108293e5b548f409260d31a9b23dc9d8",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "todo.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "IMG_1.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43"
+  },
+  {
+   "id": "another caption",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour at night"
+    }
+   },
+   "rev2": "259444dd3b988499bfebb59a7922d00457a48e1cc2a46fa24aa63e1e99f39210",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour at night"
+     }
+    }
+   },
+   "rev3": "16610311e9330b6b932617076f37dba422c488245f692e89ee734bc9ac96de39"
+  },
+  {
+   "id": "another title",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Autumn",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "9bae80ece4795fd13bfea33a788adfa6cfd2af2d6b7cf88bdfaaa2bc12da97b7",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Autumn",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "016fab237a1e6a86142e258d32b4be234860e13a8634821e9e9c06d94fa45ed3"
+  },
+  {
+   "id": "with a dialect",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true,
+      "dialect": "gfm"
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "dd0014d81edc33461d38f84078698bc8e52aa6d0e27698e1ea0b2f2d909adf44",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       },
+       "dialect": "gfm"
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "62764390509fb4f94816527e7071fc692a5266b4c1dec86efeee18de8280d19d"
+  },
+  {
+   "id": "with a member of a linked text that is not known",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true,
+      "later": 1
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    }
+   },
+   "rev2": "d269f5b998c34272951d168e7b4d7035108293e5b548f409260d31a9b23dc9d8",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       },
+       "later": 1
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     }
+    }
+   },
+   "rev3": "1d720f72b77c4a584e5472b6ed3940beabdf87cdf6e968f6f20cc48fbdf7a6fd"
+  },
+  {
+   "id": "with pictures of libraries",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    },
+    "p2": {
+     "lightroom": {
+      "catalog": "CATALOG-0001",
+      "uuid": "UUID-0000-1",
+      "name": "DSC_1.NEF"
+     }
+    },
+    "p3": {
+     "photos": {
+      "cloud": "CLOUD-0001",
+      "local": "LOCAL-0001",
+      "name": "IMG_2.HEIC"
+     },
+     "title": "T"
+    }
+   },
+   "rev2": "8996671d21268200a33b1448615cb3fd316da85d81d1579d98defa53bbfb5dd9",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     },
+     "p2": {
+      "lightroom": {
+       "catalog": "CATALOG-0001",
+       "uuid": "UUID-0000-1",
+       "name": "DSC_1.NEF"
+      }
+     },
+     "p3": {
+      "photos": {
+       "cloud": "CLOUD-0001",
+       "name": "IMG_2.HEIC"
+      },
+      "title": "T"
+     }
+    }
+   },
+   "rev3": "2c11956e9be9f5e918a6524040e36064b8a21e91cedf0661104c576ce8b598ec"
+  },
+  {
+   "id": "the same pictures on another Mac",
+   "project": {
+    "schemaVersion": 1,
+    "title": "Summer",
+    "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+    "template": {
+     "id": "photobook",
+     "version": "0.16.0"
+    },
+    "params": {},
+    "texts": {
+     "intro": "texts/intro.md",
+     "notes": {
+      "path": "/Users/anna/Notes/notes.md",
+      "linked": true
+     }
+    },
+    "files": {},
+    "spreads": [
+     {
+      "id": "s1",
+      "definition": "hero",
+      "params": {},
+      "boxes": {
+       "main": {
+        "photo": "p1",
+        "params": {}
+       }
+      },
+      "elements": {}
+     }
+    ]
+   },
+   "photos": {
+    "p1": {
+     "path": "/Users/anna/Export/DSC_0042.jpg",
+     "linked": true,
+     "caption": "Harbour"
+    },
+    "p2": {
+     "lightroom": {
+      "catalog": "CATALOG-0001",
+      "uuid": "UUID-0000-1",
+      "name": "x.NEF"
+     }
+    },
+    "p3": {
+     "photos": {
+      "cloud": "CLOUD-0001"
+     },
+     "title": "T"
+    }
+   },
+   "rev2": "8996671d21268200a33b1448615cb3fd316da85d81d1579d98defa53bbfb5dd9",
+   "converted": {
+    "project": {
+     "schemaVersion": 8,
+     "title": "Summer",
+     "bookId": "3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35",
+     "template": {
+      "id": "photobook",
+      "version": "0.16.0"
+     },
+     "params": {},
+     "texts": {
+      "intro": "texts/intro.md",
+      "notes": {
+       "linked": {
+        "name": "notes.md"
+       }
+      }
+     },
+     "files": {},
+     "spreads": [
+      {
+       "id": "s1",
+       "definition": "hero",
+       "params": {},
+       "boxes": {
+        "main": {
+         "photo": "p1",
+         "params": {}
+        }
+       },
+       "elements": {}
+      }
+     ]
+    },
+    "photos": {
+     "p1": {
+      "linked": {
+       "name": "DSC_0042.jpg"
+      },
+      "caption": "Harbour"
+     },
+     "p2": {
+      "lightroom": {
+       "catalog": "CATALOG-0001",
+       "uuid": "UUID-0000-1",
+       "name": "x.NEF"
+      }
+     },
+     "p3": {
+      "photos": {
+       "cloud": "CLOUD-0001"
+      },
+      "title": "T"
+     }
+    }
+   },
+   "rev3": "2c11956e9be9f5e918a6524040e36064b8a21e91cedf0661104c576ce8b598ec"
+  }
+ ],
+ "note": "Made with a script from the definitions in docs/decisions/0020-sync-format-3.md, sections 4 and 5, not with the app.",
+ "exception": [
+  "worked",
+  "with a member of a linked text that is not known"
+ ]
+}

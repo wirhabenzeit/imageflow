@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowOpenBook
 import ImageFlowSync
 import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
@@ -21,7 +22,7 @@ final class DocumentSync {
     private var following: Task<Void, Never>?
     /// The question that was dealt with, or is being.
     private var question: BookQuestion?
-    private var hasToldOfDivergence = false, isAsking = false, isToStart = false
+    private var hasToldOfDivergence = false, isAsking = false, hasAskedToConvert = false, isToStart = false
     /// What the user decided about conflicts, until it is carried out; the sheet that asks; and what was chosen in it last.
     private let resolver: ConflictResolver
     private var conflicts: ConflictSheet?, choices: ConflictChoices?
@@ -67,6 +68,9 @@ final class DocumentSync {
         lookAtConflicts(next)
         if case .question(let asked) = next.state { settle(asked) }
         if let notice = next.notice { tell(notice) }
+        // Once by itself. After Not Now it waits for a click, or for the next opening of the book.
+        if case .convertedElsewhere = next.state, !next.isSyncing, !hasAskedToConvert, await !session.isDeclined { convert() }
+        await tellOfConversion()
         startIfItCan()
     }
     /// For the next launch, which syncs the books that are not open.
@@ -77,6 +81,21 @@ final class DocumentSync {
         // Tried again with the next status.
         do { try app.settings.note(folder, syncs: syncs, was: noted?.folder) } catch { return }
         noted = (folder, syncs)
+    }
+    /// Asks whether the book may be converted here, as another Mac has done, and then syncs what was edited on this one.
+    private func convert() {
+        guard let book = document?.book, let editing = document?.editing, !isAsking else { return }
+        (isAsking, hasAskedToConvert) = (true, true)
+        attempt { [self] in
+            defer { isAsking = false }
+            if try await BookEditing.$origin.withValue(book.observation, operation: { try await editing.convertForSync() }) { await app.scheduler.syncNow(id) }
+        }
+    }
+    /// A version of another Mac has converted the book, now or while it was closed.
+    private func tellOfConversion() async {
+        guard let book = document?.book, await session.wasConvertedBySync else { return }
+        book.report("This book was converted on another Mac. ImageFlow 1.1 can no longer open it.")
+        try? await session.toldOfConversion()
     }
     private func tell(_ notice: SyncRecord.Abandoned) {
         guard !isAsking, document?.book != nil else { return }
@@ -94,6 +113,7 @@ final class DocumentSync {
     /// What waits for a decision is decided first: a sync alone would find the same again.
     func syncNow() {
         if case .diverged(let divergence)? = status?.state { return decide(divergence) }
+        if case .convertedElsewhere? = status?.state { return convert() }
         Task { await app.scheduler.syncNow(id) }
         app.templates.syncNow()
     }
@@ -106,6 +126,7 @@ final class DocumentSync {
             question = nil
             if case .question(let asked)? = status?.state { settle(asked, isAsked: true) }
         case .conflicts?: syncNow()
+        case .conversion?: convert()
         case .deleted?, .elsewhere?: start()
         case .template?: tellOfTemplate()
         case Optional.none, SyncWords.Click.none?: break

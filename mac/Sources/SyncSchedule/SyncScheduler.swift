@@ -223,7 +223,12 @@ public actor SyncScheduler {
         book.timer?.cancel()
         let (run, asked, engine, before, session) = (book.run, Array(book.asked.values), book.engine, book.before, book.book.session), canSend: Bool
         // What the user has just asked for, such as the first upload, says itself how it ends.
-        if !asked.isEmpty { canSend = true } else if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell && isAutomatic }
+        if !asked.isEmpty { canSend = true } else {
+            switch book.status.state {
+            case .diverged, .convertedElsewhere: canSend = false
+            default: canSend = book.plan.isWell && isAutomatic
+            }
+        }
         guard let engine, canSend else {
             book.cutOff()
             return false
@@ -275,7 +280,7 @@ public actor SyncScheduler {
         switch book.status.state {
         // Without the user nothing comes of a sync. What needs them is shown on.
         case .off: break
-        case .deleted, .needsUpdate, .question, .diverged, .templateMissing: overview.closed[Self.plain(folder)] = book.status
+        case .deleted, .needsUpdate, .question, .convertedElsewhere, .diverged, .templateMissing: overview.closed[Self.plain(folder)] = book.status
         default: if book.sent != last.revision { closedFolders.insert(Self.plain(folder)) }
         }
         tell()
@@ -507,7 +512,7 @@ public actor SyncScheduler {
             if case .ready(_, let account?) = storage { Task { await self.note(account, of: book) } }
             moveOriginals(book)
         case .deleted, .off: book.plan.stop()
-        case .diverged, .remoteBehind, .question, .stuck: break
+        case .diverged, .convertedElsewhere, .remoteBehind, .question, .stuck: break
         }
     }
     private func note(_ account: String, of book: Book) async {
@@ -681,7 +686,7 @@ public actor SyncScheduler {
                 closedFolders.remove(folder)
                 overview.closed[folder] = nil
                 return tell()
-            case .diverged, .deleted, .question: closedFolders.remove(folder)
+            case .diverged, .convertedElsewhere, .deleted, .question: closedFolders.remove(folder)
             }
         case .failed(let error)?: status.state = BookSyncState(error)
         }

@@ -138,7 +138,7 @@ public actor ConflictResolver {
             made = Decision(end: .over)
             made.wasSettled = true
             return .inSync(copies: status.conflictCopies)
-        case .off, .deleted, .unavailable, .needsUpdate, .question, .stuck, .templateMissing:
+        case .off, .deleted, .unavailable, .needsUpdate, .question, .convertedElsewhere, .stuck, .templateMissing:
             pending = nil
             made = Decision(end: .over)
             return .over
@@ -188,7 +188,7 @@ public actor ConflictResolver {
             case .inSync:
                 self.pending = nil
                 return .inSync(copies: copies)
-            case .deleted, .remoteBehind, .question, .stuck, .off:
+            case .deleted, .remoteBehind, .question, .convertedElsewhere, .stuck, .off:
                 self.pending = nil
                 return .over
             }

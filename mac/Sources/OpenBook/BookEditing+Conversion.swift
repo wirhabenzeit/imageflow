@@ -21,11 +21,20 @@ extension BookEditing {
         defer { self.asking = nil }
         return try await asking.value ? Self.converted : nil
     }
+    /// The same for a book that another Mac has converted, and that has changes of this one: its sync waits for the answer. False when nothing was decided, and nothing was changed then.
+    public func convertForSync() async throws -> Bool {
+        if let asking { return try await asking.value }
+        let asking = Task { try await convert(isAsked: true, forSync: true) }
+        self.asking = asking
+        defer { self.asking = nil }
+        return try await asking.value
+    }
     private static let converted = "The book is in the newest format now."
 
-    private func convert(isAsked: Bool) async throws -> Bool {
-        guard let book = try await session.bookToConvert() else { return true }
+    private func convert(isAsked: Bool, forSync: Bool = false) async throws -> Bool {
+        guard var book = try await session.bookToConvert() else { return true }
         guard isAsked || !book.isDeclined else { throw BookError.conversionDeclined }
+        book.isConvertedElsewhere = forSync
         guard let answer = await observers.first(of: Self.origin, { await $0.askConversion?(book) }) else { return false }
         // An answer once more that it is not to be edited, which the window shows.
         if answer == .decline, book.isDeclined { return false }

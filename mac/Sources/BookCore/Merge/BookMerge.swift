@@ -4,7 +4,7 @@ import Foundation
 
 public enum MergeSide: String, Sendable { case local, remote }
 
-/// One version of a book: the two portable manifests, and the digest of every content file by its path.
+/// One version of a book: the two manifests as a snapshot has them, and the digest of every content file by its path.
 public struct BookVersion {
     public let project: JObject, photos: JObject, content: JObject
     public init(project: JObject, photos: JObject, content: JObject) { self.project = project; self.photos = photos; self.content = content }
@@ -73,12 +73,13 @@ public struct MergeRefused: Error, Equatable, LocalizedError {
 }
 
 /// `mergeBookStates`: what each side changed since `base`, together. Where both changed the same value the preferred side
-/// wins, and the conflict is reported.
+/// wins, and the conflict is reported. If one side is of the newest format, all are taken in it (`BookVersion.alike`), and so is what comes of it.
 public func mergeBooks(base: BookVersion, local: BookVersion, remote: BookVersion, texts: [ExactString: TextVersions] = [:],
                        prefer: MergeSide = .remote, choices: MergeChoices = MergeChoices()) throws -> MergedBook {
     let merger = Merger(prefer: choices.defaultSide ?? prefer, byID: choices.byID, isStrict: choices.isStrict)
     // The merge shares records with what it is given and changes them, so it gets copies.
-    return try merger.merge(base.copy, local.copy, remote.copy, texts)
+    let versions = BookVersion.alike([base, local, remote]).map(\.copy)
+    return try merger.merge(versions[0], versions[1], versions[2], texts)
 }
 
 /// `conflictingTextPaths`: the texts both sides changed, which the merge needs in `texts`. The arguments are the

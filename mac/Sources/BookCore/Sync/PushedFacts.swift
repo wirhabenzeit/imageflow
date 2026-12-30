@@ -141,7 +141,7 @@ public enum MirrorReadings {
     /// The keys of the texts and files that a book links.
     public static func keys(of project: JObject) -> [String] {
         [("texts", "markdown:"), ("files", "file:")].flatMap { section, kind in
-            (project.object(section)?.entries ?? []).filter { $0.value.object?["linked"]?.bool == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
+            (project.object(section)?.entries ?? []).filter { $0.value.object?.isLinkedReference == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
         }
     }
     /// The same, each with where the book has its original.

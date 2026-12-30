@@ -88,10 +88,12 @@ package struct BookHome: Codable, Equatable, Sendable {
     var question: BookQuestion?
     /// What the user said to the conversion to the newest format (`BookSession+Conversion.swift`); nil until they were asked.
     var conversion: ConversionDecision?
+    /// The book was converted by a version of another Mac, and the user has not been told yet. Only set, or gone.
+    var convertedBySync: Bool?
 
     /// The names in the file are those of the first release.
     private enum CodingKeys: String, CodingKey {
-        case version, path, folder, content, changed, assigned, aliases, creating, formerKey = "electronKey", question, conversion
+        case version, path, folder, content, changed, assigned, aliases, creating, formerKey = "electronKey", question, conversion, convertedBySync
     }
 
     static let name = "home.json"

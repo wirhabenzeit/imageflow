@@ -102,8 +102,10 @@ actor BookFileSources {
     /// for; one that was not looked for by then is not among them.
     func unreadable(_ linked: [String: String], within limit: Duration = .seconds(1)) async -> Set<String> {
         let end = ContinuousClock.now + limit
-        while linked.contains(where: { lookedFor[$0.key]?.written != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
-        return Set(linked.filter { key, path in lookedFor[key]?.written == path && documents[key].map { $0.state != .available } ?? false }.keys)
+        // A book of the newest format does not say where: that is what this Mac knows, or nothing.
+        func place(_ key: String) -> String? { lookedFor[key].map { $0.written ?? $0.path } }
+        while linked.contains(where: { place($0.key) != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        return Set(linked.filter { key, path in place(key) == path && documents[key].map { $0.state != .available } ?? false }.keys)
     }
     func report(_ id: String) -> PictureReport? {
         states[id].map { state in

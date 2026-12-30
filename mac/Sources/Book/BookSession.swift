@@ -2007,7 +2007,6 @@ public actor BookSession {
     public func takeIn(_ version: StagedVersion, patience: Duration? = nil) async throws -> SyncTaken {
         guard access == .edit else { return .refused(.book(.readOnly)) }
         guard !takesIn else { return .refused(.book(.busy)) }
-        guard isLegacy else { return .refused(.book(.formatNotSynced)) }
         takesIn = true
         defer { takesIn = false }
         var tries = 0
@@ -2108,6 +2107,11 @@ public actor BookSession {
             return refuse(error)
         }
 
+        // A version that converts the book has no paths. Where its linked files are is on the disk before anything of it is: cut off anywhere, a book that says it no more finds it there, and
+        // for one that still does nothing has changed.
+        let converts = BookFormat.isLegacy(seen.documents) && !BookFormat.isLegacy(documents)
+        if converts { do { try await prepareConversion(of: seen) } catch { return refuse(error) } }
+
         // From here on no edit is computed or committed.
         await edits.enter()
         defer { edits.end() }
@@ -2144,6 +2148,7 @@ public actor BookSession {
             let paths = tookIn(ready.documents, resources, modified)
             if !ready.plan.facts.isEmpty { say(.pictureFacts) }
             await noteHome()
+            if converts { await wasConverted() }
             return .answer(.applied(snapshot, paths: paths))
         }
     }
@@ -2179,6 +2184,7 @@ public actor BookSession {
     /// Goes on with a pull that could not end. Needs a turn in `files`; throws when it still cannot.
     private func finishPull() async throws {
         guard let (plan, marker, documents, _) = pull, let state else { return }
+        var converts = false
         do {
             let folder = try await locate()
             await edits.enter()
@@ -2196,7 +2202,9 @@ public actor BookSession {
                 }
             }
             (pull, pullFailures) = (nil, 0)
+            converts = isLegacy
             _ = tookIn(documents, resources, modified)
+            converts = converts && !isLegacy
             if !plan.facts.isEmpty { say(.pictureFacts) }
             // Last, as in `take`: what is begun from here on is of the new book.
             openEdits.letGo()
@@ -2210,6 +2218,7 @@ public actor BookSession {
             throw problem
         }
         await noteHome()
+        if converts { await wasConverted() }
     }
 
     /// Takes away the sign of a pull that has ended, if that failed then or something brought it back: with an edit beside it the folder would look like a mixture
@@ -2256,8 +2265,6 @@ public actor BookSession {
     public func savedBook(ownedFiles: @escaping @Sendable (Data) throws -> [String]) async throws -> SavedBook {
         guard !closed else { throw BookError.closed }
         guard access == .edit else { throw BookError.readOnly }
-        // Until #805: what sync reads and writes is the book as 1.1 knows it.
-        guard isLegacy else { throw BookError.formatNotSynced }
         await editsAskedFor()
         return try await withFiles {
             for attempt in 0..<5 {

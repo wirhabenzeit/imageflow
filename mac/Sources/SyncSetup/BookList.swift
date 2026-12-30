@@ -90,6 +90,7 @@ public enum BookList {
         case .waitingForUser: words = "Changes waiting"
         case .waitingForNetwork: words = "Waiting for network"
         case .remoteBehind: words = "Still arriving"
+        case .convertedElsewhere: words = "Converted on another Mac"
         case .diverged: words = "Changed on two Macs"
         case .deleted: words = "Removed on another Mac"
         case .stuck, .templateMissing: words = "Sync stopped"

@@ -307,6 +307,7 @@ extension AgentFailure {
         case .signInNeeded: self.init("SYNC_UNAVAILABLE", "The user has to sign in to iCloud in System Settings to sync.")
         case .question:
             self.init("SYNC_UNAVAILABLE", "ImageFlow has to know first whether this folder is the book it knows, or a copy. Ask the user to click “Which book is this?” in the status bar.")
+        case .convertedElsewhere: self.init("SYNC_UNAVAILABLE", AgentSyncState.convertedElsewhere)
         case .waitingForUser: self.init("EDIT_IN_PROGRESS", "The user has something open in this book. Retry when they have finished.")
         case .stuck(let cause, _): self.init("SYNC_FAILED", "The last sync could not be finished, so the book may be partly updated. " + cause.localizedDescription)
         case .templateMissing: self.init("SYNC_FAILED", SyncEngineError.templateMissing.localizedDescription)

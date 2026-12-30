@@ -103,6 +103,7 @@ final class SyncLogger {
         case .storageFull: return "storage full"
         case .needsUpdate: return "needs a newer ImageFlow"
         case .question: return "asks which book this is"
+        case .convertedElsewhere: return "converted on another Mac"
         case .diverged: return "changed on two Macs"
         case .deleted: return "deleted from sync"
         case .waitingForUser: return "waits for an open edit"

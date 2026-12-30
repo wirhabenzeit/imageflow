@@ -73,19 +73,19 @@ public struct BookDownload: Sendable {
         if let previews { await fetch(previews, of: blob, bookID) }
         if let templates { await fetchTemplateBundle(TemplateTransfer(templates), of: files, bookID, from: own) }
 
-        let made = PortableManifests.adopted(project: blob.project, photos: blob.photos, here: nil)
-        let manifests = try LegacySchema.load(project: JSONText.file(made.project), photos: JSONText.file(made.photos))
+        // In the format of the version: nobody has asked to convert a book of ImageFlow 1.1 by getting it.
+        let manifests = try blob.book.files()
         let facts = JObject(PulledFacts.merged(photos: blob.photos, here: nil, remote: blob.facts, keepLocal: []).compactMap { id, fact in fact.map { (id, .object($0)) } })
         var record = SyncedRecord(commitId: tip.commitID, bookId: bookID, bookStateRevision: revision, stateDigest: tip.stateDigest)
         for (id, digest) in PushedFacts.digests(blob.facts) { record.photoDigests[id.text] = digest }
-        var book = DownloadedBook(id: bookID, project: Data(JSONText.file(manifests.project)), photos: Data(JSONText.file(manifests.photos)),
+        var book = DownloadedBook(id: bookID, project: Data(manifests.project), photos: Data(manifests.photos),
                                   facts: facts.isEmpty ? nil : Data(JSONText.file(JObject([("version", .number(1)), ("assets", .object(facts))]))),
                                   files: files, staged: own, remoteID: remoteID, account: account, record: record)
         // Like the previews: a book whose linked texts have not arrived is whole.
         book.mirror = try await MirrorReadings.copies(of: blob, bookID, remote)
         try Task.checkCancellation()
         try await book.make(at: folder, locations: locations, ownedFiles: LocalBook.ownedFiles) { saved in
-            guard try LocalBook.state(saved).revision == revision else { throw Failure.differs }
+            guard try LocalBook.state(saved).isNamed(by: revision) else { throw Failure.differs }
         }
         try? FileManager.default.removeItem(at: own)
     }

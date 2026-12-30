@@ -14,6 +14,9 @@ public struct SyncOutcome: Sendable {
         /// The remote does not have the version that this Mac last synced, or one that lies between two it has: another Mac's files are still arriving, or it was put back
         /// from a backup. Nothing is sent, which would begin a second history.
         case remoteBehind
+        /// Another Mac has converted the book to the newest format, and this one has changes in the older format that are on no other. The user is asked before this book is converted, too
+        /// (`BookSession.bookToConvert`); until then nothing was written, here or on the remote. After `BookSession.convert` a sync goes on.
+        case convertedElsewhere
         /// It has to be settled first which book this is (`BookSession.answer`).
         case question(BookQuestion)
         /// A synced version is only partly in place, and why. The session goes on trying; the next sync, too.

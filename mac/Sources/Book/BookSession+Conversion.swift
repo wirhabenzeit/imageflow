@@ -16,6 +16,8 @@ public struct BookToConvert: Equatable, Sendable {
     public let isDeclined: Bool
     /// They have said before that it may be converted, so nobody asks: the next edit does it.
     public let isAccepted: Bool
+    /// It is asked since another Mac has converted the book, and not for an edit: no answer means Not Now.
+    public var isConvertedElsewhere = false
 }
 public enum ConversionAnswer: Equatable, Sendable { case convert, keepCopy, decline }
 
@@ -104,6 +106,14 @@ extension BookSession {
         case .accepted?: try await withFiles { try await convertNow() }
         }
     }
+    /// Whether the user has said that the book may be converted.
+    public var mayConvert: Bool { home?.conversion == .accepted }
+    /// Converts the book if they have, for a sync that has found it converted on another Mac. Returns whether it is in the newest format then.
+    public func convertAsAccepted() async throws -> Bool {
+        guard mayConvert else { return !isLegacy }
+        try await converted()
+        return !isLegacy
+    }
     func isCurrent(_ revision: BookRevision) -> Bool { current(revision) == snapshot.revision }
     /// The same book after its conversion, if `revision` is the one before it.
     public func current(_ revision: BookRevision) -> BookRevision {
@@ -116,9 +126,10 @@ extension BookSession {
     private func decide(_ decision: ConversionDecision) async throws {
         guard let state, var home else { throw BookError.readOnly }
         guard home.conversion != decision else { return }
-        home.conversion = decision
+        (home.conversion, home.convertedBySync) = (decision, nil)
         try await offMain { [home] in try home.write(state.path) }
         self.home?.conversion = decision
+        self.home?.convertedBySync = nil
         say(.conversion)
     }
 
@@ -140,12 +151,8 @@ extension BookSession {
         guard isLegacy, let new = try await conversion(of: before), let state else { return }
         // First, and on the disk before anything else: afterwards nothing in the book says it any more.
         try await takeLocations(new)
-        // So with the history of saves that an early release kept inside the book, which is not read there any more either.
-        let early = snapshot.folder.path + "/.imageflow/history"
-        try await offMain { [probe] in
-            if try state.bytes(SaveLedger.name) == nil, try BookFiles.infoIfPresent(early + "/ledger.jsonl") != nil { try SaveLedger(state: state, legacyFolder: early).append([]) }
-            try probe(.staged("locations"))
-        }
+        try await takeEarlyHistory(state)
+        try await offMain { [probe] in try probe(.staged("locations")) }
 
         await edits.enter()
         // Nobody edits a legacy book, so only another program can have been here.
@@ -187,6 +194,44 @@ extension BookSession {
         await forgetLegacyFolder(state)
         say(.reloaded(after.revision, paths: BookPath.manifests.sorted()))
         say(.conversion)
+    }
+
+    /// So with the history of saves that an early release kept inside the book, which is not read there any more either.
+    private func takeEarlyHistory(_ state: StateFolder) async throws {
+        let early = snapshot.folder.path + "/.imageflow/history"
+        try await offMain {
+            if try state.bytes(SaveLedger.name) == nil, try BookFiles.infoIfPresent(early + "/ledger.jsonl") != nil { try SaveLedger(state: state, legacyFolder: early).append([]) }
+        }
+    }
+
+    // MARK: A version of another Mac that is in the newest format
+
+    /// What has to be on the disk before such a version replaces the manifests of a legacy book. Nobody is asked: the book has nothing that the version lacks, or they were asked before
+    /// (docs/decisions/0020-sync-format-3.md, section 6).
+    func prepareConversion(of book: BookSnapshot) async throws {
+        guard let state, let legacy = try await conversion(of: book) else { throw BookError.conversionUndecided }
+        try await takeLocations(legacy)
+        try await takeEarlyHistory(state)
+        guard var home, home.convertedBySync != true, home.conversion != .accepted else { return }
+        home.convertedBySync = true
+        try await offMain { [home] in try home.write(state.path) }
+        self.home?.convertedBySync = true
+    }
+    /// The version is in place.
+    func wasConverted() async {
+        if let state { await forgetLegacyFolder(state) }
+        say(.conversion)
+    }
+    /// Whether a version of another Mac has converted the book, and the user has not been told: they can no longer open it in ImageFlow 1.1. It lasts until `toldOfConversion`, also when the book
+    /// was closed then.
+    public var wasConvertedBySync: Bool { home?.convertedBySync == true && !isLegacy }
+    public func toldOfConversion() async throws {
+        try await withFiles {
+            guard let state, var home, home.convertedBySync != nil else { return }
+            home.convertedBySync = nil
+            try await offMain { [home] in try home.write(state.path) }
+            self.home?.convertedBySync = nil
+        }
     }
 
     /// Takes over where the linked files of a legacy book are, for whom the user allowed the book just that.

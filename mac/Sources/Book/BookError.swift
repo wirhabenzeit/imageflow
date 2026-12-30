@@ -32,8 +32,6 @@ public enum BookError: Error, Equatable {
     case conversionUndecided
     /// The same, and the user has said that it may not.
     case conversionDeclined
-    /// Sync carries the formats 1 to 7 only, and this book has a newer one.
-    case formatNotSynced
     /// The edit was computed against a revision that is no longer the current one.
     case staleRevision
     /// The rules returned something the store does not write.
@@ -94,7 +92,6 @@ extension BookError: LocalizedError {
         case .notWritable(let name): return "\(name) cannot be changed. You may not have permission, or it is locked."
         case .conversionUndecided: return "This book has to be saved in a new format before it can be edited. It was not changed."
         case .conversionDeclined: return "This book is kept in the format of ImageFlow 1.1, as you chose, and cannot be edited in this version."
-        case .formatNotSynced: return "This book is saved in the new format, which is not synced yet. Its changes stay on this Mac."
         case .staleRevision: return "The book changed. Try again using the current book."
         case .invalidChange(let reason): return "The edit was not applied. " + reason
         case .changedOutside(let paths): return "The book changed on disk (\(paths.joined(separator: ", "))). Nothing was saved."
@@ -153,7 +150,7 @@ extension BookError {
         case .busy: return "Close the book in the other program, or wait until it is done."
         case .rulesSilent: return "Try again. If it goes on, save the book and open it again."
         case .changedOutside: return "Look at the book as it is now, and try again."
-        case .staleRevision, .invalidChange, .nothingToAnswer, .formatNotSynced, .closed: return nil
+        case .staleRevision, .invalidChange, .nothingToAnswer, .closed: return nil
         }
     }
 

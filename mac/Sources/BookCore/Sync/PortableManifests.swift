@@ -1,5 +1,5 @@
-/// How the manifests of a book go into a snapshot and come out of it (`portableManifests` and `projectManifests` of
-/// src/sync-snapshot.ts): one Mac's folders never reach another.
+/// How the manifests of a book of formats 1 to 7 go into a snapshot of version 2 of the sync format and come out of it (`portableManifests` and `projectManifests` of src/sync-snapshot.ts): one
+/// Mac's folders never reach another. A book of the newest format goes as it is, and has no need of any of this.
 public enum PortableManifests {
     /// What a snapshot carries: a linked path becomes its file name, nothing else changes.
     public static func portable(project: JObject, photos: JObject) -> (project: JObject, photos: JObject) {
@@ -7,26 +7,10 @@ public enum PortableManifests {
     }
 
     /// What this Mac writes when it takes a snapshot: what is linked here too keeps its own path, and what is not gets one
-    /// that leads nowhere until the user locates it. The caller reads the result with `BookSchema`.
+    /// that leads nowhere until the user locates it. The caller reads the result with `LegacySchema`.
     public static func adopted(project: JObject, photos: JObject, here: LegacyBook?) -> (project: JObject, photos: JObject) {
         (relinked(project) { section, id, path in linkedPath(here?.project.object(section)?[id]) ?? unlocatedPath(path) },
          mapped(photos) { id, photo in LegacyLocator.adopted(photo, here: here?.photos.object(id)) })
-    }
-
-    /// `new` with its members in the order that this Mac's file has them in, and what is new behind them. A snapshot has every record sorted by its keys, so without this each version that
-    /// is taken in would move lines nobody has touched, and sort the photos and texts by their IDs, which is what "Import Order" goes by (#617).
-    public static func ordered(_ new: JObject, like old: JObject) -> JObject { ordered(.object(new), like: .object(old)).object ?? new }
-    private static func ordered(_ new: JSON, like old: JSON?) -> JSON {
-        guard let old else { return new }
-        if let new = new.object, let old = old.object {
-            let keys = old.keys.filter(new.has), known = Set(keys.map(ExactString.init))
-            return .record((keys + new.keys.filter { !known.contains(ExactString($0)) }).map { ($0, ordered(new[$0]!, like: old[$0])) })
-        }
-        guard let items = new.array?.items, let before = old.array?.items else { return new }
-        // Spreads are known by their IDs, wherever they are now. Other lists have none.
-        func id(_ item: JSON) -> ExactString? { item.object?.string("id").map(ExactString.init) }
-        let byID = Dictionary(before.compactMap { item in id(item).map { ($0, item) } }) { one, _ in one }
-        return .list(items.enumerated().map { index, item in ordered(item, like: id(item).map { byID[$0] } ?? (index < before.count ? before[index] : nil)) })
     }
 
     /// The path of a linked reference; nil for any other.

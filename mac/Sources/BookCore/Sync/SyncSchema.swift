@@ -1,6 +1,6 @@
 import Foundation
 
-/// The zod schemas of src/sync-snapshot.ts, src/asset-facts.ts and src/mirror.ts: which records a remote may hold. A
+/// Which records a remote may hold: for version 2 of the sync format the zod schemas of src/sync-snapshot.ts, src/asset-facts.ts and src/mirror.ts. A
 /// `SyncShape` throws where the schema fails, and otherwise returns what the parse makes of the value, which differs from
 /// it only by the keys the schema strips.
 typealias SyncShape = @Sendable (JSON) throws -> JSON
@@ -64,24 +64,33 @@ enum SyncSchema {
 
     // MARK: Records of a remote
 
-    static let commitHeader: [SyncField] = [
-        SyncField("version", version(CommitHeader.version)), SyncField("commitId", uuid), SyncField("bookId", uuid),
+    static func commitHeader(_ version: SyncVersion) -> [SyncField] { version == .two ? headerOfVersion2 : headerOfVersion3 }
+    private static let headerOfVersion2 = header(2, uuid, instant)
+    private static let headerOfVersion3 = header(3, text("expected a UUID in lower case") { isUUID($0) && !$0.utf8.contains { $0 >= 0x41 && $0 <= 0x5A } },
+                                                 text("expected an ISO instant with milliseconds") { isInstant($0) && $0.utf8.count == 24 })
+        + [SyncField("bookFormat", only("Invalid input: expected the format of a book") { BookSchema.isFormat($0, newerThan: LegacySchema.newestFormat) })]
+    private static func header(_ version: Int, _ uuid: @escaping SyncShape, _ instant: @escaping SyncShape) -> [SyncField] { [
+        SyncField("version", self.version(version)), SyncField("commitId", uuid), SyncField("bookId", uuid),
         SyncField("parents", { value in
             guard let parents = value.array, parents.items.count <= 16 else { throw DocumentError("Invalid input: expected at most 16 parents") }
             return .list(try parents.items.map(uuid))
         }),
         SyncField("bookStateRevision", digest), SyncField("createdAt", instant), SyncField("title", text("expected at most 400 characters") { $0.unicodeScalars.count <= 400 }),
-        SyncField("stateDigest", digest), .optional("coverDigest", digest)]
+        SyncField("stateDigest", digest), .optional("coverDigest", digest)] }
     static let remoteIdentity = [SyncField("version", version(1)), SyncField("remoteId", uuid)]
     static let tombstone = [SyncField("version", version(1)), SyncField("bookId", uuid), SyncField("deletedAt", instant)]
 
-    static let stateBlob: [SyncField] = [
-        SyncField("version", version(StateBlob.version)), SyncField("project", record(any)), SyncField("photos", record(any)), SyncField("assetsMeta", assetsMeta),
+    static func stateBlob(_ version: SyncVersion) -> [SyncField] { version == .two ? blobOfVersion1 : blobOfVersion2 }
+    private static let blobOfVersion1 = blob(1) { .optional($0, $1) }
+    /// What a book may be without is there all the same, and empty.
+    private static let blobOfVersion2 = blob(2) { SyncField($0, $1) }
+    private static func blob(_ version: Int, _ maybe: (String, @escaping SyncShape) -> SyncField) -> [SyncField] { [
+        SyncField("version", self.version(version)), SyncField("project", record(any)), SyncField("photos", record(any)), SyncField("assetsMeta", assetsMeta),
         SyncField("content", record(keys: isContentPath, digest)),
         SyncField("originals", record(object(.refused, [SyncField("digest", digest), SyncField("ext", text("expected a file extension", isExtension))]))),
-        .optional("named", record(object(.refused, [SyncField("digest", digest), SyncField("at", instant), .optional("by", text("expected at most 100 characters") { $0.unicodeScalars.count <= 100 })]))),
+        maybe("named", record(object(.refused, [SyncField("digest", digest), SyncField("at", instant), .optional("by", text("expected at most 100 characters") { $0.unicodeScalars.count <= 100 })]))),
         SyncField("proxies", record(keys: isHash, object(.refused, [SyncField("sha256", digest), SyncField("ext", text("expected .jpg or .png") { PreviewType(rawValue: $0) != nil })]))),
-        .optional("mirror", record(keys: isMirrorKey, object(.kept, [SyncField("digest", digest), SyncField("ext", text("expected a file extension") { $0.isEmpty || isExtension($0) }), SyncField("observed", instant)])))]
+        maybe("mirror", record(keys: isMirrorKey, object(.kept, [SyncField("digest", digest), SyncField("ext", text("expected a file extension") { $0.isEmpty || isExtension($0) }), SyncField("observed", instant)])))] }
 
     /// `assetsMetaSchema`: facts keep what a newer version adds to them, but for the time, the place and the camera.
     static let assetsMeta = object(.kept, [SyncField("version", version(1)), SyncField("assets", record(object(.kept, [

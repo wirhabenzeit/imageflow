@@ -11,6 +11,8 @@ public struct SyncWords: Equatable, Sendable {
     }
     public enum Click: Sendable {
         case none, sync, settings, question
+        /// Whether the book is to be converted, as it is on another Mac.
+        case conversion
         /// The window for conflicts.
         case conflicts
         /// Whether a book that was deleted from sync is to sync again, or one that synced elsewhere here.
@@ -53,7 +55,7 @@ public struct SyncWords: Equatable, Sendable {
         case .none: break
         case .sync: lines.append("Click to sync with \(place).")
         case .settings: lines.append("Click to open Settings.")
-        case .question: lines.append("Click to answer.")
+        case .question, .conversion: lines.append("Click to answer.")
         case .conflicts: lines.append("Click to choose what to keep.")
         case .deleted: lines.append("Click to sync it again, or to keep it on this Mac only.")
         case .elsewhere: lines.append("Click to sync it with \(place).")
@@ -80,6 +82,9 @@ public struct SyncWords: Equatable, Sendable {
         case .storageFull: return ("Sync storage full", "There is no room for this book’s changes. They are saved on this Mac.", .attention, .sync)
         case .needsUpdate: return ("Update to sync", "A newer version of ImageFlow synced this book. Update ImageFlow to sync it here.", .attention, .sync)
         case .question: return ("Which book is this?", "ImageFlow has to know whether this folder is the book it knows, or a copy, before it syncs.", .attention, .question)
+        case .convertedElsewhere:
+            return ("Converted on another Mac", "Another Mac saved this book in a new format, and this Mac has changes of its own. They sync once this book is converted, too. Until then the book on this Mac stays as it is.",
+                    .attention, .conversion)
         case .diverged:
             return ("Changed on two Macs", "The book has conflicting edits on two Macs, so it does not sync by itself. Your edits are saved on this Mac.", .attention, .conflicts)
         case .deleted: return ("Removed from sync", "This book was deleted from sync on another Mac. The book on this Mac stays as it is.", .attention, .deleted)
@@ -97,7 +102,7 @@ public struct SyncWords: Equatable, Sendable {
         switch state {
         case .off, .deleted: return false
         case .unavailable, .notYetKnown, .question, .waitingForNetwork, .signInNeeded, .failed: return nil
-        case .inSync, .waitingForUser, .storageFull, .needsUpdate, .diverged, .remoteBehind, .stuck, .templateMissing: return true
+        case .inSync, .waitingForUser, .storageFull, .needsUpdate, .convertedElsewhere, .diverged, .remoteBehind, .stuck, .templateMissing: return true
         }
     }
 }
