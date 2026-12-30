@@ -116,6 +116,9 @@ public final class SheetDocumentView: NSView {
     private let tilesHost = SheetTilesHostView(frame: .zero)
     private var shadowLayers: [Int: CALayer] = [:]
     private var tileLayers: [Int: CALayer] = [:]
+    /// Sharp parts of the sheets in view, by the ID of the preview each lies over, and their layers by sheet.
+    public private(set) var details: [UUID: SheetDetail] = [:]
+    private var detailLayers: [Int: CALayer] = [:]
     private static let noLayerActions: [String: CAAction] = [
         "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
         "contents": NSNull(), "contentsScale": NSNull(), "contentsCenter": NSNull(),
@@ -600,6 +603,8 @@ public final class SheetDocumentView: NSView {
                 tileLayers.removeAll()
                 for layer in shadowLayers.values { layer.removeFromSuperlayer() }
                 shadowLayers.removeAll()
+                for layer in detailLayers.values { layer.removeFromSuperlayer() }
+                detailLayers.removeAll()
                 CATransaction.commit()
             }
             cache.retain(itemIDs: prefetchedItemIDs, owner: ObjectIdentifier(self))
@@ -655,7 +660,59 @@ public final class SheetDocumentView: NSView {
         for index in active {
             applyTileLayer(at: index, hostLayer: hostLayer, pixelScale: pixelScale, cache: cache)
         }
+        placeDetails(hostLayer)
         CATransaction.commit()
+    }
+
+    /// The sheets in view whose previews are too coarse for the zoom, from the top.
+    public var detailNeeds: [SheetDetailNeed] {
+        let visible = visibleRect
+        guard !visible.isEmpty, reorderOffsets.isEmpty else { return [] }
+        return (0..<min(sheets.count, sheetFrames.count)).compactMap {
+            SheetDetailNeed(index: $0, item: sheets[$0], frame: sheetFrames[$0], visible: visible, pixelScale: pixelScale)
+        }
+    }
+
+    public func show(_ detail: SheetDetail) {
+        details[detail.itemID] = detail
+        syncVisibleTiles()
+    }
+
+    /// Lets go of the others: a detail has as many pixels as the window.
+    public func keepDetails(of ids: Set<UUID>) {
+        guard details.keys.contains(where: { !ids.contains($0) }) else { return }
+        details = details.filter { ids.contains($0.key) }
+        syncVisibleTiles()
+    }
+
+    private var pixelScale: CGFloat {
+        (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2) * (enclosingScrollView?.magnification ?? 1)
+    }
+
+    /// Lays the details over the previews of the sheets that have one.
+    private func placeDetails(_ hostLayer: CALayer) {
+        for (index, layer) in detailLayers where !sheets.indices.contains(index) || details[sheets[index].id] == nil || tileLayers[index]?.isHidden != false {
+            layer.removeFromSuperlayer()
+            detailLayers.removeValue(forKey: index)
+        }
+        guard !details.isEmpty else { return }
+        for (index, tile) in tileLayers where !tile.isHidden && sheets.indices.contains(index) {
+            guard let detail = details[sheets[index].id] else { continue }
+            let layer = detailLayers[index] ?? CALayer()
+            if layer.superlayer == nil {
+                layer.actions = Self.noLayerActions
+                layer.contentsGravity = .resize
+                layer.isOpaque = true
+                layer.minificationFilter = .trilinear
+                hostLayer.addSublayer(layer)
+                detailLayers[index] = layer
+            }
+            let sheet = tile.frame
+            layer.frame = CGRect(x: sheet.minX + detail.part.minX * sheet.width, y: sheet.minY + detail.part.minY * sheet.height,
+                                 width: detail.part.width * sheet.width, height: detail.part.height * sheet.height)
+            layer.zPosition = tile.zPosition + 0.5
+            if (layer.contents as AnyObject?) !== detail.image { layer.contents = detail.image }
+        }
     }
 
     private func applyShadowLayer(at index: Int, hostLayer: CALayer, magnification: CGFloat) {
