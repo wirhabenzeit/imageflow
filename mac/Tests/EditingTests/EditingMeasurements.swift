@@ -6,7 +6,7 @@ import ImageFlowBookRules
 import ImageFlowEditing
 
 /// How long an edit takes from the request to its answer, on a book of real size. Not a check: it runs only when
-/// `IMAGEFLOW_EDITING_MEASURE` names a folder of cases that `Generator/generate.mjs --book <copy>` made (`edits/<name>` with `book.json`, for the
+/// `IMAGEFLOW_EDITING_MEASURE` names a folder of cases that the generator made of a copy of a book before it went (#794) (`edits/<name>` with `book.json`, for the
 /// declarations) and `IMAGEFLOW_REAL_BOOK` the book, which is only copied. Nothing of its content is printed, also not in a failure.
 final class EditingMeasurements: EditingTestCase {
     func testARealBook() async throws {

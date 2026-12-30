@@ -17,7 +17,7 @@ func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ l
     }
 }
 
-/// Fixtures/calls.json or sources.json, which the generator writes.
+/// Fixtures/calls.json or sources.json, which the generator wrote.
 struct AgentCalls {
     let project: Data, photos: Data, declarations: DefaultFormatDeclarations
     let steps: [JObject], fingerprints: [JObject]

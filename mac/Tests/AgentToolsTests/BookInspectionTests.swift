@@ -8,7 +8,7 @@ import ImageFlowBookCore
 @testable import ImageFlowBookRules
 import ImageFlowEditing
 
-/// The questions that Generator/inspect.ts asked the Electron app's service about books, asked here, with the same answers.
+/// The questions that the generator asked the Electron app's service about books, asked here, with the same answers.
 final class BookInspectionTests: AgentToolsTestCase {
     private static func fixture(_ name: String) throws -> JObject {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
@@ -133,7 +133,7 @@ final class BookInspectionTests: AgentToolsTestCase {
             given.set("sources", .record(sources))
         }
     }
-    /// `inFormat` of BookCoreTests/Generator/shared.ts.
+    /// `inFormat` of the generator.
     private static func inFormat(_ template: JObject, _ id: String?) throws -> Record {
         let copy = template.clone()
         if let id, id != template.string("formatId"), let format = template.object("printFormats")?.object(id)?.clone() {

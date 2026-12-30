@@ -8,7 +8,7 @@ import { applyProjectCommands, ProjectCommandError } from '../src/project-comman
 import type { ProjectCommandErrorCode } from '../src/project-commands';
 
 // place_kept and discard_kept: content a layout change set aside, put into an empty box or dropped. That they agree with the
-// Swift rules, Undo included, is replayed from the cases of mac/Tests/BookCoreTests/Generator/edits.
+// Swift rules, Undo included, is replayed from the cases of mac/Tests/BookCoreTests/Fixtures/edits.
 
 const format = formatSchema.parse({
   label: 'Test', trim: { width: mm(200), height: mm(200) },

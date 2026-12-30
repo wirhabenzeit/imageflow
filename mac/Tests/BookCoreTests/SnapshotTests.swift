@@ -32,7 +32,7 @@ final class SnapshotTests: XCTestCase {
 
     // MARK: What a remote may hold
 
-    /// What the generator says of a snapshot that was read (`reading` in Generator/sync/records.ts).
+    /// What the generator says of a snapshot that was read.
     private func reading(_ read: () throws -> StateBlob) throws -> JSON {
         let blob: StateBlob
         do { blob = try read() } catch let error as SyncFormatError { return .string("\(error)") }

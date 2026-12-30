@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import ImageFlowPictures
 
-/// Folders and pictures for one test, and the fixtures the Electron app's code wrote (Fixtures/make.mjs).
+/// Folders and pictures for one test, and the fixtures the Electron app's code wrote.
 class PicturesTestCase: XCTestCase {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
     private(set) var folder: URL!

@@ -5,7 +5,7 @@ import Foundation
 /// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
 let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
 
-/// The files in Fixtures/, which Generator/generate.mjs writes from the TypeScript rules, and those of the folders named by
+/// The files in Fixtures/, which a generator wrote from the TypeScript rules until the Electron app went (#794), and those of the folders named by
 /// IMAGEFLOW_BOOK_GOLDENS (separated by colons), which stay outside the repository.
 struct Golden {
     let name: String
@@ -102,7 +102,7 @@ struct BookGoldens {
     }
 }
 
-/// A file as changes of a base (`LineBase` of Generator/shared.ts).
+/// A file as changes of a base (`LineBase` of the generator).
 struct LineBase {
     private let whole: [UInt8], lines: [ArraySlice<UInt8>]
     init(_ text: String) {
