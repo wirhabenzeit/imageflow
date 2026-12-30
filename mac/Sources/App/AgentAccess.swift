@@ -142,12 +142,12 @@ final class AgentAccess {
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
             // Missing for a book that does not sync here.
-            var sync: AgentMap<AgentValue> = [:]
+            var more = await document.agent.format()
             if let agentSync = document.agentSync, let state = await agentSync.state() {
-                sync = ["sync": state.value]
+                more.append(("sync", state.value))
                 shown.append((agentSync, state))
             }
-            projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history, more: sync))
+            projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history, more: AgentMap(more)))
         }
         for (sync, state) in shown { await sync.wasShown(state, to: caller) }
         return ListBooksResult(projects: projects, scope: "The books that are open in ImageFlow. Handles expire when a book is closed or reopened.")

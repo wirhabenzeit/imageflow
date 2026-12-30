@@ -75,6 +75,8 @@ final class BookInspectionTests: AgentToolsTestCase {
             let revision = await book.revision
             let answer = try await ask(book, try XCTUnwrap(step.string("tool")), try XCTUnwrap(step.object("args")))
             var given = try XCTUnwrap(answer.value.record, what)
+            // What the book's own format is, which that app does not say.
+            if given["bookFormat"] != nil { given = given.removing(["bookFormat"]) }
             if given["project"] != nil { given.set("project", .text(given["project"]?.text?.text == book.handle ? "HANDLE" : "?")) }
             if given["revision"] != nil { given.set("revision", .text(given["revision"]?.text?.text == revision ? "REVISION" : "?")) }
             if given["root"] != nil { given.set("root", .text(given["root"]?.text?.text == root ? "ROOT" : "?")) }

@@ -14,6 +14,8 @@ public struct BookToConvert: Equatable, Sendable {
     public let copySize: Int64?
     /// The user has said that the book is not to be edited.
     public let isDeclined: Bool
+    /// They have said before that it may be converted, so nobody asks: the next edit does it.
+    public let isAccepted: Bool
 }
 public enum ConversionAnswer: Equatable, Sendable { case convert, keepCopy, decline }
 
@@ -25,11 +27,11 @@ extension BookSession {
     /// What is to be asked before the book can be edited; nil for a book that can be. Throws if it cannot be converted as it is.
     public func bookToConvert() async throws -> BookToConvert? {
         guard access == .edit, isLegacy, try await conversion(of: snapshot) != nil else { return nil }
-        let folder = snapshot.folder, isDeclined = home?.conversion == .declined, version = BookFormat.version(snapshot.documents) ?? 1
+        let folder = snapshot.folder, decision = home?.conversion, version = BookFormat.version(snapshot.documents) ?? 1
         let size = Int64(snapshot.documents.values.reduce(0) { $0 + $1.count }) + snapshot.resources.values.reduce(0) { $0 + Int64($1.size) }
         return try await offMain {
             let clones = try folder.resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning == true
-            return BookToConvert(format: version, writes: BookFormat.newest, copy: try Self.copy(of: folder), copySize: clones ? nil : size, isDeclined: isDeclined)
+            return BookToConvert(format: version, writes: BookFormat.newest, copy: try Self.copy(of: folder), copySize: clones ? nil : size, isDeclined: decision == .declined, isAccepted: decision == .accepted)
         }
     }
     /// Whether the user has said that the book is not to be edited.

@@ -41,7 +41,7 @@ extension BookEditing {
 
     /// Before files are copied or approved for an edit, which would be refused. Throws why the book cannot be edited.
     func readyToEdit() async throws {
-        guard let book = try await session.bookToConvert() else { return }
+        guard let book = try await session.bookToConvert(), !book.isAccepted else { return }
         guard !book.isDeclined, try await askConversion() else { throw SourceFailure(errorDescription: Self.words(EditRefusal(book.isDeclined ? BookError.conversionDeclined : .conversionUndecided))) }
     }
 }

@@ -67,7 +67,7 @@ public struct FileSource: Hashable, Sendable {
     public static func isElsewhere(_ problem: String?) -> Bool { problem == elsewhere }
     static let elsewhere = "This original was linked on another Mac. Locate it to approve access on this Mac."
     /// The place that a book of formats 1 to 7 gives an original which it knows from another Mac (`PortableManifests.unlocatedRoot`).
-    private var isUnlocated: Bool { path.isEmpty || path.hasPrefix("/imageflow-unlocated/") }
+    public var isUnlocated: Bool { path.isEmpty || path.hasPrefix("/imageflow-unlocated/") }
 
     struct Found: Equatable, Sendable {
         let file: URL

@@ -58,7 +58,7 @@ final class AgentsAppTests: AppTestCase {
         let answer = try await call("list_books").fields, books = try XCTUnwrap(answer["projects"] as? [[String: Any]]), book = try XCTUnwrap(books.first)
         XCTAssertEqual(books.count, 1)
         XCTAssertNotNil(answer["scope"])
-        XCTAssertEqual(book.keys.sorted(), ["folder", "history", "project", "revision", "title", "writable"])
+        XCTAssertEqual(book.keys.sorted(), ["bookFormat", "folder", "history", "project", "revision", "title", "writable"])
         XCTAssertEqual([book["title"] as? String, book["folder"] as? String], ["Along the coast", folder.path])
         XCTAssertEqual(book["writable"] as? Bool, true)
         XCTAssertEqual((book["revision"] as? String)?.wholeMatch(of: #/[0-9a-f]{64}/#) != nil, true)

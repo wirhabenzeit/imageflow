@@ -14,6 +14,8 @@ protocol BookWrite: Codable, Equatable, Sendable {
     var expectedRevision: String { get }
     var idempotencyKey: String { get }
     var footprint: EditFootprint { get }
+    /// What the user has answered the agent about a book in a format of ImageFlow 1.1.
+    var conversion: ConversionAnswer? { get }
     /// What to do to `book`, which is the one the request was made for. Throws an `AgentFailure`; then nothing was changed.
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<Answer>
     /// The answer again, from what the history of saves has of it.
@@ -94,6 +96,7 @@ extension ApplyBookChangesArguments: BookWrite {
     func facts(_ book: BookSnapshot, _ window: any AgentWindow) async -> RulesContext {
         operations.contains { $0.value.record?["op"]?.text == "replace_source" } ? await window.originals(of: book) : RulesContext()
     }
+    var conversion: ConversionAnswer? { convert.map { $0 == .inPlace ? .convert : .keepCopy } }
     var edit: [EditOperation] { operations.map { EditOperation($0.value.record ?? Record()) } }
 
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<ApplyBookChangesResult> {

@@ -59,7 +59,7 @@ final class ConversionAppTests: AppTestCase {
         try await wait(for: "the question") { book.bookWindow.attachedSheet?.sheetState(ConversionQuestionState.self) != nil }
         document.close()
         try await wait(for: "the book is closed") { !controller.books.contains { $0 === document } }
-        XCTAssertNil(book.conversionQuestion.state)
+        try await wait(for: "the question is over") { book.conversionQuestion.state == nil }
         XCTAssertEqual(try files(folder), before)
     }
 }
