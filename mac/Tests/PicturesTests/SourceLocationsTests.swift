@@ -112,6 +112,61 @@ final class SourceLocationsTests: PicturesTestCase {
         XCTAssertEqual(try SourceLocations(known.file()), known, "nothing of it is only in `approvals.json`")
     }
 
+    /// What was taken for a conversion that did not happen gives way to what the book says by the one that does, unless the user has located the source since.
+    func testPlacesOfAConversionThatDidNotHappen() throws {
+        let a = try file("a.jpg"), b = try file("b.jpg"), c = try file("c.jpg"), key = "photo:a"
+        func grants(_ path: String) throws -> Data { try JSONSerialization.data(withJSONObject: [key: ["path": path]]) }
+        var known = try SourceLocations(nil, approvals: grants(a.path))
+        known.take(paths: [key: a.path], photos: [:])
+        // Linked to another file in ImageFlow 1.1.
+        let early = try SourceLocations(known.file(), approvals: grants(b.path))
+        XCTAssertEqual([early.allowed(key, at: a.path)?.place.path, early.allowed(key, at: b.path)?.place.path, early.allowed(key, at: c.path)?.place.path], [a.path, b.path, nil])
+        for (path, place, hint) in [(a.path, a.path, nil), (b.path, b.path, nil), (c.path, nil, c.path)] as [(String, String?, String?)] {
+            var again = early
+            again.take(paths: [key: path], photos: [:])
+            XCTAssertEqual([again.path(of: key), again.unapproved[key]], [place, hint])
+        }
+        // So with the photos of Apple Photos.
+        var one = SourceLocations(), noted: SourceLocations
+        one.take(paths: [:], photos: ["p": "L1", "q": "L1", "r": "L1"])
+        one = try SourceLocations(one.file())
+        noted = one
+        noted.note(photos: ["p": "L3"])
+        for (known, name) in [(one, "L2"), (noted, "L3")] {
+            var again = known
+            again.take(paths: [:], photos: ["p": "L2", "q": "L1"])
+            XCTAssertEqual(again.photos, ["p": name, "q": "L1"])
+        }
+
+        // In the book itself by now.
+        var none = early
+        none.take(paths: [:], photos: [:])
+        XCTAssertEqual(none.entries, [:])
+
+        // Located in this app, or converted: older manifests that come back do not change it.
+        var located = early, settled = early
+        located.grant(c, to: key)
+        XCTAssertTrue(settled.settle())
+        XCTAssertFalse(settled.settle())
+        for (known, path) in [(located, c.path), (settled, a.path)] {
+            var again = try SourceLocations(known.file(), approvals: grants(b.path))
+            XCTAssertEqual(again.allowed(key, at: b.path)?.place.path, path)
+            again.take(paths: [key: b.path], photos: [:])
+            XCTAssertEqual(again.path(of: key), path)
+        }
+    }
+
+    /// Another version of the book, as a book of its own, has the places of the sources that it calls the same.
+    func testWhatACopyOfAnotherVersionKnows() throws {
+        var known = SourceLocations()
+        for name in ["a", "b", "c", "d"] { known.grant(try file(name + ".jpg"), to: "photo:" + name) }
+        known.grant(folder: outside)
+        known.note(photos: ["p": "L"])
+        let names = ["photo:a": "a.jpg", "photo:b": "other.jpg", "photo:c": "c.jpg", "photo:new": "a.jpg"], shared = known.shared(with: names, own: ["photo:a": "a.jpg", "photo:b": "b.jpg"])
+        XCTAssertEqual(shared.entries, known.entries.filter { ["photo:a", "photo:c"].contains($0.key) }, "b is another file there, the book has c no more, and the version has no d")
+        XCTAssertEqual([shared.folders.count, shared.photos.count, shared.unapproved.count], [0, 0, 0])
+    }
+
     /// Of a book of format 8 whose state has only `approvals.json`: the key and the name have to agree, or the path that is known from the conversion.
     func testGrantsAreTakenOverByTheirKeys() throws {
         let a = try file("a.jpg"), b = try file("b.jpg"), t = try file("t.csv")

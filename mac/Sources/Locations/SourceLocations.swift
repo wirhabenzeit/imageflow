@@ -18,13 +18,16 @@ public struct SourceLocations: Equatable, Sendable {
     /// Where a source was by the book of formats 1 to 7 that was converted, of those that nobody had approved: never read, and nothing but a hint for Locate Folder…, which approves what is in the folder at
     /// its own place. Kept apart from `entries`, as an entry is an approval.
     public private(set) var unapproved: [String: String] = [:]
+    /// Of the entries that `take` has made before a conversion: the path that the book had then. If that conversion did not happen, the book may name another file by now, as ImageFlow 1.1 knows nothing of
+    /// this file: the entry counts only as long as the book has that path. After the conversion it is one like any other (`settle`). So with `photos`, each under `photos:<id>`.
+    private var prepared: [String: String] = [:]
     /// Whether something in the file could not be read, and is lost when it is written anew.
     public private(set) var isIncomplete = false
     /// What `approvals.json` allows, from a book in one of the formats 1 to 7. Only read, and only asked where there is no entry here.
     private var granted: [String: Entry] = [:]
 
     public static let fileName = "locations.json"
-    private static let version = 1, keptFolders = 8, folderPrefix = "folder:"
+    private static let version = 1, keptFolders = 8, folderPrefix = "folder:", photosPrefix = "photos:"
 
     public init() {}
 
@@ -42,7 +45,7 @@ public struct SourceLocations: Equatable, Sendable {
 
     private struct Place: Codable { var bookmark: Data?, path: String, accept: [String]? }
     private struct Photo: Codable { var local: String }
-    private struct File: Codable { var version: Int, sources: [String: Place]?, folders: [Place]?, photos: [String: Photo]?, unapproved: [String: String]? }
+    private struct File: Codable { var version: Int, sources: [String: Place]?, folders: [Place]?, photos: [String: Photo]?, unapproved: [String: String]?, prepared: [String: String]? }
 
     /// `file`: `locations.json`, nil where there is none. What cannot be read in it is passed over, each entry by itself. `approvals`: `approvals.json`, by which a source is allowed at just the path that a
     /// book of formats 1 to 7 has. For any other book see `takeGrants`.
@@ -67,6 +70,7 @@ public struct SourceLocations: Equatable, Sendable {
             chosen = (read["folders"].flatMap { whole($0 as? [Any]) } ?? []).compactMap { whole(place($0))?.place }
             photos = members("photos").compactMapValues { whole(($0 as? [String: Any])?["local"] as? String) }
             unapproved = members("unapproved").compactMapValues { whole($0 as? String) }
+            prepared = members("prepared").compactMapValues { whole($0 as? String) }
             self.isIncomplete = isIncomplete
         }
         let grants = approvals.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
@@ -82,13 +86,13 @@ public struct SourceLocations: Equatable, Sendable {
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         // Of strings, numbers and data there is always a file.
         return try! encoder.encode(File(version: Self.version, sources: entries.mapValues(place), folders: chosen.map { place(Entry(place: $0, accept: nil)) }, photos: photos.mapValues(Photo.init),
-                                        unapproved: unapproved.isEmpty ? nil : unapproved))
+                                        unapproved: unapproved.isEmpty ? nil : unapproved, prepared: prepared.isEmpty ? nil : prepared))
     }
 
     // MARK: What the user did
 
     /// The user chose this file for the source.
-    public mutating func grant(_ url: URL, to key: String, accept: [String]? = nil) { (entries[key], unapproved[key]) = (Entry(place: FileBookmark(url), accept: accept), nil) }
+    public mutating func grant(_ url: URL, to key: String, accept: [String]? = nil) { (entries[key], unapproved[key], prepared[key]) = (Entry(place: FileBookmark(url), accept: accept), nil, nil) }
     /// The user chose this folder to look for originals in. The latest few are kept.
     public mutating func grant(folder: URL) {
         let new = FileBookmark(folder)
@@ -99,18 +103,37 @@ public struct SourceLocations: Equatable, Sendable {
         for folder in folders { granted[Self.folderPrefix + folder] = nil }
     }
     /// What Photos on this Mac calls these photos.
-    public mutating func note(photos: [String: String]) { self.photos.merge(photos) { _, new in new } }
+    public mutating func note(photos: [String: String]) {
+        self.photos.merge(photos) { _, new in new }
+        for id in photos.keys { prepared[Self.photosPrefix + id] = nil }
+    }
 
     /// Takes over what a book of formats 1 to 7 has, as it is converted: the sources that `approvals.json` allows at just the path the book has, the folders, and the names of Photos. What
-    /// is known here already counts for more, and a source without a grant gets no entry: it was not approved, and is not now. Only where it was is kept.
+    /// is known here already counts for more, but not what was taken for a conversion that did not happen (`prepared`). A source without a grant gets no entry: it was not approved, and is not now. Only
+    /// where it was is kept.
     public mutating func take(paths: [String: String], photos locals: [String: String]) {
+        for (key, was) in prepared {
+            let photo = key.hasPrefix(Self.photosPrefix) ? String(key.dropFirst(Self.photosPrefix.count)) : nil, now = photo.map { locals[$0] } ?? paths[key]
+            if now.map({ $0.utf8.elementsEqual(was.utf8) }) ?? false { continue }
+            if let photo { photos[photo] = nil } else { entries[key] = nil }
+            prepared[key] = nil
+        }
         for (key, path) in paths where entries[key] == nil {
-            if let grant = grant(key, at: path) { self.grant(URL(fileURLWithPath: path), to: key, accept: grant.accept) } else if path.hasPrefix("/") { unapproved[key] = path }
+            if let grant = grant(key, at: path) {
+                self.grant(URL(fileURLWithPath: path), to: key, accept: grant.accept)
+                prepared[key] = path
+            } else if path.hasPrefix("/") { unapproved[key] = path }
         }
         for folder in folders where !chosen.contains(where: { $0.path == folder.path }) { chosen.append(FileBookmark(URL(fileURLWithPath: folder.path, isDirectory: true))) }
         chosen = Array(chosen.suffix(Self.keptFolders))
-        photos.merge(locals) { own, _ in own }
+        for (id, local) in locals where photos[id] == nil { (photos[id], prepared[Self.photosPrefix + id]) = (local, local) }
         granted = [:]
+    }
+
+    /// The book is converted: from now on what was taken for that is known like anything else, also where older manifests come back. Returns whether that is new.
+    @discardableResult public mutating func settle() -> Bool {
+        defer { prepared = [:] }
+        return !prepared.isEmpty
     }
 
     /// Takes over what `approvals.json` allows a book of format 8 and is not here: the book was converted by another Mac or program while it was closed here, or before the user said that it is the book
@@ -132,6 +155,17 @@ public struct SourceLocations: Equatable, Sendable {
         return !name.isEmpty && (shown == name || shown.utf16.count > 255 && shown.hasPrefix(name))
     }
 
+    /// What another book may know from the start that has the sources in `names`, each called so there: where they are, and nothing else. `own`: what the book calls its sources whose state this is; an entry
+    /// for one that it has no more counts if its file has the name.
+    public func shared(with names: [String: String], own: [String: String]) -> SourceLocations {
+        var shared = SourceLocations()
+        shared.entries = entries.filter { key, entry in
+            guard let name = names[key] else { return false }
+            return own[key].map { $0.utf8.elementsEqual(name.utf8) } ?? Self.isName(name, of: entry.place.path)
+        }
+        return shared
+    }
+
     // MARK: What is known
 
     /// The folders in which the user had originals looked for, the latest last.
@@ -139,7 +173,11 @@ public struct SourceLocations: Equatable, Sendable {
     /// The types that a parameter file was approved with; nil for one that never was.
     public func accept(_ key: String) -> [String]? { (entries[key] ?? granted[key])?.accept }
     /// The approval of a source. `path`: where the book itself says it is, which only one of formats 1 to 7 does.
-    public func allowed(_ key: String, at path: String?) -> Entry? { entries[key] ?? path.flatMap { grant(key, at: $0) } }
+    public func allowed(_ key: String, at path: String?) -> Entry? {
+        guard let path else { return entries[key] }
+        if let entry = entries[key], prepared[key].map({ $0.utf8.elementsEqual(path.utf8) }) ?? true { return entry }
+        return grant(key, at: path)
+    }
     private func grant(_ key: String, at path: String) -> Entry? { granted[key].flatMap { $0.place.path.utf8.elementsEqual(path.utf8) ? $0 : nil } }
     /// The last known path of a source, for display.
     public func path(of key: String) -> String? { entries[key]?.place.path }

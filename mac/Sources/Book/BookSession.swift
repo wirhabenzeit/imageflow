@@ -1536,10 +1536,35 @@ public actor BookSession {
         await editsAskedFor()
         try await withFiles { try await writeCopy(to: url, changing) }
     }
-    /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. Nothing in it was approved by the user.
+    /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. In the newest format it knows where the linked
+    /// sources are that this book has, too, each under the same key and name: they are the same files. Nothing else in it was approved by the user.
     public func makeBook(of folder: URL, at url: URL) async throws {
-        let locations = self.locations
-        try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, locations) }
+        let (locations, own) = (self.locations, snapshot), legacy = isLegacy ? try await conversion(of: snapshot) : nil, allowed = try await currentAllowances()
+        try await offMain {
+            let documents = try BookDisk.read(folder).documents
+            var places: Data?
+            if !BookFormat.isLegacy(documents), var known = try? Self.locations(allowed, of: own.documents, follows: false) {
+                var names = SourcePlaces.linkedNames(own.documents)
+                if let legacy {
+                    known.take(paths: legacy.paths, photos: [:])
+                    names = SourcePlaces.linkedNames([BookPath.project: legacy.project, BookPath.photos: legacy.photos])
+                }
+                let shared = known.shared(with: SourcePlaces.linkedNames(documents), own: names)
+                if !shared.entries.isEmpty { places = shared.file() }
+            }
+            try BookCopy(source: folder.path, documents: documents).write(to: url, allowed: BookAllowances(places: places), locations)
+        }
+    }
+    /// Takes away a book that `copy` or `makeBook` has just made, with its state: it is not what it was to be, and nobody has seen it.
+    public func removeCopy(_ url: URL) async throws {
+        let locations = self.locations, own = bookID
+        try await offMain {
+            let path = try BookFiles.realPath(url.path)
+            guard let project = try BookDisk.manifest(BookPath.project, in: path), let id = BookFormat.id(of: project), id != own else { return }
+            try FileManager.default.removeItem(atPath: path)
+            guard let state = try StateFolder(existing: BookClaim.url(id, locations)), try BookHome.read(state)?.path == path else { return }
+            try FileManager.default.removeItem(atPath: state.path)
+        }
     }
 
     private func writeCopy(to url: URL, _ changing: (@Sendable (BookSnapshot) throws -> CopyChanges)?) async throws {

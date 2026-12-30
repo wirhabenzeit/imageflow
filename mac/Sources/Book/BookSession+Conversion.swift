@@ -191,6 +191,7 @@ extension BookSession {
         }
         // What the book was before is in no older state that the session could go back to.
         opened = after.documents
+        await settleLocations(state)
         await forgetLegacyFolder(state)
         say(.reloaded(after.revision, paths: BookPath.manifests.sorted()))
         say(.conversion)
@@ -219,7 +220,10 @@ extension BookSession {
     }
     /// The version is in place.
     func wasConverted() async {
-        if let state { await forgetLegacyFolder(state) }
+        if let state {
+            await settleLocations(state)
+            await forgetLegacyFolder(state)
+        }
         say(.conversion)
     }
     /// Whether a version of another Mac has converted the book, and the user has not been told: they can no longer open it in ImageFlow 1.1. It lasts until `toldOfConversion`, also when the book
@@ -252,10 +256,25 @@ extension BookSession {
         durabilityReport.tell(shown) { $0 }
     }
 
+    /// The conversion for which they were taken has happened. If this fails, the next change of `locations.json` says so.
+    private func settleLocations(_ state: StateFolder) async {
+        sourceLocations.settle()
+        try? await offMain {
+            guard let places = try state.bytes(BookClaim.places) else { return }
+            var known = try SourceLocations(places)
+            guard !known.isIncomplete, known.settle() else { return }
+            try BookFiles.replace(state.path + "/" + BookClaim.places, with: known.file())
+            try BookFiles.syncDirectory(state.path)
+        }
+    }
+
     /// `documents`: the book, or nil while it is converted, when its paths are taken with its grants (`SourceLocations.take`).
     static func locations(_ allowed: BookAllowances, of documents: [String: Data]?, follows: Bool) throws -> SourceLocations {
         var known = try SourceLocations(allowed.places, approvals: allowed.approvals)
-        if let documents, !BookFormat.isLegacy(documents) { known.takeGrants(for: SourcePlaces.linkedNames(documents), follows: follows) }
+        if let documents, !BookFormat.isLegacy(documents) {
+            known.settle()
+            known.takeGrants(for: SourcePlaces.linkedNames(documents), follows: follows)
+        }
         return known
     }
     /// What the next `locations.json` is made of. Of one that is damaged, wholly or in part, a copy is kept beside it. That of a newer version is left alone.
