@@ -30,11 +30,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ -z "${CIRCLECI_TOKEN:-}" ]]; then
-            echo "::notice::CIRCLECI_TOKEN secret is not configured; skipping CircleCI fallback."
-            exit 0
-          fi
-
           jobs_json="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs')"
 
           needs_fallback() {
@@ -58,6 +53,12 @@ jobs:
             exit 0
           fi
 
+          # From here on a job found no runner: whatever keeps CircleCI from running it fails this run, so that it is seen.
+          if [[ -z "${CIRCLECI_TOKEN:-}" ]]; then
+            echo "::error::No hosted Mac took the jobs (swift=$run_swift, desktop=$run_desktop), and the CIRCLECI_TOKEN secret is not set: nothing ran them."
+            exit 1
+          fi
+
           # Avoid triggering a duplicate CircleCI fallback for the same commit SHA.
           existing="$(curl -fsS -H "Circle-Token: $CIRCLECI_TOKEN" \
             "https://circleci.com/api/v2/project/gh/$REPO/pipeline?branch=$(jq -rn --arg b "$HEAD_BRANCH" '$b|@uri')" \
@@ -67,16 +68,22 @@ jobs:
             exit 0
           fi
 
+          # A pipeline is run by its definition: CircleCI refuses `POST …/pipeline` for this project ("Permission denied"), also from its owner.
+          project_id="$(curl -fsS -H "Circle-Token: $CIRCLECI_TOKEN" "https://circleci.com/api/v2/project/gh/$REPO" | jq -r '.id')"
+          definition_id="$(curl -fsS -H "Circle-Token: $CIRCLECI_TOKEN" "https://circleci.com/api/v2/projects/$project_id/pipeline-definitions" | jq -r '.items[0].id')"
+
           payload="$(jq -n \
+            --arg definition "$definition_id" \
             --arg branch "$HEAD_BRANCH" \
             --arg sha "$HEAD_SHA" \
             --argjson run_swift "$run_swift" \
             --argjson run_desktop "$run_desktop" \
-            '{branch: $branch, parameters: {run_swift: $run_swift, run_desktop: $run_desktop, target_sha: $sha}}')"
+            '{definition_id: $definition, config: {branch: $branch}, checkout: {branch: $branch},
+              parameters: {run_swift: $run_swift, run_desktop: $run_desktop, target_sha: $sha}}')"
 
           echo "Triggering CircleCI fallback for $HEAD_BRANCH ($HEAD_SHA): swift=$run_swift desktop=$run_desktop"
           http_code="$(curl -sS -o /tmp/circleci-resp.json -w '%{http_code}' \
-            -X POST "https://circleci.com/api/v2/project/gh/$REPO/pipeline" \
+            -X POST "https://circleci.com/api/v2/project/gh/$REPO/pipeline/run" \
             -H "Circle-Token: $CIRCLECI_TOKEN" \
             -H "Content-Type: application/json" \
             -d "$payload")"
@@ -89,10 +96,5 @@ jobs:
             exit 0
           fi
 
-          if [[ "$http_code" == "402" || "$http_code" == "403" || "$http_code" == "429" ]]; then
-            echo "::warning::CircleCI fallback unavailable (HTTP $http_code — free allowance likely exhausted or project not connected)."
-            exit 0
-          fi
-
-          echo "::error::CircleCI API returned unexpected HTTP $http_code"
+          echo "::error::CircleCI did not start the jobs (HTTP $http_code, swift=$run_swift, desktop=$run_desktop): nothing ran them."
           exit 1
