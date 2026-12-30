@@ -13,7 +13,7 @@ import { AppUpdater, handoverFailed } from '../desktop/updates';
 import { openAfterHandover } from '../desktop/open-after-handover';
 
 // The last Electron releases hand over to the native app (docs/development/native-release.md, The macOS cut-off).
-const { release: template } = JSON.parse(await readFile('mac/Tests/UpdatesTests/Fixtures/update-feed.json', 'utf8'));
+const { release: template } = JSON.parse(await readFile('tests/native-update-feed.json', 'utf8'));
 const native = (version: string, more = {}) => ({ ...template, version, ...more });
 const electron = (version: string) => ({ version, url: `https://example.invalid/${version}.zip`, name: version, notes: '', pub_date: '2026-12-14T00:00:00Z', sha256: 'a'.repeat(64), size: 1000 });
 const feed = (channel: UpdateChannel, release: object | null) => ({ schemaVersion: 1, channel, platform: 'darwin-arm64', release });

@@ -60,9 +60,10 @@ that app's books and settings. See [Releasing the native Mac app](../docs/develo
 
 ### Updates
 
-Sparkle installs updates in release builds; which one, the app decides from the JSON feeds (`Sources/Updates`, a module without AppKit that the iPad does not get). `Sources/App/SparkleUpdater.swift` hands Sparkle the one release and
-shows none of its windows; the state is `UpdatesState` in `Sources/UI`, shown in Settings and by `UpdateNoticeView`. A development build looks for nothing. `mac/checks/upgrade.mjs` updates a throwaway app with
-the real Sparkle. More in [Releasing the native Mac app](../docs/development/native-release.md#updates).
+Sparkle looks for updates and installs them in release builds, from one signed appcast for each channel (`mac/appcast.mjs`). `Sources/Updates`, a module without AppKit that the iPad does not get, says when it may: not while the import of the
+Electron app's data runs, and after one that failed only a release that repeats it. It also looks into the archive before it is offered (`ArchiveCheck`). `Sources/App/SparkleUpdater.swift` is what Sparkle talks to and shows none of its
+windows; the state is `UpdatesState` in `Sources/UI`, shown in Settings and by `UpdateNoticeView`. A development build looks for nothing. `mac/checks/upgrade.mjs` updates a throwaway app with the real Sparkle.
+More in [Releasing the native Mac app](../docs/development/native-release.md#updates).
 
 ### Xcode
 
