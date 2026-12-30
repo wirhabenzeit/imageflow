@@ -1,5 +1,6 @@
 import XCTest
 @testable import ImageFlowLocations
+@testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
 /// Where the linked files of a book are on this Mac (`locations.json`), and the bookmarks that follow them, with real files.
@@ -111,7 +112,118 @@ final class SourceLocationsTests: PicturesTestCase {
         XCTAssertEqual(try SourceLocations(known.file()), known, "nothing of it is only in `approvals.json`")
     }
 
+    /// Of a book of format 8 whose state has only `approvals.json`: the key and the name have to agree, or the path that is known from the conversion.
+    func testGrantsAreTakenOverByTheirKeys() throws {
+        let a = try file("a.jpg"), b = try file("b.jpg"), t = try file("t.csv")
+        let grants = try JSONSerialization.data(withJSONObject: ["photo:a": ["path": a.path], "photo:b": ["path": b.path], "photo:gone": ["path": "/x/gone.jpg"], "file:t": ["path": t.path, "accept": [".csv"]], "trust:book": ["path": "trusted"]])
+        let names = ["photo:a": "a.jpg", "photo:b": "other.jpg", "file:t": "t.csv", "photo:new": "a.jpg"]
+        for follows in [false, true] {
+            var known = try SourceLocations(nil, approvals: grants)
+            known.takeGrants(for: names, follows: follows)
+            XCTAssertEqual(known.entries.keys.sorted(), ["file:t", "photo:a"], "b is linked to another file since, and new was never allowed")
+            XCTAssertEqual(known.accept("file:t"), [".csv"])
+            XCTAssertEqual(known.entries["photo:a"]?.place.data != nil, follows)
+        }
+        // The conversion has seen that the grant is for another file of that name.
+        var known = try SourceLocations(nil, approvals: grants)
+        known.take(paths: ["photo:a": "/elsewhere/a.jpg"], photos: [:])
+        known = try SourceLocations(known.file(), approvals: grants)
+        known.takeGrants(for: names, follows: true)
+        XCTAssertNil(known.allowed("photo:a", at: nil))
+        XCTAssertTrue(SourceLocations.isName("a-b.jpg", of: "/x/a\nb.jpg") && !SourceLocations.isName("", of: "/"))
+    }
+
+    /// One entry that cannot be read takes no other with it, and is no approval by its path alone.
+    func testADamagedEntryIsPassedOver() throws {
+        var known = SourceLocations()
+        known.grant(try file("a.jpg"), to: "photo:a")
+        known.grant(folder: outside)
+        known.note(photos: ["p": "L"])
+        var written = try XCTUnwrap(JSONSerialization.jsonObject(with: known.file()) as? [String: Any]), sources = try XCTUnwrap(written["sources"] as? [String: Any])
+        XCTAssertFalse(known.isIncomplete)
+        sources["photo:b"] = ["path": "/b.jpg", "bookmark": "no base64!"]
+        sources["photo:c"] = ["bookmark": 1]
+        sources["photo:d"] = "text"
+        written["sources"] = sources
+        written["folders"] = (written["folders"] as? [Any] ?? []) + [1]
+        written["photos"] = ["p": ["local": "L"], "q": [:]]
+        let read = try SourceLocations(JSONSerialization.data(withJSONObject: written))
+        XCTAssertTrue(read.isIncomplete)
+        XCTAssertEqual([read.entries, SourceLocations().entries], [known.entries, [:]])
+        XCTAssertEqual([read.folders, read.folders], [known.folders, known.folders])
+        XCTAssertEqual(read.photos, known.photos)
+        XCTAssertEqual(try SourceLocations(read.file()), known)
+        XCTAssertTrue(try SourceLocations(Data(#"{"version":1,"sources":[]}"#.utf8)).isIncomplete)
+    }
+
     // MARK: Finding
+
+    /// A name with an umlaut is on the disk as it was written, precomposed or not, and the path of a URL is always decomposed.
+    func testNamesWithAccentsAreFound() async throws {
+        let store = try store(), libraries = try PictureLibraries(.init(userData: folder.appendingPathComponent("user"), staging: folder.appendingPathComponent("staging"), version: "test", looksUpPlaces: false), photos: PhotosLibrarySource(FakePhotosLibrary(status: "authorized", assets: [])))
+        for (at, name) in ["f\u{FC}r.md", "w\u{FC}/plain.md", "fu\u{308}s.md"].enumerated() {
+            let path = outside.path + "/\(at)/" + name, parent = String(path.prefix(upTo: path.lastIndex(of: "/")!))
+            mkdir(outside.path + "/\(at)", 0o755)
+            mkdir(parent, 0o755)
+            let made = open(path, O_CREAT | O_WRONLY, 0o644)
+            XCTAssertGreaterThanOrEqual(made, 0)
+            write(made, "a text", 6)
+            close(made)
+            let real = try XCTUnwrap(realpath(path, nil))
+            XCTAssertTrue(String(cString: real).utf8.elementsEqual(path.utf8), "the disk has the name as written")
+            free(real)
+
+            let project = Data(#"{"texts":{"n":{"linked":{"name":"\#(FileName.last(path))"}}}}"#.utf8)
+            var taken = try SourceLocations(nil, approvals: JSONSerialization.data(withJSONObject: ["markdown:n": ["path": path]])), granted = SourceLocations()
+            taken.take(paths: ["markdown:n": path], photos: [:])
+            granted.grant(URL(fileURLWithPath: path), to: "markdown:n")
+            for known in [taken, granted, try SourceLocations(granted.file())] {
+                let source = try XCTUnwrap(FileSource.all(project: project, photos: Data("{}".utf8), known).first)
+                XCTAssertEqual(try Data(contentsOf: source.original(in: book, known)), Data("a text".utf8), name)
+                let pictures = libraries.open(facts: nil, record: { _ in }), place = PicturesPlace(folder: book, locations: known, state: nil)
+                let copies = await pictures.copies(of: nil, project: project, photos: Data("{}".utf8), place: place, mirrored: { _ in Data?.none }, into: folder, progress: { _, _ in })
+                XCTAssertEqual([copies.items.count, copies.missing.count], [1, 0], name)
+            }
+            // Locate…, and Locate Folder… by the bytes.
+            let search = SourceSearch(folder: book.realPath!.path, locations: SourceLocations(), store: store)
+            XCTAssertEqual(try search.check(.markdown, "n", at: path, accept: nil).path, path)
+            let missing = try XCTUnwrap(FileSource.all(project: project, photos: Data("{}".utf8)).first)
+            XCTAssertEqual(search.look(for: [missing], in: outside.path + "/\(at)", digests: ["markdown:n": [PictureHash.sha256(Data("a text".utf8))]]).found.map(\.path), [path])
+
+            // A link in the place of the file, or of its folder, leads elsewhere.
+            let source = try XCTUnwrap(FileSource.all(project: project, photos: Data("{}".utf8), granted).first), other = try file("other/" + name)
+            unlink(path)
+            symlink(other.path, path)
+            XCTAssertThrowsError(try source.original(in: book, granted), name)
+            unlink(path)
+            rmdir(parent)
+            symlink(other.deletingLastPathComponent().path, parent)
+            XCTAssertThrowsError(try source.original(in: book, granted), name)
+        }
+    }
+
+    /// What nobody approved before the conversion, as in a copy made by the Finder: Locate Folder… approves what is at its own place, also where nobody knows what was in it.
+    func testUnapprovedPlacesServeLocateFolder() throws {
+        let start = try file("n.md"), names = ["markdown:n"]
+        var known = SourceLocations()
+        known.take(paths: ["markdown:n": start.path], photos: [:])
+        known = try SourceLocations(known.file())
+        XCTAssertEqual([known.entries.count, known.unapproved.count], [0, 1])
+        XCTAssertNil(known.allowed("markdown:n", at: nil))
+        XCTAssertNil(known.path(of: "markdown:n"))
+        XCTAssertEqual(try problem(known)?.0, .unapproved)
+        func look(_ known: SourceLocations, _ project: Data) throws -> [String] {
+            let search = SourceSearch(folder: book.realPath!.path, locations: known, store: try store()), source = try XCTUnwrap(FileSource.all(project: project, photos: Data("{}".utf8), known).first)
+            XCTAssertEqual(search.stillThere([source], digests: ["markdown:n": [PictureHash.sha256(Data("a text".utf8))]]), [], "without the user nothing is approved by its path")
+            XCTAssertEqual(search.look(for: [source], inChosen: [outside.path], digests: [:]).found, [])
+            return search.look(for: [source], in: outside.path, digests: [:]).found.map(\.key)
+        }
+        XCTAssertEqual(try look(known, linkedText), names)
+        XCTAssertEqual(try look(known, Data(##"{"texts":{"n":{"linked":{"name":"other.md"}}}}"##.utf8)), [], "it is another file by now")
+        known.grant(start, to: "markdown:n")
+        XCTAssertEqual(known.unapproved, [:])
+        XCTAssertNil(try problem(known))
+    }
 
     private let linkedText = Data(##"{"texts":{"n":{"linked":{"name":"n.md"}}}}"##.utf8)
     private func source(_ known: SourceLocations) throws -> FileSource { try XCTUnwrap(FileSource.all(project: linkedText, photos: Data("{}".utf8), known).first) }
@@ -120,6 +232,12 @@ final class SourceLocationsTests: PicturesTestCase {
         return nil
     }
 
+    /// In formats 1 to 7 only `true` links.
+    func testAPathInTheBookIsNoLink() throws {
+        let own = FileSource.all(project: Data(#"{"texts":{"n":{"path":"texts/a.md","dialect":"obsidian","linked":{}}}}"#.utf8), photos: Data("{}".utf8))
+        XCTAssertEqual(own.map(\.isLinked), [false])
+        XCTAssertEqual(own.map(\.path), ["texts/a.md"])
+    }
     func testAnOriginalIsFoundThroughItsBookmark() throws {
         let start = try file("n.md"), moved = outside.appendingPathComponent("sub/m.md")
         var known = SourceLocations()

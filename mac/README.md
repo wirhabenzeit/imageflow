@@ -546,6 +546,9 @@ path and, for a parameter file, the types that were allowed; the last eight fold
 - **Having an entry is the permission.** Only what the user does makes one: an import, *Locate…*, *Locate Folder…*. A source that is found by its bytes in an allowed folder gets one, too.
 - **`FileBookmark`** resolves by path first and then by the bookmark, so a file that was renamed or moved on its disk is found, and one that another program replaced where it was is still that file.
 - **A book of formats 1 to 7** still has the paths itself. There an entry of `locations.json` comes first, and else the path of the book counts if `approvals.json` allows just that one.
+- **`unapproved`** has the paths of a converted book that nobody had approved. They allow nothing, and serve only Locate Folder….
+- **`approvals.json`** allows a source of a converted book that has no entry yet, by its key and the name of the file (`SourceLocations.takeGrants`).
+- **A damaged file** is read entry by entry, and kept as `locations-damaged-<digest>.json` before a new one is written.
 - **Relocating** writes `locations.json`, and changes the book only if the file has another name. A book of formats 1 to 7 is not converted for it.
 - A damaged file means that the user is asked again. One of a newer version is never overwritten.
 - Duplicate, a Finder copy, a move and a restore treat it as `approvals.json` (`BookClaim`).

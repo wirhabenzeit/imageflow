@@ -194,8 +194,7 @@ extension BookSession {
         guard let state else { throw BookError.readOnly }
         let known = try await offMain {
             let allowed = try BookAllowances(state)
-            var known: SourceLocations
-            do { known = try SourceLocations(allowed.places, approvals: allowed.approvals) } catch SourceLocations.Problem.damaged { known = try SourceLocations(nil, approvals: allowed.approvals) }
+            var known = try Self.locationsToWrite(allowed, of: nil, state)
             known.take(paths: legacy.paths, photos: legacy.locals)
             let file = known.file()
             if file != allowed.places {
@@ -206,6 +205,29 @@ extension BookSession {
         }
         sourceLocations = known
         durabilityReport.tell(shown) { $0 }
+    }
+
+    /// `documents`: the book, or nil while it is converted, when its paths are taken with its grants (`SourceLocations.take`).
+    static func locations(_ allowed: BookAllowances, of documents: [String: Data]?, follows: Bool) throws -> SourceLocations {
+        var known = try SourceLocations(allowed.places, approvals: allowed.approvals)
+        if let documents, !BookFormat.isLegacy(documents) { known.takeGrants(for: SourcePlaces.linkedNames(documents), follows: follows) }
+        return known
+    }
+    /// What the next `locations.json` is made of. Of one that is damaged, wholly or in part, a copy is kept beside it. That of a newer version is left alone.
+    static func locationsToWrite(_ allowed: BookAllowances, of documents: [String: Data]?, _ state: StateFolder) throws -> SourceLocations {
+        func setAside() throws {
+            guard let bytes = allowed.places else { return }
+            try BookFiles.replace(state.path + "/locations-damaged-" + BookFiles.digest(bytes).prefix(8) + ".json", with: bytes)
+            try BookFiles.syncDirectory(state.path)
+        }
+        do {
+            let known = try locations(allowed, of: documents, follows: true)
+            if known.isIncomplete { try setAside() }
+            return known
+        } catch SourceLocations.Problem.damaged {
+            try setAside()
+            return try locations(BookAllowances(approvals: allowed.approvals), of: documents, follows: true)
+        }
     }
 
     /// `.imageflow/` in the book, where releases before 1.0 kept a lock, a journal and the history of saves. The first two were dealt with as the book was opened, and the history is in the

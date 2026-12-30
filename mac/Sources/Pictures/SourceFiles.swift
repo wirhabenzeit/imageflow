@@ -38,10 +38,11 @@ public struct FileSource: Hashable, Sendable {
         (self.kind, self.id, self.path, self.isLinked, self.name, self.written) = (kind, id, path, isLinked, name, written)
     }
     private init?(_ kind: Kind, _ id: String, _ entry: PictureJSON, _ locations: SourceLocations) {
-        let known = locations.path(of: kind.rawValue + ":" + id)
-        if let linked = entry["linked"], linked.object != nil {
+        let key = kind.rawValue + ":" + id, known = locations.path(of: key)
+        // One with a path is of formats 1 to 7, where anything but `true` says nothing.
+        if let linked = entry["linked"], linked.object != nil, entry["path"] == nil {
             let name = linked["name"]?.string ?? known.map { FileName.last($0) } ?? id
-            self.init(kind, id, known ?? "", true, name: name, written: nil)
+            self.init(kind, id, known ?? locations.unapproved[key] ?? "", true, name: name, written: nil)
         } else {
             guard let path = entry.string ?? entry["path"]?.string else { return nil }
             let isLinked = entry["linked"] == .bool(true)
@@ -121,7 +122,8 @@ public struct FileSource: Hashable, Sendable {
         defer { free(real) }
         let actual = String(cString: real)
         if isLinked {
-            guard actual.utf8.elementsEqual(place.utf8) else { return failure(.unapproved, "The linked target changed. Locate this original again.") }
+            // As characters and not as bytes: the path of a URL is decomposed, and a volume has the name as it was written.
+            guard actual == place else { return failure(.unapproved, "The linked target changed. Locate this original again.") }
             guard !actual.hasPrefix(folder + "/") else { return unreadable("A linked source must be outside the book. Use Copy into Book for internal files.") }
         } else {
             guard actual.hasPrefix(root) else { return unreadable("Source points outside " + kind.folder + "/.") }

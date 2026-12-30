@@ -1405,12 +1405,7 @@ public actor BookSession {
             let documents = snapshot.documents
             let (allowed, known) = try await offMain {
                 var allowed = try BookAllowances(state)
-                let isLegacy = BookFormat.isLegacy(documents)
-                // One that is damaged says nothing that could be kept. That of a newer version is left alone.
-                var known: SourceLocations
-                do { known = try SourceLocations(allowed.places, approvals: isLegacy ? allowed.approvals : nil) } catch SourceLocations.Problem.damaged {
-                    known = try SourceLocations(nil, approvals: isLegacy ? allowed.approvals : nil)
-                }
+                var known = try Self.locationsToWrite(allowed, of: documents, state)
                 change(&known)
                 known.forget(folders: forgetting)
                 let file = known.file()
@@ -1430,8 +1425,7 @@ public actor BookSession {
     }
     /// Without what cannot be read, which only means that the user is asked for the files again.
     static func sourceLocations(_ allowed: BookAllowances, of documents: [String: Data]) -> SourceLocations {
-        let approvals = BookFormat.isLegacy(documents) ? allowed.approvals : nil
-        return (try? SourceLocations(allowed.places, approvals: approvals)) ?? (try? SourceLocations(nil, approvals: approvals)) ?? SourceLocations()
+        (try? locations(allowed, of: documents, follows: false)) ?? (try? locations(BookAllowances(approvals: allowed.approvals), of: documents, follows: false)) ?? SourceLocations()
     }
 
     /// The user trusts this book, or did before, and its template (with this hash) declares these sites (`TemplateTrust`). It is no edit either.
@@ -1876,8 +1870,9 @@ public actor BookSession {
         await takeID(from: found)
         guard !closed else { return }
         takeInterrupted(found)
-        // Another program put the converted book here, as Git does: where its linked files are, only the one that goes now says.
-        if isLegacy, problem == nil, !BookFormat.isLegacy(found.documents), outside == nil, let old = try? await conversion(of: snapshot) { try? await takeLocations(old) }
+        // Another program put the converted book here, as Git does: where its linked files are, only the one that goes now says. Also when its two files came one after the other, and the first alone
+        // was a change to be decided about.
+        if isLegacy, problem == nil, !BookFormat.isLegacy(found.documents), let old = try? await conversion(of: snapshot) { try? await takeLocations(old) }
         reconcile(found, problem)
     }
 
