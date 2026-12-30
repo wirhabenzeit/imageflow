@@ -87,7 +87,15 @@ try {
     return found;
   });
   await tell({ cmd: 'inspector', op: 'set', key: field.key, value: 'Made without Node' });
-  await until('the edit is drawn', async () => { const now = await request({ cmd: 'editing', book: 'Alone' }); return now.undo && now.isCurrent && !now.dirty.length; });
+  // The starter in this checkout is a book in the format of 1.1, and its first edit asks for the conversion (#804).
+  let converted = false;
+  await until('the edit is drawn', async () => {
+    const one = (await request({ cmd: 'state' })).documents[0];
+    if (!converted && one?.sheets.some(({ buttons }) => buttons.includes('Convert'))) { await request({ cmd: 'press', title: 'Convert' }); converted = true; }
+    const now = await request({ cmd: 'editing', book: 'Alone' });
+    return now.undo && now.isCurrent && !now.dirty.length;
+  });
+  assert.ok(converted, 'The first edit of a book in the format of 1.1 did not ask for the conversion');
   await request({ cmd: 'save', book: 'Alone' });
   const after = await until('the edit is saved', async () => { const now = await readFile(manifest, 'utf8'); return now !== before && now; });
   assert.ok(after.includes('Made without Node'));
