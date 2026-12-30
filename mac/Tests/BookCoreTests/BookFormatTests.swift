@@ -50,6 +50,25 @@ final class BookFormatTests: XCTestCase {
         XCTAssertThrowsError(try BookSchema.load(project: old.project, photos: old.photos))
     }
 
+    /// Books made by hand, or by another program, that formats 1 to 7 took: `linked` was read only where it is `true`, and `requires` was a member like any other.
+    func testWhatTheOlderFormatsTookIsRead() throws {
+        let own = [#"{"path":"texts/a.md","dialect":"obsidian"%}"#: #"{"path":"texts/a.md","dialect":"obsidian"}"#, #"{"path":"/a.md","dialect":"obsidian"%,"more":1}"#: #"{"linked":{"name":"a.md"},"dialect":"obsidian","more":1}"#]
+        for (written, expected) in own {
+            for linked in ["", #","linked":false"#, #","linked":null"#, #","linked":{}"#, #","linked":{"name":"b.md"}"#, #","linked":"yes""#, #","linked":1"#, #","linked":[true]"#] {
+                let what = written.replacingOccurrences(of: "%", with: linked), old = book("texts", try JSONParser.parse(what), format: 6)
+                let made = try XCTUnwrap(LegacyConversion.files(project: old.project, photos: old.photos), what)
+                XCTAssertEqual(try entry("texts", project: made.project, photos: made.photos).map(shown), shown(try JSONParser.parse(expected)), what)
+                XCTAssertNoThrow(try BookSchema.load(project: made.project, photos: made.photos), what)
+            }
+        }
+        for value in ["[]", #"["page-3d"]"#, #""a""#, "null", #"{"a":1}"#, "true"] {
+            let old = book("photos", nil, format: 1, extra: [("requires", try JSONParser.parse(value)), ("legacyRequires", .bool(true))])
+            let made = try XCTUnwrap(LegacyConversion.files(project: old.project, photos: old.photos), value), project = try JSONParser.parse(made.project).object
+            XCTAssertEqual([project?["requires"], project?["legacyRequires_"], project?["legacyRequires"]].map { $0.map(shown) }, [nil, shown(try JSONParser.parse(value)), "true"])
+            XCTAssertNoThrow(try BookSchema.load(project: made.project, photos: made.photos), value)
+        }
+    }
+
     func testANameIsOneLineOfAtMost255Units() {
         XCTAssertEqual(SourceLocator.label(of: "/a/" + String(repeating: "x", count: 300))?.utf16.count, 255)
         // 👩‍👩‍👧 has eight units, and is left out as a whole.
