@@ -1653,6 +1653,9 @@ since the lock and the journal would have the names of Electron's.
 6. Electron's `sync.json`, in one rename; its marker's digest into `pull-ended.json`; then the sign, the plan and `sync/staged/` go. *A crash after the rename: the pull has ended, and the next opening tidies up.*
 7. When the book is open, the digest is noted in its own state, and the folder of step 3 goes.
 
+`Tests/EditingTests/Fixtures/electron-pulls.json` has the states that 1.0's code left when it was stopped at its writes, and what it made of each when it opened the book. `ElectronPullTests` opens each, and compares;
+without `IMAGEFLOW_FULL_TESTS=1` one of three of the stops. The script that wrote them ran the code of `desktop/`, and is in the history (`a9efa416`).
+
 Giving up: files that a run had moved aside go back or are kept; if the book was taken over before, `abandoned` goes into the store's own `sync.json` *first*, and then into Electron's, each in one rename. *A crash between the two:* Electron's marker is still there and it is given up again.
 The other way round the store's `lastSynced` would make the mixture look like edits of that version. A book that was taken over before and whose pull is finished keeps the store's older `lastSynced`: a merge from there finds the same changes on both sides.
 

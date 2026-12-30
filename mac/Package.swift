@@ -72,7 +72,7 @@ let package = Package(
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),
         .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook"], path: "Tests/BookDocumentTests"),
-        .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests"),
+        .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowLegacyImport", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookTemplateTests", dependencies: ["ImageFlowBookTemplate", "ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Tests/BookTemplateTests"),
         .testTarget(name: "LibraryTests", dependencies: ["ImageFlowLibrary", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateCompiler"], path: "Tests/LibraryTests"),
         .testTarget(name: "BookPagesTests", dependencies: ["ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/BookPagesTests", exclude: ["Fixtures"]),
