@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -51,8 +51,9 @@ test('the repository names one fixed release for each channel, and an app that c
   assert.ok(stable === null || channelOf(stable) === 'stable', 'the stable channel hands over to a final release only');
   assert.ok(channelOf(beta), 'the beta channel has had a release to hand over to since 1.2.0-beta.1');
   for (const version of [stable, beta].filter(Boolean)) assert.ok(compareVersions(version, firstNativeRelease) >= 0 && !version.startsWith('1.3.') && version.startsWith('1.2.'), version);
-  // The key goes with the module: a release without the import must not say that it has it, and one with it can be the pinned one only if it says so.
-  const has = await access('mac/Sources/LegacyImport').then(() => true, () => false);
+  // The key goes with the import itself, the one call at the start: a release without it must not say that it has it, and one with it can be the pinned one only if it says so.
+  // The module may outlive that call: a release without the import keeps `LegacyImport.leftOver` to see what was never taken over.
+  const has = /\.atLaunch\(/.test(await readFile('mac/Sources/App/DocumentAppDelegate.swift', 'utf8'));
   assert.equal(/<key>ImageFlowLegacyImport<\/key>\s*<true\/>/.test(await readFile('mac/Info.plist', 'utf8')), has);
 });
 

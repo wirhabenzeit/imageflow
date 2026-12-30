@@ -51,11 +51,27 @@ final class AppUpdates {
         if let isImported { updater.importEnded(isComplete: isImported) }
         updater.settle(problem)
     }
-    /// `failed`: what is still to be taken over although it did not wait for a book (`LegacyImport.leftOver`).
-    func importEnded(_ failed: [String]) {
+    /// How long the import of the books may hold the look for updates back. It reads a file of each book that is within reach, and a server that does not answer can keep it
+    /// for as long as it likes.
+    static let importLimit: Duration = .seconds(600)
+
+    /// `failed`: what is still to be taken over although it did not wait for a book (`LegacyImport.leftOver`). `retried`: what of that the next start tries again; only that
+    /// holds a release without the import back.
+    func importEnded(_ failed: [String], retried: [String]) {
         if !failed.isEmpty { Logs.app("Not taken over from the other app, whose data is on this Mac: " + failed.joined(separator: ", ")) }
-        isImported = failed.isEmpty
-        updater?.importEnded(isComplete: failed.isEmpty)
+        isImported = retried.isEmpty
+        updater?.importEnded(isComplete: retried.isEmpty)
+    }
+    /// The import of the books has begun. If it has not ended within the limit it counts as failed until it does: updates are looked for, and a release that still has the import
+    /// is taken.
+    func awaitImport(for limit: Duration = AppUpdates.importLimit) {
+        Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            guard let self, self.isImported == nil else { return }
+            Logs.app("The import from the other app has not ended after \(limit). Updates are looked for without it.")
+            self.isImported = false
+            self.updater?.importEnded(isComplete: false)
+        }
     }
     private func keep(_ change: (NativeSettings) throws -> Void, then: () -> Void) {
         do { try change(settings) } catch { return Logs.failed("ImageFlow could not keep the choice about updates", error) }

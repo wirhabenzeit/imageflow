@@ -27,7 +27,7 @@ public final class AppUpdater {
     public nonisolated static let refusal = "The update could not be verified, so ImageFlow did not install it. If this happens again, download ImageFlow from imageflow.uk."
     public nonisolated static let importing = "ImageFlow is still taking over your settings and books from the version before it. It looks for updates when that is done."
     public nonisolated static func unfinishedImport(_ version: String) -> String {
-        "ImageFlow \(version) is available, but it no longer takes over what the version before this one left on this Mac, and some of that failed. Quit ImageFlow and open it again to repeat it. The update is offered when it has worked."
+        "ImageFlow \(version) is available, but it no longer takes over what the version before this one left on this Mac, and some of that failed. Quit ImageFlow and open it again to repeat it. The update is offered when it has worked. If it fails each time, download ImageFlow \(version) from imageflow.uk: what was left stays on this Mac."
     }
     public nonisolated static func needsSystem(_ version: String, _ minimum: String) -> String { "ImageFlow \(version) needs macOS \(minimum). You have the last version for this Mac." }
 

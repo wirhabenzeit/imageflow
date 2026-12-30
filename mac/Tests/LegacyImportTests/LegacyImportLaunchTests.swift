@@ -106,6 +106,7 @@ final class LegacyImportLaunchTests: XCTestCase {
         let failed = here.items()
         XCTAssertEqual(failed.map(\.waiting), ["failed"])
         XCTAssertEqual(here.leftOver(), ["settings"])
+        XCTAssertEqual(here.leftOver(retried: true), ["settings"], "what failed is tried again, and waited for")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blocked.path)
         let settings = NativeSettings(userData: blocked)
         here.importSettings(into: settings) { _ in }

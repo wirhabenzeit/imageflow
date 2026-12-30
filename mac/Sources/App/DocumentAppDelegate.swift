@@ -57,10 +57,10 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let left = LegacyImport(userData: launch.userData, settings: launch.settings, books: launch.locations(for: launch.userData).books), withBooks = launch.copies == nil
         // `updates` is made after this, as it takes the channel and the choice about automatic checks from the settings.
         left.atLaunch(settings, recents, books: withBooks, log: { line in Task { @MainActor in Logs.app(line) } }, whenDone: { [weak self] _ in
-            let failed = left.leftOver()
-            Task { @MainActor in self?.updates.importEnded(failed) }
+            let failed = left.leftOver(), retried = left.leftOver(retried: true)
+            Task { @MainActor in self?.updates.importEnded(failed, retried: retried) }
         })
-        if !withBooks { updates.importEnded(left.leftOver(books: false)) }
+        if withBooks { updates.awaitImport() } else { updates.importEnded(left.leftOver(books: false), retried: left.leftOver(books: false, retried: true)) }
         settings.appearance.apply()
         MainMenu.install()
         do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }

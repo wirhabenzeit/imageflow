@@ -130,6 +130,7 @@ final class LegacyImportBooksTests: BookTestCase {
         let items = importer.items()
         XCTAssertEqual(items.filter { !$0.isDone && !$0.needsBook }.map(\.name), [ImportRecord.book(damaged)])
         XCTAssertEqual(importer.leftOver(), [ImportRecord.book(damaged)])
+        XCTAssertEqual(importer.leftOver(retried: true), [], "no start reads it, so no update waits for it")
     }
 
     /// The opening of a book that was imported without it finds the state by the folder, and from then on nothing of the Electron app is asked of it: not its lock either.
