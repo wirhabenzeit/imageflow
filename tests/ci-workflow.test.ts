@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
 
 // Import the scripts by URL: bundled into this file they would see themselves as the entry point and run their main code.
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
@@ -44,11 +45,11 @@ test('a shard is every nth name, and a wrong one is refused', () => {
   for (const shard of ['0/2', '3/2', '1', '1/0', 'x']) assert.throws(() => shardOf(['a'], shard), /A shard is one of several/);
 });
 
-test('the desktop job is skipped only when every changed file is one no smoke script reads', () => {
-  assert.equal(desktopRelevant(['site/index.html', 'docs/decisions/0009-x.md', 'README.md', 'docs/images/calendar-month.png', 'notes/beta-testing-2026-11-18.md', '.github/workflows/pages.yml']), false);
+test('the desktop smoke tests are skipped only when every changed file is one no smoke script reads', () => {
+  assert.equal(desktopRelevant(['site/index.html', 'docs/decisions/0009-x.md', 'README.md', 'docs/images/calendar-month.png', 'notes/beta-testing-2026-11-18.md', '.github/workflows/packaged.yml', '.circleci/config.yml']), false);
   assert.equal(desktopRelevant(['viewer/main.ts', 'viewer/viewer.css', 'viewer/wrangler.jsonc', 'tests/viewer-policy.test.ts']), false, 'the web viewer');
   for (const file of ['src/App.tsx', 'desktop/main.ts', 'scripts/smoke-desktop.mjs', 'sample/starter/template/index.tsx', 'package-lock.json',
-    'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
+    'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', 'scripts/local-mac-tests.mjs', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
   assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/web/page-base.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
@@ -67,29 +68,45 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
   for (const file of files) assert.doesNotMatch(await readFile(file, 'utf8'), /['"`](?:\.\.?\/)*mac\//, file);
 });
 
-test('the Swift tests run on a pull request exactly when the Swift package, or what decides the job, changed', async () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
+test('a pull request needs the Swift tests exactly when the Swift package, or what decides and runs them, changed', () => {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
   assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   // The job compiles the app too, which these decide.
   for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
-  assert.match(await readFile('.github/workflows/ci.yml', 'utf8'), /\n      - name: Compile the app\n        run: bash mac\/build\.sh\n/);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
-  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
-  assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);
-  assert.match(workflow, /if: needs\.changes\.outputs\.swift == 'true'[^\n]*\n(?:.*\n)*?      - run: swift test --package-path mac\n/);
-  assert.match(workflow, /\n      - run: swift test --package-path mac\/AgentHelper\n/);
 });
 
-test('the maintenance branch of 1.1 does not wait for the tests of the native app', async () => {
+test('the maintenance branch of 1.1 does not wait for the tests of the native app', () => {
   assert.deepEqual([nativeTested('main'), nativeTested('some/feature'), nativeTested(undefined), nativeTested(''), nativeTested('maintenance/1.1')], [true, true, true, true, false]);
-  // The job is told the branch a pull request is for, or the one that was pushed.
-  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
-  assert.match(workflow, /TARGET_BRANCH: \$\{\{ github\.base_ref \|\| github\.ref_name \}\}\n\s+run: node scripts\/ci-changes\.mjs/);
-  const run = (target: string) => spawnSync(process.execPath, ['scripts/ci-changes.mjs'], { encoding: 'utf8', env: { ...process.env, EVENT_NAME: 'push', BASE_SHA: '', HEAD_SHA: '', TARGET_BRANCH: target, GITHUB_OUTPUT: '' } }).stdout;
-  assert.match(run('maintenance/1.1'), /Swift tests skipped/);
-  assert.doesNotMatch(run('main'), /Swift tests skipped/);
+});
+
+test('CI is one job on Linux, which says at its end what no Mac has tested yet, and never fails for it', async () => {
+  const text = await readFile('.github/workflows/ci.yml', 'utf8'), { permissions, jobs } = parse(text);
+  assert.deepEqual([Object.keys(jobs), jobs.check['runs-on'], permissions], [['check'], 'ubuntu-latest', { contents: 'read' }]);
+  assert.doesNotMatch(text, /macos-|secrets\./);
+  // Reading is all that the token of a pull request from a fork may do.
+  assert.deepEqual(jobs.check.permissions, { contents: 'read', statuses: 'read' });
+  // The merge commit and its first parent are what the notice compares.
+  assert.equal(jobs.check.steps[0].with['fetch-depth'], 2);
+  const notice = jobs.check.steps.at(-1);
+  assert.deepEqual([notice.run, notice['continue-on-error'], notice.if], ['node scripts/local-status-notice.mjs', true, "${{ !cancelled() && github.event_name == 'pull_request' }}"]);
+  assert.deepEqual(notice.env, { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', HEAD_SHA: '${{ github.event.pull_request.head.sha }}', TARGET_BRANCH: '${{ github.base_ref }}' });
+});
+
+test('hosted Macs test a version commit, or what is started by hand, and nothing else but the nightly suite', async () => {
+  const folder = '.github/workflows/';
+  for (const file of (await readdir(folder)).filter((name) => name.endsWith('.yml'))) {
+    const text = await readFile(folder + file, 'utf8'), { on } = parse(text) as { on: Record<string, { branches?: string[]; tags?: string[] } | null> };
+    if (!/macos-/.test(text)) continue;
+    assert.ok(!Object.keys(on).some((event) => event.startsWith('pull_request')), file);
+    assert.ok(!on.push || on.push.tags || file === 'packaged.yml', file);
+  }
+  const { on, jobs } = parse(await readFile(folder + 'packaged.yml', 'utf8'));
+  assert.deepEqual(Object.keys(on), ['push', 'workflow_dispatch']);
+  // One Mac for a version commit.
+  assert.deepEqual(Object.entries(jobs).map(([name, job]) => [name, (job as { 'runs-on': string })['runs-on']]), [['version', 'ubuntu-latest'], ['packaged', 'macos-latest']]);
 });
 
 test('the packaged app is built for a push that changes the version, and when that cannot be told', async () => {

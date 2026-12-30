@@ -1,12 +1,12 @@
 name: Restart jobs without a runner
 
 # GitHub is short of hosted arm64 Macs: a job that none of them takes is cancelled after a quarter of an hour or more, before its first step. This starts such jobs again, at
-# most four times a run. Not a run with a failed step, nor one that a person or a newer run cancelled (scripts/rerun-unacquired.mjs has the rule).
+# most four times a run. Not one that a person or a newer run cancelled, and never a job with a failed step (scripts/rerun-unacquired.mjs has the rule).
 # A restarted job of the `release` environment waits for the owner's approval again, which is intended.
 on:
   workflow_run:
     # Every workflow with a job on a Mac (tests/rerun-unacquired.test.ts holds the list to that).
-    workflows: ['CI', 'Full desktop suite', 'Packaged app', 'Release', 'Signed upgrade test', 'Template screenshots']
+    workflows: ['Full desktop suite', 'Packaged app', 'Release', 'Signed upgrade test', 'Template screenshots']
     types: [completed]
 
 permissions:

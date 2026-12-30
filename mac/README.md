@@ -16,6 +16,7 @@ needs no Node for them (see [Books as documents](#books-as-documents) and [Pages
 ```sh
 npm run build        # the renderer the app embeds, and the type check of mac/web
 npm run start:mac    # builds and opens the app with a copy of the starter book
+npm run test:pr            # what a pull request needs: the Swift tests, the app compiled, and the smoke tests of the Electron app if it is touched; posts the result
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
 npm run test:mac           # all Swift tests and all checks of the app
 node mac/test.mjs          # all Swift tests, about a minute; `node mac/test.mjs SyncTests` those of one target
@@ -27,7 +28,7 @@ npm run test:mac:headless  # the same with nothing left out; also nightly in CI
 
 The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
 
-GitHub's hosted Macs, which build the releases, have an older compiler than Xcode 27: Swift 6.3.3, of Xcode 26.6. CI's `swift` job compiles the modules and tests with it, but not the app itself. To build the app with it on a Mac
+GitHub's hosted Macs, which build the releases, have an older compiler than Xcode 27: Swift 6.3.3, of Xcode 26.6. They compile the modules, the tests and the app for a version commit or by hand (`packaged.yml`), each night, and in every release, but pull requests are tested with the Swift of your Mac (`npm run test:pr`, [Before a pull request](../docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac)). So what only the older one refuses shows late. To build the app with it on a Mac
 that has both, without `xcode-select` and in a worktree of its own, so that the two builds do not mix, after `npm ci && npm run build` (`SDKROOT`, since without it `clang++` can take the SDK of the Command Line Tools):
 
 ```sh

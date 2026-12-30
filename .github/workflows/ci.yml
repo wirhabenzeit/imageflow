@@ -1,5 +1,8 @@
 name: CI
 
+# On Linux alone, for every pull request and push. The Swift tests and the desktop smoke tests need a Mac: they are run on one before a pull request merges (`npm run test:pr`,
+# docs/development/testing.md), and on a hosted Mac for a commit that changes the version (packaged.yml).
+
 on:
   push:
     # The maintenance branch of 1.1 too: `check` is the status that its protection requires, as that of main does.
@@ -18,10 +21,16 @@ jobs:
     runs-on: ubuntu-latest
     # The unit suite takes 7 to 9 minutes here depending on the runner, so a limit of 10 cancelled passing runs.
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # For the last step, which reads what `npm run test:pr` left on the commit.
+      statuses: read
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          # Of a pull request: the merge commit and the commit of the base, between which lies what it changes.
+          fetch-depth: 2
       - uses: actions/setup-node@v6
         with:
           # Check the oldest supported LTS line in package.json's engines.node.
@@ -34,128 +43,14 @@ jobs:
       # are reported. See tests/compat/README.md.
       - name: Report compatibility surface changes
         run: npm run compat:report -- --strict
-
-  changes:
-    # Pull requests that only touch files no desktop smoke script reads (the site, decision records, benchmarks)
-    # skip the macOS job. Pushes to main and to the maintenance branch always run it.
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      desktop: ${{ steps.filter.outputs.desktop }}
-      swift: ${{ steps.filter.outputs.swift }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-      - id: filter
+      # Only a warning, as the tests may still run on somebody's Mac: whoever merges looks at the statuses.
+      - name: Say which local Mac tests are missing
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # The branch a pull request is for, or the one that was pushed: the maintenance branch of 1.1 does not test the native app.
-          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
-        run: node scripts/ci-changes.mjs
-
-  swift:
-    needs: changes
-    # The native Mac app's Swift libraries (book store, pictures and the rest of `mac/Package.swift`). They need no
-    # built app and no window, so only the package is built. The template compiler's tests compare its bundles with
-    # the document service's, which takes Node and the installed packages (esbuild); without them those tests are
-    # skipped. Runs when the package changed; the complete native checks stay in the nightly suite (desktop-full.yml).
-    if: needs.changes.outputs.swift == 'true' && (github.event.repository.private == false || github.event_name == 'push')
-    runs-on: macos-latest
-    # The last step compiles the app, which the package does not. About 12 minutes with a cached build for the tests. Without one the tests alone took over 12, and a run that is cancelled leaves
-    # no cache for the next, so the limit has room for a whole build of both.
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - name: Cache the Swift build
-        uses: actions/cache@v5
-        with:
-          path: |
-            mac/.build
-            mac/AgentHelper/.build
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
-          # Also the build of another version of the packages: SwiftPM builds again what differs.
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
-            ${{ runner.os }}-${{ runner.arch }}-swift-
-      # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
-      - run: swift --version && xcrun --show-sdk-version
-      - run: swift test --package-path mac
-      # The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
-      - run: swift test --package-path mac/AgentHelper
-      # What mac/bundle.sh downloads and verifies, unpacked. The version is in that file, and it gets another one itself if these are not of it.
-      - name: Cache CEF and Sparkle
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/cef
-            .build/sparkle
-          key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-sdks-
-      - name: Cache the build of the app
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/xcode
-            .build/mac-agent-helper
-          key: ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
-            ${{ runner.os }}-${{ runner.arch }}-app-build-
-      # The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
-      - run: npm run build
-      # The package has four files of the app itself (mac/Package.swift): its windows and the editor are compiled by this alone, with the compiler and the
-      # optimizer that a release is built with.
-      - name: Compile the app
-        run: bash mac/build.sh
-      # The in-app tests sit behind `#if canImport(ImageFlow)` and are skipped by `swift test`, so compile them here on every PR.
-      - name: Compile the in-app tests
-        run: xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
-
-  desktop:
-    needs: changes
-    # Keep private-repository PRs from consuming macOS minutes.
-    if: needs.changes.outputs.desktop == 'true' && (github.event.repository.private == false || github.event_name == 'push')
-    runs-on: macos-latest
-    # The focused smoke suite takes around 10–13 minutes on a hosted Mac since smoke-proof joined it (its stalled-picture
-    # case alone waits a minute); leave room for automatic retries so a passing run isn't cancelled.
-    timeout-minutes: 20
-    env:
-      IMAGEFLOW_HIDE_WINDOW: '1'
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - name: Check Apple silicon runner
-        run: node -e "if (process.arch !== 'arm64') throw new Error('Desktop CI requires an arm64 runner')"
-      - name: Cache Electron downloads
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/electron-cache
-            ~/Library/Caches/electron
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
-      - run: npm ci
-      - name: Install PDF test tools
-        run: brew install poppler
-      - run: npm run test:desktop:smoke -- --visible
+          TARGET_BRANCH: ${{ github.base_ref }}
+        run: node scripts/local-status-notice.mjs
