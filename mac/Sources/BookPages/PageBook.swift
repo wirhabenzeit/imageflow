@@ -59,7 +59,7 @@ public final class PageBook: Sendable {
     let isApart: Bool
     /// Which book it is of, and which of its states.
     public let revision: BookRevision, number: Int
-    /// The IDs of its sheets, and `project.json`.
+    /// The IDs of its sheets, and `project.json` as it is saved, for Swift alone: its pages get `data` and `summary`, whose linked sources are in the form that they read (`BookManifests.forPages`).
     public let sheets: [String], project: Data
     public let template: PageTemplate
     /// How its photos, texts and files are, as its pages are told: JSON.
@@ -83,7 +83,7 @@ public final class PageBook: Sendable {
         (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
         isApart = isForPrint || content.isForCheck
         (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
-        let project = JSONText.compact(Value(.object(manifests.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
+        let told = manifests.forPages, project = JSONText.compact(Value(.object(told.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
         let origin = origins.render, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
 
         var drawn: [String: PictureSource] = [:], photos: [(String, JSON)] = [], thumbs: [(String, JSON)] = [], keys: [(String, JSON)] = []
@@ -121,7 +121,7 @@ public final class PageBook: Sendable {
         guard !isApart else { summary = Data(); return }
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
-            ("photoIndex", Self.text(.object(manifests.photos))), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
+            ("photoIndex", Self.text(.object(told.photos))), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
             ("photoDates", Self.text(.record(dates))), ("photoSizes", Self.text(.record(sizes))), ("texts", texts), ("sources", statuses),
             // What its pages draw besides the project. Of two books with the same project and the same of this, one is drawn like the other.
             ("looks", Self.text(.string(BookPageServer.digest(Data([shownPhotos, texts, files, shownTemplate, Self.text(network)].joined(separator: [0])))))),

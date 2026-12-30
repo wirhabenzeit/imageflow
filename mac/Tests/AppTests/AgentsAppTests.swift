@@ -443,6 +443,28 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(last["revision"] as? String, revision)
     }
 
+    /// A text, a file and a photo that are elsewhere, each in its place: `check_book` draws them as saved, as a draft and as pictures (docs/decisions/0019-book-format-8-source-locations.md).
+    func testABookWithLinkedSourcesIsCheckedSavedAndAsADraft() async throws {
+        let (document, _) = try await connected(dial: true, track: true)
+        try await linkSources(of: document)
+        let placed = try await apply([["op": "set_parameter", "scope": "spread", "spread": "track", "key": "gpx", "value": "kvaenan"]])
+        XCTAssertNil(placed.code, "\(placed.error)")
+        let before = try data(document, "project"), revision = try await handle().revision
+        let duplicate: [String: Any] = ["operations": [["op": "duplicate_spread", "spread": "notebook", "ref": "copy"]]]
+        let calls: [(String, [String: Any])] = [
+            ("saved", [:]), ("cover", ["cover": true]), ("text", ["preview": ["target": ["spread": "notebook"]]]), ("photo", ["preview": ["target": ["spread": "weather"]]]),
+            ("file", ["preview": ["target": ["spread": "track"]]]), ("inspect", ["inspect": ["spread": "notebook"]]),
+            ("draft", ["expectedRevision": revision, "draft": duplicate, "preview": ["target": ["spread": "$copy"]]]), ("fixtures", ["fixtures": ["layouts": ["textPage"], "cases": ["typical"]]]),
+        ]
+        for (what, more) in calls {
+            let answer = try await ask("check_book", more.merging(["include": ["occurrences"]]) { $1 })
+            XCTAssertEqual([answer.fields["state"] as? String, (answer.fields["checks"] as? [String: String])?["layout"]], ["ready", "completed"], "\(what): \(answer.fields)".prefix(800).description)
+            XCTAssertEqual(try diagnostics(answer.fields).filter { $0.contains("failed") || $0.hasPrefix("text-source") || $0 == "source-unavailable" }, [], what)
+            XCTAssertEqual(answer.picture != nil, more["preview"] != nil, what)
+        }
+        XCTAssertEqual(try data(document, "project"), before)
+    }
+
     func testTypesAndFixturesOfTheTemplateAreChecked() async throws {
         let (document, _) = try await connected(dial: true), before = try data(document, "project")
         let typed = try await ask("check_book", ["typescript": true]).fields, problem = try XCTUnwrap((typed["diagnostics"] as? [[String: Any]])?.first)
@@ -677,16 +699,17 @@ private extension AgentsAppTests {
         return AgentLink(connectionFile: file ?? connection.path, version: "test", tools: ServedTools(contract))
     }
     /// An open book, and an agent that may use it. `dial`: with a spread that has an editor of its own, which needs no internet; its template is no longer the starter's, so the app asks whether to trust it.
-    func connected(dial: Bool = false) async throws -> (BookDocument, BookWindowController) {
+    func connected(dial: Bool = false, track: Bool = false) async throws -> (BookDocument, BookWindowController) {
         let folder = try starterBook { project in
             guard dial, var spreads = project["spreads"] as? [[String: Any]] else { return }
             spreads.insert(["id": "dial", "definition": "dial", "params": [String: Any](), "boxes": [String: Any](), "elements": ["dial": ["params": [String: Any]()]]], at: spreads.count - 1)
+            if track { spreads.insert(["id": "track", "definition": "track", "params": [String: Any](), "boxes": [String: Any]()], at: spreads.count - 1) }
             project["spreads"] = spreads
         }
         if dial {
-            let index = folder.appendingPathComponent("template/index.tsx"), code = try String(contentsOf: index, encoding: .utf8), made = code.replacingOccurrences(of: "    panorama: spread({", with: Self.dial + "    panorama: spread({")
+            let index = folder.appendingPathComponent("template/index.tsx"), code = try String(contentsOf: index, encoding: .utf8), made = code.replacingOccurrences(of: "    panorama: spread({", with: Self.dial + (track ? Self.track : "") + "    panorama: spread({")
             XCTAssertNotEqual(made, code)
-            try made.write(to: index, atomically: true, encoding: .utf8)
+            try made.replacingOccurrences(of: "import { box,", with: track ? "import { box, file," : "import { box,").write(to: index, atomically: true, encoding: .utf8)
         }
         let (document, book) = try await open(folder)
         if dial {
@@ -698,6 +721,14 @@ private extension AgentsAppTests {
         link = try agent()
         return (document, book)
     }
+    /// It cannot be drawn without the name of its file.
+    static let track = """
+        track: spread({
+          label: 'Track', parameters: { gpx: p.file({ label: 'GPX track', accept: ['.gpx'] }) },
+          render: (ctx) => <Paper context={ctx}><span>{ctx.spread.gpx ? file(ctx.spread.gpx)!.name.toUpperCase() : ''}</span></Paper>,
+        }),
+
+    """
     /// As in mac/checks/agents.mjs: it saves a turn with each click.
     static let dial = """
         dial: spread({

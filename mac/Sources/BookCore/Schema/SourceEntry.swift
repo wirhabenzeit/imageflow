@@ -48,3 +48,22 @@ public struct SourceEntry {
                   ("name", .string(BookSources.readable(path)))]
     }
 }
+
+extension BookManifests {
+    /// The two files as the pages read them (src/project.ts), which know formats 1 to 7: a linked source has a `path` there, and `linked: true`. The path is the one of its `SourceEntry`: a name that leads
+    /// nowhere. `bookOf` of viewer/sync-format.ts does the same for the web viewer.
+    public var forPages: (project: JObject, photos: JObject) {
+        func entries(_ all: JObject) -> JObject {
+            JObject(all.entries.map { id, entry in
+                guard let own = entry.object, let linked = own.object("linked") else { return (id, entry) }
+                let members = own.entries.flatMap { key, value in
+                    key == "linked" ? [("path", JSON.string(SourceLocator.name(linked["name"]) ?? id)), ("linked", .bool(true))] : [(key, value)]
+                }
+                return (id, .object(JObject(members)))
+            })
+        }
+        let project = project.shallowCopy()
+        for section in ["texts", "files"] { if let all = project.object(section) { project[section] = .object(entries(all)) } }
+        return (project, entries(photos))
+    }
+}

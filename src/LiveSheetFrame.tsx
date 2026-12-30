@@ -37,7 +37,7 @@ const sheetUrl = (revision: string, spread: string) =>
  * iframe replaces it when the template bundle, network permissions, print format, reload or render error asks for one.
  */
 export function LiveSheetFrame({
-  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onNames, onReady, accept, renderData,
+  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onNames, onReady, onFailed, accept, renderData,
 }: {
   project: string;
   spread: string;
@@ -53,6 +53,8 @@ export function LiveSheetFrame({
   /** What all sheets of the book are called, before this one is drawn; without those that their layout fails to name. */
   onNames?: (names: Record<string, string>, project: string) => void;
   onReady?: (project: string, spread: string) => void;
+  /** The sheet cannot be drawn, and why: it does not become ready until the book or the sheet is another. */
+  onFailed?: (project: string, spread: string, message: string) => void;
   accept?: (project: string) => boolean;
   /** What a revision of the book is drawn with, where the page has another way than `window.imageflow` to read it. */
   renderData?: (revision: string) => Promise<RenderProject | null>;
@@ -148,8 +150,9 @@ export function LiveSheetFrame({
     | { type: 'sheet-ready'; spread: string; revision?: string }
     | { type: 'sheet-update-failed'; spread: string; revision: string; message: string }
     | { type: 'inline-editing-applied'; key: string }
+    | { state: 'ready' | 'error'; message?: string }
   >) => {
-    if (!isRenderOrigin(event.origin) || !event.data || typeof event.data !== 'object' || !('type' in event.data)) return;
+    if (!isRenderOrigin(event.origin) || !event.data || typeof event.data !== 'object') return;
     const current = stateRef.current;
     const id = Object.keys(current.frames).find((key) => refs.current.get(key)?.contentWindow === event.source);
     if (!id) return;
@@ -158,6 +161,10 @@ export function LiveSheetFrame({
     // A frame that is switching sheets is not shown, and still has the revision from before an edit made meanwhile.
     if (id !== current.shownId && accept && !accept(frame.pending?.revision ?? frame.revision)) return;
     const data = event.data;
+    if (!('type' in data)) {
+      if (data.state === 'error' && id === current.targetId && !frame.ready) onFailed?.(frame.revision, frame.spread, data.message || 'The sheet could not be drawn.');
+      return;
+    }
     if (data.type === 'sheet-names') return onNames?.(data.names, data.revision);
     if (data.type === 'sheet-geometry') {
       const revision = typeof data.revision === 'string' ? data.revision : frame.revision;

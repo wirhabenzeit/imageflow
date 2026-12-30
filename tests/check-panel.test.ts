@@ -38,3 +38,10 @@ test('what the app found itself comes with the page’s findings, with its place
   assert.deepEqual(rows[0].items.map(({ path, line, column }) => [path, line, column]), [['template/index.tsx', 4, 2]]);
   assert.match(rows[0].items[0].copy, /\(template\/index\.tsx:4\)$/);
 });
+
+test('a failure of the whole render says where: a line of the template, or the place in ImageFlow', () => {
+  const failed = { state: 'error', id: 'x', message: 'No.', stack: 'TypeError: No.\n    at Xe (https://render/assets/render-uJ.js:12:345)\n    at https://render/assets/render-uJ.js:1:2' } as unknown as RenderStatus;
+  const [own] = statusPanel(book, failed), [template] = statusPanel(book, failed, () => ({ path: 'template/index.tsx', line: 4, column: 2 }));
+  assert.match(own.items[0].copy, /No\. \(in ImageFlow itself, at render-uJ\.js:12:345\)/);
+  assert.match(template.items[0].copy, /No\. \(template\/index\.tsx:4\)$/);
+});

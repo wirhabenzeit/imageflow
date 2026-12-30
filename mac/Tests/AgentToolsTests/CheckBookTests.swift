@@ -93,6 +93,38 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertNotNil(wrong)
     }
 
+    /// The pages read a linked source by `path` and `linked: true`. In a book of format 8 it has only a name, and one without a path keeps the whole book from being drawn.
+    func testEveryCheckTellsThePagesOfLinkedSourcesAsTheyReadThem() async throws {
+        let calls = try AgentCalls(), folder = try makeBook(calls), file = folder.appendingPathComponent("project.json")
+        let project = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] {
+            try XCTUnwrap(project.object(section))[id] = .object(JObject([("linked", .object(JObject([("name", .string(name))])))]))
+        }
+        try Data(JSONText.file(project)).write(to: file)
+        let page = Self.page(), book = try await open(folder, Declared(calls.declarations))
+        book.window.page = page
+        let before = try book.file("project.json"), revision = await book.revision
+        let asked = [
+            "saved": "{}", "preview": #"{"preview":{"target":{"spread":"notebook"}}}"#, "inspect": #"{"inspect":{"spread":"notebook"}}"#, "cover": #"{"cover":true}"#,
+            "draft": #"{"expectedRevision":"\#(revision)","draft":{"operations":[{"op":"duplicate_spread","spread":"notebook","ref":"copy"}]},"preview":{"target":{"spread":"$copy"}}}"#,
+            "fixtures": #"{"fixtures":{"layouts":["textPage"],"cases":["typical"]}}"#,
+        ]
+        for (what, arguments) in asked {
+            let drawn = page.drawn.count, result = try await check(book, arguments).get()
+            XCTAssertEqual(result.state, .ready, what)
+            XCTAssertGreaterThan(page.drawn.count, drawn, what)
+            for one in page.drawn.dropFirst(drawn) {
+                for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] {
+                    let entry = one.project.object(section)?.object(id)
+                    XCTAssertEqual(entry?.string("path"), name, "\(what), \(one.page.view)")
+                    XCTAssertEqual(entry?["linked"]?.bool, true, "\(what), \(one.page.view)")
+                }
+            }
+        }
+        XCTAssertEqual(try book.file("project.json"), before)
+        XCTAssertEqual(page.drawn.contains { $0.fixture != nil }, true)
+    }
+
     func testAChangeWhileItIsDrawnIsToldAndTypesAreCheckedWhenAsked() async throws {
         let page = Self.page(), book = try await open(page)
         book.window.whileReading = { [queue = book.queue, session = book.session] in

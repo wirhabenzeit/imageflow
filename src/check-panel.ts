@@ -1,5 +1,5 @@
 import { awayText, mirrorCopies } from './away-originals';
-import { loadingPreviews } from './check-report';
+import { failureText, loadingPreviews } from './check-report';
 import { issueText } from './desktop';
 import type { Issue, RenderStatus } from './desktop';
 import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from './issue-groups';
@@ -113,10 +113,11 @@ export function statusPanel(book: Book, status: RenderStatus, locate: (stack: st
   found: readonly PanelIssue[] = [], textHeading?: TextHeading): CheckPanelRow[] {
   if (status.state === 'ready') return checkPanel(book, { errors: [...found, ...status.errors],
     warnings: [...status.warnings, ...loadingPreviews(book).map(({ message, code, suggestion }) => ({ message, code, suggestion }))] }, textHeading);
+  const at = locate(status.stack);
   const failures: PanelIssue[] = status.layoutFailures
     ? status.layoutFailures.map(({ spread, page, message, stack }) => ({ message, code: 'layout-render-failed', spread, ...(page ? { page } : {}), ...locate(stack) }))
     : status.declarationIssues
       ? status.declarationIssues.map(({ path, message }) => ({ message: (path ? path + ': ' : '') + message, code: path === 'id' ? 'template-id-mismatch' : 'template-declaration-invalid' }))
-      : [{ message: status.message, code: 'render-failed', ...locate(status.stack) }];
+      : [{ message: failureText(status, !!at), code: 'render-failed', ...at }];
   return checkPanel(book, { errors: [...found, ...failures], warnings: [] }, textHeading);
 }
