@@ -1718,7 +1718,7 @@ book of an earlier format is shown, checked, exported and duplicated as it is, a
 - **It is no step of Undo.** The steps from before, of *Use the Version on Disk*, are converted with it, and *Revert to Last Opened* leads to the converted book.
 - Old manifests that come back, as by Git, are converted with the next edit. A converted book that another program or another Mac puts in place has the locations of the old one taken over first.
 - `requires` in `project.json` names what a version must know to edit the book. A name that this version does not know refuses the book as a newer format does. Nothing writes it yet.
-- **Sync** carries formats 1 to 7 only until #805: it refuses a book in format 8 with `formatNotSynced`.
+- **Sync** converts a book, too, when another Mac has done so: see [Two versions of the sync format](#two-versions-of-the-sync-format).
 
 ## The document core
 
@@ -1811,7 +1811,7 @@ hold themselves, a comment or a blank line (or have one behind them), a tag, or 
 
 ### Snapshots for sync
 
-`Sources/BookCore/Sync/` makes and reads what a remote holds of a book, as `src/sync-snapshot.ts` does. Nothing in the app uses it yet. It has no disk and no network:
+`Sources/BookCore/Sync/` makes and reads what a remote holds of a book, for books of formats 1 to 7 as `src/sync-snapshot.ts` does. It has no disk and no network:
 the caller says what reading each file gave.
 
 - `SyncState` is the book as it is on this Mac. A file that could not be read, or that nobody read, throws: without it the book would
@@ -1821,7 +1821,7 @@ the caller says what reading each file gave.
     as `.missing`:** a missing text or file that no snapshot before has is accepted, and left out.
   - `.danglingLink` is a link without a target. In `template/` it is skipped, as in TypeScript, and the revision is the same without it: Emacs keeps `.#index.tsx` there while a file has unsaved changes.
     A text or file that is such a link is missing.
-- `StateBlob` is a snapshot, `CommitHeader` a commit, `RemoteRecords.swift` the other records and the keys. `StateBlob.book` and `SyncState.portable` are the `BookVersion` that `mergeBooks` takes.
+- `StateBlob` is a snapshot, `CommitHeader` a commit, each in [two versions](#two-versions-of-the-sync-format), `RemoteRecords.swift` the other records and the keys. `StateBlob.book` and `SyncState.portable` are the `BookVersion` that `mergeBooks` takes.
 - `StateRevision` and `ContentDigest` name them. A snapshot is stored under the digest of its bytes (`CanonicalJSON`), so **the same book has to give the same bytes** as in
   every other version of the app that writes the format.
 - `SyncSchema` refuses what a newer version wrote (`SyncFormatError.newer`): a higher version, or a field it does not know. Such a commit is never skipped.
@@ -2046,6 +2046,26 @@ a sync that was cut off anywhere is gone on with by the next. A book that never 
 - *Versions that only look like several are left alone:* while a commit names a parent that has not arrived, and that may be what lies between them, the outcome is `remoteBehind`. *If that commit is lost for good*, in a store that was damaged or put back from a backup in part, every Mac stays at `remoteBehind`, and there
   is no way out in the app yet: nothing tells a late commit from a lost one. The books stay whole on each Mac, and nothing is sent. The way out is by hand: duplicate the book with the latest state, and sync that.
 - *A remote that lacks the version last synced gets nothing* (`remoteBehind`), nor does one with a newer format, a deleted book, or another identity.
+
+### Two versions of the sync format
+
+A book in format 8 syncs in version 3 of the sync format, one of formats 1 to 7 in version 2, which ImageFlow 1.1 reads and writes ([ADR 0020](../docs/decisions/0020-sync-format-3.md)). `SyncVersion` says which rule applies. Version 2 is frozen: its
+fixtures are its specification, and it gets no feature.
+
+| | Version 2 | Version 3 |
+| --- | --- | --- |
+| Commit header | IDs in either case, any fraction of a second, a title of 400 UTF-16 units | IDs in lower case, milliseconds, a title of 400 characters, `bookFormat`; refused unless its bytes are the canonical form (RFC 8785) and a line feed |
+| Snapshot | `StateBlob` version 1: the manifests with linked paths cut to file names (`PortableManifests`) | version 2: the manifests as they are, which must be a valid book |
+| Revision | `StateRevision.inVersion2`, with the lowest format number; `ofBetaMerge` as 1.0.0-beta.32 wrote it into merges, only to compare with | `inVersion3`, without the format number and without the names of sources |
+
+- *A book is compared with a commit by the rule of that commit's version* (`SyncState.isNamed(by:)`). So a conversion alone is no edit, and nothing is sent for it.
+- *One commit of version 3 makes the book's history a converted one.* From then on this Mac makes no version 2 commit of the book. A merge converts its base and every side first, so all Macs that join the same versions make the same commit, whichever of them converted first.
+- *A book of an earlier format that has nothing of its own is converted by the pull*, without a question. `BookSession.take` writes `locations.json` and that the user is to be told before the marker, and the version replaces the manifests as in any pull. So a cut leaves the old book with the
+  same locations, or the new one.
+- *One with changes of its own is not touched*: the outcome is `convertedElsewhere`, until the user has answered (`BookEditing.convertForSync`). Not Now writes nothing.
+- *A book on the remote whose latest version is of version 2 is downloaded as it is*, and asked about before its first edit.
+
+`FormatTransitionTests` has a test for each case, `NewestFormatTests` runs the engine's tests again with books of format 8, and `SyncVersionTests` has the fixtures.
 
 ### What is written, in which order
 

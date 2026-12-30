@@ -2,7 +2,7 @@
 
 ImageFlow can keep your books and imported template library in sync between your Macs through **iCloud**. Sync is off until you turn it on in **Settings → Sync**. Imported templates then sync as account-level data; each book also has its own switch, and nothing of a book leaves your Mac before you turn it on. **Set Up Sync…** in the Start window opens the setting.
 
-Every Mac that syncs needs this version of ImageFlow or a later one: an older version cannot read what this one syncs, and asks to be updated instead of syncing.
+A Mac with ImageFlow 1.1 goes on syncing a book until you convert it with ImageFlow 1.2, which asks before your first edit ([Books you have converted](#books-you-have-converted)). A version older than what another Mac syncs with asks to be updated instead of syncing.
 
 ## Set up sync
 
@@ -78,6 +78,13 @@ Right-click a book or press Shift-F10 for its actions. **Manage Synced Books…*
 - **Stop Syncing on This Mac…** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.
 - **Delete from Sync…** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
 - **Update ImageFlow…** checks for a newer ImageFlow in **Settings → General**. Once an update is downloaded the button reads **Restart to Update**, and restarts into it.
+
+### Books you have converted
+
+A book of ImageFlow 1.1 that you only look at in 1.2 syncs as before, with Macs on either version. Once you have let 1.2 convert it on one Mac, your other Macs with 1.2 follow at their next sync:
+
+- A Mac without changes of its own takes the converted book and says so once, at the bottom of the window. It asks nothing and makes no copy. Linked files stay linked to where they are on that Mac.
+- A Mac with changes that have not synced asks first, and the status bar shows **Converted on another Mac**. **Convert** saves the book on this Mac in the new format too and then joins the changes of both. **Keep a Copy and Convert** also leaves a copy beside it that ImageFlow 1.1 opens. **Not Now** leaves the book on this Mac as it is, and it does not sync until you click **Converted on another Mac** or choose **Sync Now** and convert it. Your other books go on syncing.
 
 ### A book that ImageFlow 1.2 has saved
 

@@ -17,7 +17,7 @@ public struct BookCheckpoint: Sendable {
     private let label: String, origin: Origin
     private let before: [String], after: [String]
 
-    /// `label` is cut to the 160 characters the format has room for, as JavaScript counts them.
+    /// `label` is cut to 160 UTF-16 code units, the most that a line of the ledger has room for, and is whole characters.
     /// `digest` is of a file: only that is kept of the book, so that lines may wait.
     init(_ label: String, _ origin: Origin, before: BookSnapshot, after: BookSnapshot, digest: (Data) -> String) {
         var label = String(label.prefix(160))

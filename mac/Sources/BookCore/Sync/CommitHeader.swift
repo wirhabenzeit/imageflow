@@ -64,7 +64,7 @@ public struct CommitHeader: Equatable, Sendable {
     }
     public static func read(_ bytes: [UInt8]) throws -> CommitHeader? {
         do {
-            // The Electron app cuts a title at 400 units, through an emoji if need be. A commit that is not seen would make
+            // In version 2 the Electron app cuts a title at 400 units, through an emoji if need be. A commit that is not seen would make
             // this Mac push a fork, so here half a character is replaced; the header itself is never written again.
             let value = try JSONParser.parse(bytes, replacingHalfCharacters: true)
             // A value of version 3 is stored in one way only.

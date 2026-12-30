@@ -1,6 +1,6 @@
 # 0019: Book format 8: where a linked source is on this Mac is no part of the book
 
-Status: accepted and implemented in the native app, 2026-12-30 (#804, part of #801), with the recommendations under [Open questions](#open-questions-for-the-maintainer); [Built differently](#built-differently) has what the code does otherwise. The web viewer and everything in sync wait for #805: until then a book in format 8 does not sync. Ships together with [0020](0020-sync-format-3.md) (sync commit header version 3); neither is released alone. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0009](0009-page-templates.md) (book format gating), [0010](0010-sync-revisions-and-cloud-assets.md) (guardrails 2, 3 and 5, and the proposed provider-tagged locators), [0013](0013-apple-photos.md) (the Photos locator), [0015](0015-external-text-sources.md) (the mirror) and [0018](0018-native-app-swift-session.md) (the Swift session). It amends 0004, 0005, 0009, 0010 and 0013 in the points listed under [What changes in earlier records](#what-changes-in-earlier-records).
+Status: accepted and implemented in the native app, 2026-12-30 (#804, part of #801), with the recommendations under [Open questions](#open-questions-for-the-maintainer); [Built differently](#built-differently) has what the code does otherwise. The web viewer and sync read it since #805. Ships together with [0020](0020-sync-format-3.md) (sync commit header version 3); neither is released alone. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0009](0009-page-templates.md) (book format gating), [0010](0010-sync-revisions-and-cloud-assets.md) (guardrails 2, 3 and 5, and the proposed provider-tagged locators), [0013](0013-apple-photos.md) (the Photos locator), [0015](0015-external-text-sources.md) (the mirror) and [0018](0018-native-app-swift-session.md) (the Swift session). It amends 0004, 0005, 0009, 0010 and 0013 in the points listed under [What changes in earlier records](#what-changes-in-earlier-records).
 
 Decided on 2026-12-29 (#801) and taken as given here: nothing in the native app is shaped by an Electron choice; existing books and templates stay readable; a one-way format cut is accepted, so a book that 1.2 has saved is not opened by the Electron app (1.1 and earlier) and does not sync back to it.
 
@@ -379,7 +379,7 @@ To be noted under each when this record is accepted:
 - **An entry of `locations.json` comes before the path that a legacy book has**, also before the conversion, so that a legacy book can be relocated without a change of the book.
 - **A legacy photo with an absolute path and no `linked`** becomes a linked source without permission. `linked: false` is dropped.
 - **A half-converted pair**, `project.json` in format 8 beside a `photos.json` with paths, is refused as unreadable.
-- **New books are written in format 8**, and so do not sync before #805.
+- **New books are written in format 8.**
 
 ## Open questions for the maintainer
 
