@@ -14,7 +14,9 @@ public struct LayoutPickerView: View {
 private struct LayoutChoices: View {
     let model: LayoutPickerModel
     let isCompact: Bool
-    @ScaledMetric(relativeTo: .caption) private var labelHeight = LayoutGrid.labelHeight
+    /// A line of a label as it is drawn here. It grows with the text size the reader chose, and it is taller at every size where one of the reader's languages has tall letters, as Thai
+    /// and Arabic have, whatever the language of the label.
+    @State private var labelHeight = LayoutGrid.labelHeight
 
     init(model: LayoutPickerModel, isCompact: Bool) { (self.model, self.isCompact) = (model, isCompact) }
 
@@ -31,6 +33,7 @@ private struct LayoutChoices: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { model.width = $0 }
+            .background { Text(" ").font(.caption).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 } }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Page layouts")
         }
@@ -47,7 +50,7 @@ public struct LayoutGrid: Layout {
     /// The room for the ring around the current layout.
     static let inset: CGFloat = 4
     static let labelSpacing: CGFloat = 4
-    /// A line of the caption style at the default text size.
+    /// A line of the caption style at the default text size, in a language without tall letters: what the picker takes until it has measured its own.
     #if os(macOS)
     public static let labelHeight: CGFloat = 13
     #else
