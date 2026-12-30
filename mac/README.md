@@ -547,6 +547,7 @@ path and, for a parameter file, the types that were allowed; the last eight fold
 - **`FileBookmark`** resolves by path first and then by the bookmark, so a file that was renamed or moved on its disk is found, and one that another program replaced where it was is still that file.
 - **A book of formats 1 to 7** still has the paths itself. There an entry of `locations.json` comes first, and else the path of the book counts if `approvals.json` allows just that one.
 - **`unapproved`** has the paths of a converted book that nobody had approved. They allow nothing, and serve only Locate Folder….
+- **`prepared`** marks what was taken over for a conversion until that has happened. Such an entry gives way when the book has another path by then (`SourceLocations.take`, `settle`).
 - **`approvals.json`** allows a source of a converted book that has no entry yet, by its key and the name of the file (`SourceLocations.takeGrants`).
 - **A damaged file** is read entry by entry, and kept as `locations-damaged-<digest>.json` before a new one is written.
 - **Relocating** writes `locations.json`, and changes the book only if the file has another name. A book of formats 1 to 7 is not converted for it.
