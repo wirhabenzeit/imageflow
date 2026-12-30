@@ -4,37 +4,17 @@ Use Node.js 22.20+ or 24.12+ on macOS.
 
 ```sh
 npm ci
-npm run dev
+npm run build        # the pages the app embeds, and the type checks
+npm run start:mac    # builds the app and opens it with a copy of the Photobook starter
 ```
 
-The development server reloads CSS in place, refreshes React components and restarts Electron after main-process changes. Book files reload after external edits.
+The app needs macOS 15 and, to build it, Xcode. [`mac/README.md`](../../mac/README.md) says how to open another book, how to work in Xcode, and how the app is tested. After a change in `src/` or `mac/web`, run `npm run build` and build the app again.
 
-By default, each run opens a temporary copy of the Photobook starter. Changes to `sample/starter` create another fresh copy; edits to temporary copies are disposable.
+The built-in sample books share their photographs. The files live once in `sample/shared/photos/`, and each sample's `photos.json` lists only the photos that book uses, with its own titles and captions. A plain `cp` of a sample folder leaves its `photos/` empty: copy those of `sample/shared/photos/` that it lists too, as the checks in `mac/checks` do. To add a photo, put the JPEG in `sample/shared/photos/` (about 6000 px on the long edge, quality 85) and list it in the `photos.json` of the samples that use it.
 
-The built-in sample books share their photographs. The files live once in `sample/shared/photos/`, and each sample's `photos.json` lists only the photos that book uses, with its own titles and captions. Copy a sample into a book with `copySample` from `desktop/sample-book.mjs`, as the app, the scripts and the tests do, so the copy receives the photos it lists. A plain `cp` of a sample folder leaves its `photos/` empty. To add a photo, put the JPEG in `sample/shared/photos/` (about 6000 px on the long edge, quality 85) and list it in the `photos.json` of the samples that use it.
+## The Electron app
 
-| Command | Opens |
-| --- | --- |
-| `npm run dev` | Fresh Photobook starter |
-| `npm run dev -- --last` | Last opened book |
-| `npm run dev -- --starter calendar` | Fresh Wall calendar starter |
-| `npm start` | App built for production |
-
-Set `IMAGEFLOW_TEMPLATES` to use another template library folder.
-
-Sync ships ([ADR 0012](../decisions/0012-sync-backend-and-library.md)): **Settings → Sync** enables iCloud sync on this Mac; **File → Sync** starts and stops syncing a book; the Sync window turns books on and off and deletes them from sync; and the Start window is the library, which downloads them. **iCloud** is listed in Settings → Sync by a build entitled to it, that is one signed with the Developer ID provisioning profile (`docs/signing.md`); in `npm run dev` and ad-hoc builds it is not offered, and a settings file that names iCloud leaves sync off. One flag offers what a release does not:
-
-- `IMAGEFLOW_SYNC_FOLDER=1` lists **Folder**, a backend over a local folder for development and tests. A `settings.json` that names a folder (`"sync": { "kind": "folder", "path": "/abs/path" }`) is used with or without the flag, which is how the smoke tests set it up.
-
-`IMAGEFLOW_SYNC_IDLE_MS=<ms>` shortens how long a development build waits after a save before a book pushes by itself (30 s otherwise), and `IMAGEFLOW_SYNC_TEST_SLOW_MS=<ms>` makes each automatic sync wait that long at its start while it holds the book, as a slow remote would, so an edit can meet it. `IMAGEFLOW_SYNC_POLL_MS=<ms>` shortens how often an open book looks at the remote by itself (every minute otherwise). A packaged app ignores all three.
-
-## Build the app
-
-```sh
-npm run package:mac
-```
-
-The ad-hoc-signed app is written to `out/ImageFlow-darwin-arm64/ImageFlow.app` on Apple silicon or `out/ImageFlow-darwin-x64/ImageFlow.app` on Intel. See [Signing and notarization](../signing.md) for Developer ID builds and [Releasing](../releasing.md) for the release workflow.
+ImageFlow 1.0 and 1.1 are an Electron app. All of it is on the branch `maintenance/1.1`, which releases it, and has its own [setup](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/development/setup.md), [tests](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/development/testing.md) and [signing](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/signing.md) ([Two release lines](native-release.md#two-release-lines)). Comments here that name a file in `desktop/`, `portable/` or `scripts/smoke-*.mjs` mean the one on that branch.
 
 ## Icons and branding
 

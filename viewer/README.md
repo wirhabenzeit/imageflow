@@ -36,7 +36,6 @@ The Worker project is connected to this repository (Workers → Create → Impor
 | Build command | `npm run viewer:build` |
 | Deploy command | `npx wrangler deploy --config viewer/wrangler.jsonc` |
 | Build variable | `VITE_CLOUDKIT_API_TOKEN` = the Production API token |
-| Build variable | `ELECTRON_SKIP_BINARY_DOWNLOAD` = `1` (the build needs none of the app's Electron) |
 
 `wrangler.jsonc` names the two hosts as custom domains, so a deployment attaches them; `imageflow.uk` must be a zone of the same Cloudflare account.
 

@@ -13,10 +13,12 @@ Apple Photos and Lightroom Classic — and repairs missing linked originals (Ret
 changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). Books are documents of the app, which
 needs no Node for them (see [Books as documents](#books-as-documents) and [Pages of an open book](#pages-of-an-open-book)).
 
+Where this page or a comment names a file in `desktop/`, it is one of the Electron app, on the branch [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1), whose rules this app took over.
+
 ```sh
 npm run build        # the renderer the app embeds, and the type check of mac/web
 npm run start:mac    # builds and opens the app with a copy of the starter book
-npm run test:pr            # what a pull request needs: the Swift tests, the app compiled, and the smoke tests of the Electron app if it is touched; posts the result
+npm run test:pr            # what a pull request needs: the Swift tests and the app compiled; posts the result
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
 npm run test:mac           # all Swift tests and all checks of the app
 npm run test:mac:unit      # all tests of the Swift package, about a minute once they are built; `npm run test:mac:unit -- -only-testing:SyncTests` those of one target

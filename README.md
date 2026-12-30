@@ -27,27 +27,24 @@ Use Node.js 22.20+ or 24.12+ on macOS.
 
 ```sh
 npm ci
-npm run dev
+npm run build          # the pages the app embeds, and the type checks of the app, the templates and the API examples
+npm run start:mac      # builds the app and opens it with a copy of the Photobook starter
 ```
 
-This opens a temporary copy of the Photobook starter with hot reloading. Edits to that copy are disposable. Use `npm run dev -- --last` to reopen your last book, or `npm run dev -- --starter calendar` for the Wall calendar starter.
+Edits to that copy are disposable. [`mac/README.md`](mac/README.md) has the other ways to run the app and its tests.
 
 ```sh
-npm run build          # build and type-check the app, templates and API examples
-npm run test:unit      # unit tests
+npm run test:unit      # the tests of the code in TypeScript
 npm run test:unit -- layouts edit-bar   # only tests/layouts.test.ts and tests/edit-bar.test.ts
-npm run test:pr        # before a pull request that touches Swift or desktop code: the Mac tests it needs, with the result on its commit
-npm run test:desktop   # build, unit tests and hidden desktop suite
-# only the smokes the branch's changes touch (after `npm run build && node scripts/stage-desktop.mjs`):
-node scripts/run-smokes.mjs $(node scripts/smokes-for.mjs)
-npm run package:mac    # package an ad-hoc-signed Mac app
+npm run test:pr        # before a pull request that touches Swift code: the Mac tests it needs, with the result on its commit
+npm run test:mac       # all Swift tests and all checks of the app
 ```
 
-A native AppKit app is in progress in [`mac/`](mac/README.md).
+The app is written in Swift (`mac/`) and draws the pages of a book with embedded Chromium, by the code in `src/`. ImageFlow 1.0 and 1.1 were an Electron app, which has its own branch, [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1) ([Two release lines](docs/development/native-release.md#two-release-lines)). Where a comment names a file in `desktop/`, or a smoke test, it is one of that branch.
 
-Desktop tests require Poppler (`brew install poppler`). See [Setup](docs/development/setup.md), [Testing and CI](docs/development/testing.md), and [Releasing](docs/releasing.md) for packaging, signing and release checks.
+See [Setup](docs/development/setup.md), [Testing and CI](docs/development/testing.md), and [Releasing](docs/releasing.md) for packaging, signing and release checks.
 
-**Pull requests run no Mac tests on GitHub.** Before you open or update one that touches Swift or desktop code, push the branch and run `npm run test:pr` on a Mac. Without a green `local/…` status on its last commit such a pull request is not ready to merge ([the rule](docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac)).
+**Pull requests run no Mac tests on GitHub.** Before you open or update one that touches Swift code, push the branch and run `npm run test:pr` on a Mac. Without a green `local/swift` status on its last commit such a pull request is not ready to merge ([the rule](docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac)).
 
 ## Documentation
 
