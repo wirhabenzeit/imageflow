@@ -311,7 +311,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func connectAssetStrip() {
         canvas.dropTarget = self
         canvas.onContentDragEnded = { [weak self] in self?.isDraggingInList = false }
-        assetStrip.model.viewOptionsBefore = { [weak self] in self?.shownByElectron { $0.photoView($1) } }
         assetStrip.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         assetStrip.onPlace = { [weak self] kind, ids in self?.placeAssets(kind: kind, ids: ids) }
         assetStrip.canPlace = { [weak self] in self?.editorShowsSheet ?? false }

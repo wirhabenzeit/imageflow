@@ -8,11 +8,11 @@ import Foundation
 ///
 /// It has the digest of each file of the plan before and after. So whoever meets it without the state can tell a folder in which nothing was changed yet, or
 /// everything was, from one that is neither. Those files are in the remote under the digests in `became`, by which a sync could finish the book anywhere.
-struct PullSign: Codable, Equatable, Sendable {
+package struct PullSign: Codable, Equatable, Sendable {
     struct File: Codable, Equatable, Sendable { let path: String, was: String?, became: String? }
     var version = 1
     /// `PullPlan.marker`.
-    let marker: String
+    package let marker: String
     let files: [File]
     /// The folder was a mixture already when the sign was written, as Electron had begun the pull: only as it is afterwards is it whole.
     var startsMixed: Bool?
@@ -33,7 +33,7 @@ struct PullSign: Codable, Equatable, Sendable {
     }
 
     /// For a plan whose files are still as they were.
-    init(_ plan: PullPlan, in folder: String, startsMixed: Bool = false) throws {
+    package init(_ plan: PullPlan, in folder: String, startsMixed: Bool = false) throws {
         (marker, self.startsMixed) = (plan.marker, startsMixed ? true : nil)
         // A file that lies where a new one goes was not known to the book, but it is what is there.
         files = try (plan.resources + plan.documents).compactMap { file in
@@ -45,7 +45,7 @@ struct PullSign: Codable, Equatable, Sendable {
     }
 
     /// nil when it is not there; a folder or link of the name is none, and nobody's to take away. One that says nothing, being damaged or of a newer version, has no files and stands for a mixture.
-    static func read(_ folder: String) throws -> PullSign? {
+    package static func read(_ folder: String) throws -> PullSign? {
         guard try isThere(folder) else { return nil }
         let bytes: Data
         do { bytes = try BookFiles.read(folder + "/" + name, maximum: 64 << 20) } catch where BookFiles.isMissing(error) { return nil }
@@ -60,7 +60,7 @@ struct PullSign: Codable, Equatable, Sendable {
     ///
     /// But a folder that is just what the pull was cut off in is that mixture, brought back whole from a backup or a copy, and not the version the pull ended with. Only a
     /// pull that was given up ended with it.
-    func isLeftOver(in state: StateFolder, _ folder: String) throws -> Bool {
+    package func isLeftOver(in state: StateFolder, _ folder: String) throws -> Bool {
         guard !marker.isEmpty, try PullPlan.marker(in: state) == nil else { return false }
         if try PullPlan.kept(in: state)?.marker == marker { return true }
         let ended = try PullPlan.ended(in: state)
@@ -105,13 +105,13 @@ struct PullSign: Codable, Equatable, Sendable {
         switch try PullRun.other(than: state, by: sign, in: folder, locations) {
         case .over: return
         case .doubtful(let place): throw BookError.unfinishedSyncElsewhere(place)
-        case .begun, .begunInElectron, .none: throw BookError.unfinishedSync
+        case .begun, .begunBefore, .none: throw BookError.unfinishedSync
         }
     }
 
     /// Takes away a sign that was left over, and then the plan by which it was known. False if it is none, and stays. Only by the writer of the book.
     @discardableResult
-    static func clear(_ folder: String, _ state: StateFolder) throws -> Bool {
+    package static func clear(_ folder: String, _ state: StateFolder) throws -> Bool {
         guard let sign = try read(folder), try sign.isLeftOver(in: state, folder) else { return false }
         // It may come back, from a backup or another Mac, when the plan is gone.
         try PullPlan.noteEnded(sign.marker, in: state)
@@ -122,7 +122,7 @@ struct PullSign: Codable, Equatable, Sendable {
     }
 
     /// The disk has it when this returns.
-    func write(to folder: String) throws {
+    package func write(to folder: String) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let staged = folder + "/" + BookPath.staging(), path = folder + "/" + Self.name
@@ -139,7 +139,7 @@ struct PullSign: Codable, Equatable, Sendable {
         try BookFiles.syncDirectory(folder)
     }
 
-    static func remove(from folder: String) throws {
+    package static func remove(from folder: String) throws {
         let path = folder + "/" + name
         guard try isThere(folder) else { return }
         guard BookFiles.remove(path) else { throw BookFiles.failure("Removing", path) }
@@ -157,7 +157,7 @@ struct PullSign: Codable, Equatable, Sendable {
 
 /// Which files of other programs a pull has kept in the book folder, until an opening or the session has told the user. Written before the file gets its name, so
 /// that neither a crash nor an opening that fails later makes the user the only one who does not know.
-struct KeptFiles: Codable, Sendable {
+package struct KeptFiles: Codable, Sendable {
     struct File: Codable, Equatable, Sendable { let path: String, name: String }
     private(set) var files: [File] = []
     static let name = "sync/pull-kept.json"
@@ -166,7 +166,7 @@ struct KeptFiles: Codable, Sendable {
     static func read(_ state: StateFolder) throws -> KeptFiles {
         try state.bytes(name).flatMap { try? JSONDecoder().decode(KeptFiles.self, from: $0) } ?? KeptFiles()
     }
-    static func add(_ path: String, as kept: String, _ state: StateFolder) throws {
+    package static func add(_ path: String, as kept: String, _ state: StateFolder) throws {
         var all = try read(state)
         let file = File(path: path, name: kept)
         guard !all.files.contains(file) else { return }
@@ -174,7 +174,7 @@ struct KeptFiles: Codable, Sendable {
         try PullPlan.replaceDurably(state, name, with: try JSONEncoder().encode(all))
     }
     /// Those that are there: a crash may have come before the file got its name, and the user may have moved it.
-    static func notices(_ state: StateFolder, in folder: String) throws -> [BookNotice] {
+    package static func notices(_ state: StateFolder, in folder: String) throws -> [BookNotice] {
         try read(state).files.filter { try BookPath.isKept($0.name) && BookFiles.infoIfPresent(folder + "/" + $0.name) != nil }
             .map { .kept(path: $0.path, at: URL(fileURLWithPath: folder + "/" + $0.name)) }
     }

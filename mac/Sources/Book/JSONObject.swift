@@ -5,7 +5,7 @@ import Foundation
 /// The store keeps documents as bytes and needs little of what is in them. `JSONSerialization` would refuse files that
 /// JavaScript reads and writes, such as one with half a surrogate pair (`"\ud83d"`) in a title, and writing its result
 /// back would change the rest of the file. This accepts what `JSON.parse` accepts.
-struct JSONObject {
+package struct JSONObject {
     struct Member {
         let key: String
         /// Where the key's quotation mark is, and the value, in `bytes`.
@@ -17,7 +17,7 @@ struct JSONObject {
     let members: [Member]
 
     /// nil when it is not JSON, or not an object.
-    init?(_ data: Data) {
+    package init?(_ data: Data) {
         let bytes = [UInt8](data)
         guard let members = Self.scan(bytes) else { return nil }
         (self.bytes, self.members) = (bytes, members)
@@ -26,21 +26,21 @@ struct JSONObject {
     /// Of members with the same name the last counts, as in JavaScript.
     private func value(_ key: String) -> Range<Int>? { members.last { $0.key == key }?.value }
 
-    func has(_ key: String) -> Bool { value(key) != nil }
+    package func has(_ key: String) -> Bool { value(key) != nil }
     func isArray(_ key: String) -> Bool { value(key).map { bytes[$0.lowerBound] == UInt8(ascii: "[") } ?? false }
     func isFalse(_ key: String) -> Bool { value(key).map { bytes[$0].elementsEqual("false".utf8) } ?? false }
     func isTrue(_ key: String) -> Bool { value(key).map { bytes[$0].elementsEqual("true".utf8) } ?? false }
-    func string(_ key: String) -> String? {
+    package func string(_ key: String) -> String? {
         value(key).flatMap { bytes[$0.lowerBound] == UInt8(ascii: "\"") ? Self.text(bytes[$0]) : nil }
     }
-    func integer(_ key: String) -> Int? {
+    package func integer(_ key: String) -> Int? {
         value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) }.flatMap { Int(exactly: $0) }
     }
-    func number(_ key: String) -> Double? { value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) } }
-    func object(_ key: String) -> JSONObject? { value(key).flatMap { JSONObject(Data(bytes[$0])) } }
+    package func number(_ key: String) -> Double? { value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) } }
+    package func object(_ key: String) -> JSONObject? { value(key).flatMap { JSONObject(Data(bytes[$0])) } }
 
     /// Every member, as its bytes are.
-    var values: [String: Data] { Dictionary(members.map { ($0.key, Data(bytes[$0.value])) }) { $1 } }
+    package var values: [String: Data] { Dictionary(members.map { ($0.key, Data(bytes[$0.value])) }) { $1 } }
 
     /// The same in the order of the file, each name once.
     var ordered: [(key: String, value: Data)] {

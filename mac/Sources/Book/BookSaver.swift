@@ -10,7 +10,7 @@ struct FileChange: Equatable, Sendable {
 
 /// The points between two changes to the disk. Tests stop a save at each of them; `looked` is the last instant before a file is
 /// replaced, `exchanged` and `returned` are where the look at a displaced file can fail. After `synced` a save has succeeded, and an error at a later point is ignored.
-enum SaveStep: Equatable, Sendable {
+package enum SaveStep: Equatable, Sendable {
     case checked, staged(String), recording, recorded, looked(String), exchanged(String), replaced(String), synced, returned(String), forgotten, cleaned, noted
     /// Those of a pull (`PullRun`): all is staged beside the book, the book folder says that a pull is under way, the marker is there, a file of the template or the like has its new contents or is gone, the
     /// documents are saved, everything is in place and flushed, and the record says so.
@@ -36,12 +36,12 @@ enum SaveStep: Equatable, Sendable {
 ///
 /// While it is not known what a file holds, because it could not be read, neither the record nor the staging file is
 /// removed.
-struct BookSaver: Sendable {
+package struct BookSaver: Sendable {
     let folder: String
     /// Where the record of a save of several files goes. Without it only one file can be saved.
     let state: StateFolder?
     /// How a file gives way to its successor, by what the volume can do.
-    enum Way: CaseIterable, Sendable {
+    package enum Way: CaseIterable, Sendable {
         /// Both are exchanged at one instant (APFS).
         case exchange
         /// It is moved aside, and the successor takes the name if nobody else has meanwhile (HFS+). For an instant there is no file,
@@ -61,10 +61,15 @@ struct BookSaver: Sendable {
     /// What the user should know, also of a save that fails.
     var found = Found()
 
-    final class Found: @unchecked Sendable {
+    package init(folder: String, state: StateFolder?, way: Way? = nil, probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in }, found: Found = Found()) {
+        (self.folder, self.state, self.way, self.probe, self.found) = (folder, state, way, probe, found)
+    }
+
+    package final class Found: @unchecked Sendable {
         private let lock = NSLock()
         private var notices: [BookNotice] = []
-        var all: [BookNotice] { lock.withLock { notices } }
+        package init() {}
+        package var all: [BookNotice] { lock.withLock { notices } }
         func add(_ notice: BookNotice) { lock.withLock { notices.append(notice) } }
     }
 
@@ -466,7 +471,7 @@ struct BookSaver: Sendable {
         /// It holds only what is known, but could not be removed when it was this file.
         var stuck: FileStamp?
     }
-    static let doubtPrefix = "doubt-"
+    package static let doubtPrefix = "doubt-"
 
     /// Those of which not even a note could be written, and names under which something may still arrive, for as long as this process runs.
     /// Staging names are never the same, and none is forgotten: nobody knows when the other program writes.
@@ -508,7 +513,7 @@ struct BookSaver: Sendable {
     }
 
     /// The names go where the next opening looks: `state` is not kept for them.
-    static func handOver(_ state: StateFolder, to other: StateFolder) throws {
+    package static func handOver(_ state: StateFolder, to other: StateFolder) throws {
         for name in try BookFiles.names(in: state.path) where name.hasPrefix(namesPrefix) { _ = try BookFiles.move(state.path + "/" + name, other.path + "/" + name) }
     }
 
@@ -636,7 +641,7 @@ struct BookSaver: Sendable {
 
     /// Sweeps a folder that has no state yet. It may have been moved or copied: `others`, all state on this Mac, may know of files in it that are
     /// to be kept. What they say of them stays, as the book it is about may be another.
-    func sweep(asking others: () throws -> [StateFolder]) throws {
+    package func sweep(asking others: () throws -> [StateFolder]) throws {
         let slots = Set(try staged())
         guard !slots.isEmpty else { return }
         for state in try others() {
@@ -722,7 +727,7 @@ struct BookSaver: Sendable {
 
     /// Finishes the save this store left unfinished, then removes the staging files of dead saves. Only by the writer.
     @discardableResult
-    func recover() throws -> [BookNotice] {
+    package func recover() throws -> [BookNotice] {
         guard let state else { return [] }
         let doubts = try Self.doubts(state)
         try learn(doubts.all, isWhole: true)
@@ -748,7 +753,7 @@ struct BookSaver: Sendable {
     }
 
     /// Has the disk take what is at `paths` now, also where nothing is: a save that ended half-way may have put it there without.
-    func flush(_ paths: [String]) throws {
+    package func flush(_ paths: [String]) throws {
         for path in paths where try BookFiles.infoIfPresent(at(path), following: true) != nil { try BookFiles.syncFile(at(path)) }
         var folders = Set(paths.flatMap(BookPath.folders))
         folders = try folders.filter { try BookFiles.infoIfPresent(at($0), following: true).map(BookFiles.isDirectory) ?? false }
@@ -758,7 +763,7 @@ struct BookSaver: Sendable {
 
     /// Puts the files as a record says, unless some hold neither what it found nor what it wrote: then these are
     /// returned, and nothing is changed.
-    func bring(_ pending: PendingSave) throws -> [String] {
+    package func bring(_ pending: PendingSave) throws -> [String] {
         let files = try pending.files.map { file in (file, try read(at(file.path), as: file.path)) }
         let foreign = files.filter { file, now in
             let digest = now.map(BookFiles.digest)
@@ -776,7 +781,7 @@ struct BookSaver: Sendable {
     }
 
     /// What has arrived at a remembered name since the look at those is for the next look.
-    func sweep() throws {
+    package func sweep() throws {
         for name in try staged() where Self.unnoted[name] == nil {
             if let info = try? BookFiles.info(at(name)), !BookFiles.isDirectory(info) { BookFiles.remove(at(name)) }
         }

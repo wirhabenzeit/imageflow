@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// What the user has chosen in this app: `preferences.json` in ImageFlow's folder. The Electron app had settings of its own beside it (`settings.json`), which the first start reads.
+/// What the user has chosen in this app: `preferences.json` in ImageFlow's folder.
 /// Builds before 1.2.0-beta.1 called the file `native-settings.json`: one of those is taken over under the new name.
 ///
 /// Its content is kept in memory for as long as the file is the same on the disk, so what something else writes there is seen at once. All settings of one file share that, and

@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a book folder holds, as read at one time.
-struct BookDisk: Sendable {
+package struct BookDisk: Sendable {
     var documents: [String: Data] = [:]
     var resources: [String: FileStamp] = [:]
     /// When the folder itself was modified.
@@ -69,7 +69,7 @@ struct BookDisk: Sendable {
     }
 
     /// A manifest's bytes, nil when it is not there. Like Electron, it may be a link to a file inside the book.
-    static func manifest(_ name: String, in root: String) throws -> Data? {
+    package static func manifest(_ name: String, in root: String) throws -> Data? {
         guard try BookFiles.infoIfPresent(root + "/" + name) != nil else { return nil }
         let actual = try BookFiles.realPath(root + "/" + name)
         guard actual.hasPrefix(try BookFiles.realPath(root) + "/") else {

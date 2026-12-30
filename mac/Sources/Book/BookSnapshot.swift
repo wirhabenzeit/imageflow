@@ -56,24 +56,24 @@ public struct FileStamp: Hashable, Sendable {
     let changed: Int64
 }
 
-enum BookPath {
-    static let project = "project.json"
-    static let photos = "photos.json"
-    static let manifests: Set<String> = [project, photos]
+package enum BookPath {
+    package static let project = "project.json"
+    package static let photos = "photos.json"
+    package static let manifests: Set<String> = [project, photos]
     static let texts = "texts"
     static let resourceFolders = ["template", "photos", "files"]
     /// The limits of desktop/persistence.ts and desktop/revisions.ts: Electron reads nothing larger.
-    static func maximumSize(_ path: String) -> Int { manifests.contains(path) ? 16 << 20 : 5 << 20 }
+    package static func maximumSize(_ path: String) -> Int { manifests.contains(path) ? 16 << 20 : 5 << 20 }
 
     /// `ignoredName` in desktop/revisions.ts: what is in a book folder without being part of the book. Besides, `._name`,
     /// in which macOS keeps the attributes of a file on volumes that have none (exFAT, some network shares).
-    static func ignores(_ name: String) -> Bool {
+    package static func ignores(_ name: String) -> Bool {
         name.hasPrefix("._") || name == PullSign.name || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
             || name.hasSuffix(".tmp") || name.hasSuffix("~") || [".swo", ".swp", ".swx"].contains { name.hasSuffix($0) }
     }
 
     /// A file the rules may write: a manifest, or a file under `texts/`.
-    static func isDocument(_ path: String) -> Bool {
+    package static func isDocument(_ path: String) -> Bool {
         if manifests.contains(path) { return true }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         return parts.count > 1 && parts[0] == texts && !path.contains("\0")
@@ -93,7 +93,7 @@ enum BookPath {
     /// what a crash left of it when it opens the book, as this store does.
     static func staging() -> String { stagingPrefix + UUID().uuidString.lowercased() + ".tmp" }
     /// For a staging file that may hold what another program wrote: also ignored everywhere, but never removed.
-    static func kept() -> String { stagingPrefix + "kept-" + UUID().uuidString.lowercased() + ".tmp" }
+    package static func kept() -> String { stagingPrefix + "kept-" + UUID().uuidString.lowercased() + ".tmp" }
     /// Where the file at `path` is for the instant between its going and its successor's coming, on volumes that cannot exchange the two.
     /// Always the same, so that it is found after a crash, also on another Mac. Never swept.
     /// The path is in it, in Base64, unless that would be too long for a name.
@@ -120,7 +120,7 @@ enum BookPath {
 
 /// The little the store must know about the manifests: that they are JSON of a book, in a format this app reads, the
 /// book's id, and which sources it lists. What else is in them is for the rules (`BookRules.validate`).
-enum BookFormat {
+package enum BookFormat {
     /// `bookFormatVersion` in src/project.ts.
     static let newest = 7
 
@@ -149,7 +149,7 @@ enum BookFormat {
     }
 
     /// The `bookId` in a `project.json`, in lower case; nil when it has none, or none that is a UUID.
-    static func id(of project: Data?) -> String? {
+    package static func id(of project: Data?) -> String? {
         guard let text = project.flatMap(JSONObject.init)?.string("bookId"), text.utf8.count == 36, UUID(uuidString: text) != nil else { return nil }
         return text.lowercased()
     }

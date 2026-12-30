@@ -6,10 +6,14 @@ public struct RecentBook: Identifiable, Equatable, Sendable {
     public internal(set) var folder: URL, title: String, openedAt: Date, bookID: String?
     /// Finds the folder when it was renamed or moved while the app did not run.
     var bookmark: Data?
+
+    public init(id: String, folder: URL, title: String, openedAt: Date, bookID: String?) { (self.id, self.folder, self.title, self.openedAt, self.bookID) = (id, folder, title, openedAt, bookID) }
+    init(id: String, folder: URL, title: String, openedAt: Date, bookID: String?, bookmark: Data?) {
+        (self.id, self.folder, self.title, self.openedAt, self.bookID, self.bookmark) = (id, folder, title, openedAt, bookID, bookmark)
+    }
 }
 
-/// The books that were opened last, for Open Recent and the Welcome window: `recents.json` beside the app's settings, with their covers in `Recent Covers`. The Electron app keeps a list of
-/// its own in `recent-documents.json`; the first start takes over what is in it.
+/// The books that were opened last, for Open Recent and the Welcome window: `recents.json` beside the app's settings, with their covers in `Recent Covers`.
 ///
 /// Nothing of this is ever in a book.
 @MainActor
@@ -33,7 +37,7 @@ public final class RecentBooks {
 
     private struct Entry: Codable { var id: String, path: String, title: String, openedAt: Double, bookId: String?, bookmark: Data? }
     private func read() {
-        guard let data = try? Data(contentsOf: file) else { return takeOver() }
+        guard let data = try? Data(contentsOf: file) else { return }
         books = ((try? JSONDecoder().decode([Entry].self, from: data)) ?? []).map {
             RecentBook(id: $0.id, folder: URL(fileURLWithPath: $0.path, isDirectory: true), title: $0.title, openedAt: Date(timeIntervalSince1970: $0.openedAt), bookID: $0.bookId, bookmark: $0.bookmark)
         }
@@ -45,20 +49,20 @@ public final class RecentBooks {
         try? JSONEncoder().encode(entries).write(to: file, options: .atomic)
         onChange()
     }
-    private func takeOver() {
-        struct Old: Decodable { let id: String, path: String, title: String, openedAt: String, cover: String?, bookId: String? }
-        struct Lenient: Decodable {
-            let value: Old?
-            init(from decoder: Decoder) throws { value = try? Old(from: decoder) }
-        }
-        guard let data = try? Data(contentsOf: file.deletingLastPathComponent().appendingPathComponent("recent-documents.json")), let old = try? JSONDecoder().decode([Lenient].self, from: data) else { return }
-        for one in old.compactMap(\.value).prefix(Self.most) where one.path.hasPrefix("/") && UUID(uuidString: one.id) != nil {
-            books.append(RecentBook(id: one.id, folder: URL(fileURLWithPath: one.path, isDirectory: true), title: one.title, openedAt: LibraryTime.date(one.openedAt) ?? .distantPast, bookID: one.bookId?.lowercased()))
-            // A data URL.
-            if let cover = one.cover, let comma = cover.firstIndex(of: ","), let bytes = Data(base64Encoded: String(cover[cover.index(after: comma)...])) { keep(bytes, one.id) }
+    /// A list from elsewhere, the one opened last first, each with the JPEG of its cover if it has one: what `ImageFlowLegacyImport` found of the app before this one. Only
+    /// while this app has no list of its own, so that it happens once. Returns whether it was taken.
+    @discardableResult
+    public func begin(with found: [(book: RecentBook, cover: Data?)]) -> Bool {
+        guard !hasFile, books.isEmpty else { return false }
+        for one in found.prefix(Self.most) {
+            books.append(one.book)
+            if let cover = one.cover { keep(cover, one.book.id) }
         }
         if !books.isEmpty { write() }
+        return !books.isEmpty
     }
+    /// Whether this app has written its list, also an empty one.
+    public var hasFile: Bool { FileManager.default.fileExists(atPath: file.path) }
 
     // MARK: What changes it
 

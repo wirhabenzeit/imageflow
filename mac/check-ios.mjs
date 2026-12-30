@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 
 export const portable = ['ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
   'ImageFlowAgents', 'ImageFlowEditing', 'ImageFlowBookTemplate', 'ImageFlowBookPages', 'ImageFlowSync', 'ImageFlowSyncCloudKit', 'ImageFlowSyncSchedule', 'ImageFlowLibrary',
-  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary', 'ImageFlowWebPages'];
+  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary', 'ImageFlowWebPages', 'ImageFlowLegacyImport'];
 
 /** The portable modules of a package (`swift package dump-package`), each after those it imports: name, folder, folders left out, and all modules below it. */
 export function plan(manifest, names = portable) {
@@ -55,6 +55,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await mkdir(folder, { recursive: true });
     console.log(`iOS check: ${name} (${files.length} files)`);
     await run('swiftc', ['-sdk', sdk, '-target', 'arm64-apple-ios18.0-simulator', '-parse-as-library', '-whole-module-optimization', '-Onone', '-suppress-warnings', '-module-name', name,
+      // One for all, as the package gives it: `package` declarations are for the modules of mac/Package.swift among themselves.
+      '-package-name', 'mac',
       ...uses.flatMap((below) => ['-I', join(out, below)]), '-emit-module', '-emit-module-path', join(folder, name + '.swiftmodule'), '-emit-library', '-static', '-o', join(folder, `lib${name}.a`), ...files],
     { maxBuffer: 64 << 20 }).catch((error) => { console.error(error.stderr || error.message); process.exit(1); });
   }

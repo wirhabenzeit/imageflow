@@ -1,24 +1,5 @@
 import Foundation
-
-/// The version of a pull that Electron staged, as the document core reads it from the bytes of its state.
-public protocol StagedState: SyncedBook {
-    /// What the version knows of its pictures, for a book with this `photos.json`: the ids of the photos in it, and the digest of the original of each that has one.
-    func photos(_ photos: Data) throws -> (ids: Set<String>, digests: [String: String])
-    /// The entries of `assets-meta.json` after the pull, by photo; nil for one that goes. `here`: the file as it is. `keepLocal`: photos whose original
-    /// changed on this Mac, of which its own entry stays.
-    func pictureFacts(photos: Data, here: Data?, keepLocal: Set<String>) throws -> [String: Data?]
-}
-
-/// What the store cannot do itself of finishing a pull of Electron's: read a book.
-public protocol StagedStateReader: Sendable {
-    /// Throws a `BookError` where another version of the app could read it, and any other error where none ever will.
-    func state(_ bytes: Data, digest: String) throws -> any StagedState
-    /// Throws if this is no book.
-    func check(project: Data, photos: Data) throws
-    /// As in `SyncedBook`, of the book on this Mac.
-    func ownedFiles(_ project: Data) throws -> [String]
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String
-}
+import ImageFlowBook
 
 /// Ends a pull that Electron marked in its own state and did not finish: forward, by the same `PullRun` as the store's own pulls, or, where that cannot be done, by
 /// giving it up as Electron does (`abandonPull`, desktop/sync-pull.ts). Either way the book opens, and `BookClaim` takes over a record without a marker.
@@ -70,7 +51,7 @@ struct ElectronPull {
             if works == nil {
                 works = try BookFiles.names(in: locations.books.path).filter { $0.hasPrefix(prefix) }.compactMap { try StateFolder(existing: BookClaim.url($0, locations)).flatMap(BookHome.read) }
             }
-            return works!.first { $0.electronKey == key }.map { (key, $0) }
+            return works!.first { $0.formerKey == key }.map { (key, $0) }
         }
     }
 
@@ -83,7 +64,7 @@ struct ElectronPull {
         // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one: the new one says how the folder goes on, and then the sign is judged by the
         // files. The old one stays, and says nothing of a folder without the sign.
         guard new.state == nil else { return }
-        guard try !old.isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try !old.isOpenNow(folder) else { throw BookError.alreadyOpen }
         let (from, to) = (place(key, locations), place(new.key, locations))
         if let work = try StateFolder(existing: from) {
             let lock = try FileLock.writer(work)
@@ -117,7 +98,7 @@ struct ElectronPull {
             // Only a record that is there says that the pull has ended.
             guard let work = try StateFolder(existing: place), let bytes = try electron.state?.bytes(PullPlan.recordName) else { return ([], []) }
             // Nor one that Electron made here after `follow` was cut off: the pull is of the record under the old key.
-            if let home = try BookHome.read(work), home.electronKey != electron.key { return ([], []) }
+            if let home = try BookHome.read(work), home.formerKey != electron.key { return ([], []) }
             try BookFiles.checkWritable(folder)
             let locks = try [BookClaim.existing(folder, locations)?.0, work].compactMap { $0 }.map(FileLock.writer)
             defer { withExtendedLifetime(locks) {} }
@@ -131,7 +112,7 @@ struct ElectronPull {
         }
         guard let reader else { return ([], []) }
         try BookFiles.checkWritable(folder)
-        guard try !electron.isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try !electron.isOpenNow(folder) else { throw BookError.alreadyOpen }
         try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try BookFiles.makeFolder(place.path, mode: 0o700)
         guard let work = try StateFolder(existing: place) else { throw BookFiles.failure("Opening", place.path, ENOENT) }
@@ -142,11 +123,11 @@ struct ElectronPull {
         guard try record.sync()?.unfinished == true else { return ([], []) }
         // For whoever finds the book folder on another disk later (`begun`).
         var home = BookHome(path: folder, folder: try FolderIdentity(folder))
-        home.electronKey = electron.key
+        home.formerKey = electron.key
         let known = try BookHome.read(work)
         if known != home {
             // A plan of the pull under the old key (`follow` was cut off, and then Electron began here): the version's manifests are staged there. It is planned anew.
-            if let known, known.electronKey != home.electronKey {
+            if let known, known.formerKey != home.formerKey {
                 let plan = work.path + "/" + PullPlan.name
                 guard BookFiles.remove(plan) else { throw BookFiles.failure("Removing", plan) }
             }

@@ -43,7 +43,7 @@ public final class LibraryTrust: Sendable {
 /// As `Date.toISOString()` writes it.
 public enum LibraryTime {
     public static func text(_ date: Date) -> String { date.formatted(.iso8601.year().month().day().timeZone(separator: .omitted).time(includingFractionalSeconds: true).timeSeparator(.colon)) }
-    static func date(_ text: String?) -> Date? {
+    public static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
         return (try? Date(text, strategy: .iso8601.year().month().day().timeZone(separator: .omitted).time(includingFractionalSeconds: true).timeSeparator(.colon))) ?? (try? Date(text, strategy: .iso8601))
     }

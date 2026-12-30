@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowLegacyImport
 
 /// How the app is launched:
 ///   ImageFlow [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]…
@@ -65,7 +66,6 @@ public struct DocumentLaunch: Equatable, Sendable {
     /// `folder` is as `BookPlace.canonical` has it.
     public func locations(for folder: URL) -> BookLocations {
         if let copies, folder.path.hasPrefix(BookPlace.canonical(copies).path + "/") { return BookLocations(books: copies.appendingPathComponent("state", isDirectory: true)) }
-        func place(_ name: String) -> URL { userData.appendingPathComponent(name, isDirectory: true) }
-        return BookLocations(books: state ?? place("books"), electronState: place("persistence"), electronApprovals: place("source-access"), electronSources: place("source-cache/books"))
+        return LegacyImport.locations(books: state ?? userData.appendingPathComponent("books", isDirectory: true), userData: userData)
     }
 }

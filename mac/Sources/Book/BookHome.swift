@@ -1,42 +1,28 @@
 import Foundation
 
 /// A folder itself, whatever it is called: its volume, inode and birth time.
-struct FolderIdentity: Codable, Equatable, Sendable {
+package struct FolderIdentity: Codable, Equatable, Sendable {
     /// nil on volumes without a UUID (some network shares).
     let volume: String?
-    let inode: UInt64
-    let birth: Int64
+    package let inode: UInt64
+    package let birth: Int64
 
-    init(volume: String?, inode: UInt64, birth: Int64) { (self.volume, self.inode, self.birth) = (volume, inode, birth) }
+    package init(volume: String?, inode: UInt64, birth: Int64) { (self.volume, self.inode, self.birth) = (volume, inode, birth) }
 
-    init(_ folder: String) throws {
+    package init(_ folder: String) throws {
         let info = try BookFiles.info(folder, following: true)
         self.init(volume: Self.volume(folder), inode: info.st_ino, birth: nanoseconds(info.st_birthtimespec))
     }
 
-    static func volume(_ path: String) -> String? {
+    package static func volume(_ path: String) -> String? {
         (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)?.lowercased()
     }
 
-    /// The name Electron files a book's state under, as `sourceBookKey` (desktop/source-identity.ts) writes it. Electron
-    /// asks `df` and `diskutil` for the volume's UUID.
-    static func electronKey(of folder: String) throws -> String {
-        let info = try BookFiles.info(folder, following: true)
-        let volume = volume(folder).map { "volume-" + $0 } ?? String(UInt64(bitPattern: Int64(info.st_dev)))
-        return "\(volume)-\(info.st_ino)-\(nanoseconds(info.st_birthtimespec))"
-    }
-
-    init?(electronKey: String) {
-        let parts = electronKey.dropFirst("volume-".count).split(separator: "-")
-        guard electronKey.hasPrefix("volume-"), parts.count == 7, let inode = UInt64(parts[5]), let birth = Int64(parts[6]) else { return nil }
-        self.init(volume: parts[..<5].joined(separator: "-"), inode: inode, birth: birth)
-    }
-
-    enum Place: Equatable { case at(String), gone, unknown(connected: Bool) }
+    package enum Place: Equatable { case at(String), gone, unknown(connected: Bool) }
 
     /// Where the folder is now, last seen at `path`. One in the Trash is gone. `unknown` when its volume is not connected, or
     /// is and cannot find a folder by its number. Throws when the system could not say, which is not `gone`.
-    func place(lastSeen path: String?) throws -> Place {
+    package func place(lastSeen path: String?) throws -> Place {
         func isHere(_ path: String) throws -> Bool { try BookFiles.answer { try FolderIdentity(path) } == self }
         if let path, try isHere(path) { return Self.inTrash(path) ? .gone : .at(path) }
         guard let volume else {
@@ -82,13 +68,13 @@ struct FolderIdentity: Codable, Equatable, Sendable {
 
 /// Whose state a state folder is (`home.json` in it): the one book folder that may use it. The state folder is named by
 /// the book's `bookId`.
-struct BookHome: Codable, Equatable, Sendable {
+package struct BookHome: Codable, Equatable, Sendable {
     var version = 1
-    var path: String
-    var folder: FolderIdentity
+    package var path: String
+    package var folder: FolderIdentity
     /// What the book held when the store last had it in hand (`content(of:in:template:)`), and when its manifests were
     /// last changed then.
-    var content = ""
+    package var content = ""
     var changed: Int64 = 0
     /// Whether `project.json` has had the id. It gets it with the first save (`BookSession`); until then this state is found
     /// by the folder alone.
@@ -97,20 +83,25 @@ struct BookHome: Codable, Equatable, Sendable {
     var aliases: Set<String> = []
     /// The hidden folder a copy is made in, until it is complete (`BookCopy`).
     var creating: String?
-    /// The state of 1.0 this began with.
-    var electronKey: String?
+    /// The state of the app before this one that this began with, by its key there (`FormerBook`).
+    package var formerKey: String?
     var question: BookQuestion?
+
+    /// The names in the file are those of the first release.
+    private enum CodingKeys: String, CodingKey {
+        case version, path, folder, content, changed, assigned, aliases, creating, formerKey = "electronKey", question
+    }
 
     static let name = "home.json"
 
-    init(path: String, folder: FolderIdentity) { (self.path, self.folder) = (path, folder) }
+    package init(path: String, folder: FolderIdentity) { (self.path, self.folder) = (path, folder) }
 
-    static func read(_ state: StateFolder) throws -> BookHome? {
+    package static func read(_ state: StateFolder) throws -> BookHome? {
         guard let bytes = try state.bytes(name), let home = try? JSONDecoder().decode(BookHome.self, from: bytes), home.version == 1 else { return nil }
         return home
     }
 
-    func write(_ state: String) throws { try BookFiles.replace(state + "/" + Self.name, with: try JSONEncoder().encode(self)) }
+    package func write(_ state: String) throws { try BookFiles.replace(state + "/" + Self.name, with: try JSONEncoder().encode(self)) }
 
     /// Notes the book as it is on disk now. `id` is the one it has here.
     mutating func note(_ disk: BookDisk, in folder: String, id: String, template: String) throws {

@@ -10,19 +10,21 @@ import Foundation
 ///   left by an attempt that never got to its marker counts for nothing, and neither does it for a marker that Electron wrote.
 ///
 /// `sync/staged/<sha256>` has the bytes of every `after`, the manifests' too. So the plan is finished without the document core and without the remote.
-struct PullPlan: Codable, Sendable {
-    struct File: Codable, Sendable {
-        let path: String
+package struct PullPlan: Codable, Sendable {
+    package struct File: Codable, Sendable {
+        package let path: String
         /// SHA-256 of the file in the version the pull began with; nil where that had none.
         let before: String?
         /// And in the new version; nil for one that goes.
-        let after: String?
+        package let after: String?
         /// The name in the book folder that what is displaced has until it is looked at. Never swept.
         let aside: String
+
+        package init(path: String, before: String?, after: String?, aside: String) { (self.path, self.before, self.after, self.aside) = (path, before, after, aside) }
     }
     var version = 1
     /// SHA-256 of the bytes of `pull` in `sync.json`.
-    let marker: String
+    package let marker: String
     /// In `template/` and `files/`, and stale originals in `photos/`, which only go.
     let resources: [File]
     /// Texts, and both manifests if one changes: a version of one never lies beside a version of the other that nobody has seen.
@@ -30,17 +32,21 @@ struct PullPlan: Codable, Sendable {
     let facts: [String: Data?]
     let synced: SyncedRecord
 
-    static let endedName = "sync/pull-ended.json"
-    static let name = "sync/pull-plan.json", recordName = "sync/sync.json", marksName = "sync/sync-marks.json", stagedName = "sync/staged"
+    package init(marker: String, resources: [File], documents: [File], facts: [String: Data?], synced: SyncedRecord) {
+        (self.marker, self.resources, self.documents, self.facts, self.synced) = (marker, resources, documents, facts, synced)
+    }
 
-    static func isDigest(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) } }
+    static let endedName = "sync/pull-ended.json"
+    package static let name = "sync/pull-plan.json", recordName = "sync/sync.json", marksName = "sync/sync-marks.json", stagedName = "sync/staged"
+
+    package static func isDigest(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) } }
 
     /// Whether a version may have a file there: inside `texts/`, `files/` or `template/`, under a name that counts as part of a book.
-    static func isContent(_ path: String) -> Bool {
+    package static func isContent(_ path: String) -> Bool {
         if BookPath.manifests.contains(path) { return false }
         return BookPath.isDocument(path) || isPath(path, in: ["template", "files"])
     }
-    static func isOriginal(_ path: String) -> Bool { isPath(path, in: ["photos"]) }
+    package static func isOriginal(_ path: String) -> Bool { isPath(path, in: ["photos"]) }
     private static func isPath(_ path: String, in folders: [String]) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count > 1, folders.contains(parts[0]), !path.contains("\0"), !path.contains("\\") else { return false }
@@ -50,7 +56,7 @@ struct PullPlan: Codable, Sendable {
     // MARK: - On disk
 
     /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours. `record`: where `sync.json` is, if that is Electron's.
-    static func marked(in state: StateFolder, record: StateFolder? = nil) throws -> PullPlan? {
+    package static func marked(in state: StateFolder, record: StateFolder? = nil) throws -> PullPlan? {
         guard let marker = try marker(in: record ?? state), let plan = try kept(in: state), plan.marker == marker else { return nil }
         // It says which files are replaced, so nothing in it is taken on trust.
         let isSound = plan.resources.allSatisfy { (isContent($0.path) && !BookPath.isDocument($0.path)) || (isOriginal($0.path) && $0.after == nil) }
@@ -59,34 +65,34 @@ struct PullPlan: Codable, Sendable {
         return isSound ? plan : nil
     }
     /// The plan, whether its pull is marked or not.
-    static func kept(in state: StateFolder) throws -> PullPlan? {
+    package static func kept(in state: StateFolder) throws -> PullPlan? {
         guard let bytes = try state.bytes(name), let plan = try? JSONDecoder().decode(PullPlan.self, from: bytes), plan.version == 1 else { return nil }
         return plan
     }
     /// SHA-256 of the marker in `sync.json`.
-    static func marker(in state: StateFolder) throws -> String? {
+    package static func marker(in state: StateFolder) throws -> String? {
         try state.bytes(recordName).flatMap(JSONObject.init)?.values["pull"].map(BookFiles.digest)
     }
 
     /// The markers of the last pulls that have ended here, the latest last. A sign in the book folder that names one was left over, or came back.
     /// One that was given up has `givenUp` before it: the book is then what the pull had made of it.
-    static func ended(in state: StateFolder) throws -> [String] {
+    package static func ended(in state: StateFolder) throws -> [String] {
         try state.bytes(endedName).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
-    static let givenUp = "given up: "
-    static func noteEnded(_ marker: String, in state: StateFolder) throws {
+    package static let givenUp = "given up: "
+    package static func noteEnded(_ marker: String, in state: StateFolder) throws {
         let known = try ended(in: state)
         guard known.last != marker else { return }
         try replaceDurably(state, endedName, with: try JSONEncoder().encode(Array((known.filter { $0 != marker } + [marker]).suffix(32))))
     }
 
     /// Everything the disk must have before the marker may say that the pull goes on.
-    func write(to state: StateFolder) throws {
+    package func write(to state: StateFolder) throws {
         try Self.replaceDurably(state, Self.name, with: try Self.encoder.encode(self))
     }
 
     /// The marker as Electron writes it.
-    static func marker(of version: StagedVersion, templateChanged: Bool) throws -> Data {
+    package static func marker(of version: StagedVersion, templateChanged: Bool) throws -> Data {
         struct Pull: Encodable {
             let targetCommit: String, previousCommit: String?, stateDigest: String, bookStateRevision: String, templateChanged: Bool
             let staleOriginals: [String: String], keepLocal: [String], localDigests: [String: String], localKeys: [String: String]
@@ -127,7 +133,7 @@ struct PullPlan: Codable, Sendable {
     }
 
     /// Gives the pull up, in one step: the record has no `pull` and no `lastSynced` any more, and `trace` says why. The rest stays.
-    static func abandon(_ trace: Data, in state: StateFolder) throws {
+    package static func abandon(_ trace: Data, in state: StateFolder) throws {
         try replaceDurably(state, recordName, with: try changing(state.bytes(recordName), setting: ("abandoned", trace), removing: ["pull", "lastSynced"]))
         // It names the record before, so it counts for nothing.
         BookFiles.remove(state.path + "/" + marksName)
@@ -181,7 +187,7 @@ struct PullPlan: Codable, Sendable {
 
 extension BookPath {
     /// A name as `kept()` makes it, always the same for the same digest.
-    static func kept(as digest: String) -> String {
+    package static func kept(as digest: String) -> String {
         let hex = Array(digest)
         let parts = [hex[0..<8], hex[8..<12], hex[12..<16], hex[16..<20], hex[20..<32]].map { String($0) }
         return ".imageflow-write-kept-" + parts.joined(separator: "-") + ".tmp"
@@ -192,9 +198,9 @@ extension BookPath {
 }
 
 /// The files that a snapshot of the book counts, as they are on disk at one time (`captureBookState`, desktop/revisions.ts).
-struct BookContent: Sendable {
+package struct BookContent: Sendable {
     /// By path: the texts and files that the book has in its folder, and every file of the template.
-    private(set) var files: [String: ContentReading] = [:], template: [String: ContentReading] = [:]
+    package private(set) var files: [String: ContentReading] = [:], template: [String: ContentReading] = [:]
     /// Of each of them, and of the manifests, when it was read; nil for one that was not there.
     private var stamps: [String: FileStamp?] = [:]
 
@@ -202,7 +208,7 @@ struct BookContent: Sendable {
         files.merging(template) { one, _ in one }.compactMapValues { if case .digest(let digest) = $0 { return digest } else { return nil } }
     }
 
-    static func read(_ root: String, owned: [String]) throws -> BookContent {
+    package static func read(_ root: String, owned: [String]) throws -> BookContent {
         var content = BookContent()
         let real = try BookFiles.realPath(root)
         for path in owned {
@@ -260,7 +266,7 @@ struct BookContent: Sendable {
     }
 
     /// SHA-256 of a plain file, not through a link, and only if nobody wrote to it meanwhile.
-    static func digest(of path: String) throws -> String {
+    package static func digest(of path: String) throws -> String {
         for _ in 0..<5 {
             let file = try BookFiles.opened(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             defer { Darwin.close(file) }

@@ -1,6 +1,7 @@
 import CryptoKit
 import XCTest
 @testable import ImageFlowBook
+@testable import ImageFlowLegacyImport
 
 /// What ImageFlow 1.0 left on this Mac, and 1.0 while it still runs.
 final class BookElectronTests: BookTestCase {
@@ -51,10 +52,6 @@ final class BookElectronTests: BookTestCase {
         XCTAssertEqual(text(try stateFolder(), Self.taken[0]), line + line)
         XCTAssertEqual(try contents(old), before, "1.0's folder was changed")
         XCTAssertEqual(try contents(locations.electronApprovals!), access)
-        let session = try await open(folder)
-        let view = await session.formerViewKey
-        XCTAssertEqual(view, BookFiles.digest(Data(key.utf8)))
-        await session.close()
     }
 
     /// What was changed since does not come back from 1.0 when the state here is lost, or the book gets another id.
@@ -84,9 +81,10 @@ final class BookElectronTests: BookTestCase {
         let folder = try makeBook()
         try leaveState(folder, sync: Self.remote)
         try await visit(folder)
-        try FileManager.default.removeItem(at: locations.books.appendingPathComponent("taken-over"))
+        try FileManager.default.removeItem(at: locations.books.appendingPathComponent("legacy-import"))
         try await visit(folder)
         XCTAssertTrue(try ElectronState(folder.path, locations).isTaken)
+        XCTAssertTrue(try ElectronState(folder.path, locations).isSettled)
     }
 
     /// Stopped anywhere, the next opening ends the same way: one state folder, complete.

@@ -44,8 +44,6 @@ public final class AssetStripModel {
     @ObservationIgnored public var onChange: ((_ change: Change, _ before: [Section]) -> Void)?
     /// Before `onChange`; the header fits its controls into its width.
     @ObservationIgnored var willTell: (() -> Void)?
-    /// The View settings that the user had for the book in the Electron app, while it has none here.
-    @ObservationIgnored public var viewOptionsBefore: (() -> AssetViewOptions?)?
     /// The key in the user defaults of the book whose View settings are loaded.
     @ObservationIgnored private var viewDefaultsKey: String?
     /// The assets of each tab in the order of its tiles, whatever the search and the filter hide. A search only filters them; they are made again once `state` or
@@ -255,7 +253,7 @@ public final class AssetStripModel {
         viewDefaultsKey = key
         guard let key else { return false }
         let own = ViewOptionsStore.data(key).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
-        guard let stored = own ?? viewOptionsBefore?(), stored != viewOptions else { return false }
+        guard let stored = own, stored != viewOptions else { return false }
         viewOptions = stored
         return true
     }

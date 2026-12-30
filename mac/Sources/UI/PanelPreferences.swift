@@ -9,9 +9,6 @@ public enum PanelPreferences {
     private static let store: UserDefaults? =
         CheckMode.isOn ? nil : .standard
 
-    /// What the Electron app had. nil in a check.
-    public static let electron = store.map { ElectronViews($0) }
-
     public static func mode(_ panel: String) -> PanelMode? {
         store?.string(forKey: "panels.\(panel).mode").flatMap(PanelMode.init(rawValue:))
     }

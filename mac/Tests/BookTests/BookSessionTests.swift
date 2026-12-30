@@ -1,5 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
+@testable import ImageFlowLegacyImport
 
 /// Opening, editing, Undo and saving, without interruptions.
 final class BookSessionTests: BookTestCase {

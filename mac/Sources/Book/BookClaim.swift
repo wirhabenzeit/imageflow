@@ -9,13 +9,14 @@ import Foundation
 ///
 /// The book itself is not written, except to finish an interrupted save: an id it is given here is in its state folder
 /// until the first save.
-struct BookClaim: Sendable {
+package struct BookClaim: Sendable {
     let folder: String
     let locations: BookLocations
     var probe: @Sendable (SaveStep) throws -> Void = { _ in }
 
     private(set) var notices: [BookNotice] = []
-    private var electronState: ElectronState?
+    /// What the app before this one has of the folder, once `claim` has asked.
+    private var formerBook: (any FormerBook)?
 
     struct Result: Sendable {
         let state: StateFolder
@@ -33,13 +34,13 @@ struct BookClaim: Sendable {
 
     private var books: String { locations.books.path }
 
-    static func url(_ id: String, _ locations: BookLocations) -> URL { locations.books.appendingPathComponent(id, isDirectory: true) }
+    package static func url(_ id: String, _ locations: BookLocations) -> URL { locations.books.appendingPathComponent(id, isDirectory: true) }
     /// Manifests that were put back before the claim began. It is news, unless a save of this Mac had moved them away.
     var restored: [String] = []
 
     private func states() throws -> [StateFolder] { try Self.states(locations) }
     /// All state on this Mac, whatever it is of: for what may know of a file that is to be kept.
-    static func states(_ locations: BookLocations) throws -> [StateFolder] {
+    package static func states(_ locations: BookLocations) throws -> [StateFolder] {
         let books = locations.books.path
         return try BookFiles.names(in: books).filter { try BookFiles.infoIfPresent(books + "/" + $0).map(BookFiles.isDirectory) ?? false }
             .compactMap { try StateFolder(existing: url($0, locations)) }
@@ -48,7 +49,7 @@ struct BookClaim: Sendable {
 
     /// The state whose home is this folder, without changing anything. A folder can have several, when it held different
     /// books: first the one of the id it has now, then the one used last.
-    static func existing(_ folder: String, _ locations: BookLocations) throws -> (StateFolder, BookHome)? {
+    package static func existing(_ folder: String, _ locations: BookLocations) throws -> (StateFolder, BookHome)? {
         let (identity, id) = (try FolderIdentity(folder), BookFormat.id(of: try BookDisk.manifest(BookPath.project, in: folder)))
         var found: [(state: StateFolder, home: BookHome, rank: Int, used: Int64)] = []
         for name in (id.map { [$0] } ?? []) + (try BookFiles.names(in: locations.books.path).filter { $0 != id && UUID(uuidString: $0) != nil }) {
@@ -75,7 +76,7 @@ struct BookClaim: Sendable {
         let result = try claim()
         // The older app looks for this lock only after taking its own, and so does this one: whichever came second in
         // a race sees the other. Read anew, since its state folder may be minutes or moments old.
-        guard try !ElectronState(folder, locations).isOpen(folder) else { throw BookError.alreadyOpen }
+        guard try locations.former?.book(at: folder, locations).isOpen(folder) != true else { throw BookError.alreadyOpen }
         // The folder as it was after the book had been read.
         try checkHolds(result.home.folder)
         return result
@@ -102,26 +103,26 @@ struct BookClaim: Sendable {
 
     private mutating func claim() throws -> Result {
         try BookFiles.checkWritable(folder)
-        let electron = try ElectronState(folder, locations)
-        guard try !electron.isOpen(folder) else { throw BookError.alreadyOpen }
-        electronState = electron
+        let former = try locations.former?.book(at: folder, locations)
+        guard try former?.isOpen(folder) != true else { throw BookError.alreadyOpen }
+        formerBook = former
         let turn = try Self.turn(locations)
         defer { withExtendedLifetime(turn) {} }
         try tidy()
-        let theirs = try electron.state?.sync()
+        let theirs = try former?.sync()
         if theirs?.unfinished == true { throw BookError.unfinishedSync }
-        try PendingSave.finishElectron(folder: folder, state: electron.state, probe: probe)
+        try former?.finishSave(in: folder, probe: probe)
 
         let identity = try FolderIdentity(folder)
         let found = BookFormat.id(of: try BookDisk.manifest(BookPath.project, in: folder))
         var previous: String?
         if var (state, home) = try Self.existing(folder, locations) {
-            if home.electronKey == electron.key { try electron.noteTaken() }
+            if let former, home.formerKey == former.key { try former.noteTaken() }
             let known = state.name
             guard let found, found != known, !home.aliases.contains(found) else { return try stay(state, home) }
             // Another id came while the book was closed. Nothing of either book is read or finished before it is clear whose
             // the folder is.
-            switch try owner(of: found, identity, electron) {
+            switch try owner(of: found, identity, former) {
             case .at, .unfound:
                 home.aliases.insert(found)
                 notices.append(.idKept(known, found: found))
@@ -145,19 +146,19 @@ struct BookClaim: Sendable {
         notices += saver.found.all
 
         // 1.0 knew it by this one, and something took it out of the file.
-        guard let id = found ?? theirs?.id else { return try make(BookFiles.newName(), from: electron) }
+        guard let id = found ?? theirs?.id else { return try make(BookFiles.newName(), from: former) }
         let own = try setAside(id).first { $0.home?.folder == identity }
-        switch try owner(of: id, identity, electron) {
+        switch try owner(of: id, identity, former) {
         case .at(let other):
             if let own {
                 let question = BookQuestion(kind: .displaced(by: other), id: id, state: own.state.name)
-                return try make(BookFiles.newName(), aliases: [id], question, from: electron, own: own.state)
+                return try make(BookFiles.newName(), aliases: [id], question, from: former, own: own.state)
             }
             notices.append(.newID(previous: id, original: other))
-            return try make(BookFiles.newName(), aliases: [id], from: electron)
+            return try make(BookFiles.newName(), aliases: [id], from: former)
         case .unfound(let last, let connected, let key):
-            let question = BookQuestion(kind: .moved(lastSeen: last, diskConnected: connected), id: id, state: key == nil ? id : nil, electronKey: key)
-            return try make(BookFiles.newName(), aliases: [id], question, from: electron)
+            let question = BookQuestion(kind: .moved(lastSeen: last, diskConnected: connected), id: id, state: key == nil ? id : nil, formerKey: key)
+            return try make(BookFiles.newName(), aliases: [id], question, from: former)
         case .gone(let state, let home):
             // Held when the book is open and its folder was taken away under it.
             let lock = try FileLock.writer(state)
@@ -168,17 +169,17 @@ struct BookClaim: Sendable {
             }
             let aside = try putAside(state)
             if let own { return try reclaim(own.state, id) }
-            return try make(id, BookQuestion(kind: .restored(unfinishedSave: unfinished), id: id, state: aside), from: electron)
+            return try make(id, BookQuestion(kind: .restored(unfinishedSave: unfinished), id: id, state: aside), from: former)
         case .none:
             if let own { return try reclaim(own.state, id) }
-            if let previous { return try make(id, BookQuestion(kind: .otherID, id: previous, state: previous), from: electron) }
+            if let previous { return try make(id, BookQuestion(kind: .otherID, id: previous, state: previous), from: former) }
             // Also what a crash left between setting state aside and making new.
             if let last = try setAside(id).first?.state {
                 let unfinished = try last.bytes(PendingSave.name) != nil
-                return try make(id, BookQuestion(kind: .restored(unfinishedSave: unfinished), id: id, state: last.name), from: electron)
+                return try make(id, BookQuestion(kind: .restored(unfinishedSave: unfinished), id: id, state: last.name), from: former)
             }
-            let known = try electron.state != nil || electron.approvals() != nil
-            return try make(id, known ? nil : BookQuestion(kind: .unseen, id: id), from: electron)
+            let known = try former?.hasState == true || former?.approvals() != nil
+            return try make(id, known ? nil : BookQuestion(kind: .unseen, id: id), from: former)
         }
     }
 
@@ -197,22 +198,22 @@ struct BookClaim: Sendable {
     /// Whether a question asked before is still one.
     private func stands(_ question: BookQuestion) throws -> Bool {
         if let name = question.state, try state(name) == nil { return false }
-        if case .moved = question.kind, case .at? = try electronState.map({ try owner(of: question.id, try FolderIdentity(folder), $0) }) { return false }
+        if case .moved = question.kind, case .at = try owner(of: question.id, try FolderIdentity(folder), formerBook) { return false }
         return true
     }
 
     private enum Owner {
-        case at(URL), unfound(URL?, connected: Bool, electronKey: String?), gone(StateFolder, BookHome?), none
+        case at(URL), unfound(URL?, connected: Bool, formerKey: String?), gone(StateFolder, BookHome?), none
     }
 
     /// Which other folder a `bookId` belongs to on this Mac.
-    private func owner(of id: String, _ identity: FolderIdentity, _ electron: ElectronState) throws -> Owner {
-        guard let state = try state(id) else { return try electronOwner(of: id, identity, electron) }
+    private func owner(of id: String, _ identity: FolderIdentity, _ former: (any FormerBook)?) throws -> Owner {
+        guard let state = try state(id) else { return try formerOwner(of: id, identity, former) }
         guard let home = try BookHome.read(state) else { return .gone(state, nil) }
-        switch try home.folder.place(lastSeen: home.path) {
+        switch try home.folder.place(lastSeen: home.path.isEmpty ? nil : home.path) {
         case .at(let path) where home.folder != identity && Self.isBook(path, id, home): return .at(URL(fileURLWithPath: path, isDirectory: true))
         case .at, .gone: return .gone(state, home)
-        case .unknown(let connected): return .unfound(URL(fileURLWithPath: home.path, isDirectory: true), connected: connected, electronKey: nil)
+        case .unknown(let connected): return .unfound(home.path.isEmpty ? nil : URL(fileURLWithPath: home.path, isDirectory: true), connected: connected, formerKey: nil)
         }
     }
 
@@ -222,22 +223,22 @@ struct BookClaim: Sendable {
         return found == id || home?.aliases.contains(found) == true
     }
 
-    /// 1.0's state says nothing of where a book is, but its sync record names the `bookId`. In 1.0 a copy and its original
+    /// The state of the app before this one says nothing of where a book is, but its sync record names the `bookId`. There a copy and its original
     /// had one id and state each. The one that syncs is the book, whichever is opened first; then the one that did.
-    private func electronOwner(of id: String, _ identity: FolderIdentity, _ own: ElectronState) throws -> Owner {
-        guard let root = locations.electronState else { return .none }
+    private func formerOwner(of id: String, _ identity: FolderIdentity, _ own: (any FormerBook)?) throws -> Owner {
+        guard let app = locations.former else { return .none }
         var mine = 0
-        if let sync = try own.state?.sync(), sync.id ?? id == id { mine = sync.claim }
+        if let sync = try own?.sync(), sync.id ?? id == id { mine = sync.claim }
         var best: (claim: Int, owner: Owner) = (mine, .none)
-        for name in try BookFiles.names(in: root.path).sorted() {
-            guard let other = FolderIdentity(electronKey: name), other != identity, let theirs = try BookFiles.answer({ try ElectronState(key: name, locations) }), try !theirs.isTaken,
-                  let sync = try BookFiles.answer({ try theirs.state?.sync() }) ?? nil, sync.claim > best.claim, sync.id == nil || sync.id == id else { continue }
+        for name in try app.keys().sorted() {
+            guard let theirs = try BookFiles.answer({ try app.book(key: name, locations) }), let other = theirs.identity, other != identity, try !theirs.isTaken,
+                  let sync = try BookFiles.answer({ try theirs.sync() }) ?? nil, sync.claim > best.claim, sync.id == nil || sync.id == id else { continue }
             switch try other.place(lastSeen: nil) {
             case .at(let path):
                 // Without an id in the record it is of the book that is there.
                 let there = BookFormat.id(of: try BookFiles.answer { try BookDisk.manifest(BookPath.project, in: path) } ?? nil)
                 if there == id || there == nil && sync.id == id { best = (sync.claim, .at(URL(fileURLWithPath: path, isDirectory: true))) }
-            case .unknown(let connected) where sync.id == id: best = (sync.claim, .unfound(nil, connected: connected, electronKey: name))
+            case .unknown(let connected) where sync.id == id: best = (sync.claim, .unfound(nil, connected: connected, formerKey: name))
             case .unknown, .gone: continue
             }
         }
@@ -276,18 +277,18 @@ struct BookClaim: Sendable {
         return try stay(try state(id)!, home)
     }
 
-    /// New state under `id`, from what 1.0 has of this folder, or of `folder` in another place, and has not given yet.
+    /// New state under `id`, from what the app before this one has of this folder, or of `folder` in another place, and has not given yet.
     /// `own` is state of this same folder that cannot be used whole.
-    private func make(_ id: String, aliases: Set<String> = [], _ question: BookQuestion? = nil, from electron: ElectronState, own: StateFolder? = nil) throws -> Result {
+    private func make(_ id: String, aliases: Set<String> = [], _ question: BookQuestion? = nil, from former: (any FormerBook)?, own: StateFolder? = nil) throws -> Result {
         try build(id) { staged in
             var home = BookHome(path: folder, folder: try FolderIdentity(folder))
             (home.aliases, home.question) = (aliases, question)
-            try fill(staged, id, &home, from: electron, own: own)
+            try fill(staged, id, &home, from: former, own: own)
             try probe(.staged("state"))
             return home
         }
         try probe(.recorded)
-        if try !electron.isTaken { try electron.noteTaken() }
+        try former?.noteTaken()
         let state = try state(id)!
         return try result(state, try FileLock.writer(state), try BookHome.read(state)!)
     }
@@ -309,24 +310,24 @@ struct BookClaim: Sendable {
     }
     private static let building = "new-"
 
-    private func fill(_ staged: String, _ id: String, _ home: inout BookHome, from electron: ElectronState, own: StateFolder?) throws {
-        home.electronKey = electron.key
+    private func fill(_ staged: String, _ id: String, _ home: inout BookHome, from former: (any FormerBook)?, own: StateFolder?) throws {
+        home.formerKey = former?.key
         var files: [String: Data?] = [:]
-        if try !electron.isTaken {
-            files[Self.approvals] = try electron.approvals()
-            files[Self.sources] = try electron.sources()
-            files[Self.ledger] = try electron.ledger(of: folder)
-            if let state = electron.state, let sync = try state.sync() {
+        if let former, try !former.isTaken {
+            files[Self.approvals] = try former.approvals()
+            files[Self.sources] = try former.sources()
+            files[Self.ledger] = try former.ledger(of: folder)
+            if let sync = try former.sync() {
                 let found = BookFormat.id(of: try BookDisk.manifest(BookPath.project, in: folder))
                 if sync.id ?? found ?? id == id {
                     // Byte for byte: sync-marks.json names the sync.json it belongs to by its digest.
-                    for name in ["sync/sync.json", "sync/sync-marks.json", "sync/sync-cover.json"] { files[name] = try state.bytes(name) }
-                } else { files["sync/sync.json"] = try state.choices() }
+                    for (name, bytes) in try former.syncFiles() { files[name] = bytes }
+                } else { files[PullPlan.recordName] = try former.choices() }
             }
         }
         if let own {
             for name in [Self.approvals, Self.sources, Self.ledger] { if let bytes = try own.bytes(name) { files[name] = bytes } }
-            home.electronKey = try BookHome.read(own)?.electronKey ?? home.electronKey
+            home.formerKey = try BookHome.read(own)?.formerKey ?? home.formerKey
         }
         for (name, bytes) in files { if let bytes { try Self.put(bytes, staged, name) } }
     }
@@ -335,7 +336,7 @@ struct BookClaim: Sendable {
     static let sources = "sources.json"
     static let ledger = "history/ledger.jsonl"
 
-    static func put(_ bytes: Data, _ folder: String, _ name: String) throws {
+    package static func put(_ bytes: Data, _ folder: String, _ name: String) throws {
         let parent = ((folder + "/" + name) as NSString).deletingLastPathComponent
         try BookFiles.makeFolder(parent, mode: 0o700)
         try BookFiles.writeDurably(bytes, to: folder + "/" + name)
@@ -382,7 +383,7 @@ struct BookClaim: Sendable {
         let claim = BookClaim(target, locations)
         // Also what an earlier download left that was cut off.
         try claim.tidy()
-        switch try claim.owner(of: id, try FolderIdentity(staged), ElectronState(staged, locations)) {
+        switch try claim.owner(of: id, try FolderIdentity(staged), locations.former?.book(at: staged, locations)) {
         case .at(let place): throw BookError.stillThere(place)
         case .unfound(let place, _, _): throw BookError.mayReturn(place ?? locations.books.appendingPathComponent(id))
         case .gone(let state, _):
@@ -399,6 +400,26 @@ struct BookClaim: Sendable {
         }
         let state = try StateFolder(existing: url(id, locations))!
         return (state, try FileLock.writer(state))
+    }
+
+    /// State for a book folder that is not looked at now, as its disk may be away: what the app before this one has of it, under the `bookId` that app's sync record names. The book
+    /// is claimed as ever when it is opened, and finds this by the folder (`existing`). `path`: where it was last seen, if that is known.
+    ///
+    /// False, and nothing is made, when this Mac has state under the id or of the folder already: whose that is, is for the claim to find out, with the book in hand.
+    package static func begin(_ id: String, for identity: FolderIdentity, lastSeen path: String?, from former: any FormerBook, _ locations: BookLocations) throws -> Bool {
+        let turn = try turn(locations)
+        defer { withExtendedLifetime(turn) {} }
+        let claim = BookClaim(path ?? "", locations)
+        guard try claim.state(id) == nil, try claim.setAside(id).isEmpty, try !states(locations).contains(where: { try BookHome.read($0)?.folder == identity }) else { return false }
+        try claim.build(id) { staged in
+            var home = BookHome(path: path ?? "", folder: identity)
+            home.formerKey = former.key
+            var files = try former.syncFiles()
+            (files[approvals], files[sources], files[ledger]) = (try former.approvals(), try former.sources(), try former.ledger(of: nil))
+            for (name, bytes) in files { try put(bytes, staged, name) }
+            return home
+        }
+        return true
     }
 
     /// Removes what never became state, and copies whose making was cut short.
@@ -467,7 +488,7 @@ struct BookClaim: Sendable {
     }
 
     private mutating func adopt(_ question: BookQuestion, _ current: StateFolder, _ mine: BookHome) throws -> (state: StateFolder, lock: FileLock?, home: BookHome, notices: [BookNotice]) {
-        if try question.state == nil && state(question.id) == nil, let key = question.electronKey { try importState(question.id, ElectronState(key: key, locations)) }
+        if try question.state == nil && state(question.id) == nil, let key = question.formerKey, let app = locations.former { try importState(question.id, app.book(key: key, locations)) }
         guard let old = try question.state.flatMap(state) ?? state(question.id) else { throw BookError.nothingToAnswer }
         let lock = try FileLock.writer(old)
         if try old.sync()?.unfinished == true { throw BookError.unfinishedSync }
@@ -501,16 +522,16 @@ struct BookClaim: Sendable {
     }
 
     /// The state of a book whose disk is not connected, and that was never open in this app.
-    private func importState(_ id: String, _ electron: ElectronState) throws {
-        guard try !electron.isTaken, let identity = FolderIdentity(electronKey: electron.key) else { throw BookError.nothingToAnswer }
-        // Electron finishes a pull only in the folder it was begun in.
-        if try electron.state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
+    private func importState(_ id: String, _ former: any FormerBook) throws {
+        guard try !former.isTaken, let identity = former.identity else { throw BookError.nothingToAnswer }
+        // That app finishes a pull only in the folder it was begun in.
+        if try former.sync()?.unfinished == true { throw BookError.unfinishedSync }
         if case .at(let path) = try identity.place(lastSeen: nil) { throw BookError.stillThere(URL(fileURLWithPath: path, isDirectory: true)) }
         try build(id) { staged in
             var home = BookHome(path: folder, folder: try FolderIdentity(folder))
-            try fill(staged, id, &home, from: electron, own: nil)
+            try fill(staged, id, &home, from: former, own: nil)
             return home
         }
-        try electron.noteTaken()
+        try former.noteTaken()
     }
 }

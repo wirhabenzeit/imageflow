@@ -161,7 +161,7 @@ extension BookError {
     }
 
     /// Why a pull could not end, for a book that is between two versions.
-    static func stuck(_ error: Error, _ name: String) -> BookError {
+    package static func stuck(_ error: Error, _ name: String) -> BookError {
         switch saving(error, name) {
         // They say all there is.
         case let error where [.unfinishedSync, .missing, .closed, .alreadyOpen].contains(error): return error
