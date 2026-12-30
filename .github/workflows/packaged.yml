@@ -1,10 +1,9 @@
 name: Packaged app
 
 # Builds the Mac app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app from
-# 1.2 on) and tests it as packaged, on every commit that reaches a branch that releases an app: main, and the maintenance branch of 1.1, which this file has to be on
-# as well. Pull requests don't wait for this: it takes about fifteen minutes. A red run names the
-# merge that broke the release path, and the Release workflow refuses a tag whose commit has no passing run
-# (scripts/release-packaged.mjs). It can also be started from Actions, for example to rerun a flaky failure.
+# 1.2 on) and tests it as packaged. By itself only for a push that changes that version, on a branch that releases an app: main, and the maintenance branch of 1.1, which this
+# file has to be on as well. Hosted Macs are scarce, and it takes one for about twenty-five minutes. Start it from Actions for any other commit, for example after a change to
+# the build or the packaging. No release waits for it: the Release workflow runs the same checks on what it builds, before anything is signed.
 on:
   push:
     branches: [main, maintenance/1.1]
@@ -13,13 +12,39 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # One run per commit, never cancelled: a cancelled run would leave that commit without a verdict.
-  group: packaged-${{ github.sha }}
-  cancel-in-progress: false
-
 jobs:
+  # Every push is compared here, on Linux, before a Mac is asked for. No `paths` filter: of a push with very many files GitHub looks only at the first ones, and would miss the version.
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      # main never has a version of the Electron app, and the maintenance branch never one of the native app. A run started by hand on another branch may have any version.
+      - name: Require a version of the app that this branch releases
+        run: node scripts/release-branch.mjs --pushed
+      - name: Compare the version with that before the push
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/version-changed.mjs
+
   packaged:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    # Of this job, not of the workflow: a newer run for the same branch cancels an older build, but only once it builds too. One that ends with the comparison above takes nothing away.
+    concurrency:
+      group: packaged-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -36,10 +61,6 @@ jobs:
           cache: npm
       - name: Check Apple silicon runner
         run: node -e "if (process.arch !== 'arm64') throw new Error('Packaged tests require an arm64 runner')"
-      # main never has a version of the Electron app, and the maintenance branch never one of the native app: a commit that says otherwise gets no passing run,
-      # and so no release. A run started by hand on another branch may have any version.
-      - name: Require a version of the app that this branch releases
-        run: node scripts/release-branch.mjs --pushed
       - name: Choose the app by the version
         id: app
         run: node scripts/release-app.mjs

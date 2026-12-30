@@ -1,0 +1,47 @@
+name: Restart jobs without a runner
+
+# GitHub is short of hosted arm64 Macs: a job that none of them takes is cancelled after a quarter of an hour or more, before its first step. This starts such jobs again, at
+# most four times a run. Not a run with a failed step, nor one that a person or a newer run cancelled (scripts/rerun-unacquired.mjs has the rule).
+# A restarted job of the `release` environment waits for the owner's approval again, which is intended.
+on:
+  workflow_run:
+    # Every workflow with a job on a Mac (tests/rerun-unacquired.test.ts holds the list to that).
+    workflows: ['CI', 'Full desktop suite', 'Packaged app', 'Release', 'Signed upgrade test', 'Template screenshots']
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  restart:
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Starts the jobs again.
+      actions: write
+      # The annotations of a job, which say why it was cancelled.
+      checks: read
+    steps:
+      # The default branch, never the commit of the run that ended: that may be of a pull request from a fork, and this job may write.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Restart the jobs that no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node scripts/rerun-unacquired.mjs

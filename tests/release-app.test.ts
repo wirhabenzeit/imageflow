@@ -192,7 +192,7 @@ test('what the release jobs run before or without `npm ci` needs no package', as
     for (const path of ['scripts', 'src', 'desktop', 'package.json']) await cp(path, join(folder, path), { recursive: true });
     await mkdir(join(folder, 'mac'));
     for (const file of ['update-key', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
-    const files = [...['branch', 'packaged', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
+    const files = [...['branch', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'scripts/version-changed.mjs', 'scripts/rerun-unacquired.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', files.map((file) => `await import(${JSON.stringify(pathToFileURL(join(folder, file)).href)});`).join('\n')], { cwd: folder, encoding: 'utf8', timeout: 20000 });
     assert.equal(result.status, 0, result.stderr);
   } finally { await rm(folder, { recursive: true, force: true }); }
