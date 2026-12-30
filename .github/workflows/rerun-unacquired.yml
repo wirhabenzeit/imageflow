@@ -6,7 +6,7 @@ name: Restart jobs without a runner
 on:
   workflow_run:
     # Every workflow with a job on a Mac (tests/rerun-unacquired.test.ts holds the list to that).
-    workflows: ['Full desktop suite', 'Packaged app', 'Release', 'Signed upgrade test', 'Template screenshots']
+    workflows: ['Full desktop suite', 'Packaged app', 'Release']
     types: [completed]
 
 permissions:

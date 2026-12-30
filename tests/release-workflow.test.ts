@@ -9,8 +9,6 @@ type Step = { name?: string; uses?: string; run?: string; with?: Record<string, 
 type Job = { 'runs-on'?: string; permissions?: Record<string, string>; concurrency?: { group: string; 'cancel-in-progress': boolean }; needs?: string | string[]; if?: string; environment?: string; env?: Record<string, string>; steps?: Step[] };
 type Needs = Record<string, { result: string; outputs: Record<string, string> }>;
 const jobs: Record<string, Job> = parse(await readFile('.github/workflows/release.yml', 'utf8')).jobs;
-// The workflow is pushed by the owner, apart from the code (docs/development/native-release.md, The workflow).
-const skip = jobs['sign-and-notarize-native'] ? false : 'the workflow has no job for the native app yet';
 const results = ['success', 'failure', 'cancelled', 'skipped'], apps = ['electron', 'native', ''];
 
 /** The `if:` of a job as a function. Only the few parts of GitHub's language that these conditions have are taken; a job it names has to be in `needs`, or GitHub gives nothing for it. */
@@ -32,22 +30,21 @@ function condition(name: string) {
 }
 const job = (result: string, outputs: Record<string, string> = {}) => ({ result, outputs });
 
-test('one app is built, and a draft needs every job of that app', { skip }, () => {
-  for (const [name, app] of [['mac', 'electron'], ['build-native', 'native'], ['sign-and-notarize-native', 'native']]) {
-    for (const given of apps) assert.equal(condition(name).runs({ version: job('success', { app: given }) }), given === app, name + ' for ' + given);
-  }
+test('only a version of the native app is built, and a draft needs every job of it', () => {
+  for (const name of ['build-native', 'sign-and-notarize-native']) for (const given of apps) assert.equal(condition(name).runs({ version: job('success', { app: given }) }), given === 'native', name + ' for ' + given);
   const { hasStatus, runs } = condition('draft');
   assert.ok(hasStatus);
   let count = 0;
-  for (const cancelled of [false, true]) for (const app of apps) for (const version of results) for (const mac of results) for (const native of results) {
-    const wanted = !cancelled && version === 'success' && (app === 'electron' ? mac === 'success' : app === 'native' && native === 'success');
-    assert.equal(runs({ version: job(version, { app }), mac: job(mac), 'sign-and-notarize-native': job(native) }, cancelled), wanted, [app, cancelled, version, mac, native].join());
+  for (const cancelled of [false, true]) for (const app of apps) for (const version of results) for (const native of results) {
+    assert.equal(runs({ version: job(version, { app }), 'sign-and-notarize-native': job(native) }, cancelled), !cancelled && version === 'success' && app === 'native' && native === 'success', [app, cancelled, version, native].join());
     count += 1;
   }
-  assert.equal(count, 384);
+  assert.equal(count, 96);
+  // The Electron app is released by the workflow of its own branch: here its version ends the run at the start.
+  assert.ok(jobs.version.steps!.some(({ run = '' }) => run.includes('if [ "$APP" != native ]') && run.includes('exit 1')));
 });
 
-test('publication needs the draft, and the feeds a release that was published', { skip }, () => {
+test('publication needs the draft, and the feeds a release that was published', () => {
   const publish = condition('publish'), refresh = condition('refresh-feeds');
   assert.ok(publish.hasStatus && refresh.hasStatus);
   for (const cancelled of [false, true]) for (const above of results) {
@@ -56,7 +53,7 @@ test('publication needs the draft, and the feeds a release that was published', 
   }
 });
 
-test('the key of the updates is in two steps, and never beside a credential of Apple', { skip }, () => {
+test('the key of the updates is in two steps, and never beside a credential of Apple', () => {
   const holders = Object.entries(jobs).flatMap(([name, { env, steps = [] }]) => {
     assert.doesNotMatch(JSON.stringify(env ?? {}), /secrets\./, name);
     return steps.filter((step) => JSON.stringify(step).includes('SPARKLE_ED_PRIVATE_KEY')).map((step) => [name, step.run, Object.keys(step.env ?? {}).join()]);
@@ -67,7 +64,7 @@ test('the key of the updates is in two steps, and never beside a credential of A
   assert.ok(at('check-private') < at('credentials.mjs sign') && at('credentials.mjs notarize') < at('sign-update.mjs'));
 });
 
-test('the native app is built without a secret, and signed where no package is installed', { skip }, () => {
+test('the native app is built without a secret, and signed where no package is installed', () => {
   const build = jobs['build-native'], sign = jobs['sign-and-notarize-native'], steps = sign.steps!;
   assert.equal(build.environment, undefined);
   assert.doesNotMatch(JSON.stringify(build), /secrets\./);
@@ -87,7 +84,7 @@ test('the native app is built without a secret, and signed where no package is i
   assert.ok(steps.some((step) => step.uses?.startsWith('actions/download-artifact') && step.with?.name === names(build)[0]));
 });
 
-// Two release lines (#794): the native app from main, 1.1.x from the maintenance branch. The same workflow files are on both branches, and a run takes those of its commit.
+// Two release lines (#794): the native app from main, 1.1.x from the maintenance branch. Each branch has workflow files of its own, and a run takes those of its commit.
 const { maintenanceBranch } = await import(pathToFileURL(resolve('scripts/release-app.mjs')).href) as { maintenanceBranch: string };
 type Workflow = { name: string; permissions?: Record<string, string>; concurrency?: unknown; on: Record<string, { branches?: string[]; paths?: string[]; workflows?: string[]; types?: string[] } | null>; jobs: Record<string, Job & { uses?: string }> };
 const workflows: Record<string, Workflow> = {}, texts: Record<string, string> = {};
@@ -95,13 +92,12 @@ for (const file of (await readdir('.github/workflows')).filter((name) => name.en
   texts[file] = await readFile('.github/workflows/' + file, 'utf8');
   workflows[file] = parse(texts[file]);
 }
-const manifest = await readFile('package.json', 'utf8');
 const branchCheck = 'node scripts/release-branch.mjs';
 
 test('every job with the release credentials first requires the branch of the app, with the whole history', () => {
   let found = 0;
-  for (const file of ['release.yml', 'upgrade-test.yml']) for (const [name, { environment, steps = [] }] of Object.entries(workflows[file].jobs)) {
-    if (environment !== 'release') { assert.doesNotMatch(JSON.stringify(steps), /secrets\./, name); continue; }
+  for (const [file, { jobs }] of Object.entries(workflows)) for (const [name, { environment, steps = [] }] of Object.entries(jobs)) {
+    if (environment !== 'release') { if (file === 'release.yml') assert.doesNotMatch(JSON.stringify(steps), /secrets\./, name); continue; }
     const check = steps.findIndex(({ run }) => run === branchCheck), secret = steps.findIndex((step) => JSON.stringify(step).includes('secrets.'));
     assert.ok(check > 0 && secret > check, file + ' ' + name);
     // Without the history no branch is fetched, and the check could not tell.
@@ -110,32 +106,24 @@ test('every job with the release credentials first requires the branch of the ap
     for (const { run = '' } of steps.slice(0, check)) assert.doesNotMatch(run, /\bnpm (?:ci|run|install)\b|\.sh\b/, file + ' ' + name);
     found += 1;
   }
-  assert.equal(found, 3, 'mac, sign-and-notarize-native and the upgrade test');
+  assert.equal(found, 1, 'sign-and-notarize-native');
   // Before the tag is compared, anything built and anything approved.
   const version = workflows['release.yml'].jobs.version.steps!;
   assert.equal(version.find(({ run }) => run)!.run, branchCheck);
   assert.equal(version[0].with?.['fetch-depth'], 0);
-  // The upgrade test builds the Electron app from the checkout, so it asks for a version of it before the credentials too.
-  const upgrade = workflows['upgrade-test.yml'].jobs.upgrade.steps!, electron = upgrade.findIndex(({ run }) => run === 'node scripts/release-app.mjs --require electron');
-  assert.ok(electron > 0 && electron < upgrade.findIndex((step) => JSON.stringify(step).includes('secrets.')));
   for (const [file, text] of Object.entries(texts)) assert.doesNotMatch(text, /release-main/, file);
 });
 
-test('the packaged app and the checks run on both branches that release an app, and each branch has only versions of its app', () => {
-  for (const file of ['packaged.yml', 'ci.yml']) assert.deepEqual(workflows[file].on.push?.branches, ['main', maintenanceBranch], file);
+test('the packaged app is built on main, which has only versions of the native app', () => {
+  assert.deepEqual(workflows['packaged.yml'].on.push?.branches, ['main']);
+  assert.ok(workflows['ci.yml'].on.push?.branches?.includes('main'));
+  assert.ok(workflows['packaged.yml'].jobs.packaged.steps!.some(({ run }) => run === 'node scripts/release-app.mjs --require native'));
   // Before a Mac is asked for: a version of the other app fails on Linux.
   const { version, packaged } = workflows['packaged.yml'].jobs;
   assert.ok(version.steps!.some(({ run }) => run === branchCheck + ' --pushed'));
   assert.deepEqual([version['runs-on'], packaged.needs], ['ubuntu-latest', 'version']);
   // The workflows name the branch as the scripts do.
-  let named = 0;
-  for (const [file, text] of Object.entries(texts)) for (const [name] of text.matchAll(/maintenance\/[\w.*-]+/g)) {
-    assert.equal(name, maintenanceBranch, file);
-    named += 1;
-  }
-  assert.ok(named >= 3);
-  // In a run that is started on the maintenance branch, the nightly suite leaves out the native app.
-  assert.equal(workflows['desktop-full.yml'].jobs.native.if, `github.ref_name != '${maintenanceBranch}'`);
+  for (const [file, text] of Object.entries(texts)) for (const [name] of text.matchAll(/maintenance\/[\w.*-]+/g)) assert.equal(name, maintenanceBranch, file);
 });
 
 test('the packaged app takes a Mac by itself only when the version changed, and a newer build of a branch cancels the older', () => {
@@ -152,7 +140,7 @@ test('the packaged app takes a Mac by itself only when the version changed, and 
 
 // A tag alone is enough: no other run has to exist, and what the Packaged app workflow checks is checked before the first signature.
 test('a release asks for no other run, and runs the packaged checks before anything is signed', () => {
-  const { version, mac, 'build-native': native, 'sign-and-notarize-native': sign } = workflows['release.yml'].jobs;
+  const { version, 'build-native': native, 'sign-and-notarize-native': sign } = workflows['release.yml'].jobs;
   assert.doesNotMatch(texts['release.yml'], /release-packaged|packaged\.yml|actions: read/);
   assert.deepEqual([version.permissions, workflows['release.yml'].permissions], [undefined, { contents: 'read' }]);
   const at = ({ steps }: Job, text: string) => { const found = steps!.findIndex(({ run }) => run?.includes(text)); assert.ok(found > 0, text); return found; };
@@ -166,43 +154,26 @@ test('a release asks for no other run, and runs the packaged checks before anyth
   // The build that is released is the one tested, not another one that the check would make.
   assert.ok(native.steps!.some(({ run }) => run === 'node mac/checks/release.mjs --built'));
   assert.deepEqual(sign.needs, ['version', 'build-native']);
-  at(packaged, 'npm run test:packaged');
-  assert.ok(at(mac, 'npm run package:mac') < at(mac, 'npm run test:packaged:existing') && at(mac, 'npm run test:packaged:existing') < at(mac, 'mac-credentials.mjs sign'));
   // No check may fail without failing its job.
   for (const text of [texts['release.yml'], texts['packaged.yml']]) assert.doesNotMatch(text, /continue-on-error/);
 });
 
 test('the release runs every test of a version commit itself, before anything is signed or uploaded', () => {
-  const { mac, 'build-native': native } = workflows['release.yml'].jobs, steps = workflows['packaged.yml'].jobs.packaged.steps as (Step & { if?: string })[];
-  // What the version commit runs for an app, but for how it chooses that and what only prepares the Mac.
-  const prepares = /^(?:npm ci|brew install|node -e|node scripts\/release-app\.mjs$)/;
-  const of = (app: string) => steps.filter((step) => !step.if || step.if === `steps.app.outputs.app == '${app}'`).flatMap(({ run }) => run && !prepares.test(run) ? run.trim().split('\n') : []);
-  assert.deepEqual(of('native'), ['swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs swift', 'node mac/checks/release.mjs', 'node mac/checks/upgrade.mjs']);
-  assert.deepEqual(of('electron'), ['npm run test:packaged', 'node scripts/mac-suites.mjs desktop']);
-  const at = ({ steps }: Job, line: string) => { const found = steps!.findIndex(({ run }) => run?.split('\n').some((one) => one.trim() === line)); assert.ok(found > 0, line); return found; };
-  // The release checks its own build, not one that the check would make, and has `test:packaged` in its two halves.
-  const upload = native.steps!.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact')), sign = mac.steps!.findIndex(({ run }) => run?.includes('mac-credentials.mjs sign'));
-  for (const line of of('native')) assert.ok(at(native, line === 'node mac/checks/release.mjs' ? line + ' --built' : line) < upload, line);
-  for (const line of of('electron').flatMap((one) => one === 'npm run test:packaged' ? ['npm run package:mac', 'npm run test:packaged:existing'] : one)) assert.ok(at(mac, line) < sign, line);
-  assert.equal(JSON.parse(manifest).scripts['test:packaged'], 'npm run package:mac && npm run test:packaged:existing');
+  const { 'build-native': native } = workflows['release.yml'].jobs, steps = workflows['packaged.yml'].jobs.packaged.steps!;
+  // What the version commit runs, but for what only prepares the Mac.
+  const prepares = /^(?:npm ci|node -e|node scripts\/release-app\.mjs )/;
+  const tests = steps.flatMap(({ run }) => run && !prepares.test(run) ? run.trim().split('\n') : []);
+  assert.deepEqual(tests, ['swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs swift', 'node mac/checks/release.mjs', 'node mac/checks/upgrade.mjs']);
+  const at = (line: string) => { const found = native.steps!.findIndex(({ run }) => run?.split('\n').some((one) => one.trim() === line)); assert.ok(found > 0, line); return found; };
+  // The release checks its own build, not one that the check would make.
+  const upload = native.steps!.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact'));
+  for (const line of tests) assert.ok(at(line === 'node mac/checks/release.mjs' ? line + ' --built' : line) < upload, line);
 });
 
-test('an Electron release takes one Mac and a native one two, and only those with credentials wait for the approval', () => {
+test('a release takes two Macs, and only a job with credentials waits for the approval', () => {
   const all = Object.entries(workflows['release.yml'].jobs), macs = all.filter(([, one]) => one['runs-on'] !== 'ubuntu-latest').map(([name]) => name);
-  assert.deepEqual(macs, ['mac', 'build-native', 'sign-and-notarize-native']);
+  assert.deepEqual(macs, ['build-native', 'sign-and-notarize-native']);
   for (const [name, one] of all) assert.equal(one.environment === 'release', /secrets\./.test(JSON.stringify(one)), name);
-});
-
-test('the signed upgrade test in the Electron release is that of its own workflow, and comes before notarization', () => {
-  assert.deepEqual(Object.keys(workflows['upgrade-test.yml'].on), ['workflow_dispatch']);
-  const commands = (steps: Step[]) => steps.flatMap(({ run }) => run && /upgrade|sign-fixtures/.test(run) ? [run] : []);
-  const steps = workflows['release.yml'].jobs.mac.steps!, wanted = commands(workflows['upgrade-test.yml'].jobs.upgrade.steps!);
-  assert.equal(wanted.length, 6);
-  assert.deepEqual(commands(steps), wanted);
-  const at = (text: string) => steps.findIndex(({ run }) => run?.includes(text));
-  // All that is built is built before a step has a certificate, but for the validation at the start.
-  assert.ok(at('upgrade-fixtures.mjs build') < at('mac-credentials.mjs sign') && at('test-signed-upgrade.mjs') < at('mac-credentials.mjs notarize'));
-  assert.equal((steps.find(({ run }) => run?.includes('untrust')) as Step & { if?: string }).if, 'always()');
 });
 
 test('the website and the feeds of both apps are published from main alone, whichever branch a release is tagged on', () => {
