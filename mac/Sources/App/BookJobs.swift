@@ -316,7 +316,7 @@ final class BookJobs {
         Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
-    /// A check first ends what is being typed. One that nobody asked for waits until the user is done.
+    /// A check first ends what is being typed. One that nobody asked for waits until the user is done, and ends nothing in the page.
     private var isHeldBack: Bool { book.isEditingInPage }
 
     /// The check the user asks for.
@@ -341,7 +341,8 @@ final class BookJobs {
         guard checks.isRunning(run) else { return }
         // The user has begun to edit since.
         if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
-        if await book.settleForJob() != nil { return checkEnded(run, nil) }
+        // An edit of the page that comes after this makes the next check due.
+        if await book.settleForJob(isAskedFor: run.byHand) != nil { return checkEnded(run, nil) }
         // What was still being typed is in the book now.
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }

@@ -79,8 +79,17 @@ final class SyncAppTests: AppTestCase {
 
         // The first version may be sent before the cover is drawn.
         try await wait(for: "the cover", within: 60) { await book.syncCover() != nil }
+        // Nor does the sync wait for the cover of an edited book: by itself it might send this version before.
+        try sync.set(automatically: false)
+        // It is told to the scheduler a moment later.
+        try await Task.sleep(for: .milliseconds(300))
         let before = versions()
         try await edit(document, "title", "With a cover")
+        let edited = await book.editing.session.current.number
+        try await wait(for: "the cover after the edit", within: 60) {
+            guard (book.editing.pageTook?.number ?? 0) >= edited else { return false }
+            return await book.syncCover() != nil
+        }
         document.sync?.syncNow()
         try await wait(for: "the version with the cover") { versions() > before && label(document) == "In sync" }
         XCTAssertFalse(stored("/covers/", ".jpg").isEmpty)
@@ -578,10 +587,15 @@ final class SyncAppTests: AppTestCase {
             XCTAssertEqual(try trash(userData).first?.hasPrefix("Mapped 7.0.0"), true)
             XCTAssertTrue(sync.templates.notices.contains { $0.words.contains("was changed on another Mac") })
 
-            // Another storage in its place: they wait until the user says so.
+            // Another storage in its place: they wait until the user says so. A pass that has begun by then would go on in the new one.
+            for one in [sync!, other.sync] {
+                await one.templates.set(automatic: false)
+                try await wait(for: "no pass", within: 60) { !one.templates.status.isSyncing }
+            }
             try FileManager.default.moveItem(at: shared, to: folder.appendingPathComponent("Shared before", isDirectory: true))
             try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
             for one in [sync!, other.sync] {
+                await one.templates.set(automatic: true)
                 one.templates.syncNow()
                 try await wait(for: "they are paused", within: 60) { one.templates.notices.contains { $0.words.hasPrefix("Template sync is paused") } }
             }
