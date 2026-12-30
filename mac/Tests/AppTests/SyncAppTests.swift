@@ -158,6 +158,20 @@ final class SyncAppTests: AppTestCase {
         XCTAssertNotEqual(try headings(folder)["coast"], "From the laptop")
 
         try await wait(for: "the sheet goes") { window.attachedSheet == nil }
+        try await assertNothingHappens(to: document) {
+            // Another book goes on syncing by itself meanwhile, and nobody is asked again.
+            try sync.set(automatically: true)
+            let second = try await open(starterBook("Second")).document
+            try await startSyncing(second)
+            let before = try versions(second)
+            try await edit(second, "title", "Meanwhile")
+            try await wait(for: "the other book is sent by itself", within: 40) { try versions(second) > before && label(second) == "In sync" }
+            XCTAssertEqual(label(document), "Converted on another Mac")
+            XCTAssertNil(window.attachedSheet)
+            XCTAssertNil(second.book?.bookWindow.attachedSheet)
+            try await close(second)
+        }
+
         // A click does nothing for a moment while the answer before is still being dealt with.
         try await wait(for: "the question after a click") {
             if isAsked() { return true }
@@ -169,6 +183,21 @@ final class SyncAppTests: AppTestCase {
         try await has(folder, "coast", "From the laptop")
         try await shows(document, "In sync")
         XCTAssertEqual(try project(of: folder)["title"] as? String, "From here")
+    }
+
+    /// Neither to its folder nor to what this Mac and the storage have of it.
+    private func assertNothingHappens(to document: BookDocument, line: UInt = #line, _ body: () async throws -> Void) async throws {
+        func all() async throws -> ([String: Data], SyncRecord, [String]) {
+            let folder = try XCTUnwrap(document.fileURL), paths = try FileManager.default.subpathsOfDirectory(atPath: folder.path), id = try bookID(document)
+            let files = paths.reduce(into: [String: Data]()) { $0[$1] = try? Data(contentsOf: folder.appendingPathComponent($1)) }
+            return (files, try await document.session.syncRecord(), stored(id, "").sorted())
+        }
+        let before = try await all()
+        try await body()
+        let after = try await all()
+        XCTAssertEqual(after.0, before.0, line: line)
+        XCTAssertEqual(after.1, before.1, line: line)
+        XCTAssertEqual(after.2, before.2, line: line)
     }
 
     func testWhatArrivesWhileTheUserIsTypingWaitsAndIsJoined() async throws {
@@ -816,6 +845,7 @@ private extension SyncAppTests {
     }
     /// How many versions of its books the storage has.
     func versions() -> Int { stored("/snapshots/", ".json").count }
+    func versions(_ document: BookDocument) throws -> Int { try stored("books/" + bookID(document) + "/snapshots/", ".json").count }
 }
 
 private extension EditOperation {
