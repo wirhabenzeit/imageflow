@@ -59,7 +59,7 @@ public final class PageBook: Sendable {
     let isApart: Bool
     /// Which book it is of, and which of its states.
     public let revision: BookRevision, number: Int
-    /// The IDs of its sheets, and `project.json`.
+    /// The IDs of its sheets, and `project.json` as it is saved, for Swift alone: its pages get `data` and `summary`, whose linked sources are in the form that they read (`BookManifests.forPages`).
     public let sheets: [String], project: Data
     public let template: PageTemplate
     /// How its photos, texts and files are, as its pages are told: JSON.

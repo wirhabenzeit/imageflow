@@ -174,6 +174,24 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(try shown(JSONText.file(unnamed), converted.photos).object("texts")?.object("tx-unnamed")?.string("path"), "tx-unnamed")
     }
 
+    /// However a book is drawn: in the window, for a check or a proof, with fixtures, and for print.
+    func testEveryPageIsToldOfLinkedSourcesAlike() throws {
+        let live = try open().content
+        var check = live, fixture = live, print = live
+        check.isForCheck = true
+        (fixture.isForCheck, fixture.fixture) = (true, Data("{}".utf8))
+        print.originals = [:]
+        for (what, content) in [("window", live), ("check", check), ("fixture", fixture), ("print", print)] {
+            let book = try PageBook(content, id: "a", scope: "b", files: OwnFiles()), data = try XCTUnwrap(JSONParser.parse(book.data).object)
+            let summary = book.summary.isEmpty ? nil : try JSONParser.parse(book.summary).object
+            XCTAssertEqual(summary != nil, what == "window")
+            let all = [data.object("project")?.object("files"), summary?.object("project")?.object("files"), summary?.object("photoIndex")].compactMap(\.self)
+            let linked = all.flatMap(\.entries).filter { $0.value.object?.has("linked") == true }
+            XCTAssertEqual(linked.count, all.count, what)
+            for (id, entry) in linked { XCTAssertTrue(entry.object?["linked"]?.bool == true && entry.object?.string("path") != nil, "\(what): \(id)") }
+        }
+    }
+
     func testPrintTakesOriginalsAndMarksTheOthers() throws {
         let file = folder.appendingPathComponent("original.jpg")
         try jpeg(600, 400).write(to: file)

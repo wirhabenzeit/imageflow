@@ -278,5 +278,32 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         XCTAssertNotEqual(missing.title, "Source unavailable")
         try await wait(for: "the question goes") { book.bookWindow.attachedSheet == nil }
     }
+
+    /// A text, a file and a photo that are elsewhere have no path in a book of format 8, which its pages read.
+    func testABookWithLinkedSourcesIsPresentedProofedAndPrinted() async throws {
+        let place = try starterBook()
+        try shorten(place, and: ["weather"])
+        let (document, book) = try await open(place), jobs = book.jobs
+        try await linkSources(of: document)
+        try await drawn(book)
+        try await ready(toPresent: book)
+        let sheets = ids(book), at = try XCTUnwrap(sheets.firstIndex(of: "notebook"))
+        XCTAssertTrue(book.present(from: "notebook"))
+        let show = try await shown(book)
+        try await wait(for: "notebook", at: at, of: sheets.count, in: show)
+        book.togglePresentation()
+
+        try await wait(for: "a book that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: false) }
+        let proof = folder.appendingPathComponent("proof.pdf"), print = folder.appendingPathComponent("print.pdf")
+        jobs.exportProof(to: proof)
+        try await ended(book)
+        XCTAssertEqual(jobs.lastOutcome, "saved:" + proof.path)
+        XCTAssertGreaterThan(try pdf(proof).pageCount, 0)
+        try await wait(for: "another export", within: 60) { jobs.canExport(cover: false) }
+        jobs.export(to: print)
+        try await ended(book)
+        XCTAssertEqual(jobs.lastOutcome, "saved:" + print.path)
+        XCTAssertGreaterThan(try pdf(print).pageCount, 0)
+    }
 }
 #endif

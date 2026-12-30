@@ -2,8 +2,10 @@ import Foundation
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowBookPages
+import ImageFlowTemplateCompiler
 
-/// Pages that say of a book what a test tells them to.
+/// Pages that say of a book what a test tells them to. They are given it as those of a window are, by `PageBook`: `project` is what the code of the pages reads.
 final class TestPage: @unchecked Sendable {
     struct Drawn { let page: CheckPage, project: JObject, fixture: JObject? }
     private let lock = NSLock()
@@ -14,13 +16,17 @@ final class TestPage: @unchecked Sendable {
     private let answer: @Sendable (Drawn) throws -> CheckDrawing
     init(_ answer: @escaping @Sendable (Drawn) throws -> CheckDrawing) { self.answer = answer }
 
-    func book(_ book: BookSnapshot, _ fixture: Data?) -> any DrawnBook { Book(host: self, project: book.project, fixture: fixture) }
+    func book(_ book: BookSnapshot, _ fixture: Data?) -> any DrawnBook { Book(host: self, book: book, fixture: fixture) }
     private struct Book: DrawnBook {
-        let host: TestPage, project: Data, fixture: Data?
+        let host: TestPage, book: BookSnapshot, fixture: Data?
         var sources: Data { Data("{}".utf8) }
         var sourceMap: Data? { nil }
         func draw(_ page: CheckPage) async throws -> CheckDrawing {
-            let drawn = Drawn(page: page, project: try JSONParser.parse(project).object!, fixture: try fixture.flatMap { try JSONParser.parse($0).object })
+            let template = PageTemplate(TemplateBundle(files: ["template.js": Data()], urls: [:], pictureScopes: [:], warnings: []), hash: nil)
+            var content = PageContent(book: book, pictures: [:], linked: [:], template: template, network: [], sheets: [], number: 0)
+            (content.isForCheck, content.fixture) = (true, fixture)
+            let told = try JSONParser.parse(PageBook(content, id: "check", scope: "test", files: OwnFiles()).data).object!
+            let drawn = Drawn(page: page, project: told.object("project")!, fixture: told.object("fixture"))
             host.lock.withLock { host.all.append(drawn) }
             return try host.answer(drawn)
         }
