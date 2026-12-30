@@ -6,7 +6,7 @@ import XCTest
 extension TestPictures { func set(linked: Set<String>) { readable = linked } }
 
 /// The copies of texts and files that a book links and only one Mac can read (`mirror/`).
-final class SyncMirrorTests: EngineTestCase {
+class SyncMirrorTests: EngineTestCase {
     private let far = "markdown:far", track = "file:track"
 
     /// The Mac reads its originals, now.
@@ -19,7 +19,8 @@ final class SyncMirrorTests: EngineTestCase {
     private func copy(_ key: String, _ mac: Mac) -> String? { copy(key, in: mac.folder) }
     private func copy(_ key: String, in folder: URL) -> String? { BookMirror.copy(of: key, in: folder).map { String(decoding: $0.contents, as: UTF8.self) } }
     private func link(_ mac: Mac) async throws {
-        try await mac.edit(#"{"project": {"texts.far": {"path": "/Users/one/far.md", "linked": true}, "files.track": {"path": "/Users/one/track.gpx", "linked": true}}}"#)
+        guard !isLegacy else { return try await mac.edit(#"{"project": {"texts.far": {"path": "/Users/one/far.md", "linked": true}, "files.track": {"path": "/Users/one/track.gpx", "linked": true}}}"#) }
+        try await mac.edit(#"{"project": {"texts.far": {"linked": {"name": "far.md"}}, "files.track": {"linked": {"name": "track.gpx"}}}}"#)
     }
     /// Nothing goes up, and no copy comes, whoever asks.
     private func assertAtRest(_ macs: Mac..., line: UInt = #line) async throws {

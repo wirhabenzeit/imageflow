@@ -9,6 +9,8 @@ private struct EngineRules: BookRules {
     let rules: SwiftBookRules
     /// Done once, before the next book is found valid: the last thing before a version goes into a book.
     let once: Locked<(@Sendable () throws -> Void)?>
+    /// Whether a book of formats 1 to 7 is converted before an edit, as this app does. Without it the Mac edits such a book as it is, as ImageFlow 1.1 does.
+    var converts = true
     var stagedStates: (any StagedStateReader)? { rules.stagedStates }
     func validate(_ book: BookSnapshot) async throws {
         let body = once.change { body in defer { body = nil }; return body }
@@ -18,7 +20,7 @@ private struct EngineRules: BookRules {
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await rules.replay(step, direction, on: book, context: context)
     }
-    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { converts ? try await rules.conversion(of: book) : nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         let edit = try JSONParser.parse(commands).object ?? JObject()
         var edits: [String: FileEdit] = [:]
@@ -159,7 +161,7 @@ class EngineTestCase: XCTestCase {
     private(set) var clock = TestClock()
     private var macs: [Mac] = []
     let beforeTaking = Locked<(@Sendable () throws -> Void)?>(nil)
-    private var golden: (project: String, photos: String, rules: any BookRules)!
+    private var golden: (project: String, photos: String, rules: EngineRules)!
     static let bookID = "11111111-2222-4333-8444-555555555555"
 
     override func setUp() async throws { try await begin() }
@@ -185,39 +187,47 @@ class EngineTestCase: XCTestCase {
         macs = []
     }
 
-    func mac(_ name: String, _ folder: URL) async throws -> Mac {
-        let mac = Mac(name, folder, work.appendingPathComponent(name + "/state"), storage?.connect() ?? store, clock, golden.rules)
+    /// The format of the book that the Macs begin with. The Macs of a book of ImageFlow 1.1 edit it as that does, and do not convert it, unless a test says so.
+    var isLegacy: Bool { true }
+    func mac(_ name: String, _ folder: URL, converts: Bool? = nil) async throws -> Mac {
+        var rules = golden.rules
+        rules.converts = converts ?? !isLegacy
+        let mac = Mac(name, folder, work.appendingPathComponent(name + "/state"), storage?.connect() ?? store, clock, rules)
         try await mac.open()
         macs.append(mac)
         return mac
     }
-    /// The first Mac, with the book as it was made.
-    func first(_ name: String = "Studio") async throws -> Mac {
+    /// The first Mac, with the book as it was made. `changing`: what else its manifests have.
+    func first(_ name: String = "Studio", converts: Bool? = nil, changing: ((_ project: JObject, _ photos: JObject) -> Void)? = nil) async throws -> Mac {
         let folder = work.appendingPathComponent(name + "/Coast.imageflow", isDirectory: true)
-        var files = ["project.json": golden.project, "photos.json": golden.photos, "template/index.tsx": "export default {};\n", "template/Style.css": "p { color: red; }\n"]
+        let project = try XCTUnwrap(JSONParser.parse(golden.project).object), photos = try XCTUnwrap(JSONParser.parse(golden.photos).object)
+        changing?(project, photos)
+        var manifests = (project: JSONText.file(project), photos: JSONText.file(photos))
+        if !isLegacy, let new = try LegacyConversion.files(project: manifests.project, photos: manifests.photos) { manifests = (new.project, new.photos) }
+        var files = ["project.json": String(decoding: manifests.project, as: UTF8.self), "photos.json": String(decoding: manifests.photos, as: UTF8.self), "template/index.tsx": "export default {};\n", "template/Style.css": "p { color: red; }\n"]
         for path in ["texts/arrival.md", "texts/notebook.md", "texts/return.md", "files/kvaenan.gpx", "files/table.csv"] { files[path] = "One.\n\nTwo.\n\nThree.\n" }
         for (path, text) in files {
             let place = folder.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: place)
         }
-        return try await mac(name, folder)
+        return try await mac(name, folder, converts: converts)
     }
     /// Another Mac to which the folder was copied, and which begins to sync.
-    func second(_ name: String, of mac: Mac) async throws -> Mac {
+    func second(_ name: String, of mac: Mac, converts: Bool? = nil) async throws -> Mac {
         try await mac.session.save()
         let folder = work.appendingPathComponent(name + "/Coast.imageflow", isDirectory: true)
         try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: mac.folder, to: folder)
-        let other = try await self.mac(name, folder)
+        let other = try await self.mac(name, folder, converts: converts)
         try await inSync(other.engine.start())
         return other
     }
     /// Two that have the same book.
-    func pair() async throws -> (Mac, Mac) {
-        let one = try await first()
+    func pair(converts: Bool? = nil, changing: ((_ project: JObject, _ photos: JObject) -> Void)? = nil) async throws -> (Mac, Mac) {
+        let one = try await first(converts: converts, changing: changing)
         try await inSync(one.engine.start())
-        let other = try await second("Laptop", of: one)
+        let other = try await second("Laptop", of: one, converts: converts)
         // Commits of one moment have no order that a test could name.
         clock.wait(60)
         return (one, other)
@@ -290,8 +300,8 @@ class EngineTestCase: XCTestCase {
             // Each Mac keeps the order of the members in its files.
             for path in ["project.json", "photos.json"] { XCTAssertEqual(try mac.json(path), try macs[0].json(path), mac.name, line: line) }
             let book = try await LocalBook(mac.session.savedBook(ownedFiles: LocalBook.ownedFiles), id: Self.bookID, pictures: SyncPicturesHere())
-            XCTAssertEqual(book.revision, tips.last?.bookStateRevision, mac.name, line: line)
-            XCTAssertEqual(book.revision, synced.bookStateRevision, mac.name, line: line)
+            // By the rule of the version that the commit has.
+            for revision in [tips.last?.bookStateRevision, synced.bookStateRevision] { XCTAssertTrue(book.isNamed(by: revision ?? ""), mac.name, line: line) }
         }
     }
     func XCTUnwrapped<Value>(_ value: Value?, line: UInt = #line) throws -> Value { try XCTUnwrap(value, line: line) }

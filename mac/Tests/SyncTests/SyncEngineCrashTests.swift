@@ -5,7 +5,7 @@ import XCTest
 @testable import ImageFlowSync
 
 /// The store does not answer, or the app ends, at each step that lasts. `Mac.open` begins again as after a crash: with what is on the disk and on the remote.
-final class SyncEngineCrashTests: EngineTestCase {
+class SyncEngineCrashTests: EngineTestCase {
     /// How a sync goes on after it was cut off: in the same app, or after a crash.
     private enum After: CaseIterable { case error, crash }
     private func goOn(_ mac: Mac, _ after: After) async throws {
