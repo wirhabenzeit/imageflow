@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -6,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 // Import the scripts by URL: bundled into this file they would see themselves as the entry point and run their main code.
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
-const { desktopRelevant, swiftRelevant, onlyMacScriptsDiffer } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean; onlyMacScriptsDiffer(before: string, after: string): boolean }>('ci-changes');
+const { desktopRelevant, swiftRelevant, onlyMacScriptsDiffer, nativeTested } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean; onlyMacScriptsDiffer(before: string, after: string): boolean; nativeTested(target?: string): boolean }>('ci-changes');
 const { requirePackagedRun } = await script<{ requirePackagedRun(sha: string, runs: unknown[]): unknown }>('release-packaged');
 const { reloadBook } = await script<{ reloadBook(page: unknown, options?: { timeout?: number }): Promise<unknown> }>('ui-actions');
 const { shardOf, storeReruns } = await script<{ shardOf(names: string[], shard: string): string[]; storeReruns: string[] }>('test-parts');
@@ -81,6 +82,16 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
 });
 
 const run = (over: Record<string, unknown>) => ({ head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/run', ...over });
+
+test('the maintenance branch of 1.1 does not wait for the tests of the native app', async () => {
+  assert.deepEqual([nativeTested('main'), nativeTested('some/feature'), nativeTested(undefined), nativeTested(''), nativeTested('maintenance/1.1')], [true, true, true, true, false]);
+  // The job is told the branch a pull request is for, or the one that was pushed.
+  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
+  assert.match(workflow, /TARGET_BRANCH: \$\{\{ github\.base_ref \|\| github\.ref_name \}\}\n\s+run: node scripts\/ci-changes\.mjs/);
+  const run = (target: string) => spawnSync(process.execPath, ['scripts/ci-changes.mjs'], { encoding: 'utf8', env: { ...process.env, EVENT_NAME: 'push', BASE_SHA: '', HEAD_SHA: '', TARGET_BRANCH: target, GITHUB_OUTPUT: '' } }).stdout;
+  assert.match(run('maintenance/1.1'), /Swift tests skipped/);
+  assert.doesNotMatch(run('main'), /Swift tests skipped/);
+});
 
 test('a release needs a passing packaged-app run on exactly the tagged commit', () => {
   const sha = 'a'.repeat(40);

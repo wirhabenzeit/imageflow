@@ -65,7 +65,7 @@ Releases of the native app also need `SPARKLE_ED_PRIVATE_KEY` there ([The key of
 
 Configure `release` to allow only **tags matching `v*`**, require approval from `wirhabenzeit`, and disable administrator bypass. Self-review is allowed so the sole maintainer can approve their own release tags; an explicit approval is still required. Remove all repository-level copies of these secrets. Adding `environment: release` to YAML does not configure those GitHub protection settings by itself.
 
-The [release workflow](../.github/workflows/release.yml) checks that the tagged commit belongs to `origin/main` before the protected job is scheduled, then checks it again after approval. The reviewer should inspect the tagged commit and workflow before approving credential access.
+The [release workflow](../.github/workflows/release.yml) checks that the tagged commit belongs to the branch that releases its app (`origin/main` for the native app, `origin/maintenance/1.1` for a 1.1.x; `scripts/release-branch.mjs`) before the protected job is scheduled, then checks it again after approval. The reviewer should inspect the tagged commit and workflow before approving credential access.
 
 Credential access is limited to individual steps. These are of the Electron app; the native one is built in a job without any secret and signed in another without npm packages ([The workflow](development/native-release.md#the-workflow)):
 

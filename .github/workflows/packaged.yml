@@ -1,12 +1,13 @@
 name: Packaged app
 
 # Builds the Mac app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app from
-# 1.2 on) and tests it as packaged, on every commit that reaches main. Pull requests don't wait for this: it takes about fifteen minutes. A red run names the
+# 1.2 on) and tests it as packaged, on every commit that reaches a branch that releases an app: main, and the maintenance branch of 1.1, which this file has to be on
+# as well. Pull requests don't wait for this: it takes about fifteen minutes. A red run names the
 # merge that broke the release path, and the Release workflow refuses a tag whose commit has no passing run
 # (scripts/release-packaged.mjs). It can also be started from Actions, for example to rerun a flaky failure.
 on:
   push:
-    branches: [main]
+    branches: [main, maintenance/1.1]
   workflow_dispatch:
 
 permissions:
@@ -35,6 +36,10 @@ jobs:
           cache: npm
       - name: Check Apple silicon runner
         run: node -e "if (process.arch !== 'arm64') throw new Error('Packaged tests require an arm64 runner')"
+      # main never has a version of the Electron app, and the maintenance branch never one of the native app: a commit that says otherwise gets no passing run,
+      # and so no release. A run started by hand on another branch may have any version.
+      - name: Require a version of the app that this branch releases
+        run: node scripts/release-branch.mjs --pushed
       - name: Choose the app by the version
         id: app
         run: node scripts/release-app.mjs
