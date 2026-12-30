@@ -28,7 +28,7 @@ for (const path of [backend, profile, join(work, 'Books')]) await mkdir(path);
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ agentAccess: true, sync: { kind: 'folder', path: backend } }));
 const stderr = [];
 
-const cannotSync = 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open or sync it. The book was not changed.';
+const cannotSync = 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer sync it. The book was not changed.';
 const cannotOpen = 'This book was saved by ImageFlow 1.2 or later (book format 99), which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open it. The book was not changed.';
 
 async function launch(nativeApp) {
@@ -115,7 +115,7 @@ try {
   await statusIs(one, 'newer');
   const status = one.locator('.sync-status');
   assert.equal((await status.textContent()).trim(), 'Needs ImageFlow 1.2');
-  assert.match(await status.getAttribute('title'), /needs macOS 15 or later on a Mac with Apple silicon\. This Mac can no longer open or sync it/);
+  assert.match(await status.getAttribute('title'), /needs macOS 15 or later on a Mac with Apple silicon\. This Mac can no longer sync it/);
   assert.doesNotMatch(await status.getAttribute('title'), /Update ImageFlow|Click to sync/);
   // A sync asked for is refused in the same words, as often as it is asked, and the status stays.
   for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await one.evaluate(() => window.imageflow.syncAction('sync')), { error: cannotSync });
@@ -172,7 +172,7 @@ try {
   await waitForPage(start, (id) => document.querySelector('li.library-remote[data-book="' + id + '"]')?.getAttribute('data-state') === 'newer', elsewhere);
   assert.match(await away.textContent(), /A book synced by a newer ImageFlow.*Needs ImageFlow 1\.2/);
   assert.ok(await away.locator('.recent-open').isDisabled());
-  assert.match(await away.locator('.recent-open').getAttribute('title'), /this Mac can no longer open or sync it/);
+  assert.match(await away.locator('.recent-open').getAttribute('title'), /this Mac can no longer download or open it/);
   for (const row of [here, away]) assert.equal(await row.getByRole('button', { name: /Update|Download|Restart/ }).count(), 0, 'nothing to press');
   // Its details are read without a failure, and a download is refused before anything is written.
   assert.deepEqual(await start.evaluate((id) => window.imageflow.libraryBook(id), elsewhere), { value: { bookId: elsewhere, title: '', versions: 0, newer: true } });
@@ -183,7 +183,7 @@ try {
   const rowOf = (id) => sync.locator('.sync-row[data-book="' + id + '"]');
   for (const id of [firstId, elsewhere]) {
     await rowOf(id).locator('.sync-state', { hasText: 'Needs ImageFlow 1.2' }).waitFor();
-    assert.match(await rowOf(id).locator('.sync-state').getAttribute('title'), /This Mac can no longer open or sync it|this Mac can no longer open or sync it/);
+    assert.match(await rowOf(id).locator('.sync-state').getAttribute('title'), /[Tt]his Mac can no longer sync it/);
     assert.equal(await rowOf(id).locator('.sync-state button').count(), 0, 'no action in the row');
   }
   await rowOf(secondId).locator('.sync-state', { hasText: 'Up to date' }).waitFor();
@@ -201,7 +201,7 @@ try {
   await writeFile(join(backend, 'books', secondId, 'snapshots', format.commitId + '.json'), JSON.stringify(format));
   const after = await contents(backend);
   await statusIs(two, 'newer');
-  assert.match(await two.locator('.sync-status').getAttribute('title'), /This Mac can no longer open or sync it/);
+  assert.match(await two.locator('.sync-status').getAttribute('title'), /This Mac can no longer sync it/);
   await new Promise((resolve) => setTimeout(resolve, 5000));
   assert.equal(await two.locator('.sync-status').getAttribute('data-state'), 'newer', 'it does not go back to changes to fetch');
   assert.deepEqual(await contents(second), mine, 'the book was not written');

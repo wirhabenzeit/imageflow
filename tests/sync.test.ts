@@ -868,7 +868,7 @@ coreEach('a commit of a later header version makes the book one ImageFlow 1.2 sy
   const everything = async () => ({ book: await filesBelow(a.folder), state: await filesBelow((await bookStateFolder(a.folder, false))!), remote: await objectsOf(remote) });
   const before = await everything();
   assert.ok(before.state['sync/sync.json'], 'the sync record is among what is compared');
-  const cannot = 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open or sync it. The book was not changed.';
+  const cannot = 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer sync it. The book was not changed.';
   // A state of its own, with the reason: not changes to fetch, not a remote that is still syncing or cannot be read.
   await use(a);
   assert.deepEqual(await describeSync(a.folder, remote), { state: 'newer', detail: cannot, pendingOriginals: 0 });
@@ -911,7 +911,7 @@ core('a book in a newer book format on the remote is refused as one a newer Imag
   await remote.putCommit({ ...tip, commitId: crypto.randomUUID(), parents: [tip.commitId], stateDigest: sha(bytes), bookStateRevision: 'f'.repeat(64), createdAt: new Date().toISOString() });
   const before = await manifests(b);
   for (let attempt = 0; attempt < 2; attempt++) {
-    await assert.rejects(sync(b, remote), (error: Error) => error instanceof NewerSyncFormatError && /This Mac can no longer open or sync it/.test(error.message));
+    await assert.rejects(sync(b, remote), (error: Error) => error instanceof NewerSyncFormatError && /This Mac can no longer sync it/.test(error.message));
   }
   assert.deepEqual(await manifests(b), before);
   // An edit made here is not pushed over the newer book either.

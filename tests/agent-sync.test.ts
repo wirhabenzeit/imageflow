@@ -39,7 +39,7 @@ test('the sync state follows the app\'s own words, and is left out for a book th
   const newer = view('newer');
   newer.status!.detail = new NewerSyncFormatError().message;
   assert.deepEqual(agentSyncState(newer, { automatic: true }), { state: 'needs-update', automatic: true,
-    detail: 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer open or sync it. The book was not changed.' });
+    detail: 'This book was synced by ImageFlow 1.2 or later, which needs macOS 15 or later on a Mac with Apple silicon. This Mac can no longer sync it. The book was not changed.' });
 });
 
 test('a write to a book with changes to fetch pulls first only when the book syncs by itself; otherwise the reply warns', () => {
