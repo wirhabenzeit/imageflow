@@ -15,15 +15,15 @@ test('a Mac that cannot run ImageFlow 1.2 is told why the book is out of reach, 
   assert.equal(nativeAppRuns(), false, 'no update is promised before the host has said that there is one');
   assert.equal(newerBookMessage(8), 'This book was saved by ImageFlow 1.2 or later (book format 8), ' + needs + '. This Mac can no longer open it. The book was not changed.');
   assert.equal(unsupportedBookMessage({ schemaVersion: 8 }), newerBookMessage(8));
-  assert.equal(newerSyncMessage(), 'This book was synced by ImageFlow 1.2 or later, ' + needs + '. This Mac can no longer open or sync it. The book was not changed.');
+  assert.equal(newerSyncMessage(), 'This book was synced by ImageFlow 1.2 or later, ' + needs + '. This Mac can no longer sync it. The book was not changed.');
   assert.equal(new NewerSyncFormatError().message, newerSyncMessage());
   assert.equal(newerSyncRecordMessage(), 'This book was synced by ImageFlow 1.2 or later, ' + needs + '. This Mac can no longer open it.');
   assert.equal(newerLibraryRefusal('Trip', 'rename'), '“Trip” was synced by ImageFlow 1.2 or later, ' + needs + '. This Mac can no longer rename it.');
   assert.equal(newerLibraryRefusal('Trip', 'remove'), '“Trip” was synced by ImageFlow 1.2 or later, ' + needs + '. This Mac can no longer remove it.');
   assert.equal(newerStateLabel(), 'Needs ImageFlow 1.2');
   assert.equal(newerStatusLabel(), 'Needs ImageFlow 1.2');
-  assert.equal(newerStateDetail(), 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer open or sync it.');
-  assert.equal(newerOpenHint(), newerStateDetail());
+  assert.equal(newerStateDetail(), 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer sync it.');
+  assert.equal(newerOpenHint(), 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer download or open it.');
   for (const text of [newerBookMessage(8), newerSyncMessage(), newerSyncRecordMessage(), newerLibraryRefusal('Trip', 'remove'), newerStateLabel(), newerStatusLabel(), newerStateDetail()!, newerOpenHint(), newerRemoveHint()]) {
     assert.doesNotMatch(text, /update/i);
   }

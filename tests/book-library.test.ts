@@ -83,7 +83,7 @@ test('the Sync window lists books here and on the remote together, switched on o
   // A book ImageFlow 1.2 synced: nothing to do on a Mac that cannot run it, the update on one that can (issue 802).
   for (const row of [remoteRow, awayRow]) {
     const newer = () => syncRowState(row, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } });
-    assert.deepEqual(newer(), { text: 'Needs ImageFlow 1.2', tone: 'muted', detail: 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer open or sync it.' });
+    assert.deepEqual(newer(), { text: 'Needs ImageFlow 1.2', tone: 'muted', detail: 'ImageFlow 1.2 or later synced this book. It needs macOS 15 or later on a Mac with Apple silicon, so this Mac can no longer sync it.' });
     onMacThatUpdates(() => assert.deepEqual(newer(), { text: 'Needs an update', action: 'update' }));
   }
   assert.equal(syncRowState(remoteRow, { details: { error: 'offline' } }).text, 'Cannot be read now');
@@ -220,7 +220,7 @@ test('a library row shows the latest version’s title, time and cover, and how 
   assert.deepEqual(await libraryBook(remote, newer), { bookId: newer, title: '', versions: 0, newer: true });
   // Download reads its versions first, and is refused: with the reason on a Mac that cannot run that version, with the
   // update on one that can.
-  await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /ImageFlow 1\.2 or later, which needs macOS 15.*This Mac can no longer open or sync it/.test(error.message));
+  await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /ImageFlow 1\.2 or later, which needs macOS 15.*This Mac can no longer sync it/.test(error.message));
   setNativeAppRuns(true);
   try { await assert.rejects(remoteTips(remote, newer), (error: Error) => error instanceof NewerSyncFormatError && /Update ImageFlow to sync it/.test(error.message)); }
   finally { setNativeAppRuns(false); }
