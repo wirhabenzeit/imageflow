@@ -111,6 +111,11 @@ const sidebar: DefaultTheme.Sidebar = {
         { text: '0013 Apple Photos', link: '/decisions/0013-apple-photos' },
         { text: '0014 Source properties and filtering', link: '/decisions/0014-source-properties-and-filtering' },
         { text: '0015 External text sources', link: '/decisions/0015-external-text-sources' },
+        { text: '0016 App-drawn controls', link: '/decisions/0016-app-drawn-controls' },
+        { text: '0017 Edit bar schema', link: '/decisions/0017-edit-bar-schema' },
+        { text: '0018 Native app: Swift session', link: '/decisions/0018-native-app-swift-session' },
+        { text: '0019 Book format 8: source locations', link: '/decisions/0019-book-format-8-source-locations' },
+        { text: '0020 Sync format 3', link: '/decisions/0020-sync-format-3' },
       ],
     },
     {
