@@ -13,8 +13,8 @@ import { pathToFileURL } from 'node:url';
 /** How often one run is restarted at most. Restarts by hand count too, as GitHub numbers the attempts of a run together. */
 export const maxRestarts = 4;
 const notAcquired = /^The job was not acquired by Runner\b/;
-/** Workflows whose `concurrency` is of one job and not of the whole run: there a newer run takes the place of an older one only once it has that job. */
-export const groupJobs = { '.github/workflows/packaged.yml': 'packaged' };
+/** Workflows whose `concurrency` is of each of these jobs and not of the whole run: there a newer run takes the place of an older one only once it has a job that the older one lost. */
+export const groupJobs = { '.github/workflows/packaged.yml': ['packaged', 'swift', 'desktop'] };
 const fine = new Set(['success', 'skipped', 'neutral']);
 
 /** Whether no runner took this job. `annotations` is the list of messages of the job: a job that was cancelled while it waited looks the same but for them. */
@@ -39,9 +39,14 @@ export function restartDecision({ run, attempt, jobs, others = [] }) {
   if (!bad.length) return no('no job failed');
   if (other) return no('"' + other.name + '" ended for another reason (' + other.conclusion + ')');
   // Its restart would take the place of the newer run in their `concurrency` group and cancel that one.
-  const newer = newerRuns(run, others), group = groupJobs[run.path];
+  const newer = newerRuns(run, others), grouped = groupJobs[run.path], lost = bad.map(({ name }) => name).filter((name) => grouped?.includes(name));
   // GitHub lists a job once those it needs have ended. One that was skipped, or is missing when the run has ended, was never in the group.
-  const place = (one) => { const job = group && one.jobs?.find(({ name }) => name === group); return !group || !one.jobs || (job ? job.conclusion !== 'skipped' : one.status === 'completed' ? false : undefined); };
+  const place = (one) => {
+    if (!lost.length || !one.jobs) return true;
+    const same = one.jobs.filter(({ name }) => lost.includes(name));
+    if (same.some(({ conclusion }) => conclusion !== 'skipped')) return true;
+    return one.status === 'completed' || same.length === lost.length ? false : undefined;
+  };
   const taken = newer.find((one) => place(one) === true), open = newer.find((one) => place(one) === undefined);
   if (taken) return no('a newer run took its place (' + taken.html_url + ')');
   if (open) return { ...no('a newer run may take its place (' + open.html_url + ')'), wait: true };

@@ -161,9 +161,9 @@ The name is not below `release/`. The branches there (`release/1.1.0-beta.7`, `r
 **A workflow run takes its files from its own commit.** A tag on the maintenance branch runs that branch's `release.yml` with that branch's scripts, and a push to it that branch's `packaged.yml` and `ci.yml`. So the maintenance branch needs, as they are on `main` when it is made:
 
 - `.github/workflows/release.yml`, `upgrade-test.yml`, `packaged.yml` and `ci.yml`, and `pages.yml` for its job `release-refresh`, which only starts **Pages** on `main`;
-- `scripts/release-app.mjs`, `release-branch.mjs`, `version-changed.mjs`, `release-metadata.mjs`, `release-draft.mjs`, `release-publish.mjs`, `release-secrets.mjs` and `ci-changes.mjs`.
+- `scripts/release-app.mjs`, `release-branch.mjs`, `version-changed.mjs`, `release-metadata.mjs`, `release-draft.mjs`, `release-publish.mjs`, `release-secrets.mjs`, `ci-changes.mjs`, `local-mac-tests.mjs` and `local-status-notice.mjs`.
 
-Make the branch from a commit of `main` that has all of this and they are there. A later change to one of them that matters to 1.1.x is merged into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its pushes and pull requests skip the Swift job (`nativeTested` in `scripts/ci-changes.mjs`).
+Make the branch from a commit of `main` that has all of this and they are there. A later change to one of them that matters to 1.1.x is merged into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its version commits skip the Swift job, and `npm run test:pr` the Swift tests (`nativeTested` in `scripts/ci-changes.mjs`).
 
 **Its protection**, which has to be set once in the settings of the repository before the first tag; nothing in the repository can set it:
 
@@ -219,7 +219,7 @@ A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`
 
 For the final bridge, for a repair of it, and for macOS 13 and 14 and Intel, which stay on 1.1. Replace `1.1.1` by the version.
 
-1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` still has the code, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); after the Electron app is gone from `main`, the fix exists on the maintenance branch alone. **CI** runs for the pull request, with the desktop smoke tests and without the Swift job.
+1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` still has the code, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); after the Electron app is gone from `main`, the fix exists on the maintenance branch alone. **CI** runs for the pull request on Linux, and `npm run test:pr` runs the desktop smoke tests on your Mac ([Before a pull request](testing.md#before-a-pull-request-the-tests-on-a-mac)), without the Swift tests.
 2. In the same or a next pull request against the branch, set the version and record the templates, as for any release ([Prepare and tag](../releasing.md#prepare-and-tag)):
 
    ```sh
@@ -264,12 +264,12 @@ What on `main` reads the Electron tree today, and has to move, be frozen or go b
 | `mac/checks/handover.mjs` | `scripts/upgrade-fixtures.mjs`, `package-mac.mjs`, `sign-upgrade-fixtures.mjs`, `ui-actions.mjs`; `desktop/update-feed.ts` is what it tests | the kept bridge above |
 | `mac/checks/upgrade.mjs`, `release.mjs`, `icloud.mjs`, and `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` | `scripts/mac-identity.mjs`, `mac-release-artifacts.mjs`, `verify-mac-signing.mjs`, `mac-signing-identity.mjs`, `mac-build-options.mjs`, `mac-dmg.mjs`, `mac-paths.mjs`, `mac-credentials.mjs`, `release-secrets.mjs`; `resources/entitlements.icloud.mac.plist`, with which `mac/checks/release.mjs` compares the native entitlements | these modules stay or move into `mac/` (#811); the comparison is frozen |
 | `mac/Tests/BookCoreTests/Generator/` and `mac/Tests/BookPagesTests/Generator/` (`generate.mjs`) | the rules in `src/` and the sample books | not run again: the golden fixtures are frozen as the specification (#801), and the generators go with `src/` |
-| The Swift job of **CI** | `desktop/project.ts` and `desktop/template-library.ts`, whose template bundles the Swift compiler has to match | frozen bundles as fixtures |
+| The Swift tests (`local/swift`, and the `swift` job of `packaged.yml`) | `desktop/project.ts` and `desktop/template-library.ts`, whose template bundles the Swift compiler has to match | frozen bundles as fixtures |
 | `scripts/released-templates.mjs`, also run by `mac/bundle.sh` and the Release workflow | `desktop/template-hash.mjs` | the hashing moves beside it; `sample/released-templates.json` stays, as books trust by it |
 | `scripts/generate-update-feeds.mjs` | `src/update-feed.ts` | stays ([above](#the-feeds-with-two-release-lines)) |
 | `scripts/release-app.mjs` | nothing; it is the rule about versions and branches | stays whole: the feeds and the refusal of a 1.1.x on `main` go by it, though `main` then builds one app |
 | `template-screenshots.yml` (`npm run screenshots:templates`) | `desktop/sample-book.mjs` and the staged Electron app | drawn by the native app, or stopped |
-| `release.yml` (`mac`), `upgrade-test.yml`, the Electron half of `packaged.yml`, the `desktop` job of `ci.yml`, the `smokes` job of `desktop-full.yml` | the Electron app | deleted on `main`, kept on the maintenance branch |
+| `release.yml` (`mac`), `upgrade-test.yml`, the Electron half and the `desktop` job of `packaged.yml`, the desktop suite of `scripts/local-mac-tests.mjs`, the `smokes` job of `desktop-full.yml` | the Electron app | deleted on `main`, kept on the maintenance branch |
 | `tests/*.test.ts` | about 90 of 220 files name `desktop/` | those of the Electron app go with it; `tests/release-*.test.ts`, `tests/update-feed.test.ts` and `tests/handover.test.ts` hold the release rules and are sorted one by one |
 
 ## What only a signed build proves

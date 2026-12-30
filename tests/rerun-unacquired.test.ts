@@ -9,7 +9,7 @@ type Job = { name: string; conclusion: string | null; runner_name: string | null
 type Run = { status: string; run_attempt: number; run_number: number; head_branch: string; head_repository: { id: number } | null; html_url: string; path?: string; jobs?: { name: string; conclusion: string | null }[] };
 // Loaded as it is: bundled into this file, it would take itself for the script that was started.
 const { restartDecision, maxRestarts, groupJobs } = await import(pathToFileURL(resolve('scripts/rerun-unacquired.mjs')).href) as {
-  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string; wait?: boolean }; maxRestarts: number; groupJobs: Record<string, string> };
+  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string; wait?: boolean }; maxRestarts: number; groupJobs: Record<string, string[]> };
 
 // The messages and the shapes are those of runs of this repository.
 const queue = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.';
@@ -60,8 +60,8 @@ test('a run whose branch has a newer one is not restarted, as that would cancel 
 });
 
 test('a lost build of a version is restarted although later pushes had runs that built nothing', () => {
-  const path = '.github/workflows/packaged.yml', version = { name: 'version', conclusion: 'success' };
-  const against = (jobs: Run['jobs'], status = 'completed') => decide([lost], { path }, [{ ...run, path, run_number: 11, status, jobs }]);
+  const path = '.github/workflows/packaged.yml', version = { name: 'version', conclusion: 'success' }, gone = { ...lost, name: 'packaged' };
+  const against = (jobs: Run['jobs'], status = 'completed') => decide([gone], { path }, [{ ...run, path, run_number: 11, status, jobs }]);
   assert.equal(against([version, { name: 'packaged', conclusion: 'skipped' }]).restart, true, 'the version was the same');
   assert.equal(against([{ name: 'version', conclusion: 'failure' }]).restart, true, 'it ended before its build');
   // One that builds, or did, is in the group.
@@ -69,16 +69,19 @@ test('a lost build of a version is restarted although later pushes had runs that
   // One that still compares the version is waited for.
   assert.deepEqual([against([{ name: 'version', conclusion: null }], 'in_progress')].map(({ restart, wait }) => [restart, wait]), [[false, true]]);
   // The newer run that counts may be behind one that does not.
-  assert.equal(decide([lost], { path }, [{ ...run, run_number: 12, jobs: [version, { name: 'packaged', conclusion: 'skipped' }] }, { ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: null }] }]).restart, false);
+  assert.equal(decide([gone], { path }, [{ ...run, run_number: 12, jobs: [version, { name: 'packaged', conclusion: 'skipped' }] }, { ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: null }] }]).restart, false);
+  // One that was started by hand for another job only takes nothing away.
+  assert.equal(against([version, { name: 'packaged', conclusion: 'skipped' }, { name: 'swift', conclusion: null }], 'in_progress').restart, true);
+  assert.equal(decide([gone, lost], { path }, [{ ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: 'skipped' }, { name: 'swift', conclusion: null }] }]).restart, false);
   // Elsewhere the group is of the whole run, whatever its jobs were.
   assert.equal(decide([lost], { path: '.github/workflows/ci.yml' }, [{ ...run, run_number: 11, jobs: [{ name: 'swift', conclusion: 'skipped' }] }]).restart, false);
 });
 
 test('the jobs with a concurrency group of their own are the ones that the script knows', async () => {
-  const found: Record<string, string> = {}, folder = '.github/workflows/', { on } = parse(await readFile(folder + 'rerun-unacquired.yml', 'utf8'));
+  const found: Record<string, string[]> = {}, folder = '.github/workflows/', { on } = parse(await readFile(folder + 'rerun-unacquired.yml', 'utf8'));
   for (const file of (await readdir(folder)).filter((name) => name.endsWith('.yml'))) {
     const { name, jobs } = parse(await readFile(folder + file, 'utf8')) as { name: string; jobs: Record<string, { concurrency?: unknown }> };
-    if (on.workflow_run.workflows.includes(name)) for (const [job, { concurrency }] of Object.entries(jobs)) if (concurrency) found[folder + file] = job;
+    if (on.workflow_run.workflows.includes(name)) for (const [job, { concurrency }] of Object.entries(jobs)) if (concurrency) (found[folder + file] ??= []).push(job);
   }
   assert.deepEqual(groupJobs, found);
 });

@@ -144,7 +144,7 @@ test('the packaged app takes a Mac by itself only when the version changed, and 
   assert.equal(version.steps![0].with?.['fetch-depth'], 0);
   const compare = version.steps!.find(({ run }) => run === 'node scripts/version-changed.mjs')!;
   assert.deepEqual(compare.env, { EVENT_NAME: '${{ github.event_name }}', BEFORE_SHA: '${{ github.event.before }}' });
-  assert.equal(packaged.if, "needs.version.outputs.build == 'true'");
+  assert.match(packaged.if!, /^needs\.version\.outputs\.build == 'true' && /);
   // Of the job: a push that changes only a dependency must not cancel the build of the version before it.
   assert.deepEqual([concurrency, packaged.concurrency], [undefined, { group: 'packaged-${{ github.ref }}', 'cancel-in-progress': true }]);
 });
