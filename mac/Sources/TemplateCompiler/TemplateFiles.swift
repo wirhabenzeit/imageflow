@@ -18,7 +18,7 @@ extension TemplateFiles {
     public var leftOut: [String] { [] }
     public var links: [String: String?] { [:] }
 
-    /// The hash of the files and their paths, as `hashTemplateFiles` in desktop/template-hash.mjs makes it. Nil for a
+    /// The hash of the files and their paths, as `hashTemplateFiles` in scripts/template-hash.mjs makes it. Nil for a
     /// template with links or without `index.tsx`, which has none there either.
     public var templateHash: String? {
         let paths = self.paths.sorted(by: utf16Precedes)

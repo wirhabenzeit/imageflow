@@ -6,7 +6,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { hashTemplateFiles, listTemplateFiles } from '../desktop/template-hash.mjs';
+import { hashTemplateFiles, listTemplateFiles } from './template-hash.mjs';
 import { packagedMacExecutable } from './mac-paths.mjs';
 import { testBook, undoBook, waitForProject } from './ui-actions.mjs';
 

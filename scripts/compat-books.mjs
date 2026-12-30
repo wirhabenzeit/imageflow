@@ -1,7 +1,7 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hashTemplateFiles, listTemplateFiles } from '../desktop/template-hash.mjs';
+import { hashTemplateFiles, listTemplateFiles } from './template-hash.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // Recreates the compatibility books in tests/compat/books/ from the built-in starters' complete sample books (photos and

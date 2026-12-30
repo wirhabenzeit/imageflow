@@ -1,5 +1,6 @@
-// A template's files and their hash, shared by the app (desktop/template-library.ts) and the release script
-// (scripts/released-templates.mjs), which runs without a build. Plain JavaScript for that reason.
+// A template's files and their hash, for scripts/released-templates.mjs, which mac/bundle.sh and the Release workflow run
+// without a build: plain JavaScript for that reason. The app has the same rule in Swift (`templateHash` in
+// mac/Sources/TemplateCompiler/TemplateFiles.swift).
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';

@@ -5,7 +5,7 @@ import type { TemplateInfo } from '../src/desktop';
 import type { LibraryEntry, LibraryImportResult, TemplatePackage } from '../src/library';
 import { resolveFormat } from '../src/format';
 import { templatePackages } from './dependencies';
-import { hashTemplateFiles, listTemplateFiles, TemplateFilesError } from './template-hash.mjs';
+import { hashTemplateFiles, listTemplateFiles, TemplateFilesError } from '../scripts/template-hash.mjs';
 import { extractTemplateArchive, isTemplateArchive, writeTemplateArchive } from './template-archive';
 import { readTemplatePreview } from './template-preview-file';
 import { trimAspect } from '../src/template-preview';
