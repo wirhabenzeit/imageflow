@@ -13,11 +13,13 @@ public final class UpdatesState {
     public enum Phase: Equatable, Sendable {
         /// Whether this copy can be updated is not known yet.
         case initializing
+        /// Nothing is looked for yet, and why.
+        case held(String)
         case idle, checking
         /// How much of it there is; nil while that is not known, and while it is verified.
         case downloading(Double?)
         case ready(version: String)
-        /// `later`: about a version that this Mac cannot run.
+        /// `later`: about a version that this Mac or this copy of the app does not get, and why.
         case current(later: String?)
         case failed(String), unavailable(String)
     }
@@ -47,7 +49,7 @@ public final class UpdatesState {
         case .downloading: "Downloading update…"
         case .ready(let version): "ImageFlow \(version) is ready to install."
         case .current(let later): later ?? "You’re up to date."
-        case .failed(let why), .unavailable(let why): why
+        case .held(let why), .failed(let why), .unavailable(let why): why
         }
     }
     public var isProblem: Bool { if case .failed = phase { true } else { false } }

@@ -54,8 +54,13 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let settings = NativeSettings.ofApp(launch.settings)
         // What the app before this one left on this Mac (#803): the settings and the recent books now, before anything shows them, and the books in the background. This is
         // the only call; a book that has to be seen for its part is settled by its store when it is opened. Disposable copies have nothing of that app.
-        let userBooks = launch.locations(for: launch.userData).books
-        LegacyImport(userData: launch.userData, settings: launch.settings, books: userBooks).atLaunch(settings, recents, books: launch.copies == nil) { line in Task { @MainActor in Logs.app(line) } }
+        let left = LegacyImport(userData: launch.userData, settings: launch.settings, books: launch.locations(for: launch.userData).books), withBooks = launch.copies == nil
+        // `updates` is made after this, as it takes the channel and the choice about automatic checks from the settings.
+        left.atLaunch(settings, recents, books: withBooks, log: { line in Task { @MainActor in Logs.app(line) } }, whenDone: { [weak self] _ in
+            let failed = left.leftOver(), retried = left.leftOver(retried: true)
+            Task { @MainActor in self?.updates.importEnded(failed, retried: retried) }
+        })
+        if withBooks { updates.awaitImport() } else { updates.importEnded(left.leftOver(books: false), retried: left.leftOver(books: false, retried: true)) }
         settings.appearance.apply()
         MainMenu.install()
         do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }

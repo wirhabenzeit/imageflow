@@ -2,7 +2,7 @@
 
 **The version decides which app is released.** Below 1.2.0, with all prereleases of 1.1, it is the Electron app; from 1.2.0-beta.1 on it is the native app (`scripts/release-app.mjs` has the rule). Both are tagged in the same way and go through the same workflow, with a build job each. **Each is tagged on its own branch:** the native app on `main`, a 1.1.x on the maintenance branch `maintenance/1.1`, and where this page says `main`, a 1.1.x has that branch instead ([Two release lines](development/native-release.md#two-release-lines), with [the steps of a 1.1.x](development/native-release.md#a-repair-release-from-the-maintenance-branch)). This page describes what they share and what is particular to the Electron app; [Releasing the native Mac app](development/native-release.md) has the build, the signing, the updates and [the order of the first releases](development/native-release.md#the-order-of-the-releases).
 
-The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to the branch that releases this app on `origin` (`scripts/release-branch.mjs`), then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG (for the native app also a JSON file) in a draft with generated notes and automatically publishes beta and stable releases. A tag alone is enough: every check a release needs runs in that workflow, before it publishes. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
+The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to the branch that releases this app on `origin` (`scripts/release-branch.mjs`), then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG (for the native app also what its update feeds are made of) in a draft with generated notes and automatically publishes beta and stable releases. A tag alone is enough: every check a release needs runs in that workflow, before it publishes. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
 
 The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. A native release also needs `SPARKLE_ED_PRIVATE_KEY`, [the key of its updates](development/native-release.md#the-key-of-the-updates). It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. The repository is public, so release downloads and channel feeds are accessible without credentials; they would stop working for users if it were made private.
 
@@ -55,7 +55,7 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
    ImageFlow-1.0.0-arm64.dmg
    ```
 
-   The ZIP is for Squirrel.Mac updates and retains `ImageFlow.app` at its root. The DMG is for first installs. A native release has [three files with other names](development/native-release.md#what-a-release-publishes). A release that lacks one of its app's files, or has one of the other app, is not published.
+   The ZIP is for Squirrel.Mac updates and retains `ImageFlow.app` at its root. The DMG is for first installs. A native release has [other files](development/native-release.md#what-a-release-publishes). A release that lacks one of its app's files, or has one of the other app, is not published.
 
 ## Published downloads
 
@@ -89,7 +89,7 @@ Signing credentials are imported only for the separate signing and notarization 
 
 ## Stable and beta updates
 
-The native app has [feeds of its own](development/native-release.md#updates) below `updates/native/`. The Electron app reads small JSON feeds published with the documentation at imageflow.uk, which name only versions below 1.2:
+The native app has [feeds of its own](development/native-release.md#updates) below `updates/native/`: a signed appcast for each channel, and [one pinned release](development/native-release.md#the-pinned-release) that the Electron app hands over to, which a new release does not change. The Electron app reads small JSON feeds published with the documentation at imageflow.uk, which name only versions below 1.2:
 
 - Stable: `https://imageflow.uk/updates/stable/darwin-arm64/RELEASES.json`
 - Beta: `https://imageflow.uk/updates/beta/darwin-arm64/RELEASES.json`

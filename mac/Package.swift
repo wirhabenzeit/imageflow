@@ -59,7 +59,7 @@ let package = Package(
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
         .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
         .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Tests/UITests"),
-        .testTarget(name: "UpdatesTests", dependencies: ["ImageFlowUpdates", "ImageFlowBookCore", "ImageFlowUI"], path: "Tests/UpdatesTests", exclude: ["Fixtures"]),
+        .testTarget(name: "UpdatesTests", dependencies: ["ImageFlowUpdates", "ImageFlowBookCore", "ImageFlowUI"], path: "Tests/UpdatesTests"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowMacViews", "ImageFlowPictures", "ImageFlowUI"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowPhotosLibrary"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/DocumentTests"),

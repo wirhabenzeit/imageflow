@@ -7,7 +7,7 @@ npm ci && npm run build
 bash mac/build.sh --release          # .build/mac-release/ImageFlow.app, not signed; needs the key of the updates (below)
 node mac/sign.mjs                    # signs, verifies and prints a report; ad hoc without APPLE_SIGNING_IDENTITY
 node mac/release.mjs                 # notarizes, and writes the ZIP and the DMG into out/
-node mac/sign-update.mjs             # signs that ZIP for updates and writes its JSON; mac/release.mjs does this itself if it has the key
+node mac/sign-update.mjs             # signs that ZIP for updates and writes its JSON and its two appcasts; mac/release.mjs does this itself if it has the key
 node mac/release.mjs --rehearsal     # a ZIP and a DMG of what is there, not notarized, into .build/mac-release/rehearsal/out/
 node mac/checks/upgrade.mjs          # updates one throwaway app to the next with the real Sparkle; also in mac/checks/run.mjs
 node mac/checks/release.mjs          # launches copies with an ID of their own under the hardened runtime; also in mac/checks/run.mjs
@@ -62,14 +62,24 @@ An **ad-hoc** signature has no team, so library validation would refuse Chromium
 
 [Sparkle](https://sparkle-project.org) 2.11.1 verifies and installs updates. `mac/bundle.sh` downloads its release from `https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz`, checks it against the SHA-256 written there, and puts the framework into the bundle, for Apple silicon only and without its XPC services, which only a sandboxed app needs.
 
-ImageFlow decides, Sparkle installs:
+Each channel has one appcast, which the key of the updates has signed. Sparkle reads it, chooses from it and installs; the app says when, and has the last word about the archive:
 
-1. The app reads `RELEASES.json` of its channel and the release's `update.json`, which have to agree (`mac/Sources/Updates`, the rules of `src/update-feed.ts`; `mac/Tests/UpdatesTests/Fixtures/update-feed.json` holds both to the same answers).
-2. Sparkle takes a release only as an appcast, and only over HTTP. So `appcast.xml` lies beside `update.json`, made from the same data, with this one release. If any field differs from what the app chose, nothing is downloaded.
-3. Sparkle checks the EdDSA signature of the ZIP before it unpacks it. It would be content with either this or the Developer ID; two settings in `mac/Info.plist` make this one mandatory (`SUVerifyUpdateBeforeExtraction`, and `SUAllowsKeyRotationBeforeExtraction` off).
-4. The app then unpacks the ZIP itself and checks the Developer ID, the team, the bundle ID, the version, the build number and the macOS version (`ArchiveCheck.swift`), as Sparkle does not compare the team. Only then does it offer **Restart to Update**. If it refuses, it calls off what Sparkle has prepared. One gap remains: if the app is killed in the seconds between, Sparkle installs an archive that has the owner's EdDSA signature, but whose team and version were not checked. Even then its installer refuses a lower `CFBundleVersion` than the installed one. Possible later, and not done: a signed appcast (`SURequireSignedFeed`, with `SUSignedFeedFailureExpirationInterval` 0, and the appcast signed in the release job) and `SURequireFeedBundleIdentifier`.
+1. **The feed.** `updates/native/<channel>/darwin-arm64/appcast.xml` has the newest release of the channel (`mac/appcast.mjs`, `mac/Sources/Updates/Appcast.swift`). The app takes only a file that is signed (`SURequireSignedFeed`), at any age (`SUSignedFeedFailureExpirationInterval` 0: Sparkle would otherwise accept an unsigned one after 20 days of failures), and that names its bundle ID (`SURequireFeedBundleIdentifier`). So nobody who can only change the website, or a release on GitHub, can offer an app anything, or tell it that it needs an old release.
+2. **The channel.** A beta is marked as one (`sparkle:channel`), and the app allows the mark only in its beta channel (`allowedChannels(for:)`). So a beta in the wrong file is offered to nobody on Stable. The stable file has no release until there is a final one.
+3. **The macOS version.** If the newest release needs a later macOS (`sparkle:minimumSystemVersion`), the app names it, says what it needs and stays what it is. The feed has one release, so it does not offer the last one that would still run; if a release raises the minimum, consider an appcast with both.
+4. **The archive.** Sparkle checks its EdDSA signature before it unpacks it. It would be content with either this or the Developer ID; `SUVerifyUpdateBeforeExtraction`, and `SUAllowsKeyRotationBeforeExtraction` off, make this one mandatory. The app then unpacks the ZIP itself and checks the Developer ID, the team, the bundle ID, the version, the build number and the macOS version (`ArchiveCheck.swift`, which says why this is kept: Sparkle compares none of them once the EdDSA signature is right). Only then does it offer **Restart to Update**. If it refuses, it calls off what Sparkle has prepared. One gap remains: if the app is killed in the seconds between, Sparkle installs an archive that has the owner's EdDSA signature, but whose team and version were not checked. Even then its installer refuses a lower `CFBundleVersion` than the installed one.
 
-An update that is ready is also installed when the user quits, as in the Electron app. The first check is after the start, then every four hours, while **Settings → General → Updates** has it on. A development build, a check, and an app on a disk image or in a folder that cannot be written looks for nothing; only a release build can reach `imageflow.uk` at all (`FeedReader.mayRequest`).
+An update that is ready is also installed when the user quits, as in the Electron app. Sparkle has the schedule: it looks every four hours (`SUScheduledCheckInterval`) while **Settings → General → Updates** has it on, and at the start if the last look is longer ago than that. A look by hand, or a change of the channel, counts as one. All windows are the app's own (`SparkleUpdater.swift` is Sparkle's user driver). A development build, a check, and an app on a disk image or in a folder that cannot be written looks for nothing; only a release build can reach `imageflow.uk` at all (`Appcast.mayRequest`).
+
+### The import comes before an update
+
+This release takes over what the Electron app left on the Mac (`mac/Sources/LegacyImport`), and a later one will not. So `AppUpdater` holds updates back:
+
+- **While the import runs**, nothing is looked for. Settings says so.
+- **If something failed that could be done now**, only a release that still has the import is taken. Another one is named, with the reason. `ImageFlowLegacyImport` in `mac/Info.plist` says whether a release has it, and `mac/sign-update.mjs` writes that into the appcast (`imageflow:legacyImport`), so a repair or a security fix still arrives. Each start tries again what failed. A record of the Electron app that cannot be read is not tried again and holds nothing back, and an import of the books that has not ended after ten minutes counts as failed until it ends, so the look for updates is never held for good. Where a step fails at every start, the notice names imageflow.uk for the download. **Remove the key in the commit that removes the call of the import (`atLaunch`), and not before**; `tests/handover-pin.test.ts` holds the two together.
+- **What waits for a book** on a disk that is away holds nothing back. A later release finds the record of it in `legacy-import`.
+
+`LegacyImport.leftOver` compares what the Electron app left with that record, and imports nothing. The app writes the names to its log. A release without the import has to keep this one function: it is how it recognizes a Mac that never had the pinned release, or on which the import failed. What it does then is open (#810). Its own key is gone, so it must not keep the hold either: a release without the import that refused every release without the import would never update again.
 
 ### The key of the updates
 
@@ -84,25 +94,53 @@ gh secret set SPARKLE_ED_PRIVATE_KEY --env release < <private folder>/imageflow-
 
 Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and commit it, store the exported file in your password manager and delete it from the disk. Until then `mac/build.sh --release` fails at once, and a Developer ID build with another key is refused by `mac/sign.mjs`.
 
-`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY` and writes the JSON file beside it. It loads no npm package, so none runs in a process that has the key; nor do `mac/sign.mjs` and `mac/release.mjs`, which notarizes with `xcrun notarytool` and `stapler` (`mac/notarize.mjs`). With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
+`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY`, and writes the JSON file and the signed appcast of each channel beside it. It loads no npm package, so none runs in a process that has the key; nor do `mac/sign.mjs` and `mac/release.mjs`, which notarizes with `xcrun notarytool` and `stapler` (`mac/notarize.mjs`). With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
 
 ## What a release publishes
 
 | File in the GitHub release | Used by |
 |---|---|
 | `ImageFlow-<version>-native-mac-arm64.zip` | updates |
-| `ImageFlow-<version>-native-mac-arm64.json` | the feed: the EdDSA signature, the build number and the oldest macOS of that ZIP |
+| `ImageFlow-<version>-appcast-stable.xml`, `ImageFlow-<version>-appcast-beta.xml` | the feed: the signed appcast of each channel while this release is the newest. That of a beta for the stable channel has no release in it, and both of a rehearsal have none |
+| `ImageFlow-<version>-native-mac-arm64.json` | the feed, if this release is [pinned](#the-pinned-release): the EdDSA signature, the build number and the oldest macOS of that ZIP, and whether it has the import |
 | `ImageFlow-<version>-native-arm64.dmg` | the first installation |
 | `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM`, `ImageFlow Helper.dSYM`, and `ImageFlowThumbnail.appex.dSYM` beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
 
-`scripts/generate-update-feeds.mjs` makes these from them, and those of the Electron app as before:
+The website is published without the key. So each release brings its appcasts signed, and the website has those of the newest one, byte for byte.
 
-| File below `https://imageflow.uk/updates/native/` | |
-|---|---|
-| `{stable,beta}/darwin-arm64/RELEASES.json` | the newest release of a channel |
-| `{stable,beta}/darwin-arm64/HANDOVER.json` | the release that the Electron app hands over to ([below](#the-macos-cut-off)) |
-| `releases/<version>/darwin-arm64/update.json` and `appcast.xml` | one release |
-| `downloads.json` | the disk images. The download button of the website still reads `updates/downloads.json`, that of the Electron app |
+### The feeds
+
+`scripts/generate-update-feeds.mjs` makes all of them anew with every publication of the website. It stops, and what is live stays, if a file is missing, is not the one GitHub lists, or is not signed.
+
+| File below `https://imageflow.uk/updates/` | Has | Who reads it, and needs what |
+|---|---|---|
+| `{stable,beta}/<platform>/RELEASES.json` | the newest Electron release of the channel | Every Electron app. Must never name a native release |
+| `releases/<version>/<platform>/update.json` | one Electron release | the same apps, and Squirrel. Has to equal the entry in `RELEASES.json` |
+| `downloads.json` | the disk images of the Electron app | the download button of the website |
+| `native/{stable,beta}/darwin-arm64/HANDOVER.json` | the [pinned](#the-pinned-release) release, or `null` | the bridge (Electron 1.1) on Apple silicon with macOS 15 or later |
+| `native/{stable,beta}/darwin-arm64/RELEASES.json` | the same, byte for byte | `1.2.0-beta.1` alone. It knows no signed appcast |
+| `native/releases/<pinned>/darwin-arm64/update.json` | the pinned release | the bridge and Squirrel, and `1.2.0-beta.1`. Has to equal the entry in the two files above |
+| `native/releases/<pinned>/darwin-arm64/appcast.xml` | the pinned release, not signed | `1.2.0-beta.1`, whose Sparkle takes it only if it says what `update.json` says |
+| `native/{stable,beta}/darwin-arm64/appcast.xml` | the newest native release of the channel, signed | every native app after `1.2.0-beta.1`. Not there until the first such release |
+| `native/downloads.json` | the disk images of the newest native releases | nobody yet; the website once the native app is final |
+
+`tests/handover-pin.test.ts` reads these files with the rules of the apps that are in the field, before and after later releases.
+
+### The pinned release
+
+**The bridge hands over to one fixed release, not to the newest.** Only that one, and the few after it, has the import. `scripts/handover-pin.mjs` names it for each channel, `tests/handover-pin.test.ts` holds that file to its rules, and publishing a release changes nothing in it. From the pinned release the native app goes on by the signed appcast.
+
+A pinned release has to be published, run on macOS 15.0, and have the import, or the website is not published. In the stable channel it has to be a final one.
+
+To replace it by a later 1.2.x that still has the import, for example because the import had a fault:
+
+1. Release it, as any other. Macs that have the native app get it by the appcast; the bridge does not yet.
+2. Try the way to it: `mac/checks/handover.mjs`, for both channels, with your Developer ID ([below](#what-only-a-signed-build-proves)), and the published release on a Mac with the bridge if you can.
+3. Change the version in `scripts/handover-pin.mjs` in a pull request. The merge publishes the website, and from then on the bridge hands over to it.
+
+To stop handing over, set the channel to `null` in the same way: the bridge then stays what it is, and native apps go on updating.
+
+**`1.2.0-beta.1` gets nothing but the pinned release**, as it is from before the signed appcasts. So the beta pin has to move to a later beta soon after that is published, or whoever has `1.2.0-beta.1` stays on it.
 
 ## The macOS cut-off
 
@@ -127,7 +165,7 @@ A Mac that stays on the bridge meets books that the native app has saved, once i
 
 If the download fails or Squirrel refuses the native app, Settings says that the new version could not be installed, with a button to the releases on GitHub, and the next check tries again. `tests/handover.test.ts` has the cases, and `mac/checks/handover.mjs` does the whole hand-over with a Developer ID.
 
-`HANDOVER.json` has the shape of `RELEASES.json`, but names the newest native release of the channel that macOS 15.0 runs (`buildHandoverFeed`). A later one for a later macOS therefore does not hide it from a Mac that kept the bridge. Only the bridge reads it: **with `release: null` in it, no Electron app hands over any more, while native apps go on updating.** The file is made anew with every publication of the website, so to empty it, let `buildHandoverFeed` return no release and publish the website.
+`HANDOVER.json` has the shape of `RELEASES.json`, and names [the pinned release](#the-pinned-release).
 
 **No Electron release may be numbered like the first native one or above: only 1.1.x.** As long as the native feed answers, the app does not take such a release. But if that feed fails for one check, it does, and then no native release below it is an update: that Mac stays with the Electron app.
 
@@ -186,7 +224,7 @@ What follows from it:
 
 - `main` keeps what makes the old feed for as long as a 1.1.x may be published: `scripts/generate-update-feeds.mjs`, `buildUpdateFeeds` in `src/update-feed.ts`, and the rule of `scripts/release-app.mjs` about versions. They are not part of the Electron app that is deleted.
 - The bridge stays the newest release of the old feed without a rule to remember: every 1.1.x is tagged on a branch that was made from the bridge, so each of them has it.
-- The native feed and `HANDOVER.json` never name a 1.1.x, and the old feed never a native release.
+- The native feeds and `HANDOVER.json` never name a 1.1.x, and the old feed never a native release.
 - A 1.1.x does not become GitHub's *Latest* release while a later final version is published (`scripts/release-publish.mjs`).
 - The generated notes of a release start at the release before it of the same app (`previousTag` in `scripts/release-draft.mjs`). Without that GitHub chooses where they start, and the notes of 1.1.1, which the updater shows, could list what went into the native app.
 
@@ -210,8 +248,10 @@ The betas of the bridge up to `1.1.0-beta.9`, which repairs `1.1.0-beta.8` ([abo
 
 4. Release the bridge from it: [a 1.1.x](#a-repair-release-from-the-maintenance-branch) with the version `1.1.0`. Macs on the stable channel only take a final one.
 5. On `main`, publish `1.2.0-beta.1`, or the next beta if `package.json` has moved on, and not before `1.1.0-beta.9` is in the beta feed: a Mac with `1.1.0-beta.8` has to take that first. Whoever has the bridge and the beta channel gets it on macOS 15.
-6. Publish `1.2.0` from `main`.
-7. Delete the Electron app from `main` once [what it waits for](#before-the-electron-app-is-deleted-from-main) is there.
+6. Publish the next beta, the first with signed appcasts, try the way from the bridge and from `1.2.0-beta.1` to it, and [move the beta pin](#the-pinned-release) to it. Until then neither `1.2.0-beta.1` nor the bridge gets it.
+7. Publish `1.2.0` from `main`. It has the import. Run the hand-over test for the stable channel, and set the stable pin to it, which starts the hand-over for everybody. The beta pin can go there too.
+8. A release without the import comes only after that. The pins stay on `1.2.0`, or a later 1.2.x that has it.
+9. Delete the Electron app from `main` once [what it waits for](#before-the-electron-app-is-deleted-from-main) is there.
 
 A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`, `1.1.0-test.N` on the maintenance branch, each with that version in `package.json` of its branch. Both stay drafts.
 
@@ -252,7 +292,7 @@ The removal (#794, #801) waits for the following. None of it is built yet; this 
 - [ ] **The maintenance branch exists, is protected, and 1.1.0 final was released from it.** After that nothing on `main` builds a release from `desktop/`.
 - [ ] **A reproducible, signed 1.1 bridge that the checks can start** (#805, #821). `mac/checks/handover.mjs` builds its Electron side from the checkout today (`scripts/upgrade-fixtures.mjs`, `scripts/package-mac.mjs --upgrade-fixture`, `scripts/sign-upgrade-fixtures.mjs`), with the ID `ch.wirhabenzeit.imageflow.upgrade-test` and a feed on this Mac, so the published ZIP of 1.1.0 cannot stand in for it. It would be built and signed by a job of the maintenance branch in the **release** environment, from a tagged commit, and kept as a file of a GitHub release whose tag is no version (the feeds skip such a release, and no workflow starts for it), since the artifacts of a run expire. `main` would have its address and SHA-256 beside the check, which downloads and verifies it instead of building.
 - [ ] **Fixtures of an interrupted save and an interrupted pull** (#803): one folder for each write that matters, of each step of `applyStagedPull` (`desktop/sync-pull.ts`) and of the save journal, with what a correct recovery leaves. Written once by a generator on the maintenance branch, which has the code that leaves such folders, and committed to `main` below `mac/Tests/BookTests/Fixtures/`, where the tests of `mac/Sources/Book/ElectronPull.swift` and of the saving read them.
-- [ ] **A rehearsal of the real upgrade** (#810): 1.1 → the pinned release of the hand-over → the newest native release, on both channels. A check beside `mac/checks/handover.mjs` and `mac/checks/upgrade.mjs` that starts the bridge above. It needs a Developer ID, so it is a step for the owner or a job in the **release** environment, and not one of `mac/checks/run.mjs`.
+- [ ] **A rehearsal of the real upgrade** (#810): 1.1 → the pinned release → the newest native release, on both channels. `mac/checks/handover.mjs --channel stable|beta` does it with builds of the checkout; it is to start the kept bridge above, and the published pinned release cannot stand in for the native one either, as it has the real ID and key. It needs a Developer ID, so it is a step for the owner or a job in the **release** environment, and not one of `mac/checks/run.mjs`.
 - [ ] **The web viewer reads what the native app wrote** (#805): books and sync data, with commit headers of version 3, as fixtures written by the native app and read by `tests/viewer-*.test.ts`.
 
 What on `main` reads the Electron tree today, and has to move, be frozen or go before it is deleted:
@@ -274,11 +314,11 @@ What on `main` reads the Electron tree today, and has to move, be frozen or go b
 
 ## What only a signed build proves
 
-`mac/checks/upgrade.mjs` tests everything of an update that works with ad-hoc signatures: the feeds, the refusals, the EdDSA signature, the installation and the restart. An ad-hoc signature has no team, so these need a Developer ID:
+`mac/checks/upgrade.mjs` tests everything of an update that works with ad-hoc signatures: the signed appcasts, the refusals, the EdDSA signature, the installation and the restart. An ad-hoc signature has no team, so these need a Developer ID:
 
 - An update of another team is refused. `ArchiveCheck` compares the team only if the running app has one.
 - Sparkle's helpers run with the hardened runtime, a team and library validation, and replace a notarized app that Gatekeeper then accepts.
-- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team) and installs it, and the bridge's watcher then opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. Its `--rehearsal` needs none: there the test puts the native app into place, the watcher opens it, and all but Squirrel is tried. If the test fails, it prints what Squirrel's installer said.
+- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team) and installs it, and the bridge's watcher then opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. It goes on to a second native release by the signed appcast, and takes `--channel stable` or `beta`. Its `--rehearsal` needs none: there the test puts the native app into place, the watcher opens it, and all but Squirrel is tried. If the test fails, it prints what Squirrel's installer said.
 
 ## Before the first release
 
@@ -311,7 +351,7 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 - `sign-and-notarize-native` is in the `release` environment, so the approval comes after the build. It checks out the tagged commit again, and installs no package and takes no cache: install scripts and build tools ran on another runner, and cannot reach the secrets. All its scripts use Node and the tools of macOS and Xcode alone (`tests/sign-update.test.ts`).
   1. It validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`).
   2. It unpacks the app, signs it and notarizes it, each with the credentials of Apple in a temporary keychain.
-  3. It signs the ZIP for updates (`node mac/sign-update.mjs`), in a step that has this key and no Apple credentials, and uploads the files.
+  3. It signs the ZIP for updates (`node mac/sign-update.mjs`) and writes the signed appcasts, in a step that has this key and no Apple credentials, and uploads the files.
   4. It launches the signed app (`mac/checks/release.mjs --signed`). This comes last because the app has programs from npm packages in it (esbuild, tsc), which must not run before a step with a secret. If it fails, the job fails and there is no draft; the two submissions to Apple were then for nothing.
 - The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
 - **What remains open:** a malicious package can still change the app while it is built, and the signature then covers that. `mac/sign.mjs` refuses programs it does not know, but not a changed one.
@@ -323,7 +363,7 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 
 **Packaged app** (`packaged.yml`) runs on a push to `main` or to the maintenance branch that changes the version in `package.json` (`scripts/version-changed.mjs`, on Linux), and when it is started by hand, as one job on one hosted Mac. No release needs it. It asks the same script about `package.json`, after it has compared that version with the branch. For a native version it runs `node scripts/mac-suites.mjs swift`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs`, and for an Electron one the packaged tests and `node scripts/mac-suites.mjs desktop`.
 
-The **verify** job of `pages.yml` compares the heads of both feeds and of the hand-over, in both channels, with what is live, at both addresses.
+The **verify** job of `pages.yml` compares the heads of both feeds and of the hand-over, and the signed appcasts, in both channels, with what is live, at both addresses.
 
 ### What a rehearsal has to show
 
@@ -331,7 +371,7 @@ After a `1.2.0-test.N` tag:
 
 - `mac` is skipped, `build-native` and `sign-and-notarize-native` run, and `draft` and `publish` run although a job above them was skipped. `refresh-feeds` is skipped.
 - The signed app launches on the runner with library validation, and Apple accepts the app and the disk image within the time limit.
-- The draft has the three files under [What a release publishes](#what-a-release-publishes) and no other, and stays a draft.
+- The draft has the files under [What a release publishes](#what-a-release-publishes) and no other, and stays a draft.
 
 After a `1.1.0-test.N` tag, `build-native` and `sign-and-notarize-native` are skipped and the draft has the ZIP and the DMG of the Electron app.
 
@@ -365,7 +405,7 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
    xcrun stapler validate out/ImageFlow-<version>-native-arm64.dmg
    ```
 
-   Check: `accepted`, `source=Notarized Developer ID`, and the three files in `out/`.
+   Check: `accepted`, `source=Notarized Developer ID`, and the files under [What a release publishes](#what-a-release-publishes) in `out/`.
 
 3. In the other account: `node mac/checks/release.mjs --signed .build/mac-release/ImageFlow.app` from a checkout with `npm ci && npm run build`. Check: two lines begin with `ok`. This is the first proof that Chromium loads **with** library validation.
 
@@ -382,6 +422,6 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
 
    Check: the second line that begins with `ok` says that Squirrel installed the native app and the watcher opened it.
 
-7. In the other account, one update with the real key: install the notarized `-test.1`, and look for updates. It must say that it is up to date, or that it could not check as long as no native feed is published, and not hang.
+7. In the other account, one update with the real key: install the notarized `-test.1`, and look for updates. It must say that it is up to date, or that it could not check as long as no signed appcast is published, and not hang.
 
 8. Go through [The order of the releases](#the-order-of-the-releases).

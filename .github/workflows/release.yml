@@ -283,6 +283,7 @@ jobs:
           path: |
             out/*.zip
             out/*.json
+            out/*.xml
             out/*.dmg
           if-no-files-found: error
           compression-level: 0

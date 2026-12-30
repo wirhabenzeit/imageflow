@@ -32,7 +32,7 @@ export async function notarizeMacRelease({ verify = verifyMacSigning, ...options
   }
 }
 
-/** The archive of the update feed: ImageFlow.app is its one folder, as Squirrel.Mac requires. */
+/** The archive that updates are installed from: ImageFlow.app is the one thing in it, where Squirrel.Mac (the bridge) and Sparkle (the native app, `ArchiveCheck`) look for it. */
 export async function createMacZip(app, archive) {
   await run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
   return archive;

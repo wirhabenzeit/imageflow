@@ -67,7 +67,7 @@ final class LegacyImportLaunchTests: XCTestCase {
         XCTAssertEqual(next.settings.appearance, .light)
         XCTAssertEqual(next.recents.books.map(\.id), [recent])
         XCTAssertEqual(next.lines.count, 1)
-        XCTAssertTrue(LegacyImport.isComplete(next.items))
+        XCTAssertEqual(importer.leftOver(), [])
     }
 
     /// A Mac that never had the Electron app gets no record. Its data may still come, as from a backup, and is imported then.
@@ -105,11 +105,33 @@ final class LegacyImportLaunchTests: XCTestCase {
         here.importSettings(into: NativeSettings(userData: blocked) { _ in }) { _ in }
         let failed = here.items()
         XCTAssertEqual(failed.map(\.waiting), ["failed"])
-        XCTAssertFalse(LegacyImport.isComplete(failed))
+        XCTAssertEqual(here.leftOver(), ["settings"])
+        XCTAssertEqual(here.leftOver(retried: true), ["settings"], "what failed is tried again, and waited for")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blocked.path)
         let settings = NativeSettings(userData: blocked)
         here.importSettings(into: settings) { _ in }
         XCTAssertEqual(settings.appearance, .dark)
-        XCTAssertTrue(LegacyImport.isComplete(here.items()))
+        XCTAssertEqual(here.leftOver(), [])
+    }
+
+    /// What a version without the import can still find out: that this Mac was never taken over, or not all of it (#810). It asks what is there, not only what was noted.
+    func testWhatWasNeverTakenOverIsFoundWithoutImportingIt() throws {
+        XCTAssertEqual(importer.leftOver(), [], "a Mac that never had the Electron app")
+        try leaveElectron()
+        let documents = folder.appendingPathComponent("document-state/16777234-77-6", isDirectory: true)
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        XCTAssertEqual(importer.leftOver(books: false), ["settings", "recents"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.folder.path), "it only looks")
+        _ = launch()
+        XCTAssertEqual(importer.leftOver(books: false), [])
+    }
+
+    /// Where no record can be kept, nobody may say that it was done.
+    func testAnImportWithoutARecordIsLeftOver() throws {
+        try leaveElectron()
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("books"), withIntermediateDirectories: true)
+        try Data().write(to: record.folder)
+        _ = launch()
+        XCTAssertEqual(importer.leftOver(books: false), ["settings", "recents"])
     }
 }

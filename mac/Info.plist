@@ -22,18 +22,32 @@
 	     for read access when Import from Photos… resolves what the picker chose. -->
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ImageFlow links photos you pick from Photos and reads them to show and print your books. It never changes your library.</string>
-	<!-- Sparkle, which installs updates. The app chooses the update and says when to look (mac/Sources/Updates), so all that Sparkle would do by itself is off. An archive
-	     is unpacked only if the key in SUPublicEDKey, which mac/identity.mjs adds, has signed it; without the last of these, a Developer ID would do. -->
+	<!-- Sparkle, which looks for updates and installs them (mac/Sources/App/SparkleUpdater.swift). It looks every four hours by its own schedule, while the user has that on: the app
+	     tells it so at every start, and it never asks. Feeds and archives count only with the signature of the key in SUPublicEDKey, which mac/identity.mjs adds. There is no way
+	     around that: without the interval of 0, a feed that fails for 20 days would be read all the same, and without key rotation being off, a Developer ID would do for an
+	     archive. The feed also has to name this app's ID. mac/sign.mjs holds the app to all of it. -->
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>14400</integer>
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
 	<key>SUAllowsPackageUpdates</key>
 	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUSignedFeedFailureExpirationInterval</key>
+	<integer>0</integer>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 	<key>SUAllowsKeyRotationBeforeExtraction</key>
 	<false/>
+	<!-- This version takes over what the Electron app left (mac/Sources/LegacyImport). mac/sign-update.mjs writes it into the feeds, and an app whose own import failed takes only an
+	     update that says so. It goes together with that module; tests/handover-pin.test.ts holds them together. -->
+	<key>ImageFlowLegacyImport</key>
+	<true/>
 	<!-- Books are documents of the app. The type is the Electron app's (scripts/package-mac.mjs). A development build only
 	     imports the type and ranks behind its owner: else a build of a checkout could be what a book opens in from the Finder. A release build gets
 	     the types, the ID, the icons and the versions of mac/identity.mjs in place of these. -->
