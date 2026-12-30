@@ -2,10 +2,9 @@ import { captureFields } from '../src/photo-metadata';
 import { providedFieldNames } from '../src/asset-facts';
 import { sourceLinked, sourcePath } from '../src/source-locations';
 import { readableFileName } from '../src/source-locator';
-import { withBookFormat } from '../src/project';
 import type { PhotoIndex, Project, ProjectFile, RenderProject } from '../src/project';
 import type { ProjectSummary } from '../src/desktop';
-import type { StateBlob } from '../src/sync-snapshot';
+import { bookOf, type State } from './sync-format';
 import { assetTypes, buildTemplate, type BuiltTemplate } from './template-build';
 import { bundledFontCoverage } from './font-coverage';
 import { renderAt } from './origins';
@@ -48,9 +47,8 @@ export type CompiledBook = {
   records: Record<string, PreviewRecord>;
 };
 
-export async function compileBook(bookId: string, state: StateBlob, store: Store, revision?: string): Promise<CompiledBook> {
-  const photoIndex = state.photos as PhotoIndex;
-  const project = withBookFormat(state.project as Project, photoIndex);
+export async function compileBook(bookId: string, state: State, store: Store, revision?: string): Promise<CompiledBook> {
+  const { project, photoIndex } = bookOf(state);
 
   // Content blobs: the template's files, the book's own texts and files, and the mirror of linked ones (ADR 0015).
   const content = state.content;
@@ -152,6 +150,6 @@ export function packageBook(compiled: CompiledBook, network: string[] = []) {
 }
 
 /** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
-export async function prepareBook(bookId: string, state: StateBlob, store: Store, network: string[] = [], revision?: string) {
+export async function prepareBook(bookId: string, state: State, store: Store, network: string[] = [], revision?: string) {
   return packageBook(await compileBook(bookId, state, store, revision), network);
 }
