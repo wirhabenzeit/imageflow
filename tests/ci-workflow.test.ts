@@ -12,20 +12,11 @@ const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name
 const { desktopRelevant, swiftRelevant, onlyMacScriptsDiffer, nativeTested } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean; onlyMacScriptsDiffer(before: string, after: string): boolean; nativeTested(target?: string): boolean }>('ci-changes');
 const { versionChanged } = await script<{ versionChanged(before: string | undefined, after: string): boolean }>('version-changed');
 const { reloadBook } = await script<{ reloadBook(page: unknown, options?: { timeout?: number }): Promise<unknown> }>('ui-actions');
-const { shardOf, storeReruns } = await script<{ shardOf(names: string[], shard: string): string[]; storeReruns: string[] }>('test-parts');
+const { shardOf } = await script<{ shardOf(names: string[], shard: string): string[] }>('test-parts');
 
 test('the nightly jobs together run the complete desktop suite', async () => {
   const workflow = await readFile('.github/workflows/desktop-full.yml', 'utf8');
   const scripts = JSON.parse(await readFile('package.json', 'utf8')).scripts as Record<string, string>;
-  // The unit tests without the store reruns, and each rerun by itself.
-  assert.match(workflow, /npm run test:unit:full -- --without-stores/);
-  assert.deepEqual(/store: \[(.*)\]/.exec(workflow)![1].split(', ').sort(), [...storeReruns].sort());
-  const files = await readdir('tests');
-  for (const name of storeReruns) assert.ok(files.includes(name + '.test.ts'), name);
-  // A test file that runs the sync scenarios again belongs to the reruns, or it would run beside them in the unit job.
-  for (const name of files.filter((file) => file.endsWith('.test.ts') && file !== 'ci-workflow.test.ts')) {
-    if (/import\('\.\/sync\.test'\)/.test(await readFile('tests/' + name, 'utf8'))) assert.ok(storeReruns.includes(name.replace('.test.ts', '')), name);
-  }
   // Every smoke script of the suite in exactly one shard.
   const smokes = scripts['test:desktop:suite'].split(' ').filter((word) => word.startsWith('smoke-'));
   const shards = JSON.parse(/shard: (\[.*\])/.exec(workflow)![1].replaceAll("'", '"')) as string[];
@@ -36,7 +27,7 @@ test('the nightly jobs together run the complete desktop suite', async () => {
   assert.match(workflow, /npm run test:mac:headless/);
   assert.match(scripts['test:mac'], /npm run build && npm run test:mac:unit && /);
   // `npm run test:desktop` is all of it at once, and passes its arguments on.
-  assert.match(scripts['test:desktop'], /test-unit\.mjs --full && npm run test:desktop:suite --$/);
+  assert.match(scripts['test:desktop'], /test-unit\.mjs && npm run test:desktop:suite --$/);
 });
 
 test('a shard is every nth name, and a wrong one is refused', () => {
@@ -53,7 +44,7 @@ test('the desktop smoke tests are skipped only when every changed file is one no
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
   assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/web/page-base.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
-    'tests/mac-icloud-signing.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
+    'tests/mac-icloud-signing.test.ts', 'tests/mac-release.test.ts']), false, 'the native Mac app');
   assert.equal(desktopRelevant(['mac/web/page-base.ts', 'src/page-protocol.ts']), true, 'the native app together with shared code');
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
 });

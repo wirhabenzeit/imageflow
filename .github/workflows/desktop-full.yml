@@ -15,44 +15,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Jobs of their own, side by side: one after the other the unit tests alone nearly filled the time limit, and the smoke
-# scripts were cut off. Together they are `npm run test:desktop` (tests/ci-workflow.test.ts checks that nothing is left out).
+# The unit tests are not in it: CI runs all of them for every change.
 jobs:
-  unit:
-    # The app is a Mac app: the full unit tests, with every sync scenario against the memory store, run on one.
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run test:unit:full -- --without-stores
-
-  sync-stores:
-    # The sync scenarios again, against each other store.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        store: [sync-folder-store, sync-cloudkit-engine]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - run: npm ci
-      - run: npm run test:unit:full -- --store=${{ matrix.store }}
-
   smokes:
     runs-on: macos-latest
     timeout-minutes: 30

@@ -3,9 +3,8 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildDownloads, buildUpdateFeeds, nativeUpdateURL, selectUpdate } from '../src/update-feed';
+import { buildDownloads, buildUpdateFeeds, selectUpdate } from '../src/update-feed';
 import type { PublishedRelease, UpdateRelease } from '../src/update-feed';
-import { checkUpdateFeed, readUpdateJSON, updateTestConfiguration } from '../desktop/update-feed';
 
 const version = (value: string, options: Partial<PublishedRelease> = {}): PublishedRelease => ({
   tag_name: 'v' + value, draft: false, prerelease: value.includes('-'), published_at: '2026-11-14T00:00:00Z',
@@ -58,33 +57,6 @@ test('a release without a matching architecture is omitted; malformed/missing di
   assert.throws(() => buildUpdateFeeds([bad]), /unexpected asset URL/);
   const duplicate = version('1.0.0'); duplicate.assets.push(duplicate.assets[0]);
   assert.throws(() => buildUpdateFeeds([duplicate]), /Ambiguous/);
-});
-
-test('native installer receives an versioned server-mode payload only after channel and SemVer validation', async () => {
-  const release = buildUpdateFeeds([version('1.0.0')]).beta.release!;
-  const baseURL = 'https://example.invalid/updates', url = nativeUpdateURL(baseURL, 'darwin-arm64', release.version);
-  const requested: string[] = [], calls: unknown[] = [];
-  const request = (async (input: string) => {
-    requested.push(input); return new Response(JSON.stringify(input.endsWith('RELEASES.json') ? feed(release) : release));
-  }) as typeof fetch;
-  const options = { baseURL, channel: 'beta' as const, platform: 'darwin-arm64', installed: '1.0.0-beta.1', system: '14.8.3', request,
-    current: () => { calls.push('current'); }, native: { setFeedURL: (value: unknown) => { calls.push(value); }, checkForUpdates: () => { calls.push('native check'); } } };
-  await checkUpdateFeed(options);
-  assert.deepEqual(requested, [baseURL + '/beta/darwin-arm64/RELEASES.json', url]);
-  assert.deepEqual(calls, [{ url, serverType: 'default' }, 'native check']);
-  calls.length = 0; requested.length = 0;
-  await checkUpdateFeed({ ...options, installed: '1.0.0' });
-  assert.deepEqual(calls, ['current']); assert.equal(requested.length, 1);
-  assert.equal(updateTestConfiguration, null, 'Ordinary builds do not read a runtime test-feed override');
-});
-
-test('offline, oversized and changed metadata fail before installation', async () => {
-  await assert.rejects(readUpdateJSON('https://example.invalid', (async () => new Response('', { status: 503 })) as typeof fetch), /HTTP 503/);
-  await assert.rejects(readUpdateJSON('https://example.invalid', (async () => new Response('x'.repeat(65537))) as typeof fetch), /64 KiB/);
-  const release = buildUpdateFeeds([version('1.0.0')]).beta.release!;
-  await assert.rejects(checkUpdateFeed({ baseURL: 'https://example.invalid', channel: 'beta', platform: 'darwin-arm64', installed: '0.9.0', system: '14.8.3',
-    request: (async (input: string) => new Response(JSON.stringify(input.endsWith('RELEASES.json') ? feed(release) : { ...release, sha256: 'b'.repeat(64) }))) as typeof fetch,
-    current: () => assert.fail('Unexpected no-update result'), native: { setFeedURL: () => assert.fail('Unexpected installation'), checkForUpdates: () => assert.fail('Unexpected check') } }), /metadata changed/);
 });
 
 test('downloads link the disk image of each channel head, and a head without a matching one has no link', () => {

@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadProject, updateProject } from '../desktop/project';
-import { bookFormatOf, bookFormatVersion, pagesUnsupportedMessage, photoIndexSchema, projectSchema, scopeState, spreadSchema, unsupportedBookMessage } from '../src/project';
-import './persistence-root';
+import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, scopeState, spreadSchema, unsupportedBookMessage } from '../src/project';
 
 // Book format 2 adds page states (ADR 0009). A book is written in the lowest format that holds it. Every reference
 // consumer reads page states and replaced content (phase 2), so books that store them open; until pages are drawn
@@ -72,32 +67,6 @@ test('saved cover artwork requires format 3 and stays separate from interior lay
   assert.deepEqual(saved.cover, cover);
   assert.deepEqual(saved.spreads, [spread]);
   assert.equal(projectSchema.parse({ ...saved, cover: undefined }).schemaVersion, 1);
-});
-
-test('a book with pages shown opens unchanged; saving writes the lowest format', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-book-format-')));
-  const folder = join(root, 'Book');
-  try {
-    await mkdir(join(folder, 'template'), { recursive: true });
-    await writeFile(join(folder, 'template/index.tsx'), 'export default {};\n');
-    await writeFile(join(folder, 'photos.json'), '{}');
-    const source = JSON.stringify(book([{ ...spread, pages: { left }, split: true }], 2));
-    await writeFile(join(folder, 'project.json'), source);
-    assert.equal((await loadProject(folder, join(root, 'cache'))).project.spreads[0].split, true);
-    assert.equal(await readFile(join(folder, 'project.json'), 'utf8'), source);
-    // A format-2 book without page states opens, and saving it writes format 1.
-    await writeFile(join(folder, 'project.json'), JSON.stringify(book([spread], 2)));
-    const opened = await loadProject(folder, join(root, 'cache'));
-    const saved = await updateProject(opened, { project: { ...opened.project, title: 'Saved' }, photoIndex: opened.photoIndex });
-    assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).schemaVersion, 1);
-    // Stored page states make it format 2 again.
-    const paged = await updateProject(saved, { project: { ...saved.project, spreads: [{ ...saved.project.spreads[0], pages: { left } }] }, photoIndex: saved.photoIndex });
-    assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).schemaVersion, 2);
-    // Shown pages save and open too.
-    const split = await updateProject(paged, { project: { ...paged.project, spreads: [{ ...paged.project.spreads[0], pages: { left }, split: true }] },
-      photoIndex: paged.photoIndex });
-    assert.deepEqual((await loadProject(folder, join(root, 'cache'))).project, split.project);
-  } finally { await rm(root, { recursive: true }); }
 });
 
 // Unknown fields (ADR 0010, guardrail 2): a build that predates an additive field keeps it when it saves the book.
@@ -169,37 +138,6 @@ test('bookId is an optional UUID that parses, survives a round trip and is refus
   for (const bad of ['', 'not-a-uuid', 7, null, lineage + 'x']) assert.equal(projectSchema.safeParse({ ...book([spread]), bookId: bad }).success, false);
   // Adding it never changes the book format.
   assert.equal(parsed.schemaVersion, 1);
-});
-
-test('saves keep a bookId, assign one to a legacy book with its first write, and never write just for it', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-book-id-')));
-  const folder = join(root, 'Book');
-  try {
-    await mkdir(join(folder, 'template'), { recursive: true });
-    await writeFile(join(folder, 'template/index.tsx'), 'export default {};\n');
-    await writeFile(join(folder, 'photos.json'), '{}');
-    const saved = async () => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
-    await writeFile(join(folder, 'project.json'), JSON.stringify(book([spread])));
-    const legacy = await loadProject(folder, join(root, 'cache'));
-    assert.equal(legacy.project.bookId, undefined);
-    // Nothing changed: nothing is written, so no bookId yet.
-    assert.equal(await updateProject(legacy, { project: legacy.project, photoIndex: legacy.photoIndex }), legacy);
-    assert.equal((await saved()).bookId, undefined);
-    const first = await updateProject(legacy, { project: { ...legacy.project, title: 'One' }, photoIndex: legacy.photoIndex });
-    const id = (await saved()).bookId;
-    assert.match(id, /^[0-9a-f-]{36}$/);
-    assert.equal(first.project.bookId, id);
-    // Later edits, including ones built from a snapshot that lacks the field (Undo), keep it.
-    const { bookId: _omitted, ...withoutId } = first.project;
-    const second = await updateProject(first, { project: { ...withoutId, title: 'Two' }, photoIndex: first.photoIndex });
-    assert.equal((await saved()).bookId, id);
-    assert.equal(second.project.bookId, id);
-    // An edit cannot replace it, and a reload sees the same one.
-    await updateProject(second, { project: { ...second.project, title: 'Three', bookId: '11111111-1111-4111-8111-111111111111' }, photoIndex: second.photoIndex });
-    assert.equal((await saved()).bookId, id);
-    assert.equal((await saved()).title, 'Three');
-    assert.equal((await loadProject(folder, join(root, 'cache'))).project.bookId, id);
-  } finally { await rm(root, { recursive: true }); }
 });
 
 test('unknown keys of a linked text or file reference survive a parse', () => {

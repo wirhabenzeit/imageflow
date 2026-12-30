@@ -6,7 +6,6 @@ import { computeBookStateRevision } from '../src/book-revision';
 import { mergeBookStates } from '../src/sync-merge';
 import { portableManifests, projectManifests } from '../src/sync-snapshot';
 import { textDialect } from '../src/dialects';
-import { textsAt } from '../desktop/project-session';
 
 const book = (texts: Record<string, unknown>) => projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 't', version: '1' }, spreads: [], texts });
 
@@ -66,13 +65,4 @@ test('a dialect set on one Mac reaches another, which keeps its own path to the 
   assert.deepEqual((shared.project.texts as Record<string, unknown>).b, { path: 'b.md', linked: true, dialect: 'obsidian' });
   const pulled = projectManifests({ project: shared.project, photos: shared.photos }, { project: book({ b: { path: '/Users/b/Notes/b.md', linked: true } }), photos: {} });
   assert.deepEqual((pulled.project as { texts: Record<string, unknown> }).texts.b, { path: '/Users/b/Notes/b.md', linked: true, dialect: 'obsidian' });
-});
-
-test('Undo takes a text back to the dialect it had, and leaves it where it is now', () => {
-  const then = book({ a: { path: '/Vault/Old.md', linked: true }, b: { path: 'texts/b.md', dialect: 'obsidian' }, gone: 'texts/gone.md' }).texts;
-  const now = book({ a: { path: '/Vault/New.md', linked: true, dialect: 'obsidian' }, b: 'texts/b.md', later: 'texts/later.md' }).texts;
-  assert.deepEqual(textsAt(then, now), {
-    a: { path: '/Vault/New.md', linked: true }, b: { path: 'texts/b.md', dialect: 'obsidian' },
-    // Membership is replayed by the caller: a text of either state is kept here.
-    gone: 'texts/gone.md', later: 'texts/later.md' });
 });

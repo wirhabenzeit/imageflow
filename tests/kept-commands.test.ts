@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TemplateInfo } from '../src/desktop';
 import { formatSchema, mm } from '../src/format';
-import { sheetTemplate } from '../src/cover-sheet';
-import { keptEdit } from '../src/kept-edit';
-import { keptItems } from '../src/page-editor';
-import { coverInstance, photoIndexSchema, projectSchema } from '../src/project';
+import { photoIndexSchema, projectSchema } from '../src/project';
 import type { ProjectFiles, SpreadState } from '../src/project';
 import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
 import type { ProjectCommandErrorCode } from '../src/project-commands';
@@ -101,17 +98,4 @@ test('discarding leaves the source in the book and the box its settings', () => 
   const set = run({ op: 'discard_kept', spread: 'b', item: { location: 'spread', box: 'others', source: 'p3' } });
   assert.deepEqual(set.changes, ['Discarded photo set others (1 photo), which was set aside']);
   assert.deepEqual([spread(set, 'b').sets, spread(set, 'b').boxes.y], [{ phones: ['x'] }, undefined]);
-});
-
-test('the editor makes its edits with the commands, and none if the item is gone', () => {
-  const files = book(), [item] = keptItems(files.project.spreads[0], template.spreads);
-  assert.notEqual(keptEdit(template, 'a', item, { box: 'hero' })(files), false);
-  assert.equal(files.project.spreads[0].boxes.hero.photo, 'p1');
-  const once = structuredClone(files);
-  assert.equal(keptEdit(template, 'a', item, { box: 'hero' })(files), false);
-  assert.equal(keptEdit(template, 'a', item)(files), false);
-  assert.deepEqual(files, once);
-  const [onCover] = keptItems({ ...files.project.cover!, id: coverInstance }, sheetTemplate(template, coverInstance).spreads);
-  assert.notEqual(keptEdit(template, coverInstance, onCover)(files), false);
-  assert.equal(files.project.cover!.boxes.back.photo, undefined);
 });

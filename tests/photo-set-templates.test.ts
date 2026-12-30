@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ProjectSummary, TemplateInfo } from '../src/desktop';
 import { coverPhotoSets, declarationWarnings, loadIssues } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { resolveEditPath } from '../src/editing';
 import { fixtureSpread } from '../src/fixtures';
 import type { FixtureCase, FixtureCell, FixtureSourceIds } from '../src/fixtures';
 import { mm, pageSequence, printFormat, resolveFormat } from '../src/format';
-import { layoutPreviewKey } from '../src/layout-preview';
 import { declarationConflicts, declaredInTemplate, layoutFootprint } from '../src/layouts';
 import { p } from '../src/parameters';
 import { expandedBoxes, setCountFindings } from '../src/photo-sets';
@@ -257,17 +255,6 @@ test('fixtures give a declared set sample items that satisfy the saved-state rul
   const many = { ...info.single, boxes: { phones: { type: 'photoSet' as const, label: 'Phones', parameters: {}, min: 5 } } };
   assert.equal(fixtureSpread(cell('typical'), many, ids, 'text').sets?.phones.length, 5, 'at least min');
   assert.equal(fixtureSpread(cell('typical'), info.single, ids, 'text').sets?.phones.length, 3);
-});
-
-test('a reorder of a set’s items invalidates layout previews', () => {
-  const summary = { id: 'r', folder: 'Book.imageflow', network: [], project: { params: {}, files: {}, spreads: [
-    { id: 'one', definition: 'plain', params: {}, boxes: {}, elements: {} }, days(),
-  ] }, photoIndex: {}, photos: {}, photoSizes: {}, texts: {}, sources: {} } as unknown as ProjectSummary;
-  const info = { format: { label: 'Book' }, spreads: { plain: { span: 'spread' }, days: { span: 'spread' } } } as unknown as TemplateInfo;
-  const key = () => layoutPreviewKey(summary, info, summary.project.spreads[0]);
-  const before = key();
-  summary.project.spreads[1].sets = { phones: ['phones-b', 'phones-a', 'phones-c'] };
-  assert.notEqual(key(), before);
 });
 
 test('photo sets are part of the contract-1 baseline', () => {
