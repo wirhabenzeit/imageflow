@@ -96,6 +96,15 @@ export function withCover(status: RenderStatus, cover: CoverStatus): RenderStatu
   return { ...status, errors: [...status.errors, ...found.errors], warnings: withoutReported([...status.warnings, ...found.warnings], found.errors) };
 }
 
+/**
+ * A failure of the whole render, which no spread is named for. Where no line of the template is in its stack, the fault is
+ * ImageFlow's own, and the place in its code is all there is to report.
+ */
+export function failureText(status: { message: string; stack?: string }, inTemplate: boolean) {
+  const frame = inTemplate ? undefined : /\/assets\/([\w.-]+\.js:\d+:\d+)/.exec(status.stack ?? '')?.[1];
+  return status.message + (frame ? ' (in ImageFlow itself, at ' + frame + ')' : '');
+}
+
 export type CheckReport = { state: 'ready' | 'error'; diagnostics: AuthoringDiagnostic[]; pages?: number };
 /** The whole report of a render, also of one that failed. */
 export function checkReport(status: RenderStatus, book: Pick<RenderProject, 'project' | 'sources'>, locate?: Locate): CheckReport {
@@ -103,5 +112,5 @@ export function checkReport(status: RenderStatus, book: Pick<RenderProject, 'pro
   if (status.layoutFailures) return { state: 'error', diagnostics: layoutFailureDiagnostics(status.layoutFailures, locate) };
   if (status.declarationIssues) return { state: 'error', diagnostics: declarationDiagnostics(status.declarationIssues) };
   const at = locate?.(status.stack);
-  return { state: 'error', diagnostics: [{ code: 'render-failed', stage: 'render', severity: 'error', message: status.message, ...(at ? { location: at } : {}) }] };
+  return { state: 'error', diagnostics: [{ code: 'render-failed', stage: 'render', severity: 'error', message: failureText(status, !!at), ...(at ? { location: at } : {}) }] };
 }
