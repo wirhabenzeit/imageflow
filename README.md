@@ -36,6 +36,7 @@ This opens a temporary copy of the Photobook starter with hot reloading. Edits t
 npm run build          # build and type-check the app, templates and API examples
 npm run test:unit      # unit tests
 npm run test:unit -- layouts edit-bar   # only tests/layouts.test.ts and tests/edit-bar.test.ts
+npm run test:pr        # before a pull request that touches Swift or desktop code: the Mac tests it needs, with the result on its commit
 npm run test:desktop   # build, unit tests and hidden desktop suite
 # only the smokes the branch's changes touch (after `npm run build && node scripts/stage-desktop.mjs`):
 node scripts/run-smokes.mjs $(node scripts/smokes-for.mjs)
@@ -45,6 +46,8 @@ npm run package:mac    # package an ad-hoc-signed Mac app
 A native AppKit app is in progress in [`mac/`](mac/README.md).
 
 Desktop tests require Poppler (`brew install poppler`). See [Setup](docs/development/setup.md), [Testing and CI](docs/development/testing.md), and [Releasing](docs/releasing.md) for packaging, signing and release checks.
+
+**Pull requests run no Mac tests on GitHub.** Before you open or update one that touches Swift or desktop code, push the branch and run `npm run test:pr` on a Mac. Without a green `local/…` status on its last commit such a pull request is not ready to merge ([the rule](docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac)).
 
 ## Documentation
 

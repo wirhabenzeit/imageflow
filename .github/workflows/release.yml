@@ -60,7 +60,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     environment: release
-    # About half an hour.
+    # About three quarters of an hour.
     timeout-minutes: 90
     env:
       IMAGEFLOW_HIDE_WINDOW: '1'
@@ -102,9 +102,11 @@ jobs:
         run: brew install poppler
       - name: Build local app without release credentials
         run: npm run package:mac
-      # The checks of the Packaged app workflow, which nobody has to have run for this commit.
+      # All steps of the Packaged app workflow, which nobody has to have run for this commit. A failure ends the release with nothing signed.
       - name: Test the app before anything is signed
         run: npm run test:packaged:existing
+      - name: Run the desktop smoke tests before anything is signed
+        run: node scripts/mac-suites.mjs desktop
       # From one Electron version to another: four versions with an ID of their own, which are signed below and never published (docs/releasing.md, Automated signed upgrade test).
       - name: Prepare the versions of the upgrade test
         run: node scripts/upgrade-fixtures.mjs prepare
@@ -169,8 +171,8 @@ jobs:
     needs: version
     if: needs.version.outputs.app == 'native'
     runs-on: macos-latest
-    # About forty minutes: two builds, of which the development build is what the check of an update runs.
-    timeout-minutes: 90
+    # About an hour: the release build, the Swift tests without a cache, and the development build, which the check of an update runs.
+    timeout-minutes: 120
     env:
       IMAGEFLOW_HIDE_WINDOW: '1'
     steps:
@@ -192,10 +194,10 @@ jobs:
       # An artifact by itself keeps neither links nor which files are programs.
       - name: Pack the unsigned app and its debug information
         run: COPYFILE_DISABLE=1 tar -C .build/mac-release -czf .build/ImageFlow-unsigned.tar.gz ImageFlow.app ImageFlow.app.dSYM "ImageFlow Helper.dSYM" "ImageFlowThumbnail.appex.dSYM"
-      # The checks of the Packaged app workflow, which nobody has to have run for this commit. They run copies of the app packed above, and the job uploads nothing unless they pass,
+      # All steps of the Packaged app workflow, which nobody has to have run for this commit. The checks run copies of the app packed above, and the job uploads nothing unless they pass,
       # so nothing is signed that failed one.
-      - name: Build the development app that the checks compare and update
-        run: bash mac/build.sh
+      - name: Run the Swift tests and build the development app that the checks compare and update
+        run: node scripts/mac-suites.mjs swift
       - name: Test the release build
         run: node mac/checks/release.mjs --built
       - name: Test an update of the app
