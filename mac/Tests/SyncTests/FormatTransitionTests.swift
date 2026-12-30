@@ -348,11 +348,19 @@ final class FormatTransitionTests: EngineTestCase {
             let first = try diverged(await one.engine.sync()), second = try diverged(await other.engine.sync()), otherEngine = other.engine!
             let (mine, theirs) = try await together(one, { try await one.engine.resolve(first.id, choices: MergeChoices(defaultSide: .local)) }, { try await otherEngine.resolve(second.id, choices: MergeChoices(defaultSide: isAlike ? .remote : .local)) })
             try inSync(theirs)
-            // Of two decisions the user is asked for the one that counts.
-            if isAlike { try inSync(mine) } else { try await inSync(one.engine.resolve(diverged(mine).id, choices: MergeChoices(defaultSide: .remote))) }
+            // Of two decisions the user is asked for the one that counts. Both merges have the time of the fork's last version, so their order is that of their IDs, which are others in each run. It is the same
+            // for every Mac, and where the user takes what the remote has, the last of its versions counts.
+            var title = "Mine"
+            if isAlike { try inSync(mine) } else {
+                let divergence = try diverged(mine), tips = try await tips()
+                XCTAssertEqual(Set(tips.map(\.title.text)), ["Mine", "Theirs"])
+                XCTAssertEqual(Set(tips.map(\.createdAt)).count, 1)
+                title = try XCTUnwrap(tips.last).title.text
+                try await inSync(one.engine.resolve(divergence.id, choices: MergeChoices(defaultSide: .remote)))
+            }
             for mac in [other, one] { try await inSync(mac.engine.sync()) }
             for mac in [one, other] {
-                XCTAssertEqual([try mac.title(), try mac.caption("segla"), try mac.text("texts/arrival.md")], [isAlike ? "Mine" : "Theirs", "Of one", "Of the other.\n"], "\(mac.name), \(isAlike)")
+                XCTAssertEqual([try mac.title(), try mac.caption("segla"), try mac.text("texts/arrival.md")], [title, "Of one", "Of the other.\n"], "\(mac.name), \(isAlike)")
                 XCTAssertEqual(try copies(mac), [])
             }
             try await assertSame(one, other)
