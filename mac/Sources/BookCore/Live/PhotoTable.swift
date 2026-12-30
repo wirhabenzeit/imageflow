@@ -2,8 +2,6 @@
 public final class PhotoTable: Sendable {
     public let record: Record
     private let index: [ExactString: Int]
-    /// A photo that is no file: book format 4.
-    let namesOtherSources: Bool
     /// Whether every entry records its source the way the app writes it (see `restored`).
     private let isInAppForm: Bool
 
@@ -12,23 +10,19 @@ public final class PhotoTable: Sendable {
         let record = Record(photos)
         self.record = record
         index = Self.index(of: record)
-        namesOtherSources = Self.namesOtherSources(record)
         isInAppForm = photos.allValues.compactMap(\.object).allSatisfy(Self.isInAppForm)
     }
     /// Made of entries that are checked already. `isInAppForm` may be false for photos that are; the way back is slower then.
     private init(_ record: Record, index: [ExactString: Int]?, isInAppForm: Bool) {
         self.record = record
         self.index = index ?? Self.index(of: record)
-        namesOtherSources = Self.namesOtherSources(record)
         self.isInAppForm = isInAppForm
     }
     private static func index(of record: Record) -> [ExactString: Int] {
         Dictionary(record.entries.enumerated().map { ($0.element.key, $0.offset) }, uniquingKeysWith: { _, last in last })
     }
-    private static func namesOtherSources(_ record: Record) -> Bool { record.entries.contains { $0.value.record?["path"]?.text == nil } }
     private static func isInAppForm(_ photo: JObject) -> Bool {
-        if photo.has("path") { return photo["linked"]?.bool != false }
-        return SourceLocator(photo).map { Record($0.relocating(photo)) == Record(photo) } ?? true
+        SourceLocator(photo).map { Record($0.relocating(photo)) == Record(photo) } ?? true
     }
     /// One entry, checked the way the whole file is.
     private static func parsed(_ photo: JObject, _ id: ExactString) throws -> JObject {
@@ -57,7 +51,7 @@ public final class PhotoTable: Sendable {
     /// added since stay, and every photo is where it is now. Of `membership`, only those of the earlier state stay.
     ///
     /// Where a photo is gets written anew, so this can differ from the earlier state even if no photo changed since: the
-    /// app drops `linked: false`, and orders the keys of a Lightroom or Photos entry its way.
+    /// app orders the keys of a Lightroom or Photos entry its way.
     func restored(over now: PhotoTable, membership: [ExactString] = []) throws -> PhotoTable {
         guard isInAppForm && now.isInAppForm else { return try restoredWhole(over: now, membership: membership) }
         return self === now ? self : try restoredByEntry(over: now, membership: membership)

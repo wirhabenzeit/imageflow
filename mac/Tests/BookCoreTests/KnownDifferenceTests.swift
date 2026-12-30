@@ -66,8 +66,11 @@ final class KnownDifferenceTests: XCTestCase {
                 let edited = try book.applying(self.drag("one", #""box":"two""#)).book
                 XCTAssertEqual(try edited.restored(over: book).projectFile(), edited.projectFile())
                 XCTAssertEqual(try LiveBook(project: edited.projectFile(), photos: Array(self.photos.utf8), template: self.template()).projectFile(), edited.projectFile())
+                // A merge has the book as version 2 of the sync format does.
                 func version(_ later: String) throws -> BookVersion {
-                    BookVersion(project: try XCTUnwrap(JSONParser.parse(self.book(boxes: "{}", extra: #","later":"# + later).projectFile()).object), photos: try XCTUnwrap(JSONParser.parse(self.photos).object), content: JObject())
+                    let project = try XCTUnwrap(JSONParser.parse(self.book(boxes: "{}", extra: #","later":"# + later).projectFile()).object)
+                    project["schemaVersion"] = .number(1)
+                    return BookVersion(project: project, photos: try XCTUnwrap(JSONParser.parse(self.photos).object), content: JObject())
                 }
                 let merged = try mergeBooks(base: version(nested(depth)), local: version(nested(depth)), remote: version(nested(depth - 2)))
                 XCTAssertEqual(merged.project["later"].map(Value.init), try Value(JSONParser.parse(nested(depth - 2))))

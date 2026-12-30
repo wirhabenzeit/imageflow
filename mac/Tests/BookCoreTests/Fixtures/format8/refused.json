@@ -1,0 +1,26 @@
+{
+  "photos": [
+    { "path": "/Users/anna/a.jpg" },
+    { "path": "photos/a.jpg", "linked": true },
+    { "path": "photos/a.jpg", "linked": false },
+    { "path": "photos/a.jpg", "linked": { "name": "a.jpg" } },
+    { "linked": true },
+    { "linked": { "name": 1 } },
+    { "photos": { "cloud": "CLOUD-0001:001:x", "local": "LOCAL-1/L0/001" } },
+    { "caption": "No source" }
+  ],
+  "texts": [
+    "/Users/anna/a.md",
+    { "path": "/Users/anna/a.md", "linked": true },
+    { "path": "/Users/anna/a.md", "dialect": "obsidian" },
+    { "path": "texts/a.md", "linked": { "name": "a.md" } },
+    { "path": "texts/a.md" },
+    { "linked": { "name": "a.md" }, "dialect": "" }
+  ],
+  "files": [
+    "/Users/anna/a.gpx",
+    { "path": "/Users/anna/a.gpx", "linked": true },
+    { "path": "files/a.gpx", "linked": { "name": "a.gpx" } },
+    { "linked": "a.gpx" }
+  ]
+}

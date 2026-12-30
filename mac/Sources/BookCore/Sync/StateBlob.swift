@@ -81,7 +81,7 @@ public struct StateBlob {
         guard let blob = try SyncSchema.read(value, SyncSchema.stateBlob, version: version) else { throw SyncFormatError.unreadable }
         let project = blob.object("project") ?? JObject()
         // A book in a format of a newer version asks for an update too.
-        if BookSchema.isNewerFormat(project["schemaVersion"]) { throw SyncFormatError.newer }
+        if LegacySchema.isNewerFormat(project["schemaVersion"]) { throw SyncFormatError.newer }
         func map<T>(_ key: String, _ item: (JObject) -> T?) -> OrderedMap<T>? {
             blob.object(key).map { record in
                 var map = OrderedMap<T>()
@@ -103,7 +103,7 @@ public struct StateBlob {
     /// wrote the older form into the header.
     public func revision(for header: CommitHeader) throws -> String { try revision(named: header.bookStateRevision) }
     func revision(named expected: String) throws -> String {
-        guard let project = try? BookSchema.parseProject(.object(project)), let photos = try? BookSchema.parsePhotos(.object(photos)) else { throw SyncFormatError.notItsCommit }
+        guard let project = try? LegacySchema.parseProject(.object(project)), let photos = try? LegacySchema.parsePhotos(.object(photos)) else { throw SyncFormatError.notItsCommit }
         let revision = try StateRevision.of(project: project, photos: photos, content: content)
         if try sameBytes(revision, expected) || sameBytes(StateRevision.ofBetaMerge(project: project, photos: photos, content: content), expected) { return revision }
         throw SyncFormatError.notItsCommit

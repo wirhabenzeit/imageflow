@@ -42,8 +42,8 @@ final class EditReplay {
         bookID = try golden.text("bookID")
         project = try golden.base(golden.content.string("savedProject") == nil ? "project" : "savedProject")
         photos = try golden.base(golden.content.string("savedPhotos") == nil ? "photos" : "savedPhotos")
-        XCTAssertEqual(start.projectFile(), try project.apply(nil), "\(book): project.json saved as it was read")
-        XCTAssertEqual(start.photosFile(), try photos.apply(nil), "\(book): photos.json saved as it was read")
+        XCTAssertEqual(start.projectFile(), try converted(project: project.apply(nil)), "\(book): project.json saved as it was read")
+        XCTAssertEqual(start.photosFile(), try converted(photos: photos.apply(nil)), "\(book): photos.json saved as it was read")
     }
 
     func problem(_ item: JSON) throws -> String? {
@@ -66,7 +66,7 @@ final class EditReplay {
             if change?.isEmpty ?? true { idleHistory += 1 } else { redone += 1 }
         case "record":
             // The files the app hands over are those it wrote.
-            let next = try LiveBook(project: step.has("project") ? project.apply(step["project"]) : before.projectFile(), photos: step.has("photos") ? photos.apply(step["photos"]) : before.photosFile(), template: start.context.template)
+            let next = try LiveBook(project: step.has("project") ? converted(project: project.apply(step["project"])) : before.projectFile(), photos: step.has("photos") ? converted(photos: photos.apply(step["photos"])) : before.photosFile(), template: start.context.template)
             change = session.record(next, changesSources: step["changesSources"]?.bool ?? false, isUndoable: step["undoable"]?.bool ?? true)
             recorded += 1
         default:
@@ -80,6 +80,8 @@ final class EditReplay {
                 if let code = step.string("refused") { return "it is not refused with \(code)" }
                 if edit.change.isEmpty { idle += 1 } else { applied += 1 }
                 change = edit.change
+                // The file has the name that the book knows it by, and where it is the book does not say.
+                if edit.change.isEmpty, step["do"]?.array?.items.first?.object?.string("op") == "relocate_sources" { return wrongFiles(step, before, session.book, change) }
                 if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
                 if edit.unchanged.map(ExactString.init) != texts(step["unchanged"]) { return "unchanged: \(edit.unchanged)" }
                 if shown(.object(edit.references.object)) != shown(step["references"] ?? .record()) { return "the references are \(shown(.object(edit.references.object)))" }
@@ -102,8 +104,7 @@ final class EditReplay {
                 return isUntouched(before, session.book) ? nil : "a refused batch changed the book"
             }
         }
-        if let problem = wrongFile("project.json", session.book.projectFile(), project, step, "project", written: change?.project) { return problem }
-        if let problem = wrongFile("photos.json", session.book.photosFile(), photos, step, "photos", written: change?.photos) { return problem }
+        if let problem = wrongFiles(step, before, session.book, change) { return problem }
         // Reading the file it writes gives the book again, with its print format and the cover that one brings.
         let reread = try LiveBook(project: session.book.projectFile(), photos: session.book.photosFile(), template: start.context.template)
         if reread.projectFile() != session.book.projectFile() { return "the file does not give the same book when it is read" }
@@ -111,11 +112,19 @@ final class EditReplay {
         if reread.sheet(coverID)?.record != session.book.sheet(coverID)?.record { return "the cover is not that of the format" }
         return change.flatMap { ChangeCheck.problem($0, before, session.book) }
     }
-    private func wrongFile(_ name: String, _ made: [UInt8], _ base: LineBase, _ step: JObject, _ key: String, written: Bool?) -> String? {
-        if (written ?? false) != step.has(key) { return "\(name) is\(step.has(key) ? " not" : "") written" }
-        guard step.has(key) else { return nil }
-        guard let expected = try? base.apply(step[key]) else { return "the case cannot be read" }
-        return made == expected ? nil : "\(name) differs at \(difference(made, expected))"
+    private func wrongFiles(_ step: JObject, _ before: LiveBook, _ now: LiveBook, _ change: LiveChange?) -> String? {
+        wrongFile("project.json", before.projectFile(), now.projectFile(), project, step, "project", written: change?.project) { bytes in
+            // A book gets its ID with the first change of project.json, which was often only that of the format it needs.
+            let expected = try converted(project: bytes)
+            return now.id != nil ? expected : LineBase(String(decoding: expected, as: UTF8.self)).without("  \"bookId\": \"\(bookID)\",")
+        } ?? wrongFile("photos.json", before.photosFile(), now.photosFile(), photos, step, "photos", written: change?.photos, converted(photos:))
+    }
+    private func wrongFile(_ name: String, _ before: [UInt8], _ made: [UInt8], _ base: LineBase, _ step: JObject, _ key: String, written: Bool?, _ convert: ([UInt8]) throws -> [UInt8]) -> String? {
+        guard step.has(key) else { return written ?? false ? "\(name) is written" : nil }
+        guard let expected = try? convert(base.apply(step[key])) else { return "the case cannot be read" }
+        if made != expected { return "\(name) differs at \(difference(made, expected))" }
+        // Where a linked file is, what this Mac calls a photo, and the format that a book needs are not in the file any more: a step may have changed only that.
+        return (written ?? false) == (before != expected) ? nil : "\(name) is\(written ?? false ? "" : " not") written"
     }
     private func isUntouched(_ a: LiveBook, _ b: LiveBook) -> Bool { a.spreads.elementsEqual(b.spreads, by: ===) && a.cover === b.cover && a.params === b.params && a.photos === b.photos && a.id == b.id && a.hasSameProject(as: b) }
 }

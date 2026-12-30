@@ -37,8 +37,8 @@ final class SnapshotTests: XCTestCase {
         let blob: StateBlob
         do { blob = try read() } catch let error as SyncFormatError { return .string("\(error)") }
         let result = JObject([("digest", .string((try? blob.encoded().digest) ?? "throws"))])
-        guard let project = try? BookSchema.parseProject(.object(blob.project)) else { return .object(result) }
-        if let photos = try? BookSchema.parsePhotos(.object(blob.photos)) {
+        guard let project = try? LegacySchema.parseProject(.object(blob.project)) else { return .object(result) }
+        if let photos = try? LegacySchema.parsePhotos(.object(blob.photos)) {
             let revision = try? StateRevision.of(project: project, photos: photos, content: blob.content)
             result["revision"] = .string(revision ?? "throws")
             if let revision { XCTAssertEqual(try blob.revision(named: revision), revision) }
@@ -53,9 +53,9 @@ final class SnapshotTests: XCTestCase {
     // MARK: What is refused
 
     private let digest = String(repeating: "a", count: 64)
-    private func book(texts: String, extra: String = "") throws -> BookManifests {
+    private func book(texts: String, extra: String = "") throws -> LegacyBook {
         let project = #"{"schemaVersion":1,"title":"T","template":{"id":"t","version":"1"},"params":{},"texts":"# + texts + #","files":{"route":"files/route.gpx"},"spreads":[]"# + extra + "}"
-        return try BookSchema.load(project: Array(project.utf8), photos: Array("{}".utf8))
+        return try LegacySchema.load(project: Array(project.utf8), photos: Array("{}".utf8))
     }
     private func assertRefused(_ expected: SnapshotRefused, line: UInt = #line, _ make: () throws -> Void) { XCTAssertThrowsError(try make(), line: line) { XCTAssertEqual($0 as? SnapshotRefused, expected, line: line) } }
 
@@ -97,7 +97,7 @@ final class SnapshotTests: XCTestCase {
     /// The snapshot before 1.0.0-beta.33 names a merge by another form of its revision; what is recorded is the current one.
     func testACommitOfAnOlderMergeIsTaken() throws {
         let photos = #"{"p":{"lightroom":{"catalog":"CATALOG-0001","uuid":"UUID-0000-1"}}}"#, project = #"{"schemaVersion":4,"title":"T","template":{"id":"t","version":"1"},"params":{},"spreads":[]}"#
-        let state = try SyncState(BookSchema.load(project: Array(project.utf8), photos: Array(photos.utf8)), files: [:], template: [:]), blob = try state.snapshot(following: []).blob
+        let state = try SyncState(LegacySchema.load(project: Array(project.utf8), photos: Array(photos.utf8)), files: [:], template: [:]), blob = try state.snapshot(following: []).blob
         XCTAssertNotEqual(state.revision, state.betaMergeRevision)
         func header(_ revision: String) throws -> CommitHeader {
             try CommitHeader(commitID: "11111111-2222-4333-8444-555555555555", bookID: "11111111-2222-4333-8444-555555555555", parents: [], bookStateRevision: revision, createdAt: "2026-12-01T10:20:30Z", title: "T", stateDigest: digest)

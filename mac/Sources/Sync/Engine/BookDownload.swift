@@ -74,7 +74,7 @@ public struct BookDownload: Sendable {
         if let templates { await fetchTemplateBundle(TemplateTransfer(templates), of: files, bookID, from: own) }
 
         let made = PortableManifests.adopted(project: blob.project, photos: blob.photos, here: nil)
-        let manifests = try BookSchema.load(project: JSONText.file(made.project), photos: JSONText.file(made.photos))
+        let manifests = try LegacySchema.load(project: JSONText.file(made.project), photos: JSONText.file(made.photos))
         let facts = JObject(PulledFacts.merged(photos: blob.photos, here: nil, remote: blob.facts, keepLocal: []).compactMap { id, fact in fact.map { (id, .object($0)) } })
         var record = SyncedRecord(commitId: tip.commitID, bookId: bookID, bookStateRevision: revision, stateDigest: tip.stateDigest)
         for (id, digest) in PushedFacts.digests(blob.facts) { record.photoDigests[id.text] = digest }

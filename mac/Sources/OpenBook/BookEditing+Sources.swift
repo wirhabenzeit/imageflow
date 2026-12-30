@@ -28,7 +28,7 @@ extension BookEditing {
         let (words, files, _, _) = try await take([path], mode: mode, dragged: [])
         if let new = files.first(where: { $0.kind == .file }) { return new.id }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
-        guard let known = sources.files.first(where: { ($0.isLinked ? $0.path : book.url(of: $0.path).resolvingSymlinksInPath().path) == real }) else { throw SourceFailure(errorDescription: words) }
+        guard let known = sources.files.first(where: { $0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } == real }) else { throw SourceFailure(errorDescription: words) }
         return known.id
     }
     private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {

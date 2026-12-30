@@ -28,9 +28,9 @@ extension Merger {
     }
 
     func splitPhotoEntry(_ entry: JObject) -> (locator: JObject, portable: JObject, meta: JObject) {
-        let fields = SourceLocator(entry)?.fields ?? ["path", "linked"], locator = JObject(), portable = JObject(), meta = JObject()
+        let fields = LegacyLocator(entry)?.fields ?? ["path", "linked"], locator = JObject(), portable = JObject(), meta = JObject()
         for (key, value) in entry.entries { if fields.contains(ExactString(key)) { locator[key] = value } else { meta[key] = value } }
-        for (key, value) in SourceLocator.portable(entry).entries where !meta.has(key) { portable[key] = value }
+        for (key, value) in LegacyLocator.portable(entry).entries where !meta.has(key) { portable[key] = value }
         return (locator, portable, meta)
     }
 
@@ -38,7 +38,7 @@ extension Merger {
         let result = JObject()
         for id in unionKeys(base, local, remote) {
             let b = base[id]?.object, l = local[id]?.object, r = remote[id]?.object
-            let bp = b.map(SourceLocator.portable), lp = l.map(SourceLocator.portable), rp = r.map(SourceLocator.portable), place = "Photo “\(id)”"
+            let bp = b.map(LegacyLocator.portable), lp = l.map(LegacyLocator.portable), rp = r.map(LegacyLocator.portable), place = "Photo “\(id)”"
             func put(_ entry: JObject?) { if let entry { result[id] = .object(entry) } }
             if same(lp, rp) { put(prefer == .local ? l ?? r : r ?? l); continue }
             if same(lp, bp) { put(r); continue }

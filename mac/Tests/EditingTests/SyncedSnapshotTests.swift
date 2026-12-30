@@ -12,7 +12,7 @@ final class SyncedSnapshotTests: EditingTestCase {
     /// A book folder as this Mac would send it.
     private func state(_ folder: URL) throws -> SyncState {
         func bytes(_ name: String) throws -> [UInt8] { Array(try Data(contentsOf: folder.appendingPathComponent(name))) }
-        let manifests = try BookSchema.load(project: bytes("project.json"), photos: bytes("photos.json"))
+        let manifests = try LegacySchema.load(project: bytes("project.json"), photos: bytes("photos.json"))
         let content = try BookContent.read(folder.path, owned: SyncState.ownedFiles(of: manifests.project))
         func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
             var readings: [ExactString: FileReading] = [:]
@@ -97,7 +97,7 @@ final class SyncedSnapshotTests: EditingTestCase {
         var linked = project, texts = project["texts"] as? [String: Any] ?? [:]
         texts["elsewhere"] = ["linked": true, "path": "/Users/me/elsewhere.md"]
         linked["texts"] = texts
-        let bytes = try BookSchema.load(project: Array(JSONSerialization.data(withJSONObject: linked)), photos: Array(book.file("photos.json"))).project
+        let bytes = try LegacySchema.load(project: Array(JSONSerialization.data(withJSONObject: linked)), photos: Array(book.file("photos.json"))).project
         try Data(JSONText.file(bytes)).write(to: book.folder.appendingPathComponent("project.json"))
 
         let again = try await open(book.folder, book.rules)

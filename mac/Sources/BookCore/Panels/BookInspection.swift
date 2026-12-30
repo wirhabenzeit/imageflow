@@ -141,7 +141,7 @@ public struct BookInspection: Sendable {
         func documents(_ section: Section, _ kind: ExactString) -> [Record] {
             (section.value.record?.entries ?? []).map { entry in
                 let own = entry.value.record
-                return Record(["kind": .text(kind), "id": .text(entry.key), "path": entry.value.text.map(Value.text) ?? own?["path"], "linked": .bool(own?["linked"]?.isTrue == true),
+                return Record(["kind": .text(kind), "id": .text(entry.key), "path": entry.value.text.map(Value.text) ?? own?["path"], "linked": own?["linked"],
                                "usage": kind == "text" ? uses(.text, entry.key) : nil])
             }
         }

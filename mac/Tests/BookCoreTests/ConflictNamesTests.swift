@@ -68,7 +68,7 @@ final class ConflictNamesTests: XCTestCase {
             return [merged.names.summary(conflict, .local), merged.names.summary(conflict, .remote)]
         }
         let first = #""p1":{"path":"photos/p1.jpg"}"#
-        XCTAssertEqual(try sides(#"{\#(first),"p2":{"path":"/a/Trip/IMG_1.jpg","linked":true},"p3":{"path":"/a/Home/IMG_1.jpg","linked":true}}"#), ["Photo “IMG_1.jpg” (Trip)", "Photo “IMG_1.jpg” (Home)"])
+        XCTAssertEqual(try sides(#"{\#(first),"p2":{"path":"/a/Trip/IMG_1.jpg","linked":true},"p3":{"path":"/a/Home/IMG_1.jpg","linked":true}}"#), ["Photo “IMG_1.jpg” (p2)", "Photo “IMG_1.jpg” (p3)"])
         let owned = #"{\#(first),"p2":{"path":"photos/p2/IMG_1.jpg"},"p3":{"path":"photos/p3/IMG_1.jpg"}}"#
         XCTAssertEqual(try sides(owned, #"{"p2":{"captured":{"dateTime":"2024-07-11T10:03:00","offset":null}},"p3":{"captured":{"dateTime":"2024-07-12T10:03:00","offset":null}}}"#),
                        ["Photo “IMG_1.jpg” (taken 2024-07-11 10:03:00)", "Photo “IMG_1.jpg” (taken 2024-07-12 10:03:00)"])

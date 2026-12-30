@@ -32,7 +32,7 @@ public struct BookSources: Equatable, Sendable {
         public let id: String
         /// `package`, `linked`, `lightroom` or `photos`; nil for a source this version does not know.
         public let provider: String?
-        /// Of a file: where it is.
+        /// Of a file in the book: where it is in the book's folder.
         public let path: String?
         /// The one the book gave it, which may be empty; nil where its library's counts.
         public let title: String?
@@ -43,10 +43,14 @@ public struct BookSources: Equatable, Sendable {
         public let use: Use
     }
     public struct Document: Equatable, Sendable {
-        public let id: String, path: String, isLinked: Bool
+        public let id: String
+        /// Where it is in the book's folder; nil for one that is linked.
+        public let path: String?
+        public var isLinked: Bool { path == nil }
+        /// The name of its file, as far as that is known.
+        public let fileName: String
         /// What a text is written in besides Markdown.
         public let dialect: String?
-        public var fileName: String { BookSources.readable(path) }
         public let use: Use
     }
     /// In the order they were added.
@@ -131,8 +135,10 @@ extension LiveBook {
         func documents(_ section: Section, _ kind: BookSources.Kind) -> [BookSources.Document] {
             (section.value.record?.entries ?? []).compactMap { entry in
                 let own = entry.value.record
-                guard let path = entry.value.text ?? own?["path"]?.text else { return nil }
-                return .init(id: entry.key.text, path: path.text, isLinked: own?["linked"]?.isTrue == true, dialect: own?["dialect"]?.text?.text, use: uses[kind]?[entry.key] ?? .init())
+                let path = entry.value.text ?? own?["path"]?.text, linked = own?["linked"]?.record
+                guard path != nil || linked != nil else { return nil }
+                let name = path.map { BookSources.readable($0.text) } ?? SourceLocator.name(linked?.object["name"]) ?? entry.key.text
+                return .init(id: entry.key.text, path: path?.text, fileName: name, dialect: own?["dialect"]?.text?.text, use: uses[kind]?[entry.key] ?? .init())
             }
         }
         return BookSources(
@@ -154,11 +160,16 @@ extension SourceLocator {
         switch self { case .package: return "package"; case .linked: return "linked"; case .lightroom: return "lightroom"; case .photos: return "photos" }
     }
     var path: String? {
-        switch self { case .package(let path), .linked(let path): return path; case .lightroom, .photos: return nil }
+        if case .package(let path) = self { return path }
+        return nil
     }
     /// What it offers as a name; nil if that is only the photo's ID.
     var name: String? {
-        switch self { case .package(let path), .linked(let path): return BookSources.readable(path); case .lightroom(_, _, let name), .photos(_, _, let name): return name }
+        switch self {
+        case .package(let path): return BookSources.readable(path)
+        case .linked(let members): return Self.name(members["name"]).map(BookSources.readable)
+        case .lightroom(_, _, let name), .photos(_, let name): return name
+        }
     }
 }
 

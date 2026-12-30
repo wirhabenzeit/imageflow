@@ -50,21 +50,11 @@ public struct LiveBook: Sendable {
         unknownLast = try unknown.filter { integerKey($0) == nil }.map(section)
     }
 
-    /// `bookFormatOf`
-    public var format: Int {
-        let traits = spreads.reduce(into: Sheet.Traits()) { $0.formUnion($1.traits) }
-        if traits.contains(.sets) { return 7 }
-        if texts.value.record?.entries.contains(where: { $0.value.record?["dialect"]?.text?.text.isEmpty == false }) == true { return 6 }
-        if traits.contains(.turned) || cover?.traits.contains(.turned) == true { return 5 }
-        if photos.namesOtherSources { return 4 }
-        if cover != nil { return 3 }
-        return traits.contains(.pages) ? 2 : 1
-    }
     /// The file in the book that each of its texts is, by the text's ID. A linked text is somewhere else.
     public var textFiles: [ExactString: ExactString] {
         var files: [ExactString: ExactString] = [:]
         for text in texts.value.record?.entries ?? [] {
-            if let path = text.value.text { files[text.key] = path } else if let place = text.value.record, place["linked"]?.isTrue != true { files[text.key] = place["path"]?.text }
+            if let path = text.value.text { files[text.key] = path } else { files[text.key] = text.value.record?["path"]?.text }
         }
         return files
     }
@@ -104,7 +94,7 @@ public struct LiveBook: Sendable {
 
     /// Whether project.json would be the same.
     func hasSameProject(as other: LiveBook) -> Bool {
-        id == other.id && format == other.format && hasSameSettings(as: other) && params.isSame(as: other.params) && texts.isSame(as: other.texts) && files.isSame(as: other.files)
+        id == other.id && hasSameSettings(as: other) && params.isSame(as: other.params) && texts.isSame(as: other.texts) && files.isSame(as: other.files)
             && (cover === other.cover || cover?.record == other.cover?.record)
             && spreads.count == other.spreads.count && zip(spreads, other.spreads).allSatisfy { $0.isSame(as: $1) }
     }
@@ -120,7 +110,7 @@ public struct LiveBook: Sendable {
     /// project.json, put together from the JSON that sheets and sections keep.
     public func projectFile() -> [UInt8] {
         var members: [[UInt8]] = unknownFirst.map(\.json)
-        members.append(Array("\"schemaVersion\": \(format)".utf8))
+        members.append(Array("\"schemaVersion\": \(BookSchema.newestFormat)".utf8))
         members.append(titleSection.json)
         if let id { members.append(Section("bookId", .text(id)).json) }
         members += settings.map(\.json)
@@ -227,7 +217,7 @@ func withDialect(of then: JSON, _ now: JSON) -> JSON {
     guard let reference = now.object else { return dialect.map { .record([("path", now), ("dialect", $0)]) } ?? now }
     let rest = reference.shallowCopy()
     rest["dialect"] = dialect
-    if dialect == nil, rest["linked"]?.bool != true, rest.count == 1, let path = rest["path"] { return path }
+    if dialect == nil, rest.count == 1, let path = rest["path"] { return path }
     return .object(rest)
 }
 

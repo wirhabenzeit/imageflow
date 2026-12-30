@@ -25,7 +25,7 @@ struct StagedSnapshot: StagedState, @unchecked Sendable {
         let facts = PulledFacts.merged(photos: try Self.index(photos), here: here.map(Array.init), remote: blob.facts, keepLocal: keepLocal)
         return Dictionary(try facts.map { ($0.id, try $0.fact.map { Data(try CanonicalJSON.bytes(.object($0))) }) }) { one, _ in one }
     }
-    private static func index(_ photos: Data) throws -> JObject { try BookSchema.parsePhotos(JSONParser.parse(Array(photos))) }
+    private static func index(_ photos: Data) throws -> JObject { try LegacySchema.parsePhotos(JSONParser.parse(Array(photos))) }
 }
 
 struct StagedSnapshots: StagedStateReader {
@@ -34,7 +34,7 @@ struct StagedSnapshots: StagedStateReader {
             throw BookError.unreadable(file: "The new version", reason: "This book was synced by a newer version of ImageFlow than this one. Update ImageFlow to open it.")
         }
     }
-    func check(project: Data, photos: Data) throws { _ = try BookSchema.load(project: Array(project), photos: Array(photos)) }
+    func check(project: Data, photos: Data) throws { _ = try LegacySchema.load(project: Array(project), photos: Array(photos)) }
     func ownedFiles(_ project: Data) throws -> [String] { try SyncedSnapshot.ownedFiles(project) }
     func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
         try SyncedSnapshot.stateRevision(project: project, photos: photos, files: files, template: template)

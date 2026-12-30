@@ -20,9 +20,9 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
     }
 
     public func manifests(project here: Data, photos herePhotos: Data) throws -> (project: Data, photos: Data) {
-        let old = try BookSchema.load(project: Array(here), photos: Array(herePhotos))
+        let old = try LegacySchema.load(project: Array(here), photos: Array(herePhotos))
         let adopted = PortableManifests.adopted(project: project, photos: photos, here: old)
-        let new = try BookSchema.load(project: JSONText.file(adopted.project), photos: JSONText.file(adopted.photos))
+        let new = try LegacySchema.load(project: JSONText.file(adopted.project), photos: JSONText.file(adopted.photos))
         func bytes(_ new: JObject, _ old: JObject, _ file: Data) throws -> Data {
             try CanonicalJSON.bytes(.object(new)) == CanonicalJSON.bytes(.object(old)) ? file : Data(JSONText.file(keepsOrder ? PortableManifests.ordered(new, like: old) : new))
         }
@@ -31,7 +31,7 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
 
     public func ownedFiles(_ project: Data) throws -> [String] { try Self.ownedFiles(project) }
     static func ownedFiles(_ project: Data) throws -> [String] {
-        SyncState.ownedFiles(of: try BookSchema.parseProject(JSONParser.parse(Array(project))))
+        SyncState.ownedFiles(of: try LegacySchema.parseProject(JSONParser.parse(Array(project))))
     }
 
     public func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
@@ -41,7 +41,7 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
         func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
             Dictionary(files.map { (ExactString($0.key), $0.value.reading) }) { one, _ in one }
         }
-        let manifests = try BookSchema.load(project: Array(project), photos: Array(photos))
+        let manifests = try LegacySchema.load(project: Array(project), photos: Array(photos))
         return try SyncState(manifests, files: readings(files), template: readings(template)).revision
     }
 }

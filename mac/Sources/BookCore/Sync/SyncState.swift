@@ -15,7 +15,7 @@ public enum FileReading: Equatable, Sendable {
 /// A book as it is on this Mac, ready to be compared with a remote and to be sent (`captureBookState` of
 /// desktop/revisions.ts, without the disk).
 public struct SyncState {
-    /// As `BookSchema` reads them.
+    /// As `LegacySchema` reads them.
     public let project: JObject, photos: JObject
     /// The digest of every text and file in the book that it refers to, and of every template file.
     public let content: JObject
@@ -40,7 +40,7 @@ public struct SyncState {
     /// link in the template is no part of the book, and the revision is the same without it. A file of the template that is
     /// missing was listed a moment ago, so the template is just being changed: that throws. Of a text or file both mean that
     /// it is missing here.
-    public init(_ manifests: BookManifests, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
+    public init(_ manifests: LegacyBook, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
         project = manifests.project
         photos = manifests.photos
         let content = JObject()
@@ -68,7 +68,7 @@ public struct SyncState {
 
     /// The state as this Mac's side of a merge.
     public var portable: BookVersion {
-        let manifests = PortableManifests.portable(project: BookSchema.withFormat(project, photos), photos: photos)
+        let manifests = PortableManifests.portable(project: LegacySchema.withFormat(project, photos), photos: photos)
         return BookVersion(project: manifests.project, photos: manifests.photos, content: content)
     }
 
@@ -90,8 +90,8 @@ public struct SyncState {
     private static func givesBack(_ bytes: [UInt8], _ digest: String, _ revision: String) -> Bool {
         guard let read = try? StateBlob.read(bytes, digest: digest), let own = try? read.revision(named: revision), sameBytes(own, revision) else { return false }
         let adopted = PortableManifests.adopted(project: read.project, photos: read.photos, here: nil)
-        guard let photos = try? BookSchema.parsePhotos(.object(adopted.photos)), let project = try? BookSchema.parseProject(.object(adopted.project)),
-              let written = try? BookSchema.load(project: JSONText.file(BookSchema.withFormat(project, photos)), photos: JSONText.file(photos)) else { return false }
+        guard let photos = try? LegacySchema.parsePhotos(.object(adopted.photos)), let project = try? LegacySchema.parseProject(.object(adopted.project)),
+              let written = try? LegacySchema.load(project: JSONText.file(LegacySchema.withFormat(project, photos)), photos: JSONText.file(photos)) else { return false }
         return (try? StateRevision.of(project: written.project, photos: written.photos, content: read.content)).map { sameBytes($0, revision) } ?? false
     }
 }

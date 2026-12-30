@@ -49,7 +49,7 @@ extension Merger {
 
         let photos = mergePhotos(base.photos, local.photos, remote.photos)
         func parsedProject() throws -> JObject {
-            do { return try BookSchema.parseProject(.object(project)) } catch let e as DocumentError { throw MergeRefused("Merged project.json failed validation: " + e.localizedDescription) }
+            do { return try LegacySchema.parseProject(.object(project)) } catch let e as DocumentError { throw MergeRefused("Merged project.json failed validation: " + e.localizedDescription) }
         }
         let known = { (a: JObject?, b: JObject?, c: JObject?) in Set(unionKeys(a, b, c).map(ExactString.init)) }
         let refs = referencedIDs(try parsedProject(), photos: known(base.photos, local.photos, remote.photos), texts: known(bTexts, lTexts, rTexts), files: known(bFiles, lFiles, rFiles))
@@ -59,8 +59,8 @@ extension Merger {
         stripDeletedReferences(project)
 
         let finalPhotos: JObject
-        do { finalPhotos = try BookSchema.parsePhotos(.object(photos)) } catch let e as DocumentError { throw MergeRefused("Merged photos.json failed validation: " + e.localizedDescription) }
-        let finalProject = BookSchema.withFormat(try parsedProject(), finalPhotos)
+        do { finalPhotos = try LegacySchema.parsePhotos(.object(photos)) } catch let e as DocumentError { throw MergeRefused("Merged photos.json failed validation: " + e.localizedDescription) }
+        let finalProject = LegacySchema.withFormat(try parsedProject(), finalPhotos)
         return MergedBook(project: finalProject, photos: finalPhotos, content: mergeContent(finalProject, base.content, local.content, remote.content, texts), conflicts: conflicts)
     }
 }
