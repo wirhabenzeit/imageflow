@@ -1,4 +1,4 @@
-import { authoringSnapshotState } from './authoring-sdk';
+import { authoringSnapshotState } from '../scripts/authoring-sdk';
 import { layoutFootprint } from '../src/layouts';
 import type { FileSourceEntry } from '../src/source-locations';
 import { sourceEntries, sourcePath, sourceLinked } from '../src/source-locations';

@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { TemplateImportError, templateFiles } from './template-library';
-import { authoringSnapshot } from './authoring-sdk';
+import { authoringSnapshot } from '../scripts/authoring-sdk';
 
 // `.imageflow-template` files: authored templateFiles plus an optional installed SDK snapshot. The archive is
 // deterministic (sorted names, fixed timestamps), so exporting the same template twice gives the same bytes, and

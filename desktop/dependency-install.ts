@@ -208,11 +208,11 @@ export async function rebuildTemplateDependencies(template: string, cache: strin
   // The generated SDK snapshot for code editors is refreshed from the installed app first, so the tsconfig written next
   // extends current host declarations; a book otherwise keeps the snapshot of the app that created it.
   if (options.authoringTypes) {
-    const { writeAuthoringSnapshot } = await import('./authoring-sdk');
+    const { writeAuthoringSnapshot } = await import('../scripts/authoring-sdk');
     await writeAuthoringSnapshot(template, options.authoringTypes);
   }
   if (options.authoringSkills) {
-    const { writeAgentSkill } = await import('./authoring-sdk');
+    const { writeAgentSkill } = await import('../scripts/authoring-sdk');
     await writeAgentSkill(dirname(template), options.authoringSkills);
   }
   if (install?.lockfile) await writeFile(join(template, 'package-lock.json'), install.lockfile);

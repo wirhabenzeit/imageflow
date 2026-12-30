@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { agentSkillFolder, authoringSnapshot, authoringSnapshotState, writeAgentSkill, writeAuthoringSnapshot } from '../desktop/authoring-sdk';
+import { agentSkillFolder, authoringSnapshot, authoringSnapshotState, writeAgentSkill, writeAuthoringSnapshot } from '../scripts/authoring-sdk';
 import { captureProjectInputs } from '../desktop/revisions';
 import { bundleTemplate } from '../desktop/project';
 import { templateHash } from '../desktop/template-library';

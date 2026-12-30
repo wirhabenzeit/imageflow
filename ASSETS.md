@@ -52,7 +52,7 @@ These keep their own licences, which are included next to them:
   `scripts/notices/starter-vendor.json`; `node scripts/generate-notices.mjs --starter-licences` writes the files from
   them, and a unit test (`tests/notices.test.ts`) fails when one is missing or differs.
 - React and csstype type declarations: MIT. Their folder, `template/.imageflow-sdk/`, is not in the repository: the
-  build writes it into each starter and the app writes it into every book it creates (`desktop/authoring-sdk.ts`),
+  build writes it into each starter and the app writes it into every book it creates (`scripts/authoring-sdk.ts`),
   each package with its `LICENSE`.
 
 ## Third-party software in the app

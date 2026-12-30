@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 
 final class AuthoringSDKTests: XCTestCase {
-    /// The digests are those that `authoringSnapshot` of desktop/authoring-sdk.ts has for the same files, so that neither app takes the other's for old.
+    /// The digests are those that `authoringSnapshot` of scripts/authoring-sdk.ts has for the same files, so that neither app takes the other's for old.
     func testTheFilesAreThoseOfTheElectronAppAndAreReplacedWhole() throws {
         let files = FileManager.default, work = files.temporaryDirectory.appendingPathComponent("authoring-sdk-" + UUID().uuidString)
         defer { try? files.removeItem(at: work) }

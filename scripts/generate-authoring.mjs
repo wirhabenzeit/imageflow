@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 
 // The runtime and standalone templates share this canonical SDK; snapshots are build output, never copied by hand.
-const result = await build({ entryPoints: ['desktop/authoring-sdk.ts'], bundle: true, write: false, platform: 'node', format: 'esm' });
+const result = await build({ entryPoints: ['scripts/authoring-sdk.ts'], bundle: true, write: false, platform: 'node', format: 'esm' });
 const { writeAuthoringSnapshot } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 const types = await mkdtemp(join(tmpdir(), 'imageflow-sdk-'));
 try {

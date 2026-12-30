@@ -97,7 +97,7 @@ import { TemplateTrust, trustedOrigins } from './template-trust';
 import { TemplateLibrarySyncController } from './template-library-sync-controller';
 import { ReleasedTemplates } from './released-templates';
 import { isTemplateArchive, templateArchiveExtension } from './template-archive';
-import { writeAgentSkill, writeAuthoringSnapshot } from './authoring-sdk';
+import { writeAgentSkill, writeAuthoringSnapshot } from '../scripts/authoring-sdk';
 import type { ImportPlan, ResolvedTemplate } from './template-library';
 import { describeImport, templatePicturePath, templatePictureURL } from '../src/library';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice, NewBookStart } from '../src/library';
