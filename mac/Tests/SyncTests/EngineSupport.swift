@@ -18,6 +18,7 @@ private struct EngineRules: BookRules {
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await rules.replay(step, direction, on: book, context: context)
     }
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         let edit = try JSONParser.parse(commands).object ?? JObject()
         var edits: [String: FileEdit] = [:]

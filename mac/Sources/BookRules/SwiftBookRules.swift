@@ -65,6 +65,12 @@ public actor SwiftBookRules: BookRules {
         declared = (template.template, UUID())
         states = []
     }
+    /// Read back and compared before it is handed over (`LegacyConversion`).
+    public nonisolated func conversion(of book: BookSnapshot) async throws -> BookConversion? {
+        guard let new = try LegacyConversion.files(project: Array(book.project), photos: Array(book.photos)) else { return nil }
+        return BookConversion(project: Data(new.project), photos: Data(new.photos), paths: new.locations.paths, locals: new.locations.locals)
+    }
+
     /// Asks the source unless it is being asked.
     private func read(for book: BookSnapshot) -> Task<Void, Error>? {
         guard declared == nil, let source else { return nil }

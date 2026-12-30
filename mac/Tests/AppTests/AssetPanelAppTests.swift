@@ -382,7 +382,7 @@ final class AssetPanelAppTests: AppTestCase {
         try await press("Create", book) { $0.stringValue = "The last day.md" }
         try await wait(for: "the window of the text") { !book.textEditors.windows.isEmpty }
         try await settled(book)
-        let id = try XCTUnwrap(book.textEditors.windows.first).key, file = try XCTUnwrap(path(texts()[id]))
+        let id = try XCTUnwrap(book.textEditors.windows.first).key, file = try XCTUnwrap(place(texts()[id]))
         XCTAssertEqual(Set(try texts().keys).subtracting(before), [id])
         XCTAssertEqual(file, "texts/\(id)-The last day.md")
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(file)), Data())
@@ -400,7 +400,7 @@ final class AssetPanelAppTests: AppTestCase {
         }
         try await settled(book)
         XCTAssertEqual(book.statusText, "Renamed to The first day.md.")
-        let renamed = try XCTUnwrap(path(texts()[id]))
+        let renamed = try XCTUnwrap(place(texts()[id]))
         XCTAssertTrue(renamed.hasSuffix("The first day.md"), renamed)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(renamed).path))
         XCTAssertEqual(book.editing.undoLabel, "New text")
@@ -575,11 +575,11 @@ final class AssetPanelAppTests: AppTestCase {
         try await press("Copy into Book", book, on: window)
         try await wait(for: "copies of all", within: 60) { book.showAssets(); return !model.items.isEmpty && model.items.allSatisfy { $0.provider == "package" } }
         try await settled(book)
-        let copied = try XCTUnwrap(path(manifest(folder)[pier]))
+        let copied = try XCTUnwrap(place(manifest(folder)[pier]))
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(copied)), picture)
         XCTAssertEqual(try Data(contentsOf: outside.pier), picture)
         XCTAssertEqual(book.editing.undoLabel, undo, "It is no step of Undo")
-        let own = folder.appendingPathComponent(try XCTUnwrap(path((project(of: folder)["texts"] as? [String: Any])?[note]))), words = "We left ==early==.\nTyped late."
+        let own = folder.appendingPathComponent(try XCTUnwrap(place((project(of: folder)["texts"] as? [String: Any])?[note]))), words = "We left ==early==.\nTyped late."
         XCTAssertEqual(try [own, outside.note].map { try String(contentsOf: $0, encoding: .utf8) }, [words, words])
         try await wait(for: "the editor on the copy") { editor.model.linkedPath == nil && editor.textView.string == words && editor.model.status == .saved }
         type(" And more.")
@@ -600,7 +600,7 @@ final class AssetPanelAppTests: AppTestCase {
         book.importFiles(paths: [outside.pier.path], mode: "copy")
         try await settled(book)
         let pier = try XCTUnwrap(manifest(folder).first { ($0.value as? [String: Any])?["path"].map { "\($0)".hasSuffix("pier.jpg") } == true || ($0.value as? String)?.hasSuffix("pier.jpg") == true }?.key)
-        let file = try XCTUnwrap(path(manifest(folder)[pier])), model = try await manage(book), window = try XCTUnwrap(book.assetManager?.window)
+        let file = try XCTUnwrap(place(manifest(folder)[pier])), model = try await manage(book), window = try XCTUnwrap(book.assetManager?.window)
         try await wait(for: "the photo in the list") { book.showAssets(); return model.items.contains { $0.id == "photo:" + pier } }
         model.selection = ["photo:" + pier]
         model.run(try XCTUnwrap(model.menu(for: model.selection).joined().first { $0.title == "Remove from Book" }))
@@ -622,7 +622,7 @@ final class AssetPanelAppTests: AppTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(old).path))
         book.editing.undo()
         try await settled(book)
-        XCTAssertEqual(try path(manifest(folder)[pier]), file)
+        XCTAssertEqual(try place(manifest(folder)[pier]), file)
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(file)), try Data(contentsOf: outside.pier))
         window.performClose(nil)
     }
@@ -659,15 +659,12 @@ private extension AssetPanelAppTests {
         try await settled(book)
         XCTAssertEqual(book.editing.refusals.count, 0, book.editing.refusals.words)
         let texts = try XCTUnwrap(project(of: folder)["texts"] as? [String: Any])
-        return (try XCTUnwrap(manifest(folder).first { path($0.value) == files.pier.path }?.key), try XCTUnwrap(texts.first { path($0.value) == files.note.path }?.key))
+        return (try XCTUnwrap(manifest(folder).first { place($0.value) == files.pier.lastPathComponent }?.key), try XCTUnwrap(texts.first { place($0.value) == files.note.lastPathComponent }?.key))
     }
     func manifest(_ folder: URL) throws -> [String: Any] {
         let data = try Data(contentsOf: folder.appendingPathComponent("photos.json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
-    /// An entry is the place alone, or has it beside other things.
-    func path(_ entry: Any?) -> String? { entry as? String ?? (entry as? [String: Any])?["path"] as? String }
-
     // MARK: The window
 
     func layout(_ book: BookWindowController) { book.bookWindow.contentView?.layoutSubtreeIfNeeded() }

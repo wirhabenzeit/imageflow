@@ -35,6 +35,7 @@ extension BookEditing {
     private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settleForSources()
+        try await readyToEdit()
         let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
         let (sources, book) = try await queue.sources()
         let found = await pictures.looking(at: files, links: mode == "link", isExplicit: mode != sources.importMode, accept: sources.fileTypes, in: book)
@@ -116,6 +117,7 @@ extension BookEditing {
             _ = try await say(operation, label: "Rename source")
             return said
         }
+        try await readyToEdit()
         // Any other file has both names until the book is saved.
         let copy = try await session.duplicate(resource: rename.from, as: rename.path)
         do { _ = try await say(operation, label: "Rename source") } catch {
@@ -132,6 +134,7 @@ extension BookEditing {
             throw SourceFailure(errorDescription: "Choose a text name of 1–100 characters without slashes.")
         }
         try await settleForSources()
+        try await readyToEdit()
         let empty = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-text-" + UUID().uuidString + ".md")
         try Data().write(to: empty)
         defer { try? FileManager.default.removeItem(at: empty) }

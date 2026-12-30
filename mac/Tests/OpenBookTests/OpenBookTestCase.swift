@@ -42,6 +42,13 @@ class OpenBookTestCase: XCTestCase {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/lists/book.json")
         return try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
     }
+    /// Before `open`: the book as ImageFlow 1.1 has it. Returns its two manifests.
+    @discardableResult
+    func makeLegacy() throws -> [Data] {
+        let golden = try Self.golden(), files = try ["project", "photos"].map { name in Data(try XCTUnwrap(golden.string("saved" + name.capitalized) ?? golden.string(name)).utf8) }
+        for (name, contents) in zip(["project.json", "photos.json"], files) { try contents.write(to: folder.appendingPathComponent(name)) }
+        return files
+    }
     func open() async throws -> BookEditing {
         let template = try XCTUnwrap(Self.golden().object("template"))
         let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))

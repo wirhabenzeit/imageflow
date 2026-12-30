@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowBookPages
+import ImageFlowLocations
 import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
@@ -196,6 +197,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let emptyBook = EmptyBookView()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
+    let conversionQuestion = ConversionSheet()
     /// What the user was told is not in the book, as it takes no edit.
     var toldNotTaken: Set<String> = []
     /// The book is being drawn for the first time.
@@ -845,6 +847,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
+        conversionQuestion.dismiss?()
         previews.end()
         editorBridge.end()
     }

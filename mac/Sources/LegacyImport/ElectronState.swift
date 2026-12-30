@@ -75,7 +75,7 @@ struct ElectronState: FormerBook {
     /// The history of saves; releases before ADR 0010 kept it inside the book.
     func ledger(of folder: String?) throws -> Data? {
         if let bytes = try state?.bytes("history/ledger.jsonl") { return bytes }
-        return try folder.flatMap { try StateFolder(existing: URL(fileURLWithPath: $0 + "/.imageflow/history")) }?.bytes("ledger.jsonl")
+        return try folder.flatMap(BookFormat.earlyFolder).flatMap { try StateFolder(existing: URL(fileURLWithPath: $0 + "/history")) }?.bytes("ledger.jsonl")
     }
 
     // MARK: - Who else has the book open
@@ -92,7 +92,7 @@ struct ElectronState: FormerBook {
     func isOpenNow(_ folder: String) throws -> Bool {
         let info = try BookFiles.info(folder, following: true)
         // Before ADR 0010 the lock was in the book.
-        let places = [state?.path, folder + "/.imageflow"].compactMap { $0 }.flatMap { [$0 + "/writer.lock", $0 + "/writer-lock-acquire/owner.json"] }
+        let places = [state?.path, BookFormat.earlyFolder(in: folder)].compactMap { $0 }.flatMap { [$0 + "/writer.lock", $0 + "/writer-lock-acquire/owner.json"] }
         return try places.contains { path in
             guard let bytes = try BookFiles.answer({ try BookFiles.read(path, maximum: 2048) }), let owner = JSONObject(bytes), let token = owner.string("token"),
                   let pid = owner.integer("pid").flatMap(Int32.init(exactly:)), pid > 0 else { return false }

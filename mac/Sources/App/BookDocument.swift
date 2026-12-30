@@ -83,6 +83,10 @@ final class BookDocument: NSDocument {
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
     private(set) var problem: BookError?
+    /// It is in a format of ImageFlow 1.1, and is converted before it is edited.
+    private(set) var isLegacy = false
+    /// The user has said that it is not to be edited.
+    private var isDeclined = false
     /// The book's own, which may be empty.
     private(set) var title = ""
     private var titled: BookRevision?, noted: (folder: URL, title: String)?
@@ -109,6 +113,7 @@ final class BookDocument: NSDocument {
         document.fileURL = current.snapshot.folder
         document.hasUndoManager = false
         await document.readTitle(current)
+        await document.readFormat()
         document.show(current)
         document.follow()
         document.sync = await DocumentSync.begin(setup.sync, document, opening)
@@ -132,6 +137,7 @@ final class BookDocument: NSDocument {
                     case .moved(let url), .found(let url): self?.follow(to: url)
                     case .conflict(let change): self?.conflictBegan(change)
                     case .conflictEnded: self?.conflictEnded()
+                    case .conversion, .reloaded: await self?.readFormat()
                     default: break
                     }
                 }
@@ -151,6 +157,10 @@ final class BookDocument: NSDocument {
         }
     }
 
+    private func readFormat() async {
+        (isLegacy, isDeclined) = await (session.isLegacy, session.isDeclined)
+        for book in books { book.statusBar.chrome.isClosedToEditing = isDeclined }
+    }
     private func readTitle(_ current: BookState) async {
         let revision = current.snapshot.revision
         if titled != revision {
@@ -408,6 +418,7 @@ final class BookDocument: NSDocument {
         books.append(book)
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
+        book.statusBar.chrome.isClosedToEditing = isDeclined
         // macOS opens it again with the app, by `BookDocumentController.restoreWindow`, which knows one window of a book. The windows of a check are never kept, whoever may open books again there.
         book.bookWindow.identifier = BookWindowState.window
         book.bookWindow.restorationClass = BookDocumentController.self

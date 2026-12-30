@@ -96,6 +96,31 @@ struct BookHistory: Sendable {
         }
     }
 
+    /// The book was converted from one format to another: a step that leads to the manifests of `old`, as one that took the version on disk does, leads to `new`. No step leads back to the old format.
+    mutating func convert(_ old: [String: Data], to new: [String: Data]) {
+        func converted(_ edits: [String: FileEdit]) -> [String: FileEdit]? {
+            var edits = edits
+            for path in BookPath.manifests {
+                guard case .write(let bytes)? = edits[path] else { continue }
+                if bytes == old[path], let own = new[path] { edits[path] = .write(own) } else if path == BookPath.project, BookFormat.isLegacy([path: bytes]) { return nil }
+            }
+            return edits
+        }
+        func reachable(_ steps: [BookStep]) -> [BookStep] {
+            var kept: [BookStep] = []
+            for step in steps.reversed() {
+                guard let undo = converted(step.undo), let redo = converted(step.redo) else { break }
+                var own = BookStep(label: step.label, undo: undo, redo: redo)
+                (own.takesSourcesBack, own.moved, own.dropped, own.run) = (step.takesSourcesBack, step.moved, step.dropped, step.run)
+                own.before = undo == step.undo ? step.before : nil
+                own.after = redo == step.redo ? step.after : nil
+                kept.append(own)
+            }
+            return kept.reversed()
+        }
+        (past, future) = (reachable(past), reachable(future))
+    }
+
     /// `paths` were changed outside. A step that touched one of them would take that change back, so it goes, and with
     /// it every step beyond, which is reached only through it. The two manifests refer to each other and count as one: a
     /// step of `project.json` alone could place a photo that `photos.json` no longer lists.

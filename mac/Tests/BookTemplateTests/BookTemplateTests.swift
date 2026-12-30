@@ -7,6 +7,7 @@ import ImageFlowBookTemplate
 final class BookTemplateTests: XCTestCase {
     private struct Rules: BookRules {
         func validate(_ book: BookSnapshot) async throws {}
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             BookChange(edits: ["project.json": .write(commands)], label: "Edit")
         }

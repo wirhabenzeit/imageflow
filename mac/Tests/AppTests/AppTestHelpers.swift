@@ -68,8 +68,8 @@ class AppTestCase: XCTestCase {
 
     static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
 
-    /// A copy of the starter book with the photos it lists (desktop/sample-book.mjs). `change`: of its project.json.
-    func starterBook(_ name: String = "Book", change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
+    /// A copy of the starter book with the photos it lists (desktop/sample-book.mjs). `change`: of its project.json. `isLegacy`: as ImageFlow 1.1 has it, so that the first edit asks.
+    func starterBook(_ name: String = "Book", isLegacy: Bool = false, change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
         let files = FileManager.default, sample = Self.repository.appendingPathComponent("sample"), book = folder.appendingPathComponent(name + ".imageflow", isDirectory: true)
         try files.copyItem(at: sample.appendingPathComponent("starter"), to: book)
         let photos = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: book.appendingPathComponent("photos.json"))) as? [String: [String: Any]])
@@ -83,10 +83,20 @@ class AppTestCase: XCTestCase {
         // As every book has it that ImageFlow has written.
         project["bookId"] = UUID().uuidString.lowercased()
         try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: book.appendingPathComponent("project.json"))
+        guard !isLegacy else { return book }
+        let converted = try XCTUnwrap(LegacyConversion.files(project: Array(Data(contentsOf: book.appendingPathComponent("project.json"))), photos: Array(Data(contentsOf: book.appendingPathComponent("photos.json")))))
+        try Data(converted.project).write(to: book.appendingPathComponent("project.json"))
+        try Data(converted.photos).write(to: book.appendingPathComponent("photos.json"))
         return book
     }
     func project(of book: URL) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: book.appendingPathComponent("project.json"))) as? [String: Any])
+    }
+
+    /// Where a photo, text or file is by its entry: its path in the book, or the name of a linked one.
+    func place(_ entry: Any?) -> String? {
+        let fields = entry as? [String: Any]
+        return entry as? String ?? fields?["path"] as? String ?? (fields?["linked"] as? [String: Any])?["name"] as? String
     }
 
     /// Opens a book as the Finder does, and waits until it can be edited.

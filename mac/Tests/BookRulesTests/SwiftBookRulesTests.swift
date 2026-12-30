@@ -198,6 +198,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Listing: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             if commands.first == UInt8(ascii: "{") { return try await rules.apply(commands, to: book, context: context) }
             let words = String(decoding: commands, as: UTF8.self).split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
@@ -239,6 +240,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Texts: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             let words = String(decoding: commands, as: UTF8.self).split(separator: " ", maxSplits: 2).map { String($0) }
             guard words[0] == "move" else { return BookChange(edits: [words[1]: .write(Data((words[2] + "\n").utf8))], label: "Text", undoable: words[0] == "write") }
@@ -442,6 +444,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Adding: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             guard commands.first == UInt8(ascii: ",") else { return try await rules.apply(commands, to: book, context: context) }
             let photos = try XCTUnwrap(JSONParser.parse(book.photos).object), added = try XCTUnwrap(JSONParser.parse(Data("{".utf8) + commands.dropFirst()).object)

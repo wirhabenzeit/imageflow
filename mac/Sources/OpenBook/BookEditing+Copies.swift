@@ -49,6 +49,7 @@ extension BookEditing {
         try await settleForSources()
         // A text that cannot be saved is better known before a long copying than after it.
         try await settleTexts(keys.map(Self.texts), holds: false)
+        try await readyToEdit()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in

@@ -213,7 +213,7 @@ final class TemplateLibraryTests: LibraryTestCase {
             let project = try XCTUnwrap(JSONSerialization.jsonObject(with: documents["project.json"]!) as? [String: Any]), spreads = project["spreads"] as! [[String: Any]]
             XCTAssertEqual(project["title"] as? String, "My trip")
             XCTAssertEqual(project["template"] as? [String: String], ["id": "travel", "version": "1.0.0", "hash": entry.hash])
-            XCTAssertEqual(project["schemaVersion"] as? Int, withOpenings ? 2 : 1)
+            XCTAssertEqual(project["schemaVersion"] as? Int, 8)
             guard withOpenings else { XCTAssertEqual(spreads.count, 0); continue }
             XCTAssertEqual(spreads.map { $0["definition"] as? String }, ["story", "page", "story"])
             XCTAssertEqual(spreads[0]["params"] as? [String: String], ["heading": "A \"trip\""])

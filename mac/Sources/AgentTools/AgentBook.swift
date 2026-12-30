@@ -292,7 +292,7 @@ public actor AgentBook {
                     }
                     return .agent(record: record.saved(report, sources: edit.sources), label: edit.savedAs)
                 }, mayCommit: { try wish.check() })
-                switch await queue.request(EditRequest(basedOn: edit.book.revision, edit: .operations(edit.operations), label: edit.label, context: edit.context), terms: terms) {
+                switch await queue.request(EditRequest(basedOn: edit.book.revision, edit: .operations(edit.operations), label: edit.label, context: edit.context), terms: terms, asks: false) {
                 case .applied(let applied):
                     do { return try await done(applied, edit.answer(judged.report), edit.settle, request, record) } catch is Discarded { continue }
                 case .unchanged(_, let history, _):

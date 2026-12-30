@@ -127,9 +127,17 @@ package enum BookFormat {
     private static let newestLegacy = 7
     /// Whether a book says itself where on this Mac its linked files are.
     package static func isLegacy(_ documents: [String: Data]) -> Bool { version(documents).map { $0 <= newestLegacy } ?? false }
+    /// `.imageflow/` in a book folder, where releases before 1.0 kept a lock, a journal and the history of saves. nil for a book in the newest format, which no such release opens: whatever is there
+    /// then means nothing.
+    package static func earlyFolder(in folder: String) -> String? {
+        guard let project = try? BookDisk.manifest(BookPath.project, in: folder), let version = version([BookPath.project: project]), version > newestLegacy else { return folder + "/.imageflow" }
+        return nil
+    }
     package static func version(_ documents: [String: Data]) -> Int? { documents[BookPath.project].flatMap(JSONObject.init)?.integer("schemaVersion") }
 
-    static func check(_ documents: [String: Data]) throws {
+    /// Says which format it is.
+    @discardableResult
+    static func check(_ documents: [String: Data]) throws -> Int {
         for name in [BookPath.project, BookPath.photos] where documents[name] == nil {
             throw BookError.notABook("Missing book file: \(name).")
         }
@@ -144,6 +152,7 @@ package enum BookFormat {
             throw BookError.unreadable(file: BookPath.project, reason: "Its book ID is not valid.")
         }
         _ = try object(documents, BookPath.photos)
+        return version
     }
 
     private static func object(_ documents: [String: Data], _ name: String) throws -> JSONObject {

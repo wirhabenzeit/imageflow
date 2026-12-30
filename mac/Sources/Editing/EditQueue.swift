@@ -98,7 +98,23 @@ public final class EditQueue: @unchecked Sendable {
         return missed.contains(id) ? EditRefusal(EditRefusal.notMade, "One of your changes did not reach the book and was not made. Make it again if you still want it.") : nil
     }
 
-    public func request(_ request: EditRequest, terms: EditTerms = EditTerms()) async -> EditOutcome { await submit(request, terms: terms).value }
+    /// `submit`, and waits for the answer. An edit that a book of formats 1 to 7 refuses, as nobody has said yet whether it may be converted, asks that (`onConversion`), and is carried out after all
+    /// if it may. No edit waits in the queue for the user meanwhile. `asks`: false for a sender who is not the user.
+    public func request(_ request: EditRequest, terms: EditTerms = EditTerms(), asks: Bool = true) async -> EditOutcome {
+        let outcome = await submit(request, terms: terms).value
+        guard asks, case .refused(let refusal) = outcome, refusal.code == EditRefusal.conversionRequired, let ask = lock.withLock({ asksConversion }) else { return outcome }
+        do { guard try await ask() else { return outcome } } catch { return .refused(EditRefusal(error)) }
+        lock.withLock {
+            // It has changed nothing so far, and gets another answer.
+            guard answered.contains(request.operationID) else { return }
+            answered.removeAll { $0 == request.operationID }
+            answers[request.operationID] = nil
+        }
+        return await submit(request, terms: terms).value
+    }
+    private var asksConversion: (@Sendable () async throws -> Bool)?
+    /// Asks the user whether the book may be converted, and has it done. Returns whether it can be edited now; throws why it cannot, if that is another reason than that nobody has answered.
+    public func onConversion(_ ask: @escaping @Sendable () async throws -> Bool) { lock.withLock { asksConversion = ask } }
 
     /// Whether an edit that was submitted has no answer yet.
     private var isWorking: Bool { lock.withLock { answers.count > answered.count } }

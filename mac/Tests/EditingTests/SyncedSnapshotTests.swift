@@ -113,6 +113,17 @@ final class SyncedSnapshotTests: EditingTestCase {
         await again.session.abandon()
     }
 
+    /// Sync knows the book as ImageFlow 1.1 does (#805): it says so, and touches nothing.
+    func testAConvertedBookIsNotSynced() async throws {
+        let book = try await saved(), version = try await version(of: book.folder, for: book.session) { try self.replace("\"Before\"", "\"After\"", $0, "project.json") }
+        try await book.session.convert(.convert)
+        let files = try [book.file("project.json"), book.file("photos.json")], taken = try await book.session.takeIn(version)
+        guard case .refused(.book(.formatNotSynced)) = taken else { return XCTFail("\(taken)") }
+        do { _ = try await book.session.savedBook { _ in [] }; XCTFail("read for sync") } catch { XCTAssertEqual(error as? BookError, .formatNotSynced) }
+        XCTAssertEqual(try [book.file("project.json"), book.file("photos.json")], files)
+        await book.session.abandon()
+    }
+
     func testTwoSpellingsOfOnePathAreRefused() throws {
         let content = JObject([("template/\u{e9}.css", .string(String(repeating: "a", count: 64))), ("template/e\u{301}.css", .string(String(repeating: "b", count: 64)))])
         XCTAssertThrowsError(try SyncedSnapshot(BookVersion(project: JObject([]), photos: JObject([]), content: content))) { XCTAssertTrue($0 is SyncRefusal) }

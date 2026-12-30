@@ -37,6 +37,11 @@ extension BookWindowController {
             QuietChecks.beep()
         }
         book.onNotice = { [weak self] in self?.report($0) }
+        book.askConversion = { [weak self] book in
+            while let self, !self.bookWindow.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, !self.coordinator.isClosing else { return nil }
+            return await self.conversionQuestion.ask(book, called: (self.document as? BookDocument)?.shownTitle ?? self.bookWindow.title, in: self.bookWindow)
+        }
         book.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         book.onMarks = { [weak self] in self?.panels.take($0) }
         book.onNames = { [weak self] in self?.panels.take($0) }

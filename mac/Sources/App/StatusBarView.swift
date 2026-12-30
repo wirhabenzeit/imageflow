@@ -55,6 +55,7 @@ final class StatusBarView: NSView {
             if book.jobs.progress != nil { book.jobs.cancelExport() } else { book.editing.copying?.cancel() }
         }
         chrome.onShowFindings = { [weak self] in self?.showFindings() }
+        chrome.onConvert = { [weak book] in (book?.document as? BookDocument)?.convertBook(nil) }
         chrome.onClickSync = { [weak book] in book?.sync?.click() }
         chrome.onCancelTransfer = { [weak book] in book?.sync?.cancelOriginals() }
         chrome.onShowAgents = { NSApp.sendAction(#selector(DocumentAppDelegate.connectAgent(_:)), to: nil, from: nil) }

@@ -67,7 +67,7 @@ let package = Package(
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/DocumentTests"),
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/NavigationTests"),
         .testTarget(name: "PicturesTests", dependencies: ["ImageFlowLocations", "ImageFlowPictures", "ImageFlowPhotosLibrary"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
-        .testTarget(name: "BookTests", dependencies: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowLegacyImport"], path: "Tests/BookTests"),
+        .testTarget(name: "BookTests", dependencies: ["ImageFlowBookCore", "ImageFlowLocations", "ImageFlowBook", "ImageFlowLegacyImport"], path: "Tests/BookTests"),
         .testTarget(name: "LegacyImportTests", dependencies: ["ImageFlowLegacyImport", "ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Tests/LegacyImportTests"),
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures", "Generator"]),
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),

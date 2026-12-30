@@ -335,7 +335,7 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
         func shown() async -> String? { await document.editing.pictures?.linked()["markdown:" + id]?.contents.map { String(decoding: $0, as: UTF8.self) } }
         try await wait(for: "the text of the original") { await shown() == "We left early.\n" }
         try await saved(document)
-        XCTAssertEqual(((try project(of: folder)["texts"] as? [String: Any])?[id] as? [String: Any])?["linked"] as? Bool, true)
+        XCTAssertEqual(((try project(of: folder)["texts"] as? [String: Any])?[id] as? [String: Any])?["linked"] as? [String: String], ["name": "Day.md"])
         try Data("We left late.\n".utf8).write(to: original)
         try await wait(for: "the text as it is now") { await shown() == "We left late.\n" }
 

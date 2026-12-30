@@ -104,7 +104,7 @@ final class PictureFactsAppTests: AppTestCase {
         first.book.importFiles(paths: [outside.path], mode: "link")
         await first.book.editing.whenDone()
         try await close(first.document)
-        let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { ($0.value as? [String: Any])?["path"] as? String == outside.path }?.key)
+        let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { self.place($0.value) == outside.lastPathComponent }?.key)
         try change(place.folder) { spreads in replace(photo: "light", by: linked, in: &spreads) }
 
         let (_, book) = try await open(place.folder)

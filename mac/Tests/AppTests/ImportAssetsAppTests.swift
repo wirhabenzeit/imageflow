@@ -61,7 +61,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertTrue(words.hasPrefix("Imported 2 photos, 1 text and 1 file"), words)
         try await settled(book)
         let added = try listed(folder).filter { before[$0.key] == nil }
-        XCTAssertEqual(Set(added.values), Set([files.far, files.farther, files.day, files.other].map(\.path)), "A link is named by where the original is")
+        XCTAssertEqual(Set(added.values), Set([files.far, files.farther, files.day, files.other].map(\.lastPathComponent)), "A link has the name of the original")
         try await states(book, added.keys, "available")
         XCTAssertEqual(added.keys.compactMap { provider(book, $0) }, Array(repeating: "linked", count: 4))
         // The book keeps a copy of what is no photo, for where the original cannot be had.
@@ -400,7 +400,7 @@ private extension ImportAssetsAppTests {
         for list in [try manifest(folder, "photos.json"), project["texts"] as? [String: Any] ?? [:], project["files"] as? [String: Any] ?? [:]] {
             for (id, entry) in list {
                 let fields = entry as? [String: Any]
-                all[id] = entry as? String ?? fields?["path"] as? String ?? (fields?["photos"] as? [String: Any])?["name"] as? String ?? (fields?["lightroom"] as? [String: Any])?["name"] as? String ?? ""
+                all[id] = place(entry) ?? (fields?["photos"] as? [String: Any])?["name"] as? String ?? (fields?["lightroom"] as? [String: Any])?["name"] as? String ?? ""
             }
         }
         return all

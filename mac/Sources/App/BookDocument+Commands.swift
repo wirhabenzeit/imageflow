@@ -20,6 +20,7 @@ extension BookDocument {
         case #selector(revertToDisk(_:)): return book != nil && !session.isReadOnly && (hasUnsavedEdits || isInConflict)
         case #selector(showBookInFinder(_:)): return fileURL != nil
         case #selector(stopTrustingTemplate(_:)): return book != nil && !session.isReadOnly
+        case #selector(convertBook(_:)): return book != nil && !session.isReadOnly && isLegacy
         case #selector(NSDocument.save(_:)) where session.isReadOnly: return false
         default: return nil
         }
@@ -91,6 +92,17 @@ extension BookDocument {
             // What is asked now is about the version before, unless it was asked again.
             await versionQuestion?.value
             if askedAbout != change.id, await session.current.outsideChange?.id == change.id, closing == nil { askForVersion() }
+        }
+    }
+
+    // MARK: Conversion
+
+    /// Asks what the first edit of a book in a format of ImageFlow 1.1 asks, also again after Don’t Edit.
+    @objc func convertBook(_ sender: Any?) {
+        guard let book else { return }
+        attempt { [self] in
+            guard await settle() else { return }
+            if let words = try await BookEditing.$origin.withValue(book.observation, operation: { try await editing.convertBook() }) { book.report(words) }
         }
     }
 

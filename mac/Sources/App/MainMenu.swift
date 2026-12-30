@@ -135,6 +135,7 @@ enum MainMenu {
             fileMenu.addItem(withTitle: "Move To…", action: #selector(NSDocument.move(_:)), keyEquivalent: "")
             fileMenu.addItem(withTitle: "Show in Finder", action: #selector(BookDocument.showBookInFinder(_:)), keyEquivalent: "")
             fileMenu.addItem(revertMenu())
+            fileMenu.addItem(withTitle: "Convert Book…", action: #selector(BookDocument.convertBook(_:)), keyEquivalent: "")
             fileMenu.addItem(.separator())
             add("Export PDF…", #selector(BookWindowController.exportContentPDF), "e", [.command], to: fileMenu)
             fileMenu.addItem(withTitle: "Export Cover PDF…", action: #selector(BookWindowController.exportCoverPDF), keyEquivalent: "")

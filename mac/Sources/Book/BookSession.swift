@@ -31,6 +31,8 @@ public enum BookEvent: Equatable, Sendable {
     case missing
     /// The folder is there again, at the URL.
     case found(URL)
+    /// The book was converted to the newest format, or the user has said whether it may be (`BookSession.conversion`).
+    case conversion
     /// The folder could not be read. The session keeps the last good book.
     case failed(BookError)
     /// Something a save did by itself; those of the opening are in `openNotices`.
@@ -102,14 +104,14 @@ public actor BookSession {
     /// `current.durability`, and then each change of it, in order; the same again when the session has changed the folder without an edit
     /// (`current.folderModified`). Each call is a listener of its own. Ends when the book closes.
     public nonisolated var durability: AsyncStream<BookDurability> { durabilityReport.stream() }
-    private nonisolated let durabilityReport: Listeners<BookDurability>
+    nonisolated let durabilityReport: Listeners<BookDurability>
     /// Every change of the book and of its history, whoever made it, for whoever shows the book elsewhere. Each call is a listener of its own,
     /// which begins with the present state and later gets the latest one only. Ends when the book closes.
     public nonisolated var updates: BookUpdates { BookUpdates(updateReport) }
     private nonisolated let updateReport: UpdateReport
 
-    private let rules: any BookRules
-    private let access: BookAccess
+    let rules: any BookRules
+    let access: BookAccess
     public nonisolated var isReadOnly: Bool { access == .readOnly }
     private let rulesPatience: TimeInterval
     private let saving: BookSaving
@@ -124,43 +126,50 @@ public actor BookSession {
     public var stateFolder: URL? { state?.url }
     /// Which sites the user allowed this folder, and of a book of formats 1 to 7 which linked originals and folders, as `approvals.json` or 1.0 has it, read when
     /// the book was opened or a question answered.
-    public private(set) var approvals: Data?
+    public internal(set) var approvals: Data?
     /// Where the linked sources are on this Mac, and that the book may read them.
-    public private(set) var sourceLocations: SourceLocations
-    private let locations: BookLocations
-    private var state: StateFolder?
+    public internal(set) var sourceLocations: SourceLocations
+    let locations: BookLocations
+    var state: StateFolder?
     private var handle: FolderHandle
     private var identity: FolderIdentity
-    private var home: BookHome?
+    var home: BookHome?
     private var lock: FileLock?
     /// The lock of the folder across both apps (BridgeLock.swift), held as long as `lock`.
     private var acrossApps: FileLock?
     private var watcher: BookWatcher?
-    private var coordination = Coordinated()
-    private let edits = Turns()
+    var coordination = Coordinated()
+    let edits = Turns()
     private let files = Turns()
 
-    private var snapshot: BookSnapshot
+    var snapshot: BookSnapshot
     /// The folder as the session last read or wrote it. Edits are unsaved where `snapshot` differs, and a file on disk was
     /// changed outside where it differs.
-    private var disk: BookDisk
+    var disk: BookDisk
     /// The documents that Revert to Last Opened goes back to. A synced version replaces those it changed.
-    private var opened: [String: Data]
-    private var history = BookHistory()
+    var opened: [String: Data]
+    var history = BookHistory()
     /// What `updateReport` has not been told yet: the book before, and what has changed since.
     private var untold: (before: BookSnapshot, paths: Set<String>)?
     private var toldHistory = BookHistory().state
     private var templateDigest: (stamps: [String: FileStamp], digest: String)?
     /// The change that waits for a decision, and the folder as it was found with it.
-    private var outside: (change: OutsideChange, found: BookDisk)?
+    var outside: (change: OutsideChange, found: BookDisk)?
+    /// Whether the rules have a newer format for this book than it has. Rules that have none are never asked about twice.
+    var converts = false
+    /// Which revision is known to be a legacy one, or not to be.
+    var format: (revision: BookRevision, isLegacy: Bool)?
+    /// The last conversion: an edit that was chosen against the book before it is one of the book after it.
+    var conversionStep: (before: BookRevision, after: BookRevision)?
+    var foundConversion: (revision: BookRevision, conversion: BookConversion?)?
     /// What a save is writing. Until it ends, what is on disk is not known.
     private var writing: BookSnapshot?
     /// What a save was writing that could neither end nor be taken back. What is on disk is not known until the next look.
-    private var interrupted: BookSnapshot?
+    var interrupted: BookSnapshot?
     /// The files that save was to change. Those it did change may not be flushed.
     private var interruptedPaths: Set<String> = []
     private var durable: BookRevision?
-    private var shown: BookDurability
+    var shown: BookDurability
     /// Why the last save failed, how often it has in a row, and what was said of it.
     private var saveProblem: BookError?
     private var failures = 0
@@ -180,7 +189,7 @@ public actor BookSession {
     /// Those who wait until the book takes edits again, or is closed.
     private var atTheDoor: [CheckedContinuation<Void, Never>] = []
     private(set) var isPrepared = false
-    private var closed = false
+    var closed = false
     /// `abandon` closed the book while something was unsaved.
     private var dropped = false
     /// The session itself, while it has edits that it is to save, or the only good version of the book: who opened it may have let go of it.
@@ -193,17 +202,17 @@ public actor BookSession {
     private var lost = false
     /// Whether a task looks for the lost folder every two seconds.
     private var searching = false
-    private var lastFailure: BookError?
+    var lastFailure: BookError?
     private var lookPending = false
     /// Edits whose line in the history of saves is not written yet, in order: those a full disk had no room for, then those that are not on disk. The oldest go where the
     /// history can never be written.
-    private var unrecorded: [BookCheckpoint] = []
+    var unrecorded: [BookCheckpoint] = []
     static let maximumUnrecorded = 1000
     /// Those the user dropped for the version on disk, which never were in it; Undo of that has them (`BookStep.dropped`).
     private var discarded: Set<String> = []
     /// The digests of the last manifests: what one edit left is what the next begins with.
     private var digests: [(bytes: Data, digest: String)] = []
-    private func digest(_ bytes: Data) -> String {
+    func digest(_ bytes: Data) -> String {
         if let known = digests.last(where: { $0.bytes == bytes }) { return known.digest }
         digests.append((bytes, BookFiles.digest(bytes)))
         if digests.count > 4 { digests.removeFirst() }
@@ -216,7 +225,7 @@ public actor BookSession {
     /// A synced version that is only partly on disk, with the contents of its documents: `takeIn` marked it and could not end. Until it is in place no edit
     /// is taken, nothing is saved and the folder is not looked at: what is there is neither version. It was marked with nothing unsaved.
     /// `problem` is what stopped the last try, as whoever asks for something meanwhile is told it.
-    private var pull: (plan: PullPlan, marker: Data, documents: [String: Data?], problem: BookError)?
+    var pull: (plan: PullPlan, marker: Data, documents: [String: Data?], problem: BookError)?
     private var pullFailures = 0
     private var pullRetry: Task<Void, Never>?
     private var takesIn = false
@@ -373,7 +382,7 @@ public actor BookSession {
 
     /// Notes in the state folder what the book holds, by which it is recognized after a move to another disk. If that
     /// fails, such a book only starts with new state.
-    private func noteHome() async {
+    func noteHome() async {
         guard let state, let current = home, access == .edit, interrupted == nil, pull == nil else { return }
         let (disk, folder, known) = (self.disk, snapshot.folder.path, templateDigest)
         let stamps = disk.resources.filter { $0.key.hasPrefix("template/") }
@@ -424,8 +433,9 @@ public actor BookSession {
     }
 
     private func apply(basedOn revision: BookRevision, _ terms: EditTerms, _ change: @escaping @Sendable (any BookRules, BookSnapshot) async throws -> BookChange) async throws -> BookCommit {
-        try await editing {
-            guard revision == snapshot.revision else { throw BookError.staleRevision }
+        try await converted()
+        return try await editing {
+            guard isCurrent(revision) else { throw BookError.staleRevision }
             let (rules, snapshot) = (self.rules, self.snapshot)
             let (change, origin) = try await ask {
                 let change = try await change(rules, snapshot)
@@ -447,8 +457,9 @@ public actor BookSession {
     public func redo(basedOn revision: BookRevision? = nil, context: RulesContext = RulesContext()) async throws -> BookCommit? { try await take(.redo, revision, context) }
 
     private func take(_ direction: BookStep.Direction, _ revision: BookRevision?, _ context: RulesContext) async throws -> BookCommit? {
-        try await editing {
-            guard revision == nil || revision == snapshot.revision else { throw BookError.staleRevision }
+        if history.next(direction) != nil { try await converted() }
+        return try await editing {
+            guard revision.map(isCurrent) != false else { throw BookError.staleRevision }
             guard var step = history.next(direction) else { return nil }
             let left = step.edits(direction == .undo ? .redo : .undo)
             let target = Self.applying(step.edits(direction), to: snapshot.documents)
@@ -489,13 +500,14 @@ public actor BookSession {
     /// Goes back to the book as it is on disk, or as it was when it was opened, as a step of Undo. nil when it is that way
     /// already. From the opened book the rules decide what stays (`BookRules.replay`): photos added since stay listed.
     public func revert(to version: Version, context: RulesContext = RulesContext()) async throws -> BookCommit? {
+        try await converted()
         // What is saved is known only when no save is under way.
         guard version == .saved else { return try await reverting(to: version, context) }
         return try await withFiles { try await reverting(to: version, context) }
     }
 
     private func reverting(to version: Version, _ context: RulesContext) async throws -> BookCommit? {
-        try await editing {
+        return try await editing {
             if let change = outside?.change { throw BookError.unresolvedConflict(change.paths) }
             let target = version == .saved ? disk.documents : opened
             let paths = changes(from: snapshot.documents, to: target)
@@ -515,6 +527,8 @@ public actor BookSession {
     /// `recordedAs`: the name in the history of saves, if it is another than the step's.
     private func commit(_ change: BookChange, taking: Bool = false, returning: RulesState? = nil, origin: BookCheckpoint.Origin = .app, recordedAs name: String? = nil,
                         _ remember: (inout BookHistory, BookStep) -> Void) throws -> BookCommit {
+        // Legacy manifests came from outside after `converted` had looked.
+        guard !(converts && isLegacy) else { throw BookError.staleRevision }
         let before = snapshot
         var documents = before.documents
         var undo: [String: FileEdit] = [:], redo: [String: FileEdit] = [:]
@@ -538,7 +552,10 @@ public actor BookSession {
             var state: (any Sendable)?
             if let returned = change.rulesState, Self.applying(change.edits, to: before.documents) == documents { state = returned }
             if state == nil, let returning, returning.documents == documents { state = returning.value }
+            let wasLegacy = isLegacy
             publish(documents, before.resources, state)
+            // The rules write no older format than they are given.
+            if !wasLegacy { format = (snapshot.revision, false) }
             if !change.undoable { places.moved(from: before.documents, to: documents) }
         }
         // Undo and Redo are taken even if the book is that way already.
@@ -567,7 +584,7 @@ public actor BookSession {
 
     /// The `bookId` is not the rules' to change, nor Undo's, nor another program's while the book is open: the state on
     /// this Mac belongs to it.
-    private func keepingID(_ project: Data) -> Data {
+    func keepingID(_ project: Data) -> Data {
         guard let bookID else { return project }
         if let known = kept.last(where: { $0.id == bookID && $0.project == project }) { return known.result }
         let result = BookFormat.with(id: bookID, project)
@@ -615,13 +632,14 @@ public actor BookSession {
     }
 
     /// Whoever calls this calls `changed` before anybody else gets a turn of the actor.
-    private func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ rulesState: (any Sendable)? = nil) {
+    func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ rulesState: (any Sendable)? = nil) {
         let paths = Self.differing(documents, snapshot.documents).union(Self.differing(resources, snapshot.resources))
         untold = (untold?.before ?? snapshot, paths.union(untold?.paths ?? []))
         if !paths.isDisjoint(with: BookPath.manifests) { places.follow(documents) }
         snapshot = BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: documents, resources: resources, rulesState: rulesState)
     }
     private var places = SourcePlaces()
+
 
     // MARK: - Saving
 
@@ -633,7 +651,7 @@ public actor BookSession {
 
     /// Says what is safe now, if that is something else than before, and sees to the next save. Follows every change of the
     /// book, of what is known of the disk, and of the saves.
-    private func changed(edited: Bool = false) {
+    func changed(edited: Bool = false) {
         guard !closed else { return }
         if untold != nil || history.state != toldHistory {
             updateReport.tell(snapshot, history.state, untold.map { BookUpdate.Step(before: $0.before, after: snapshot, paths: $0.paths.sorted()) })
@@ -663,7 +681,7 @@ public actor BookSession {
     }
 
     /// Tells the listeners. One that comes before `changed` has said how things stand hears it, too.
-    private func say(_ event: BookEvent) {
+    func say(_ event: BookEvent) {
         switch event {
         case .conflict, .missing, .failed, .saveFailed: report.tell(event) { $0.contains(event) ? $0 : $0 + [event] }
         case .notice: report.tell(event, keeps: true)
@@ -739,7 +757,7 @@ public actor BookSession {
     }
 
     /// A caller was told why its save failed.
-    private func told(_ error: Error) {
+    func told(_ error: Error) {
         if let error = error as? BookError, error == saveProblem { reported = error.kind }
     }
 
@@ -790,7 +808,7 @@ public actor BookSession {
 
     /// One save, with what follows from it. Needs a turn in `files`. Throws a `BookError`.
     /// `savingID`: also when nothing but the id is lacking on the disk.
-    private func write(savingID: Bool = false) async throws -> BookRevision {
+    func write(savingID: Bool = false) async throws -> BookRevision {
         do {
             let saved = try await replaceFiles(savingID: savingID)
             (saveProblem, failures, reported) = (nil, 0, nil)
@@ -929,8 +947,8 @@ public actor BookSession {
     private func writeHistory(upTo last: String?) async {
         guard let last, let end = unrecorded.lastIndex(where: { $0.id == last }), let state else { return }
         for index in 0...end { unrecorded[index].isSaved = true }
-        let edits = Array(unrecorded[0...end]), folder = snapshot.folder.path
-        guard (try? await offMain { try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(BookCheckpoint.lines(edits)) }) != nil else { return }
+        let edits = Array(unrecorded[0...end]), early = isLegacy ? snapshot.folder.path + "/.imageflow/history" : nil
+        guard (try? await offMain { try SaveLedger(state: state, legacyFolder: early).append(BookCheckpoint.lines(edits)) }) != nil else { return }
         // Edits made meanwhile may have pushed out the first of them.
         unrecorded.removeAll { one in edits.contains { $0.id == one.id } }
     }
@@ -1411,7 +1429,7 @@ public actor BookSession {
         }
     }
     /// Without what cannot be read, which only means that the user is asked for the files again.
-    private static func sourceLocations(_ allowed: BookAllowances, of documents: [String: Data]) -> SourceLocations {
+    static func sourceLocations(_ allowed: BookAllowances, of documents: [String: Data]) -> SourceLocations {
         let approvals = BookFormat.isLegacy(documents) ? allowed.approvals : nil
         return (try? SourceLocations(allowed.places, approvals: approvals)) ?? (try? SourceLocations(nil, approvals: approvals)) ?? SourceLocations()
     }
@@ -1591,7 +1609,7 @@ public actor BookSession {
     }
 
     /// The app may have written them since the book was opened.
-    private func currentAllowances() async throws -> BookAllowances {
+    func currentAllowances() async throws -> BookAllowances {
         guard let state else { return BookAllowances(approvals: approvals, places: sourceLocations.file()) }
         return try await offMain { try BookAllowances(state) }
     }
@@ -1753,7 +1771,7 @@ public actor BookSession {
     }
 
     /// Where the book is now; follows a rename, and a disk that was disconnected.
-    private func locate() async throws -> URL {
+    func locate() async throws -> URL {
         let (handle, identity, last) = (self.handle, self.identity, snapshot.folder)
         let (folder, new) = try await offMain { () -> (URL, FolderHandle?) in
             do { return (try handle.currentURL(), nil) } catch BookError.missing {
@@ -1807,7 +1825,7 @@ public actor BookSession {
     }
 
     /// Reads the folder and compares it with what the session knows of it. Needs a turn in `files`.
-    private func look(patiently: Bool = false) async {
+    func look(patiently: Bool = false) async {
         guard !closed else { return }
         defer { changed() }
         var found: BookDisk
@@ -1858,6 +1876,8 @@ public actor BookSession {
         await takeID(from: found)
         guard !closed else { return }
         takeInterrupted(found)
+        // Another program put the converted book here, as Git does: where its linked files are, only the one that goes now says.
+        if isLegacy, problem == nil, !BookFormat.isLegacy(found.documents), outside == nil, let old = try? await conversion(of: snapshot) { try? await takeLocations(old) }
         reconcile(found, problem)
     }
 
@@ -1987,6 +2007,7 @@ public actor BookSession {
     public func takeIn(_ version: StagedVersion, patience: Duration? = nil) async throws -> SyncTaken {
         guard access == .edit else { return .refused(.book(.readOnly)) }
         guard !takesIn else { return .refused(.book(.busy)) }
+        guard isLegacy else { return .refused(.book(.formatNotSynced)) }
         takesIn = true
         defer { takesIn = false }
         var tries = 0
@@ -2235,6 +2256,8 @@ public actor BookSession {
     public func savedBook(ownedFiles: @escaping @Sendable (Data) throws -> [String]) async throws -> SavedBook {
         guard !closed else { throw BookError.closed }
         guard access == .edit else { throw BookError.readOnly }
+        // Until #805: what sync reads and writes is the book as 1.1 knows it.
+        guard isLegacy else { throw BookError.formatNotSynced }
         await editsAskedFor()
         return try await withFiles {
             for attempt in 0..<5 {
@@ -2281,7 +2304,7 @@ public actor BookSession {
     /// Gives up each call that runs, with an error for whoever waits.
     private var calls: [UUID: (forEdit: Bool, end: @Sendable (Error) -> Void)] = [:]
 
-    private func ask<Answer: Sendable>(forEdit: Bool = true, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+    func ask<Answer: Sendable>(forEdit: Bool = true, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
         let (id, call) = (UUID(), RulesCall<Answer>())
         calls[id] = (forEdit, { call.end(.failure($0)) })
         defer { calls[id] = nil }
@@ -2303,7 +2326,7 @@ public actor BookSession {
     }
 
     /// Also for a caller who is cancelled: what is unsaved is saved all the same.
-    private func withFiles<T>(_ body: () async throws -> T) async throws -> T {
+    func withFiles<T>(_ body: () async throws -> T) async throws -> T {
         await files.enter()
         defer { files.end() }
         guard !closed else { throw BookError.closed }

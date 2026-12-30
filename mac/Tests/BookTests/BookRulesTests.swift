@@ -19,6 +19,7 @@ private final class LiveRules: BookRules, @unchecked Sendable {
     }
     func validate(_ book: BookSnapshot) async throws { XCTAssertNotNil(book.bookID) }
 
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         var live = try live(book)
         live.title = String(decoding: commands, as: UTF8.self)

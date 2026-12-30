@@ -6,8 +6,7 @@ extension PendingSave {
     /// In Electron's state folder, or where releases before ADR 0010 kept it, inside the book.
     static func findElectron(folder: String, state: StateFolder?) throws -> PendingSave? {
         var places = state.map { [$0.path + "/" + name] } ?? []
-        let legacy = folder + "/.imageflow/persistence"
-        if let info = try BookFiles.infoIfPresent(legacy), BookFiles.isDirectory(info) { places.append(legacy + "/" + name) }
+        if let legacy = BookFormat.earlyFolder(in: folder).map({ $0 + "/persistence" }), let info = try BookFiles.infoIfPresent(legacy), BookFiles.isDirectory(info) { places.append(legacy + "/" + name) }
         for path in places {
             let bytes: Data
             do { bytes = try BookFiles.read(path, maximum: maximumBytes) } catch where BookFiles.isMissing(error) { continue }
@@ -28,7 +27,7 @@ extension PendingSave {
             }
             try saver.flush(pending.files.map(\.path))
             if let checkpoint = pending.checkpoint, let state {
-                try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append([checkpoint])
+                try SaveLedger(state: state, legacyFolder: BookFormat.earlyFolder(in: folder).map { $0 + "/history" }).append([checkpoint])
             }
             try pending.forget()
         }
