@@ -1,6 +1,6 @@
 # 0019: Book format 8: where a linked source is on this Mac is no part of the book
 
-Status: proposed, 2026-12-29 (#804, part of #801). Ships together with [0020](0020-sync-format-3.md) (sync commit header version 3); neither is released alone. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0009](0009-page-templates.md) (book format gating), [0010](0010-sync-revisions-and-cloud-assets.md) (guardrails 2, 3 and 5, and the proposed provider-tagged locators), [0013](0013-apple-photos.md) (the Photos locator), [0015](0015-external-text-sources.md) (the mirror) and [0018](0018-native-app-swift-session.md) (the Swift session). On acceptance it amends 0004, 0005, 0009, 0010 and 0013 in the points listed under [What changes in earlier records](#what-changes-in-earlier-records).
+Status: accepted and implemented in the native app, 2026-12-30 (#804, part of #801), with the recommendations under [Open questions](#open-questions-for-the-maintainer); [Built differently](#built-differently) has what the code does otherwise. The web viewer and everything in sync wait for #805: until then a book in format 8 does not sync. Ships together with [0020](0020-sync-format-3.md) (sync commit header version 3); neither is released alone. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0009](0009-page-templates.md) (book format gating), [0010](0010-sync-revisions-and-cloud-assets.md) (guardrails 2, 3 and 5, and the proposed provider-tagged locators), [0013](0013-apple-photos.md) (the Photos locator), [0015](0015-external-text-sources.md) (the mirror) and [0018](0018-native-app-swift-session.md) (the Swift session). It amends 0004, 0005, 0009, 0010 and 0013 in the points listed under [What changes in earlier records](#what-changes-in-earlier-records).
 
 Decided on 2026-12-29 (#801) and taken as given here: nothing in the native app is shaped by an Electron choice; existing books and templates stay readable; a one-way format cut is accepted, so a book that 1.2 has saved is not opened by the Electron app (1.1 and earlier) and does not sync back to it.
 
@@ -368,7 +368,23 @@ To be noted under each when this record is accepted:
 - Locators of cloud providers (`s3`, `webdav`, `immich`: [0010](0010-sync-revisions-and-cloud-assets.md), section 4). Format 8 leaves them the same door as before: a new provider key.
 - A way to forget chosen folders by hand, still not offered ([0005](0005-linked-sources.md)).
 
+## Built differently
+
+- **`inspect_book` and `list_books` report `bookFormat`**, not `format`: that name is the print format there. `notEditable` has the code of the reason. `location.state` is `available`, `missing` or `not-allowed`.
+- **The agent contract** takes `convert` from `scripts/mcp-contract-native.mjs`, as the Electron app shares `src/mcp-contract.ts` and converts nothing.
+- **The refused edit is sent again by the edit queue**, under its own operation ID, and refused as stale if the book has changed meanwhile. Edits that come while the user is asked share the question.
+- **An accepted decision stays after a conversion that failed**, so the next edit converts without a question. The copy that was made stays, too.
+- **An early history of saves in `.imageflow/`** is taken into the state before the converted manifests are saved, not after (step 3 of the order in section 5): afterwards a crash would leave it where nothing reads it. The folder itself goes after the save.
+- **Steps of Undo from before the conversion**, which only *Use the Version on Disk* and a program that changed the book can leave, are converted with the book instead of dropped.
+- **An entry of `locations.json` comes before the path that a legacy book has**, also before the conversion, so that a legacy book can be relocated without a change of the book.
+- **A legacy photo with an absolute path and no `linked`** becomes a linked source without permission. `linked: false` is dropped.
+- **A half-converted pair**, `project.json` in format 8 beside a `photos.json` with paths, is refused as unreadable.
+- **New books are written in format 8**, and so do not sync before #805.
+
 ## Open questions for the maintainer
+
+Answered by the recommendations, which are built.
+
 
 1. **The key and shape of a linked entry.** `{ "linked": { "name": … } }` reuses the key `linked` with another type than formats 1 to 7 gave it (`true`). *Recommendation: keep it.* The reader tells the two apart by the type, the provider is called `linked` everywhere else already (`SourceEntry.provider`, `inspect_book`), and a format 8 book is read by no code that expects a boolean. The alternative is a new key such as `file`.
 2. **Whether the 1.1 copy gets a new `bookId`.** #804 says the copy is "the package as it is on disk". This record changes one member of one file. *Recommendation: a new id*, for the reason in section 5; without it the copy and the converted book are one book to sync.

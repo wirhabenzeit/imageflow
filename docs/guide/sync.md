@@ -81,7 +81,7 @@ Right-click a book or press Shift-F10 for its actions. **Manage Synced Books…*
 
 ### A book that ImageFlow 1.2 has saved
 
-ImageFlow 1.2 needs macOS 15 or later on a Mac with Apple silicon. ImageFlow 1.1 is the last version for macOS 13 and 14 and for Intel Macs. Once 1.2 has saved or synced a book, 1.1 no longer opens that version of it and no longer syncs the book:
+ImageFlow 1.2 needs macOS 15 or later on a Mac with Apple silicon. ImageFlow 1.1 is the last version for macOS 13 and 14 and for Intel Macs. 1.2 asks before it saves a book of 1.1 in its new format ([Books from ImageFlow 1.1 and earlier](books-and-sources.md#books-from-imageflow-11-and-earlier)). From then on 1.1 no longer opens that version of it and no longer syncs the book:
 
 - On a Mac that can run 1.2, the book shows **Needs an update**, and the status bar of the open book **Update to sync**. Update ImageFlow and the book syncs again.
 - On any other Mac it shows **Needs ImageFlow 1.2**, with the reason when you point at it. There is no update to take there. The copy of the book on that Mac stays as it is and still opens; it no longer receives changes, and changes made to it there are not sent. A book that is only in your sync cannot be downloaded to that Mac.

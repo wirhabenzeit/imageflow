@@ -168,7 +168,7 @@ a trusted one is never asked about again, also not after its template changed.
   the declarations cannot be read, a book reaches nothing, trusted or not.
 - **`BookSites`** (`Sources/OpenBook/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
   book asks again when its template or its sites change, and when it is opened again; nothing is written.
-- **The record** is `approvals.json` in the app's own [state of the book](#books-as-documents), which also has the linked originals: `trust:book` for the book, and `network:<site>` for each site with the hash of the template that asked. Any of
+- **The record** is `approvals.json` in the app's own [state of the book](#books-as-documents), which has the linked originals of a book from 1.1 too: `trust:book` for the book, and `network:<site>` for each site with the hash of the template that asked. Any of
   these makes a book trusted, as in Electron. The form is Electron's, whose record of a book is copied there when the book is opened here for the first time; a downloaded book has `trust:book` from the start. Electron's own store is only read,
   so what is trusted here afterwards is not known there. A record that cannot be read trusts nothing, and is left as it is. If the answer cannot be written (a read-only book), it holds until the book is closed.
 - **Where it is held.** `ReachableSites` is the one list. The request filter of the editor browser reads it for each request, and so does that of a hidden page (previews, layout tiles, Book check, export) for the sites it was made with, so both hold it even if the
@@ -382,7 +382,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`, which hosts `ImageFlowUI`'s [`SidebarView`](#the-list-of-sheets) and gives it the keys and the menus of AppKit, and `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
-| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the 21 portable modules that `node mac/check-ios.mjs` builds. |
+| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the portable modules that `node mac/check-ios.mjs` builds. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing+Mac.swift` supplies the Mac compiler, caches and Lightroom hooks for `ImageFlowOpenBook`'s `BookEditing`; `UndoRouting.swift` shares one Undo/Redo target resolver across menus, toolbar and commands; `PreviewCache` keeps previews between launches. Parts of the window's work have classes of their own: `PreviewPipeline` draws the pictures of the sheets that are not live (the previews of the canvas and the sidebar, one pass at a time, and the tiles of the layout picker), `EditorBridge` is the window's side of the live editor page, and `AssetOperationsController` does what the asset strip and its menus ask for. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, `CEF`, Chromium, like the Electron app's artwork and print path, and `WebKit`, which shows books with the system's engine when the user turns it on (see [Books shown with WebKit](#books-shown-with-webkit)). |
 | `Sources/WebPages` | `ImageFlowWebPages`: the pages of a book in WebKit, for the Mac and an iPad: `WebHiddenPages`, `WebEditorPage`, `WebWall` (what they reach), and the Mac's `WebSheetView`. |
@@ -391,6 +391,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `web` | The page of the [live sheet](#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](#the-book-store)). |
+| `Sources/Locations` | `ImageFlowLocations`: `FileBookmark`, the only caller of the bookmark and security-scope functions, and `SourceLocations`, the only code that knows where a linked file is (see [Where linked files are](#where-linked-files-are)). |
 | `Sources/LegacyImport` | `ImageFlowLegacyImport`: all that reads what the Electron app left on a Mac, and the record of what was imported of it (see [What the Electron app left](#what-the-electron-app-left)). The store asks it through `FormerApp`, and nothing else names that app's data. |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift (see [The document core](#the-document-core)). |
@@ -533,9 +534,21 @@ Files come into a book (`BookEditing+Sources.swift`), from *Import…*, a drop, 
   facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`, which also takes a relative path, for a new name in the book's folder. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
 
 `checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
-**Without being asked** (`SourceSearch.inChosenFolders`, once for a source or folder): originals that are missing are looked for in the folders that were chosen with Locate Folder… before, which `approvals.json` has. Only the bytes count there, never the name that the book gives, so no book has this Mac
+**Without being asked** (`SourceSearch.inChosenFolders`, once for a source or folder): originals that are missing are looked for in the folders that were chosen with Locate Folder… before, which `locations.json` has. Only the bytes count there, never the name that the book gives, so no book has this Mac
 read a file by naming it. An original on a disk that is not connected (`/Volumes/…`) is away, not missing, and not looked for: a backup of it is not to take its place. A folder with too much in it is forgotten. A linked text or parameter file that got another name in its folder is found by its
 file number and the time it was created or, where that is not known, its size and date (`BookFileSources.follow`). Neither is a step of Undo; the status bar says it.
+
+### Where linked files are
+
+A linked source's entry in the book is `{ "linked": { "name": … } }` (ADR 0019). Where the file is on this Mac is in `locations.json` in the book's state folder: by the key of the source (`photo:<id>`) a bookmark, the last
+path and, for a parameter file, the types that were allowed; the last eight folders of *Locate Folder…*; and the identifiers that Apple Photos has for its photos on this Mac.
+
+- **Having an entry is the permission.** Only what the user does makes one: an import, *Locate…*, *Locate Folder…*. A source that is found by its bytes in an allowed folder gets one, too.
+- **`FileBookmark`** resolves by path first and then by the bookmark, so a file that was renamed or moved on its disk is found, and one that another program replaced where it was is still that file.
+- **A book of formats 1 to 7** still has the paths itself. There an entry of `locations.json` comes first, and else the path of the book counts if `approvals.json` allows just that one.
+- **Relocating** writes `locations.json`, and changes the book only if the file has another name. A book of formats 1 to 7 is not converted for it.
+- A damaged file means that the user is asked again. One of a newer version is never overwritten.
+- Duplicate, a Finder copy, a move and a restore treat it as `approvals.json` (`BookClaim`).
 
 ### Copy into Book
 
@@ -559,7 +572,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 
 `BookFileSources` follows the photos in the book's `photos/` and the linked photos, texts and parameter files outside it, one actor for each open book.
 
-- **Where a file is** comes from the book (`photos.json`, `project.json`) and, for a linked one, from this Mac's `approvals.json`. A linked file that is not approved there is not opened, looked at or watched: it
+- **Where a file is** comes from the book (`photos.json`, `project.json`) or, for a linked one, from [`SourceLocations`](#where-linked-files-are). A linked file that is not allowed there is not opened, looked at or watched: it
   is `unapproved`, and shown from the preview the store still has.
 - **What is made of it** is what Electron makes: the SHA-256 of its bytes as digest, the preview under that digest in the shared store, and its fact (size, date, camera, rating …), without `revisions`.
 - **Nothing is read twice.** `pictures.json` in the book's [state folder](#state-of-this-mac) holds the stamp each file had and its digest. A file with the same stamp, whose fact and preview are there, is not opened.
@@ -1463,7 +1476,7 @@ The first opening for editing of a book that was not imported at the start takes
 | `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied, and continued in the same format (see [Agent access](#agent-access)) |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
-| `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
+| `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`, from which the conversion takes the linked originals to `locations.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
 | the arrangement of the photos and a hidden cover, in Electron's `localStorage` | not taken over |
 | `…/sync/staged/`, `import-*.json`, `save-*/`, `writer-*` | left. A copy that an import was killed over stays in `photos/` |
@@ -1692,6 +1705,20 @@ session's own saves move the time themselves (`ManualClock`) and hold a save at 
 elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. In the full run some tests make a
 small disk image with `hdiutil`, and are skipped where that fails or hangs. `IMAGEFLOW_BOOK_STRESS=<number>` is how many times another program writes a file beside constant
 saves (50 by default, 200 in the full run). Everything a run makes is in one folder `imageflow-book-tests-…`; a small process beside it removes that, and the images in it, however the run ends.
+
+### Books of formats 1 to 7
+
+`BookSchema` reads all formats into one model and writes format 8; `LegacyConversion` (`Sources/BookCore/Schema/`) is the conversion, a function of the two manifests that hands over the paths and identifiers of this Mac separately. A
+book of an earlier format is shown, checked, exported and duplicated as it is, and converted before its first edit (`BookSession+Conversion.swift`, ADR 0019).
+
+- **The user decides once per book**, and `home.json` keeps the answer. Until then the session refuses an edit with `conversionUndecided`, after Don't Edit with `conversionDeclined`. `EditQueue.request` has the question asked
+  (`BookEditing+Conversion.swift`, `ConversionQuestionView`) and sends the edit once more. No edit waits in the queue for the user. Whoever is not the user passes `asks: false`: agents get `CONVERSION_REQUIRED`.
+- **In this order:** the copy for 1.1, if it is wanted; the answer; `locations.json`, flushed; an early history of saves out of `.imageflow/`; both manifests in a save of its own; `.imageflow/` goes. A cut anywhere leaves a book that is
+  whole in one format or the other, and `ConversionTests` cuts it at every step. One that fails is undone in memory too, and the next edit tries again without a question.
+- **It is no step of Undo.** The steps from before, of *Use the Version on Disk*, are converted with it, and *Revert to Last Opened* leads to the converted book.
+- Old manifests that come back, as by Git, are converted with the next edit. A converted book that another program or another Mac puts in place has the locations of the old one taken over first.
+- `requires` in `project.json` names what a version must know to edit the book. A name that this version does not know refuses the book as a newer format does. Nothing writes it yet.
+- **Sync** carries formats 1 to 7 only until #805: it refuses a book in format 8 with `formatNotSynced`.
 
 ## The document core
 
@@ -2325,8 +2352,8 @@ IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStre
 
 `src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
 
-- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is byte for byte what the
-  Electron app answers to `tools/list`.
+- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is what the
+  Electron app answers to `tools/list`, with what `scripts/mcp-contract-native.mjs` adds for this app alone: `convert`.
 - `Resources/mcp-rules.json`: the schemas of the arguments as the Swift check reads them.
 - `AgentContract.generated.swift`: the types of every tool's arguments and results. A field a result has beyond its schema goes into `more`. The commands
   of a batch stay JSON, which is what the document core reads.

@@ -2,6 +2,8 @@
 
 Status: implemented, 2026-11-16 (all seven phases); §3 revised the same day after review on #183 (the facing page never changes, empty and default values carry over, replaced content is set aside explicitly). Phase 1 (page-scoped addressing and book format 2) and phase 2 (the change planner and every reference consumer reading every state) implemented; phase 3 (page render API, sheet composition and page-scoped editing) and phase 4 (book context, checks, fixtures and preview caching) and phase 5 (editor selection, layout browser and page Inspector) implemented; phase 7 (starter and documentation) and phase 6 (contract and page-addressed MCP commands, inspection and previews) implemented; the storage and rendering gates are lifted, with unaddressed command and Inspector edits refused while pages are shown (see *Release gates*). Motivated by beta feedback: a user builds more and more spread layouts that combine one left-page design with one right-page design, each with its own parameters for both sides.
 
+Amended by [0019](0019-book-format-8-source-locations.md): the native app writes book format 8 for every book, no longer the lowest format that holds it.
+
 ## Problem
 
 A spread layout is the only unit a template can design. A book whose spreads pair a few page designs (photo page, text page, quote page, …) needs one spread layout for every left × right combination, with prefixed parameters (`leftHeading`, `rightHeading`, `leftPhoto`, …). The number of layouts grows with the square of the page designs, every combination duplicates code, and switching one side means picking another whole spread.

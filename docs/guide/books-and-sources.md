@@ -9,20 +9,32 @@ Move, duplicate or back up the package as one item. **File → Show in Finder** 
 | File or folder | Contents |
 | --- | --- |
 | `project.json` | Title, spread order, assignments, crops, settings and Markdown paths |
-| `photos.json` | Photo IDs, file locations, titles, captions, credits and alt text |
+| `photos.json` | Photo IDs, the paths of copied photos and the names of linked ones, titles, captions, credits and alt text |
 | `photos/` | Copied photos |
 | `texts/` | Copied and newly created Markdown files |
 | `template/` | Layout code, CSS, fonts and assets |
 | `files/` | Copied template inputs, such as GPX tracks |
-| `.imageflow/` | Only in books saved by older versions: their recovery data |
+| `.imageflow/` | Only in books saved by older versions: their recovery data. Removed when the book is converted |
 
 Changes save automatically. **Undo** and **Redo** cover edits made in ImageFlow during the current session. **File → Revert To → Last Opened** restores the book's saved state from when you opened it; the revert can be undone. **Revert To → Version on Disk** reads the book again as its files are now, for a change made outside ImageFlow that it did not pick up by itself.
+
+## Books from ImageFlow 1.1 and earlier
+
+ImageFlow 1.2 saves books in a new format. It opens a book of an earlier version as it is, and you can look at it, check, export and duplicate it without changing it. Before your first edit it asks once:
+
+- **Convert** saves the book in the new format and then makes your edit. ImageFlow 1.1 and earlier can no longer open the book, on any Mac, and no longer sync it.
+- **Keep a Copy and Convert** first puts a copy beside the book, such as **Senja (ImageFlow 1.1)**, which the older versions still open. The copy is a book of its own and does not sync. It usually takes no extra space; where it does, the question says how much.
+- **Don't Edit** leaves the book as it is and closed to editing. The status bar then says **Not Editable. Convert Book…**; click it, or choose **File → Convert Book…**, to be asked again.
+
+Undo does not take a conversion back.
 
 ## Copy or link files
 
 **Assets → Copy Imported Files into Book** controls new imports for this book. Checked (the default), it copies photos, Markdown and parameter files into the package. Uncheck it to link to original files instead. Existing assets keep their storage. A chain symbol marks linked files.
 
 To do otherwise for one import only, without changing the book's setting, uncheck or check **Copy into book** under the file list of **Import…**, or hold Option as you drop files: an Option-drop links where the book copies, and copies where it links. While you drag files over the book or its assets, a label at the bottom of the window says which it will do, and changes as you press or release Option; the pointer shows the alias arrow for a link and a plus for a copy.
+
+The book itself holds only the name of a linked file. Where the file is, and that you allowed the book to read it, stays on this Mac, so a book you share or sync says nothing about your folders. A linked file that you move or rename on the same disk is still found.
 
 Linked files refresh after external saves, so a photo you re-export from Lightroom to the same file shows its new version. If a photo's original goes missing, its last preview may remain visible with a warning. PDF export asks for confirmation when used photo originals are unavailable and marks affected pages. Copying linked photos into the book requires the originals.
 
@@ -46,7 +58,7 @@ Only texts and files the book uses are copied, never the rest of their folder.
 - Click, Shift-click or Command-click to select. Command-A selects the current filter.
 - Choose **Actions** for the selection, right-click or press Shift-F10. Space opens Quick Look, Return reveals files, and Delete removes assets with Undo.
 - **Copy N Selected into Book…** copies the selected linked files into the book. With nothing selected, the button reads **Copy All N into Book…**.
-- Missing files are checked again when the window opens or regains focus. **Locate…** finds one missing file; **Locate Folder…** finds every missing file in the folder you choose, whatever is selected, and approves access to them. A file is found at the place the book records for it, or by the same name and the same content anywhere in the folder; with two such files, choose **Locate…** for it. The book remembers the folder on this Mac: a linked file that is missing later, such as one that arrives through sync, is looked for in it by itself when the book opens and after a sync, by the same rule, and a notice says when one was found. Only files with the name of a missing file are read. Nothing is remembered in the book or synced, and **File → Duplicate…** without **Include all files** keeps the folders with the links. There is no command yet to forget a folder; ImageFlow remembers the last eight folders you chose for a book.
+- Missing files are checked again when the window opens or regains focus. **Locate…** finds one missing file; **Locate Folder…** finds every missing file in the folder you choose, whatever is selected, and approves access to them. A file is found at the place ImageFlow remembers for it on this Mac, or by the same name and the same content anywhere in the folder; with two such files, choose **Locate…** for it. The book remembers the folder on this Mac: a linked file that is missing later, such as one that arrives through sync, is looked for in it by itself when the book opens and after a sync, by the same rule, and a notice says when one was found. Only files with the name of a missing file are read. Nothing is remembered in the book or synced, and **File → Duplicate…** without **Include all files** keeps the folders with the links. There is no command yet to forget a folder; ImageFlow remembers the last eight folders you chose for a book.
 - **Import…** adds photos, Markdown and parameter files, and you can drop files from Finder onto the list. In the Assets strip's **Files** tab, which lists only parameter files, it adds only those. Files other than photos and Markdown import only when a file parameter of the template accepts their type, such as `.gpx`; other files are skipped. New files follow **Copy Imported Files into Book**. A file the book already holds is not added again: a linked file at the same path, a copied one by its path, or by its name and contents, or a photo by its contents wherever it is. Texts and other files with the same contents but different names, such as notes started from one template, are each added; the status bar says how many were already in the book. **Edit → Undo** removes what an import added.
 - Removing a parameter file that is still assigned asks first and names where it is used. **Remove** clears those assignments and takes the file out of the book in one step; **Undo** restores the file and every assignment. Copied files stay in the package for Undo, and removing a link never touches the original.
 - Once neither the book nor anything you can undo needs a copied file, usually after the book was opened again, the Assets window says so below its list: **files the book no longer uses**. Open it to see them, show them in Finder, or move them to the Trash. Nothing is moved by itself.
@@ -113,7 +125,7 @@ Apple Photos needs macOS 15.2 or later. Only still photos can be linked. A synce
 
 ImageFlow reloads photos, Markdown and template files after changes on disk. **Edit in Default App** in the text Inspector opens a text's Markdown file in your default editor. External file edits are separate from the book's Undo history.
 
-A linked text or file that is renamed where it is, as Obsidian does when you rename a note, is followed to its new name: the book links the new file, and nothing needs to be located. ImageFlow looks for the file itself in the same folder, not for another file with the same name. A file moved to another folder, deleted, or replaced by a copy stays missing; locate it as usual.
+A linked text or file that is renamed where it is, as Obsidian does when you rename a note, is followed to its new name: the book links the new file, and nothing needs to be located. ImageFlow looks for the file itself, not for another file with the same name. A file that was deleted, replaced by a copy or moved to another disk stays missing; locate it as usual.
 
 ## Texts from Obsidian
 

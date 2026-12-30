@@ -2,6 +2,8 @@
 
 Status: implemented, 2026-11-12. Second phase of #40, stacked on document packages (#41).
 
+Amended by [0019](0019-book-format-8-source-locations.md): in book format 8 a linked source's entry is `{ "linked": { "name": … } }`, and its location and approval are in `locations.json` in the book's state on each Mac, by bookmark. The rules for what may be read, and for Locate Folder…, stand.
+
 UI follow-up (#108): **Book → Copy Assets into Book** controls future imports for this book. Checked means copy; unchecked means link. The default is copy when `project.importMode` is absent. The earlier development-only app preference is intentionally retired rather than inherited by unrelated books; existing linked sources keep their ownership. Individual imports can still override the book policy through the API. **Book → Assets…** opens an independent, book-bound window with combinable filters, conditional attention badges, and contextual actions. It retries unavailable originals on open/focus. File → Duplicate uses a native **Include all files** sheet, with a short full-path note for linked copies.
 
 ## Decision
