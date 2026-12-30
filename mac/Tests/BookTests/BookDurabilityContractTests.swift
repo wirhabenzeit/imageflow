@@ -98,6 +98,17 @@ final class BookDurabilityContractTests: BookTestCase {
         XCTAssertEqual(got.value, ["{ \"two\": {} }\n", Self.project("After")])
     }
 
+    /// Another program replaces a file in one step, for which macOS has a second one beside it for a moment. A look at just that time found a text come, and the next one found it gone.
+    func testAFileThatIsJustBeingReplacedIsNoTextOfTheBook() async throws {
+        let folder = try makeBook()
+        for path in ["texts/intro.md.sb-f135ea8b-DXAeQl", "photos/one.jpg.sb-00000000-abc123"] { try Data("Half".utf8).write(to: folder.appendingPathComponent(path)) }
+        let session = try await open(folder), book = await session.current.snapshot
+        XCTAssertEqual(book.documents.keys.sorted(), ["photos.json", "project.json", "texts/intro.md", "texts/old.md"])
+        XCTAssertEqual(book.resources.keys.sorted(), ["photos/one.jpg", "template/index.tsx"])
+        await session.close()
+        for name in ["intro.sb-notes.md", "a.sb-f135ea8b-DXAeQl.md", "a.sb-f135ea8-DXAeQlm", "a.sb-F135EA8B-DXAeQl", "a.sb-f135ea8b-DXA-Ql", ".sb-f135ea8b-DXAeQl"] { XCTAssertFalse(BookPath.ignores(name), name) }
+    }
+
     func testAConflictIsNoRevisionOnTheDiskUntilOneIsChosen() async throws {
         for side in [BookSession.Side.mine, .outside] {
             let folder = try makeBook("\(side).imageflow"), identity = try number(folder), session = try await open(folder)

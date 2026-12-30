@@ -12,7 +12,7 @@
   },
   "testTargets" : [
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "UITests",
@@ -20,7 +20,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "UpdatesTests",
@@ -28,7 +28,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "CanvasTests",
@@ -36,7 +36,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "PhotosTests",
@@ -44,7 +44,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "DocumentTests",
@@ -52,7 +52,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "NavigationTests",
@@ -60,7 +60,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "PicturesTests",
@@ -68,7 +68,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookTests",
@@ -76,7 +76,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookCoreTests",
@@ -84,7 +84,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookRulesTests",
@@ -92,7 +92,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookDocumentTests",
@@ -100,7 +100,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "EditingTests",
@@ -108,7 +108,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookTemplateTests",
@@ -116,7 +116,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "LibraryTests",
@@ -124,7 +124,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "BookPagesTests",
@@ -132,7 +132,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "TemplateCompilerTests",
@@ -140,7 +140,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "SyncTests",
@@ -148,7 +148,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "AgentsTests",
@@ -156,7 +156,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "AgentToolsTests",
@@ -164,7 +164,7 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "AgentLinkTests",
@@ -172,11 +172,27 @@
       }
     },
     {
-      "parallelizable" : false,
+      "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
         "identifier" : "OpenBookTests",
         "name" : "OpenBookTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "WebPagesTests",
+        "name" : "WebPagesTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "LegacyImportTests",
+        "name" : "LegacyImportTests"
       }
     }
   ],

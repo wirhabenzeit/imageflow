@@ -12,6 +12,9 @@ import XCTest
 /// The presentation of a book (mac/checks/preview-mode.mjs), and what is exported from an open book: its PDFs, the design proof, and the question before a PDF with problems (mac/checks/export.mjs).
 @MainActor
 final class PreviewModeAndExportAppTests: DrawnBookTestCase {
+    // A cover needs a book of enough pages.
+    override class var sheets: Set<String>? { nil }
+
     // MARK: The presentation
 
     /// The presentation as its page has it.
@@ -225,19 +228,6 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         try await wait(for: "another export is offered") { jobs.canExport(cover: false) }
     }
 
-    /// Makes the photos of a book smaller: the PDF of a whole book with those of the starter takes minutes on a Mac that is busy.
-    private func shrinkPhotos(of book: URL) throws {
-        let photos = book.appendingPathComponent("photos")
-        for photo in try FileManager.default.contentsOfDirectory(at: photos, includingPropertiesForKeys: nil) where photo.pathExtension == "jpg" {
-            let source = try XCTUnwrap(CGImageSourceCreateWithURL(photo as CFURL, nil))
-            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3000] as [CFString: Any]
-            let image = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)), data = NSMutableData()
-            let target = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
-            CGImageDestinationAddImage(target, image, nil)
-            XCTAssertTrue(CGImageDestinationFinalize(target))
-            try (data as Data).write(to: photo)
-        }
-    }
     /// Opens the book, takes away the original of a photo that it shows, and exports it. Returns once ImageFlow asks whether to.
     private func asked(aboutThePDF place: URL, as file: URL) async throws -> (book: BookWindowController, question: ExportQuestionState) {
         let (_, book) = try await open(place), jobs = book.jobs
@@ -257,8 +247,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     }
 
     func testAPDFWithoutAnOriginalAsksFirstAndCancelSavesNothing() async throws {
-        let place = try bookWithoutSites { try replace("output: { ...whiteWall.format.output, ", with: "output: { ...whiteWall.format.output, resolution: { min: 80, target: 100, max: 300 }, ", in: &$0) }
-        try shrinkPhotos(of: place)
+        let place = try bookWithoutSites { try replace("output: { ...whiteWall.format.output, ", with: "output: { ...whiteWall.format.output, resolution: { min: 40, target: 50, max: 300 }, ", in: &$0) }
         let print = folder.appendingPathComponent("print.pdf"), (book, question) = try await asked(aboutThePDF: place, as: print)
         XCTAssertEqual(question.title, "Export PDF with cached previews?")
         XCTAssertNotNil(question.problems.range(of: #": 1 photo on \d+ spreads? will print from cached previews\.$"#, options: .regularExpression), question.problems)

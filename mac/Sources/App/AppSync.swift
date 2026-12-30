@@ -47,13 +47,17 @@ final class AppSync {
         func send(_ signal: SyncSignal) { sender.yield(signal) }
     }
 
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, templates library: @escaping () -> AppTemplates) {
+    /// Checks need not wait a minute each time.
+    nonisolated static var usualTiming: SyncTiming {
+        var timing = SyncTiming()
+        if BookJobs.automated, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        return timing
+    }
+
+    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming = usualTiming, templates library: @escaping () -> AppTemplates) {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
-        var timing = SyncTiming()
-        // Checks need not wait a minute each time.
-        if BookJobs.automated, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
         templates = TemplateSync(userData, timing) { library() }
         templates.onNote = { Logs.sync("templates", $0) }
         // Told of the storage by `connect`.
