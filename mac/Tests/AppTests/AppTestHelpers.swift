@@ -36,17 +36,8 @@ class AppTestCase: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
-    /// Emptied once, before the first book is opened.
-    private static func copies() throws -> URL { try madeCopies.get() }
-    private static let madeCopies = Result {
-        let arguments = CommandLine.arguments
-        let at = try XCTUnwrap(arguments.firstIndex(of: "--copies"), "The test plan names a folder for copies")
-        let folder = URL(fileURLWithPath: arguments[at + 1], isDirectory: true)
-        // What an earlier run that was stopped has left. Never a folder that is not of these tests.
-        if folder.path.hasSuffix("/.build/xcode/app-tests/copies"), FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
+    /// In the folder of this copy of the app (TestFolder.swift).
+    private static func copies() throws -> URL { try XCTUnwrap(documentLaunch.copies, "The test plan names a folder for each copy of the app") }
 
     var delegate: DocumentAppDelegate { NSApp.delegate as! DocumentAppDelegate }
     var controller: BookDocumentController { NSDocumentController.shared as! BookDocumentController }
@@ -68,17 +59,42 @@ class AppTestCase: XCTestCase {
 
     static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
 
-    /// A copy of the starter book with the photos it lists (desktop/sample-book.mjs). `change`: of its project.json. `isLegacy`: as ImageFlow 1.1 has it, so that the first edit asks.
-    func starterBook(_ name: String = "Book", isLegacy: Bool = false, change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
-        let files = FileManager.default, sample = Self.repository.appendingPathComponent("sample"), book = folder.appendingPathComponent(name + ".imageflow", isDirectory: true)
+    /// The starter book with the photos it lists (desktop/sample-book.mjs), made once for all tests of this copy of the app. Its photos are 1500 pixels wide, still more than a preview,
+    /// and not 6000: each book that is opened reads and decodes all of them.
+    private static let leanStarter = Result {
+        let files = FileManager.default, sample = repository.appendingPathComponent("sample"), book = try copies().appendingPathComponent("starter", isDirectory: true)
+        try files.createDirectory(at: book.deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.copyItem(at: sample.appendingPathComponent("starter"), to: book)
         let photos = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: book.appendingPathComponent("photos.json"))) as? [String: [String: Any]])
         for path in photos.values.compactMap({ $0["path"] as? String }) where !files.fileExists(atPath: book.appendingPathComponent(path).path) {
             let target = book.appendingPathComponent(path)
             try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try files.copyItem(at: sample.appendingPathComponent("shared").appendingPathComponent(path), to: target)
+            try shrink(sample.appendingPathComponent("shared").appendingPathComponent(path), to: target)
         }
+        return book
+    }
+    private static func shrink(_ photo: URL, to target: URL) throws {
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(photo as CFURL, nil))
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1500] as [CFString: Any]
+        let image = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)), made = try XCTUnwrap(CGImageDestinationCreateWithURL(target as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(made, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(made) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// The sheets that a test finds in the starter book, or nil for all 17. Every window draws a preview of each, which is most of what these tests wait for:
+    /// a class names those it is about, and asks for all of them only where their number matters.
+    class var sheets: Set<String>? { ["title", "contents", "coast", "notebook", "weather", "closing"] }
+
+    /// A copy of the starter book with `sheets`. `change`: of its project.json. `isLegacy`: as ImageFlow 1.1 has it, so that the first edit asks.
+    func starterBook(_ name: String = "Book", isLegacy: Bool = false, change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
+        let book = folder.appendingPathComponent(name + ".imageflow", isDirectory: true)
+        try FileManager.default.copyItem(at: Self.leanStarter.get(), to: book)
         var project = try self.project(of: book)
+        if let sheets = Self.sheets {
+            let spreads = try XCTUnwrap(project["spreads"] as? [[String: Any]]).filter { sheets.contains($0["id"] as? String ?? "") }
+            XCTAssertEqual(spreads.count, sheets.count, "The starter book has other sheets than the tests are about")
+            project["spreads"] = spreads
+        }
         change(&project)
         // As every book has it that ImageFlow has written.
         project["bookId"] = UUID().uuidString.lowercased()

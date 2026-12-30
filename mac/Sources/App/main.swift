@@ -67,9 +67,10 @@ guard ProcessInfo.processInfo.environment["ELECTRON_RUN_AS_NODE"] == nil else {
         : "Usage: ImageFlow [--work DIR] [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]… (see mac/run.mjs)\n", stderr)
     exit(2)
 }
+let launchArguments = TestFolder.arguments(CommandLine.arguments)
 let documentLaunch: DocumentLaunch
 do {
-    documentLaunch = try DocumentLaunch(CommandLine.arguments, isRelease: CheckMode.isRelease)
+    documentLaunch = try DocumentLaunch(launchArguments, isRelease: CheckMode.isRelease)
     // A check that forgot to name folders of its own, or that started a release build, which is no check.
     if CheckMode.isAsked { try documentLaunch.refuseFoldersOfUser() }
 } catch {
@@ -92,7 +93,7 @@ do { try documentLaunch.refuseFoldersOfUser(inICloud: CloudKitEntitlements.ofThi
 }
 // Before Chromium starts, whose folder the other app may have open.
 if CheckMode.isRelease { MainActor.assumeIsolated { yieldToOtherInstance() } }
-let options = LaunchOptions(CommandLine.arguments)
+let options = LaunchOptions(launchArguments)
 // Which one is chosen in Settings, and is read once.
 let engine = MainActor.assumeIsolated { makeEditorEngine(webKit: NativeSettings(userData: documentLaunch.settings).showsBooksWithWebKit) }
 var startFailure: String?

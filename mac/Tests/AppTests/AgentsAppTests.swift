@@ -16,6 +16,9 @@ import XCTest
 /// They come over the socket of the app, as its helper does, to an `AgentAccess` over settings of the test's own. The status bars show the app's own access, which is off again after the test.
 @MainActor
 final class AgentsAppTests: AppTestCase {
+    // `details` has an empty box.
+    override class var sheets: Set<String>? { ["title", "contents", "coast", "details", "notebook", "weather"] }
+
     private var agents: AgentAccess!, templates: AppTemplates!, link: AgentLink?, settings: SettingsWindow?, sync: AppSync?
     private var keys = 0
 
@@ -346,7 +349,8 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(summary["total"] as? Int, ids.count)
         XCTAssertEqual(try checks(summary), ["passed", "passed", "completed"])
         // The book was drawn for it: a box of the starter is empty, and the text of the dial is close to the edge.
-        XCTAssertEqual(try diagnostics(summary).sorted(), ["page-sequence", "photo-box-empty", "text-outside-safe-area"])
+        // The photos of a test are small and its sheets are few (AppTestHelpers.swift).
+        XCTAssertEqual(Set(try diagnostics(summary)).subtracting(["photo-resolution-low"]), ["page-sequence", "photo-box-empty", "text-outside-safe-area"])
         XCTAssertGreaterThan(summary["pages"] as? Int ?? 0, ids.count)
 
         let spreads = try await inspect("spreads", ["limit": 100])
@@ -591,7 +595,7 @@ final class AgentsAppTests: AppTestCase {
     /// The programs of agents are looked for in the home of the test plan, never in the user's.
     func testImageFlowIsAddedToTheAppsOfAgents() async throws {
         let files = FileManager.default, home = OtherApps.home, program = home.appendingPathComponent(".local/bin/claude"), known = home.appendingPathComponent(".claude.json"), log = home.appendingPathComponent("claude.log")
-        try XCTSkipUnless(home.path.hasSuffix("/.build/xcode/app-tests/home"), "Only in the home of the test plan")
+        try XCTSkipUnless(home.path.contains("/.build/xcode/app-tests/"), "Only in the home of the test plan")
         try? files.removeItem(at: home)
         defer { try? files.removeItem(at: home) }
         try files.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -719,8 +723,8 @@ private extension AgentsAppTests {
         (self.sync, settings) = (sync, made)
         return made
     }
-    /// The app's own, which the test plan names.
-    func settingsFolder() -> URL? { CommandLine.arguments.firstIndex(of: "--settings").map { URL(fileURLWithPath: CommandLine.arguments[$0 + 1], isDirectory: true).standardizedFileURL } }
+    /// The app's own.
+    func settingsFolder() -> URL? { launchArguments.firstIndex(of: "--settings").map { URL(fileURLWithPath: launchArguments[$0 + 1], isDirectory: true).standardizedFileURL } }
 
     // MARK: Calling
 

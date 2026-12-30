@@ -69,7 +69,13 @@ package enum BookPath {
     /// in which macOS keeps the attributes of a file on volumes that have none (exFAT, some network shares).
     package static func ignores(_ name: String) -> Bool {
         name.hasPrefix("._") || name == PullSign.name || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
-            || name.hasSuffix(".tmp") || name.hasSuffix("~") || [".swo", ".swp", ".swx"].contains { name.hasSuffix($0) }
+            || name.hasSuffix(".tmp") || name.hasSuffix("~") || [".swo", ".swp", ".swx"].contains { name.hasSuffix($0) } || isBeingWritten(name)
+    }
+    /// `intro.md.sb-f135ea8b-DXAeQl`: what macOS writes beside a file that a program replaces in one step (`Data.write` with `.atomic`), there for a moment only.
+    private static func isBeingWritten(_ name: String) -> Bool {
+        let end = Array(name.utf8.suffix(19)), isHex = { (one: UInt8) in (48...57).contains(one) || (97...102).contains(one) }
+        guard end.count == 19, name.utf8.count > 19, end.starts(with: ".sb-".utf8), end[12] == 45 else { return false }
+        return end[4..<12].allSatisfy(isHex) && end[13...].allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
     }
 
     /// A file the rules may write: a manifest, or a file under `texts/`.

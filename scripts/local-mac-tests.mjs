@@ -34,11 +34,13 @@ export function statusRefusal({ interrupted, noStatus, before, after, pushed, re
 /** `owner/name` of a remote on GitHub. */
 export const repositoryOf = (url) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1];
 
-/** How many tests the output of `swift test` or of the smoke runner says it ran. */
+/** How many tests the output of Xcode, `swift test` or the smoke runner says it ran. */
 export function countTests(output) {
   const sum = (pattern) => [...output.matchAll(pattern)].reduce((all, [, count]) => all + Number(count), 0);
   // XCTest says a number for each class, each bundle and all of them, and may run each bundle by itself: those of the bundles are added.
-  return sum(/^Test Suite '[^'\n]+\.xctest' (?:passed|failed)[^\n]*\n\s*Executed (\d+) tests?\b/gm) + sum(/Test run with (\d+) tests?\b/g) + sum(/^(?:All |No new failures in |\d+ of )(\d+)(?: passed| failed|\.)/gm);
+  // Xcode, which runs classes side by side, says only a line for each test.
+  const sideBySide = [...output.matchAll(/Test case '[^'\n]+' (?:passed|failed|skipped) on '/g)].length;
+  return sideBySide + sum(/^Test Suite '[^'\n]+\.xctest' (?:passed|failed)[^\n]*\n\s*Executed (\d+) tests?\b/gm) + sum(/Test run with (\d+) tests?\b/g) + sum(/^(?:All |No new failures in |\d+ of )(\d+)(?: passed| failed|\.)/gm);
 }
 
 /** The status of a suite: nothing of the Mac but its versions, as everybody can read it. */

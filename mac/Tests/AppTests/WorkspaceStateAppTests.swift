@@ -12,6 +12,8 @@ import XCTest
 /// changes the order of the sheets, and an edit of another sheet leaves the panels alone.
 @MainActor
 final class WorkspaceStateAppTests: DrawnBookTestCase {
+    override class var sheets: Set<String>? { ["title", "coast", "settlements", "weather", "water", "cottage"] }
+
     // MARK: Settings of the book
 
     func testASettingOfTheBookNeedsNoInspectorOfASheet() async throws {
@@ -417,7 +419,7 @@ private extension WorkspaceStateAppTests {
         var since = ProcessInfo.processInfo.systemUptime
         try await wait(for: "a quiet window", within: 120) {
             if !isDrawn(book) || !isLive(book) || book.renderingLayoutKey != nil || !WorkspacePanel.allCases.allSatisfy(book.workspace.isSettled) { since = ProcessInfo.processInfo.systemUptime }
-            return ProcessInfo.processInfo.systemUptime - since > 1
+            return ProcessInfo.processInfo.systemUptime - since > 0.6
         }
     }
 }

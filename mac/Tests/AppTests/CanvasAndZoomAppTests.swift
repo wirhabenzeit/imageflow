@@ -10,6 +10,8 @@ import XCTest
 /// and what Chromium paints of the live one at each zoom (mac/checks/zoom.mjs).
 @MainActor
 final class CanvasAndZoomAppTests: AppTestCase {
+    override class var sheets: Set<String>? { ["title", "contents", "coast", "arriving", "headlands", "turning", "notebook", "weather", "road", "closing"] }
+
     // MARK: Over and around the sheets
 
     func testCaptionsGuidesAndTheHoverOutline() async throws {

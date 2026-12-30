@@ -9,6 +9,8 @@ import XCTest
 /// editing them (mac/checks/page-boxes.mjs).
 @MainActor
 final class PageChannelAndBoxesAppTests: AppTestCase {
+    override class var sheets: Set<String>? { ["title", "coast", "arriving", "headlands", "turning"] }
+
     // MARK: The channel
 
     /// Everything arrives, whatever its size, and what is too long does not leave.

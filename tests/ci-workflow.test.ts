@@ -34,7 +34,7 @@ test('the nightly jobs together run the complete desktop suite', async () => {
   assert.ok(smokes.length > 50 && new Set(smokes).size === smokes.length);
   // The native app's tests that need no window run nightly too, and `npm run test:mac` runs them before the rest.
   assert.match(workflow, /npm run test:mac:headless/);
-  assert.match(scripts['test:mac'], /npm run build && node mac\/test\.mjs && /);
+  assert.match(scripts['test:mac'], /npm run build && npm run test:mac:unit && /);
   // `npm run test:desktop` is all of it at once, and passes its arguments on.
   assert.match(scripts['test:desktop'], /test-unit\.mjs --full && npm run test:desktop:suite --$/);
 });
@@ -69,8 +69,19 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
   for (const file of files) assert.doesNotMatch(await readFile(file, 'utf8'), /['"`](?:\.\.?\/)*mac\//, file);
 });
 
+test('the test plan of the Swift package has every test target, and runs their classes side by side', async () => {
+  const targets = [...(await readFile('mac/Package.swift', 'utf8')).matchAll(/\.testTarget\(\s*name: "(\w+)"/g)].map(([, name]) => name).filter((name) => name !== 'AppTests');
+  const plan = JSON.parse(await readFile('mac/ImageFlow.xctestplan', 'utf8')).testTargets as { parallelizable: boolean; target: { name: string } }[];
+  assert.ok(targets.length > 20);
+  assert.deepEqual(plan.map(({ target }) => target.name).sort(), targets.sort());
+  assert.ok(plan.every(({ parallelizable }) => parallelizable));
+  // The build of the other plan, which is the one of the suite, has the tests of the scheme.
+  const scheme = await readFile('mac/ImageFlow.xcodeproj/xcshareddata/xcschemes/ImageFlow.xcscheme', 'utf8');
+  assert.deepEqual([...scheme.matchAll(/<TestableReference[^>]*><BuildableReference[^>]*BlueprintName="(\w+)"/g)].map(([, name]) => name).filter((name) => name !== 'ImageFlowAppTests').sort(), targets);
+});
+
 test('a pull request needs the Swift tests exactly when the Swift package, or what decides and runs them, changed', () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'mac/ImageFlow.xctestplan', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
   assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);

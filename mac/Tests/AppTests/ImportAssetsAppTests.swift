@@ -515,7 +515,7 @@ final class LightroomStandIn {
     private var polling: Task<Void, Never>?
 
     init() throws {
-        let arguments = CommandLine.arguments, at = try XCTUnwrap(arguments.firstIndex(of: "--work"), "The test plan names a folder for work")
+        let arguments = launchArguments, at = try XCTUnwrap(arguments.firstIndex(of: "--work"), "A copy of the app has a folder for work")
         file = URL(fileURLWithPath: arguments[at + 1], isDirectory: true).appendingPathComponent("user/lightroom-bridge.json")
     }
 
