@@ -57,7 +57,7 @@ final class LegacyImportBooksTests: BookTestCase {
         XCTAssertEqual(try entry(key)?.taken, true)
         XCTAssertEqual(try entry(key)?.waiting, .bookNotSeen)
         XCTAssertEqual(try contents(locations.electronState!), before, "the Electron app's folder was changed")
-        XCTAssertTrue(LegacyImport.isComplete(importer.items()), "a book that is away holds nothing back")
+        XCTAssertEqual(importer.leftOver(), [], "a book that is away holds nothing back")
         // And where it was last seen, if the Electron app's list of recent books has the id once.
         let listed = BookFiles.newName(), other = away()
         try leave(other, sync: Self.remote, synced(listed))
@@ -129,7 +129,7 @@ final class LegacyImportBooksTests: BookTestCase {
         }
         let items = importer.items()
         XCTAssertEqual(items.filter { !$0.isDone && !$0.needsBook }.map(\.name), [ImportRecord.book(damaged)])
-        XCTAssertFalse(LegacyImport.isComplete(items))
+        XCTAssertEqual(importer.leftOver(), [ImportRecord.book(damaged)])
     }
 
     /// The opening of a book that was imported without it finds the state by the folder, and from then on nothing of the Electron app is asked of it: not its lock either.

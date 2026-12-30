@@ -10,6 +10,8 @@ final class AppUpdates {
     let state = UpdatesState()
     private let settings: NativeSettings
     private var updater: AppUpdater?
+    /// nil while the import of what the app before this one left goes on.
+    private var isImported: Bool?
 
     #if IMAGEFLOW_RELEASE
     /// There is no other for a release, whatever it is started with. A development build has none.
@@ -39,15 +41,21 @@ final class AppUpdates {
         }
     }
     private func begin(_ base: URL, _ team: String?, _ problem: String?) {
-        let reader = FeedReader(base: base, installed: SettingsWindow.version)
         let sparkle = SparkleUpdater(base: base, team: team)
-        let updater = AppUpdater(state: state, installer: sparkle, quit: DocumentAppDelegate.requestQuit(refused:), note: { Logs.app($0) }) { try await reader.choose($0) }
+        let updater = AppUpdater(state: state, engine: sparkle, quit: DocumentAppDelegate.requestQuit(refused:), note: { Logs.app($0) })
         self.updater = updater
-        sparkle.onLost = { updater.lost() }
+        sparkle.owner = updater
         state.onCommand = { command in switch command { case .check: updater.check(); case .restart: updater.restart() } }
         state.onSetAutomatic = { [weak self] isOn in self?.keep { try $0.set(automaticUpdates: isOn) } then: { updater.set(automatic: isOn) } }
         state.onSetChannel = { [weak self] channel in self?.keep { try $0.set(updateChannel: channel) } then: { updater.set(channel: channel) } }
+        if let isImported { updater.importEnded(isComplete: isImported) }
         updater.settle(problem)
+    }
+    /// `failed`: what is still to be taken over although it did not wait for a book (`LegacyImport.leftOver`).
+    func importEnded(_ failed: [String]) {
+        if !failed.isEmpty { Logs.app("Not taken over from the other app, whose data is on this Mac: " + failed.joined(separator: ", ")) }
+        isImported = failed.isEmpty
+        updater?.importEnded(isComplete: failed.isEmpty)
     }
     private func keep(_ change: (NativeSettings) throws -> Void, then: () -> Void) {
         do { try change(settings) } catch { return Logs.failed("ImageFlow could not keep the choice about updates", error) }

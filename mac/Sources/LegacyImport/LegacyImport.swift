@@ -55,8 +55,15 @@ public struct LegacyImport: Sendable {
         }
     }
 
-    /// Whether nothing is left that could be done now. Items that wait for a book do not count: they are in the record, and are settled when the book is opened (#810).
-    public static func isComplete(_ items: [Item]) -> Bool { items.allSatisfy { $0.isDone || $0.needsBook } }
+    /// What the Electron app left here that is neither taken over nor waiting for its book, by the names of `items()`: the step failed, or was never tried, or cannot be noted. It compares
+    /// what is there with the record and imports nothing, so it also answers in a version that no longer imports (#810). Empty on a Mac that never had that app.
+    ///
+    /// `books`: whether the books count, as in `atLaunch`.
+    public func leftOver(books: Bool = true) -> [String] {
+        let known = (try? record.all()) ?? [:]
+        let there = (has("settings.json") ? [ImportRecord.settings] : []) + (has("recent-documents.json") ? [ImportRecord.recents] : []) + (books ? keys().map(ImportRecord.book) : [])
+        return there.filter { name in known[name].map { !$0.isDone && $0.waiting?.needsBook != true } ?? true }
+    }
 
     // MARK: - At launch
 

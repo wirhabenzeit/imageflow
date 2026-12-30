@@ -222,10 +222,10 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
   return { kind, team, profile: !!profile, info, links, programs: report };
 }
 
-/** Throws unless Sparkle takes only archives that the key of the updates has signed. With a Developer ID that has to be the owner's: an app with another one never gets an update. */
+/** Throws unless Sparkle takes only feeds and archives that the key of the updates has signed. With a Developer ID that has to be the owner's: an app with another one never gets an update. */
 function verifyUpdateKeys(info, isRelease) {
-  assert.deepEqual([info.SUVerifyUpdateBeforeExtraction, info.SUAllowsKeyRotationBeforeExtraction, info.SUEnableAutomaticChecks, info.SUAllowsAutomaticUpdates, info.SUAllowsPackageUpdates, info.SUFeedURL],
-    [true, false, false, false, false, undefined], 'The settings of Sparkle in Info.plist are not those of mac/Info.plist.');
+  assert.deepEqual([info.SURequireSignedFeed, info.SUSignedFeedFailureExpirationInterval, info.SURequireFeedBundleIdentifier, info.SUVerifyUpdateBeforeExtraction, info.SUAllowsKeyRotationBeforeExtraction,
+    info.SUEnableAutomaticChecks, info.SUAllowsAutomaticUpdates, info.SUAllowsPackageUpdates, info.SUFeedURL], [true, 0, true, true, false, false, false, false, undefined], 'The settings of Sparkle in Info.plist are not those of mac/Info.plist.');
   assert.ok(info.SUPublicEDKey, 'The app has no public key of the updates.');
   if (isRelease) assert.equal(info.SUPublicEDKey, updatePublicKey('release', {}), 'The app has another public key of the updates than mac/update-key.mjs.');
 }
