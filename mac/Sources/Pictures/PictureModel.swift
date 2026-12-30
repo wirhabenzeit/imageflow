@@ -76,6 +76,12 @@ enum PictureLocator: Hashable, Sendable {
         } else { return nil }
     }
 
+    /// `local`: what Photos calls it on this Mac, as far as that is known besides.
+    func on(thisMac local: String?) -> PictureLocator {
+        guard case .photos(let cloud, nil, let name) = self, let local, Self.isPhotosIdentifier(local) else { return self }
+        return .photos(cloud: cloud, local: local, name: name)
+    }
+
     private static func isAlphanumeric(_ byte: UInt8) -> Bool { (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) }
     /// Hex digits and hyphens in practice: anything else is refused where it enters, so it reaches no path or log.
     static func isLightroomIdentifier(_ text: String) -> Bool {

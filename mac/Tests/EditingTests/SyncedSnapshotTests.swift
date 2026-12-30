@@ -5,7 +5,7 @@ import Foundation
 import ImageFlowBookRules
 @testable import ImageFlowEditing
 
-/// `BookSession.takeIn` with versions as a remote has them, and with the edit queue in front of the session.
+/// `BookSession.takeIn` with versions as a remote has them.
 final class SyncedSnapshotTests: EditingTestCase {
     private func title(_ text: String) -> EditOperation { EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(text))]))) }
 
@@ -43,16 +43,23 @@ final class SyncedSnapshotTests: EditingTestCase {
         try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: file)
     }
 
-    /// The first save of a golden gives it its id.
+    /// A book as ImageFlow 1.1 left it: only one that is not converted is synced yet.
     private func saved() async throws -> Open {
-        let book = try await open(EditGolden("everything"))
-        _ = await book.ask(title("Before"))
-        try await book.session.save()
-        return book
+        let golden = try EditGolden("everything"), book = try await open(golden)
+        await book.session.abandon()
+        let project = try XCTUnwrap(JSONParser.parse(golden.legacy.project).object)
+        project["title"] = .string("Before")
+        if !project.has("bookId") { project["bookId"] = .string(UUID().uuidString.lowercased()) }
+        let folder = book.folder
+        try Data(JSONText.file(project)).write(to: folder.appendingPathComponent("project.json"))
+        try golden.legacy.photos.write(to: folder.appendingPathComponent("photos.json"))
+        let again = work.appendingPathComponent("Legacy " + UUID().uuidString + ".imageflow", isDirectory: true)
+        try FileManager.default.moveItem(at: folder, to: again)
+        return try await open(again, book.rules)
     }
 
     func testASnapshotOfAnotherMacIsTakenIn() async throws {
-        let book = try await saved(), old = await book.revision
+        let book = try await saved()
         let version = try await version(of: book.folder, for: book.session) { copy in
             try self.replace("\"Before\"", "\"After\"", copy, "project.json")
             try Data("export default { new: 1 };\n".utf8).write(to: copy.appendingPathComponent("template/index.tsx"))
@@ -63,16 +70,10 @@ final class SyncedSnapshotTests: EditingTestCase {
         XCTAssertEqual(paths, ["project.json", "template/index.tsx"])
         XCTAssertEqual(try state(book.folder).revision, version.record.bookStateRevision)
         XCTAssertTrue(String(decoding: snapshot.project, as: UTF8.self).contains("\"After\""))
-
-        // An edit chosen before it, by its own rule.
-        let refused = await book.queue.request(EditRequest(basedOn: old, edit: .operations([title("Mine")])))
-        XCTAssertNotNil(refused.refusal, "\(refused)")
-        let repeated = await book.queue.request(EditRequest(basedOn: old, edit: .operations([title("Mine")]), ifStale: .apply))
-        XCTAssertNotNil(repeated.edit, "\(repeated)")
         await book.session.abandon()
     }
 
-    /// Only a template file is another: the manifests keep their bytes, and with them the steps of Undo.
+    /// Only a template file is another: the manifests keep their bytes.
     func testManifestsThatSayTheSameAreNotWritten() async throws {
         let book = try await saved(), project = try book.file("project.json"), photos = try book.file("photos.json")
         let version = try await version(of: book.folder, for: book.session) { copy in
@@ -83,8 +84,6 @@ final class SyncedSnapshotTests: EditingTestCase {
         XCTAssertEqual(paths, ["template/index.tsx"])
         XCTAssertEqual(try book.file("project.json"), project)
         XCTAssertEqual(try book.file("photos.json"), photos)
-        let history = await book.session.current.history
-        XCTAssertTrue(history.canUndo)
         await book.session.abandon()
     }
 
@@ -112,31 +111,6 @@ final class SyncedSnapshotTests: EditingTestCase {
         XCTAssertTrue(now.contains("\"After\""))
         XCTAssertTrue(now.contains(id))
         await again.session.abandon()
-    }
-
-    /// Edits in the queue that the session has not been asked for yet come first.
-    func testEditsInTheQueueComeFirst() async throws {
-        let gate = Gate(), golden = try EditGolden("everything"), book = try await open(golden) { TestRules(rules: $0, gate: gate) }
-        let start = await book.revision
-        let version = try await version(of: book.folder, for: book.session) { copy in
-            try Data("new\n".utf8).write(to: copy.appendingPathComponent("template/index.tsx"))
-        }
-        let answers = (1...3).map { n in book.queue.submit(EditRequest(basedOn: start, edit: .operations([title("Title \(n)")]), label: "Edit \(n)", ifStale: .apply)) }
-        let session = book.session
-        let taking = Task { try await session.takeIn(version) }
-        for n in 1...3 {
-            _ = await gate.begun(n)
-            await gate.letGo()
-        }
-        for answer in answers {
-            let outcome = try await soon("the edit") { await answer.value }
-            XCTAssertNotNil(outcome.edit, "\(outcome)")
-        }
-        let taken = try await taking.value
-        guard case .mergeAgain(let snapshot, let revision) = taken else { return XCTFail("\(taken)") }
-        XCTAssertTrue(String(decoding: snapshot.project, as: UTF8.self).contains("Title 3"))
-        XCTAssertEqual(revision, try state(book.folder).revision)
-        await book.session.abandon()
     }
 
     func testTwoSpellingsOfOnePathAreRefused() throws {

@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowLocations
 @testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
@@ -71,7 +72,7 @@ final class FileImportTests: PicturesTestCase {
 
     private func search(_ approvals: String = "{}") throws -> SourceSearch {
         try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
-        return SourceSearch(folder: book.realPath!.path, approvals: SourceApprovals(Data(approvals.utf8)), store: try store())
+        return try SourceSearch(folder: book.realPath!.path, locations: SourceLocations(nil, approvals: Data(approvals.utf8)), store: try store())
     }
 
     func testOriginalsInAFolder() throws {
@@ -130,7 +131,7 @@ final class FileImportTests: PicturesTestCase {
         let photos = try JSONSerialization.data(withJSONObject: ["linked": ["path": photo, "linked": true], "own": ["path": "photos/own.jpg"], "p1": ["photos": ["cloud": "CLOUD-0001:001:x", "name": "IMG_1.HEIC"]]])
         let project = try JSONSerialization.data(withJSONObject: ["texts": ["n": ["path": text, "linked": true], "away": ["path": away, "linked": true], "own": "texts/own.md"]])
         let approvals = try JSONSerialization.data(withJSONObject: ["photo:linked": ["path": photo], "markdown:n": ["path": text], "markdown:away": ["path": away]])
-        let place = PicturesPlace(folder: book, approvals: approvals, state: nil), pictures = libraries.open(facts: nil) { _ in }
+        let place = PicturesPlace(folder: book, locations: try SourceLocations(nil, approvals: approvals), state: nil), pictures = libraries.open(facts: nil) { _ in }
         await pictures.follow(photos: photos, project: project, at: place)
         await eventually("the previews") { await pictures.reports().values.allSatisfy { $0.state == .available } }
         func copies(_ keys: Set<String>?, mirrored: Bool = true) async -> BookCopies {

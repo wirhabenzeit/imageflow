@@ -19,7 +19,7 @@ struct BookWindowState: Equatable {
     init(book: URL, sheet: String?, bookmark: Data? = nil) {
         self.book = book
         self.sheet = sheet
-        self.bookmark = bookmark ?? (try? book.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+        self.bookmark = bookmark ?? FileBookmark(book, readOnly: false).data
     }
     /// nil for what is no state of a book. The coder is a secure one: it gives only what is of the class that is asked for.
     init?(_ coder: NSCoder) {
@@ -42,10 +42,7 @@ struct BookWindowState: Equatable {
     /// Resolves the saved book at its path or via its bookmark if renamed/moved while closed, refusing anything in the Trash.
     func resolvedBook() -> URL? {
         if let direct = Self.existingFolder(book) { return direct }
-        guard let bookmark else { return nil }
-        var isStale = false
-        guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
-        return Self.existingFolder(resolved)
+        return FileBookmark(data: bookmark, path: book.path).resolve().flatMap { Self.existingFolder($0.url) }
     }
 
     static func existingFolder(_ url: URL) -> URL? {

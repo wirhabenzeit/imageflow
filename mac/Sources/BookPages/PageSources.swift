@@ -28,21 +28,21 @@ struct PageSources {
         case .pending:
             return [("state", .string("unreadable")), ("pending", .bool(true)), ("problem", .string("The preview is still loading.")), ("repairs", .list())]
         default:
-            let isDrawn = picture.preview != nil, away = isDrawn ? away(source, report.state, picture.digest, content.synced) : nil
+            let isDrawn = picture.preview != nil, away = isDrawn ? away(source, report, picture.digest, content.synced) : nil
             // `awayProblem` (src/away-originals.ts)
             let problem = away == "other-mac" ? "Original on another Mac" : away == "not-downloaded" ? "Original not downloaded yet" : report.problem ?? "Original unavailable."
             return failed(report.state, problem, source) + [("cached", .bool(isDrawn))] + (away.map { [("away", .string($0))] } ?? [])
         }
     }
     /// `awayOriginal`: why it is no fault that the original is not here; nil when it is one.
-    private static func away(_ source: SourceEntry, _ state: PictureReport.State, _ digest: String?, _ synced: PageContent.Synced?) -> String? {
+    private static func away(_ source: SourceEntry, _ report: PictureReport, _ digest: String?, _ synced: PageContent.Synced?) -> String? {
+        let state = report.state
         switch source.provider {
         // One the sync record names that this Mac never had in that version. One it had, and that is gone, went missing here.
         case "package":
             guard state == .missing, let named = synced?.photos[source.id], synced?.local[source.id] == nil, digest != named else { return nil }
             return "not-downloaded"
-        // The place that a synced book gives a photo it cannot find on this Mac (src/source-locator.ts).
-        case "linked": return state == .unapproved && source.path?.hasPrefix("/imageflow-unlocated/") == true ? "other-mac" : nil
+        case "linked": return state == .unapproved && FileSource.isElsewhere(report.problem) ? "other-mac" : nil
         case "lightroom": return state == .offline ? "catalog" : nil
         case "photos": return [.offline, .missing, .denied].contains(state) ? "photos" : nil
         default: return nil
@@ -60,7 +60,7 @@ struct PageSources {
     }
 
     private mutating func add(_ source: SourceEntry, _ content: PageContent, _ own: OwnFiles) {
-        let path = source.path ?? "", book = content.book, limit = source.kind == .markdown ? 5 : 20
+        let path = source.path ?? source.name, book = content.book, limit = source.kind == .markdown ? 5 : 20
         var contents: Data?, failure: (state: PictureReport.State, problem: String)?, copy: (contents: Data, observed: String)?
         if source.isLinked {
             let linked = content.linked[source.key]
@@ -83,7 +83,7 @@ struct PageSources {
             status.append(("state", .string("available")))
             if let contents { status.append(("digest", .string(BookPageServer.digest(contents)))) }
             // The program that a linked text belongs to offers to open it (ADR 0015).
-            if source.kind == .markdown, source.isLinked, Obsidian.address(of: path) != nil { status.append(("openIn", .record([("id", .string("obsidian")), ("label", .string("Obsidian"))]))) }
+            if source.kind == .markdown, let file = content.linked[source.key]?.file, Obsidian.address(of: file.path) != nil { status.append(("openIn", .record([("id", .string("obsidian")), ("label", .string("Obsidian"))]))) }
         }
         statuses.append((source.key, .record(status)))
 

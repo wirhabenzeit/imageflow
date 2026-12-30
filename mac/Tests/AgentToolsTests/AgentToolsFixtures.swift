@@ -126,7 +126,8 @@ class AgentToolsTestCase: XCTestCase {
 
     func makeBook(_ calls: AgentCalls) throws -> URL {
         let folder = work.appendingPathComponent("Book.imageflow", isDirectory: true)
-        var files = ["project.json": calls.project, "photos.json": calls.photos, "template/index.tsx": Data("export default {};\n".utf8)]
+        let book = try XCTUnwrap(LegacyConversion.files(project: Array(calls.project), photos: Array(calls.photos)))
+        var files = ["project.json": Data(book.project), "photos.json": Data(book.photos), "template/index.tsx": Data("export default {};\n".utf8)]
         let sources = try JSONParser.parse(calls.project).object
         for (_, text) in sources?.object("texts")?.entries ?? [] { if let path = text.string ?? text.object?.string("path") { files[path] = Data("A text.\n".utf8) } }
         for (_, text) in sources?.object("files")?.entries ?? [] { if let path = text.string { files[path] = Data("A file.\n".utf8) } }

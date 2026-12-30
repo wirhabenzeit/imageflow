@@ -135,7 +135,7 @@ final class BookBridgeLockTests: BookTestCase {
         try await open(folder).close()
         XCTAssertTrue(FileManager.default.fileExists(atPath: project))
 
-        for project in ["{", Self.project("Future", version: 8), Self.project("rules-refuse")] {
+        for project in ["{", Self.project("Future", version: 9), Self.project("rules-refuse")] {
             try write(project, folder, "project.json")
             do {
                 _ = try await open(folder)

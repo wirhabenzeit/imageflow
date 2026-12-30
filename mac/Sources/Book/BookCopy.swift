@@ -11,6 +11,15 @@ public struct CopyChanges: Sendable {
     public init(documents: [String: Data], files: [FileToCopy] = [], isWhole: Bool = false) { (self.documents, self.files, self.isWhole) = (documents, files, isWhole) }
 }
 
+/// What the user allowed a book, as its state on this Mac has it: `approvals.json` and `locations.json`.
+struct BookAllowances: Equatable, Sendable {
+    var approvals: Data?
+    var places: Data?
+}
+extension BookAllowances {
+    init(_ state: StateFolder) throws { self.init(approvals: try state.bytes(BookClaim.approvals), places: try state.bytes(BookClaim.places)) }
+}
+
 /// A copy of an open book as a book of its own. On APFS the files are clones, which take no time and no space.
 struct BookCopy {
     /// nil when the book's folder is missing: then only its documents are written.
@@ -27,8 +36,8 @@ struct BookCopy {
     /// A hidden folder beside its place, in which the copy is made. Electron names its own so, too.
     static let prefix = ".imageflow-create-"
 
-    /// `sync`: what the record of its sync begins with (`SyncRecord.ofCopy`).
-    func write(to url: URL, approvals: Data?, sync: Data? = nil, _ locations: BookLocations) throws {
+    /// `allowed`: what the user allows the copy from the start. `sync`: what the record of its sync begins with (`SyncRecord.ofCopy`).
+    func write(to url: URL, allowed: BookAllowances = BookAllowances(), sync: Data? = nil, _ locations: BookLocations) throws {
         let parent = try BookFiles.realPath(url.deletingLastPathComponent().path)
         let target = parent + "/" + url.lastPathComponent
         if let source, (parent + "/").hasPrefix(source + "/") { throw BookError.invalidChange("A book cannot be copied into itself.") }
@@ -37,7 +46,7 @@ struct BookCopy {
         try BookFiles.makeNewFolder(staged, mode: 0o755)
         var state: StateFolder?
         do {
-            let (made, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: approvals, sync: sync, locations)
+            let (made, lock) = try BookClaim.begin(id, at: target, in: staged, allowed: allowed, sync: sync, locations)
             defer { withExtendedLifetime(lock) {} }
             state = made
             if let source {

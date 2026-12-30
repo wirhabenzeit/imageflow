@@ -154,7 +154,7 @@ public final class DocumentPictures {
     public static func place(of session: BookSession) async -> PicturesPlace {
         // One that is open read-only has no id, and keeps nothing.
         let state = await session.bookID == nil ? nil : session.stateFolder
-        return await PicturesPlace(folder: session.current.snapshot.folder, approvals: session.approvals, state: state)
+        return await PicturesPlace(folder: session.current.snapshot.folder, locations: session.sourceLocations, state: state)
     }
 
     /// Returns when the libraries have answered and the files were looked for the first time, or after `limit`: until then the pictures are as the book has them.
@@ -185,7 +185,7 @@ public final class DocumentPictures {
     public func linked() async -> [String: LinkedDocument] { await own.linked() }
     /// What these files would be in the book, as it is now (`FileImport`).
     public func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], in book: BookSnapshot) async -> FileImport {
-        await own.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, folder: book.folder)
+        await own.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, place: Self.place(of: session))
     }
     /// The file at `path` for a source, by key. Throws why it cannot be one.
     public func located(_ key: String, at path: String, accept: [String]) async throws -> FoundOriginal { try await own.located(key, at: path, accept: accept, place: Self.place(of: session)) }

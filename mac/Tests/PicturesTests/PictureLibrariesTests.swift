@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowLocations
 @testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
@@ -82,7 +83,7 @@ final class PictureLibrariesTests: PicturesTestCase {
         let pictures = libraries.open(facts: nil, record: book.record), place = folder.appendingPathComponent("Book.imageflow"), bytes = testPicture(300, 200)
         try FileManager.default.createDirectory(at: place.appendingPathComponent("photos"), withIntermediateDirectories: true)
         try bytes.write(to: place.appendingPathComponent("photos/a.jpg"))
-        await pictures.follow(photos: photos(), at: PicturesPlace(folder: place, approvals: nil, state: folder))
+        await pictures.follow(photos: photos(), at: PicturesPlace(folder: place, locations: SourceLocations(), state: folder))
         await eventually("all previews") { await pictures.reports().values.allSatisfy { $0.state == .available } }
         var told = await pictures.forSync()
         XCTAssertEqual(book.ids, ["l1", "l2", "l3", "p1", "file"], "the book has it all when the sync reads it")
@@ -152,7 +153,7 @@ final class PictureLibrariesTests: PicturesTestCase {
         let folder = folder.appendingPathComponent("Book.imageflow"), file = folder.appendingPathComponent("photos/a.jpg"), book = Book()
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try testPicture(900, 600).write(to: file)
-        let photos = Data(#"{"a":{"path":"photos/a.jpg"},"b":{"path":"photos/b.jpg"}}"#.utf8), place = PicturesPlace(folder: folder, approvals: nil, state: nil)
+        let photos = Data(#"{"a":{"path":"photos/a.jpg"},"b":{"path":"photos/b.jpg"}}"#.utf8), place = PicturesPlace(folder: folder, locations: SourceLocations(), state: nil)
         let libraries = try libraries(), pictures = libraries.open(facts: nil, record: book.record)
         await pictures.follow(photos: photos, project: Data("{}".utf8), at: place)
         await eventually("the thumbnail is made") { await pictures.details()["a"]?.thumbnail != nil }

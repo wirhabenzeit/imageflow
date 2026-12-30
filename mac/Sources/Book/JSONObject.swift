@@ -49,6 +49,11 @@ package struct JSONObject {
         return members.compactMap { seen.insert($0.key).inserted ? ($0.key, values[$0.key]!) : nil }
     }
 
+    /// The file without these members, every other one as its bytes are.
+    func without(_ keys: [String]) -> Data {
+        Data("{".utf8) + Data(ordered.filter { !keys.contains($0.key) }.map { Self.quoted($0.key) + Data(":".utf8) + $0.value }.joined(separator: Data(",".utf8))) + Data("}".utf8)
+    }
+
     /// A string as JSON.
     static func quoted(_ text: String) -> Data {
         let encoder = JSONEncoder()

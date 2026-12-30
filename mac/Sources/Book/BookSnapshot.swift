@@ -121,8 +121,13 @@ package enum BookPath {
 /// The little the store must know about the manifests: that they are JSON of a book, in a format this app reads, the
 /// book's id, and which sources it lists. What else is in them is for the rules (`BookRules.validate`).
 package enum BookFormat {
-    /// `bookFormatVersion` in src/project.ts.
-    static let newest = 7
+    /// What this app writes: `BookSchema.newestFormat`.
+    static let newest = 8
+    /// What books of ImageFlow 1.1 and earlier have at most. From the next one on, no path of a Mac is in the book.
+    private static let newestLegacy = 7
+    /// Whether a book says itself where on this Mac its linked files are.
+    package static func isLegacy(_ documents: [String: Data]) -> Bool { version(documents).map { $0 <= newestLegacy } ?? false }
+    package static func version(_ documents: [String: Data]) -> Int? { documents[BookPath.project].flatMap(JSONObject.init)?.integer("schemaVersion") }
 
     static func check(_ documents: [String: Data]) throws {
         for name in [BookPath.project, BookPath.photos] where documents[name] == nil {

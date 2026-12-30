@@ -6,6 +6,8 @@ public struct SourceEntry {
     public let provider: String?
     /// Of a file in the book: where it is in the book's folder.
     public let path: String?
+    /// What the book calls its file, or else its ID.
+    public let name: String
     public var isLinked: Bool { provider == "linked" }
     /// `photo:<id>`, `markdown:<id>` or `file:<id>`.
     public var key: String { kind.rawValue + ":" + id }
@@ -35,13 +37,13 @@ public struct SourceEntry {
             own = [("cloud", .string(cloud))] + (name.map { [("name", .string($0))] } ?? [])
         case nil: break
         }
-        (kind, self.id, self.provider, self.path) = (.photo, id, provider, path)
+        (kind, self.id, self.provider, self.path, name) = (.photo, id, provider, path, (path ?? named).map(BookSources.readable) ?? id)
         fields = [("key", .string("photo:" + id)), ("kind", .string("photo")), ("id", .string(id)), ("locator", .record([("provider", .string(provider ?? "unknown"))] + own)),
-                  ("name", .string((path ?? named).map(BookSources.readable) ?? id))]
+                  ("name", .string(name))]
     }
     private init(_ kind: Kind, _ id: String, _ entry: JSON) {
         let own = entry.string ?? entry.object?.string("path"), path = own ?? SourceLocator.name(entry.object?.object("linked")?["name"]) ?? id, isLinked = own == nil
-        (self.kind, self.id, self.provider, self.path) = (kind, id, isLinked ? "linked" : "package", own)
+        (self.kind, self.id, self.provider, self.path, name) = (kind, id, isLinked ? "linked" : "package", own, path)
         fields = [("key", .string(kind.rawValue + ":" + id)), ("kind", .string(kind.rawValue)), ("id", .string(id)), ("path", .string(path)), ("linked", .bool(isLinked)),
                   ("name", .string(BookSources.readable(path)))]
     }

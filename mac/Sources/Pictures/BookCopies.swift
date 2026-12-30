@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// An original outside the book that cannot be read now, and where it is.
 public struct UnreachableOriginal: Equatable, Sendable {
@@ -32,31 +33,31 @@ public struct BookCopies: Sendable {
 
 extension OpenBookPictures {
     /// Where the book says that each of its sources is, by key: another answer means that it was located or replaced since.
-    public nonisolated static func places(project: Data, photos: Data) -> [String: String] {
-        let files = FileSource.all(project: project, photos: photos).map { ($0.key, ($0.isLinked ? "linked " : "own ") + $0.path) }
+    public nonisolated static func places(project: Data, photos: Data, _ locations: SourceLocations) -> [String: String] {
+        let files = FileSource.all(project: project, photos: photos, locations).map { ($0.key, ($0.isLinked ? "linked " : "own ") + $0.path) }
         return Dictionary(files + references(in: photos).map { ("photo:" + $0.id, String(describing: $0.locator)) }, uniquingKeysWith: { first, _ in first })
     }
     /// Which originals `copies` could not read now, by the same rules. Nothing is made, and no library is asked for one.
     public func unreachable(of keys: Set<String>?, project: Data, photos: Data, place: PicturesPlace, mirrored: @escaping @Sendable (String) -> Data?) async -> [UnreachableOriginal] {
-        let (files, provided, reports) = await outside(keys, project: project, photos: photos)
-        let approvals = SourceApprovals(place.approvals), book = place.folder.realPath?.path ?? place.folder.path
-        return files.filter { Self.original(of: $0, in: book, approvals, reports) == nil && ($0.kind == .photo || mirrored($0.key) == nil) }.map(Self.unreachable)
+        let (files, provided, reports) = await outside(keys, project: project, photos: photos, place.locations)
+        let locations = place.locations, book = place.folder.realPath?.path ?? place.folder.path
+        return files.filter { Self.original(of: $0, in: book, locations, reports) == nil && ($0.kind == .photo || mirrored($0.key) == nil) }.map(Self.unreachable)
             + Self.unreachable(provided, reports)
     }
     /// The sources that are not in the book's folder, files and those of a library, and what is known of the photos among them.
-    private func outside(_ keys: Set<String>?, project: Data, photos: Data) async -> (files: [FileSource], provided: [PictureReference], reports: [String: PictureReport]) {
-        let files = FileSource.all(project: project, photos: photos).filter { $0.isLinked && keys?.contains($0.key) != false }
+    private func outside(_ keys: Set<String>?, project: Data, photos: Data, _ locations: SourceLocations) async -> (files: [FileSource], provided: [PictureReference], reports: [String: PictureReport]) {
+        let files = FileSource.all(project: project, photos: photos, locations).filter { $0.isLinked && keys?.contains($0.key) != false }
         let provided = Self.references(in: photos).filter { keys?.contains("photo:" + $0.id) != false }
         return (files, provided, await reports(Set(files.filter { $0.kind == .photo }.map(\.id) + provided.map(\.id))))
     }
     /// Where the file is now, as nothing has been heard of a change of the last moment.
-    private static func original(of source: FileSource, in book: String, _ approvals: SourceApprovals, _ reports: [String: PictureReport]) -> URL? {
-        guard case .success(let found) = source.find(in: book, approvals), access(found.file.path, R_OK) == 0,
+    private static func original(of source: FileSource, in book: String, _ locations: SourceLocations, _ reports: [String: PictureReport]) -> URL? {
+        guard case .success(let found) = source.find(in: book, locations), access(found.file.path, R_OK) == 0,
               source.kind != .photo || reports[source.id].map({ [.available, .pending].contains($0.state) }) == true else { return nil }
         return found.file
     }
     private static func unreachable(_ source: FileSource) -> UnreachableOriginal {
-        .init(key: source.key, name: FileName.last(source.path), place: .folder((source.path as NSString).deletingLastPathComponent))
+        .init(key: source.key, name: source.name, place: .folder((source.path as NSString).deletingLastPathComponent))
     }
     /// An older preview, or none that is on its way, is no original.
     private static func unreachable(_ provided: [PictureReference], _ reports: [String: PictureReport]) -> [UnreachableOriginal] {
@@ -68,13 +69,13 @@ extension OpenBookPictures {
     /// made, and is the caller's to delete when the copies are in the book. `progress`: of the photos that the libraries make. Nothing is made if one is missing.
     public func copies(of keys: Set<String>?, project: Data, photos: Data, place: PicturesPlace, mirrored: @escaping @Sendable (String) -> Data?, into folder: URL,
                        progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async -> BookCopies {
-        let approvals = SourceApprovals(place.approvals), book = place.folder.realPath?.path ?? place.folder.path
-        let (files, provided, reports) = await outside(keys, project: project, photos: photos)
+        let locations = place.locations, book = place.folder.realPath?.path ?? place.folder.path
+        let (files, provided, reports) = await outside(keys, project: project, photos: photos, place.locations)
         var copies = BookCopies()
         for (at, source) in files.enumerated() {
-            let name = FileName.stored(FileName.last(source.path))
+            let name = FileName.stored(source.name)
             func add(_ file: URL, isOwnCopy: Bool = false) { copies.items.append(.init(kind: source.kind, id: source.id, file: file, name: name, provided: [:], isOwnCopy: isOwnCopy)) }
-            if let original = Self.original(of: source, in: book, approvals, reports) { add(original) }
+            if let original = Self.original(of: source, in: book, locations, reports) { add(original) }
             else if source.kind != .photo, let contents = mirrored(source.key) {
                 let copy = folder.appendingPathComponent("mirrored-\(at)")
                 if (try? contents.write(to: copy)) != nil { add(copy, isOwnCopy: true) } else { copies.missing.append(Self.unreachable(source)) }

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 public enum BookAccess: Sendable { case edit, readOnly }
 
@@ -119,11 +120,13 @@ public actor BookSession {
     /// The `bookId` the state on this Mac is kept under. `project.json` may not have it before the first save; whoever tells
     /// books apart (sync, an agent's handles) asks here. nil when the book is open read-only.
     public private(set) var bookID: String?
-    /// Where that state is: approvals, and what 1.0 left of history and sync. nil when the book is open read-only and has none.
+    /// Where that state is: approvals, where linked files are, and what 1.0 left of history and sync. nil when the book is open read-only and has none.
     public var stateFolder: URL? { state?.url }
-    /// Which linked originals, folders and sites the user allowed this folder, as `approvals.json` or 1.0 has it, read when
+    /// Which sites the user allowed this folder, and of a book of formats 1 to 7 which linked originals and folders, as `approvals.json` or 1.0 has it, read when
     /// the book was opened or a question answered.
     public private(set) var approvals: Data?
+    /// Where the linked sources are on this Mac, and that the book may read them.
+    public private(set) var sourceLocations: SourceLocations
     private let locations: BookLocations
     private var state: StateFolder?
     private var handle: FolderHandle
@@ -269,7 +272,7 @@ public actor BookSession {
         let handle: FolderHandle
         let identity: FolderIdentity
         let state: StateFolder?
-        let approvals: Data?
+        let allowed: BookAllowances
         let home: BookHome?
         let lock: FileLock?
         let acrossApps: FileLock?
@@ -308,7 +311,7 @@ public actor BookSession {
                 }
                 (state, home, lock, disk, notices) = (result.0.state, result.0.home, result.0.lock, result.0.disk, result.1 + result.0.notices)
                 acrossApps = result.0.acrossApps
-                approvals = try result.0.state.bytes(BookClaim.approvals)
+                allowed = try BookAllowances(result.0.state)
             } else {
                 try Coordinated().read(folder) { url in
                     guard try BookSaver.isManifestAside(url.path) else { return try Self.checkIsBook(url.path) }
@@ -318,7 +321,7 @@ public actor BookSession {
                 }
                 let (mine, former) = (try BookClaim.existing(path, locations), try locations.former?.book(at: path, locations))
                 (state, home, lock, acrossApps, notices) = (mine?.0, nil, nil, nil, [])
-                approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (try former?.isTaken == false ? former?.approvals() : nil)
+                allowed = try mine.map { try BookAllowances($0.0) } ?? BookAllowances(approvals: try former?.isTaken == false ? former?.approvals() : nil)
                 if try state?.sync()?.unfinished == true || former?.sync()?.unfinished == true { throw BookError.unfinishedSync }
                 if let pending = try former?.unfinishedSave(in: path) ?? state.flatMap(PendingSave.find) {
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish \(pending.path).")
@@ -344,7 +347,8 @@ public actor BookSession {
                  _ rulesPatience: TimeInterval, _ saving: BookSaving) {
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         acrossApps = opened.acrossApps
-        (openNotices, approvals, identity, self.locations) = (opened.notices, opened.approvals, opened.identity, locations)
+        (openNotices, approvals, identity, self.locations) = (opened.notices, opened.allowed.approvals, opened.identity, locations)
+        sourceLocations = Self.sourceLocations(opened.allowed, of: snapshot.documents)
         (question, bookID) = (opened.home?.question, opened.bookID)
         (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
         (self.opened, self.saving, durable) = (snapshot.documents, saving, snapshot.revision)
@@ -1362,22 +1366,54 @@ public actor BookSession {
     }
 
     /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
-    /// It is no edit. `approvals` has them, and `durability` says the same as before once more.
+    /// It is no edit. `sourceLocations` has them, and `durability` says the same as before once more.
     /// `forgetting`: folders that it looks in no longer.
     public func approve(_ grants: [SourceGrant], lookingIn folder: String? = nil, forgetting: [String] = []) async throws {
-        guard access == .edit else { throw BookError.readOnly }
         guard !grants.isEmpty || folder != nil || !forgetting.isEmpty else { return }
+        try await locate(forgetting: forgetting) { known in
+            for grant in grants { known.grant(URL(fileURLWithPath: grant.path), to: grant.key, accept: grant.accept) }
+            if let folder { known.grant(folder: URL(fileURLWithPath: folder, isDirectory: true)) }
+        }
+    }
+    /// What Photos on this Mac calls photos of the book, by their IDs. No edit either.
+    public func note(photos: [String: String]) async throws {
+        guard photos.contains(where: { sourceLocations.photos[$0.key] != $0.value }) else { return }
+        try await locate { $0.note(photos: photos) }
+    }
+    private func locate(forgetting: [String] = [], _ change: @escaping @Sendable (inout SourceLocations) -> Void) async throws {
+        guard access == .edit else { throw BookError.readOnly }
         try await withFiles {
             guard let state else { throw BookError.readOnly }
-            let file = try await offMain {
-                let file = SourceGrant.adding(grants, folder: folder, forgetting: forgetting, to: try state.bytes(BookClaim.approvals))
-                try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: file)
-                return file
+            let documents = snapshot.documents
+            let (allowed, known) = try await offMain {
+                var allowed = try BookAllowances(state)
+                let isLegacy = BookFormat.isLegacy(documents)
+                // One that is damaged says nothing that could be kept. That of a newer version is left alone.
+                var known: SourceLocations
+                do { known = try SourceLocations(allowed.places, approvals: isLegacy ? allowed.approvals : nil) } catch SourceLocations.Problem.damaged {
+                    known = try SourceLocations(nil, approvals: isLegacy ? allowed.approvals : nil)
+                }
+                change(&known)
+                known.forget(folders: forgetting)
+                let file = known.file()
+                if file != allowed.places { try BookFiles.replace(state.path + "/" + BookClaim.places, with: file) }
+                allowed.places = file
+                if !forgetting.isEmpty, let approvals = allowed.approvals, let record = JSONObject(approvals) {
+                    let folders = forgetting.map { "folder:" + $0 }, left = folders.contains(where: record.has) ? record.without(folders) : approvals
+                    if left != approvals { try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: left) }
+                    allowed.approvals = left
+                }
+                return (allowed, known)
             }
-            guard approvals != file else { return }
-            approvals = file
+            guard approvals != allowed.approvals || sourceLocations != known else { return }
+            (approvals, sourceLocations) = (allowed.approvals, known)
             durabilityReport.tell(shown) { $0 }
         }
+    }
+    /// Without what cannot be read, which only means that the user is asked for the files again.
+    private static func sourceLocations(_ allowed: BookAllowances, of documents: [String: Data]) -> SourceLocations {
+        let approvals = BookFormat.isLegacy(documents) ? allowed.approvals : nil
+        return (try? SourceLocations(allowed.places, approvals: approvals)) ?? (try? SourceLocations(nil, approvals: approvals)) ?? SourceLocations()
     }
 
     /// The user trusts this book, or did before, and its template (with this hash) declares these sites (`TemplateTrust`). It is no edit either.
@@ -1491,14 +1527,14 @@ public actor BookSession {
     /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. Nothing in it was approved by the user.
     public func makeBook(of folder: URL, at url: URL) async throws {
         let locations = self.locations
-        try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, approvals: nil, locations) }
+        try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, locations) }
     }
 
     private func writeCopy(to url: URL, _ changing: (@Sendable (BookSnapshot) throws -> CopyChanges)?) async throws {
         if let pull { throw pull.problem }
         guard interrupted == nil else { throw BookError.saveInterrupted("Save the book before copying it.") }
         let (folder, snapshot, coordination, locations, state) = (try await locate(), self.snapshot, self.coordination, self.locations, self.state)
-        let approvals = try await currentApprovals()
+        let allowed = try await currentAllowances()
         try await offMain {
             let change = try changing?(snapshot) ?? CopyChanges(documents: snapshot.documents)
             var copy = BookCopy(source: nil, documents: change.documents)
@@ -1509,7 +1545,7 @@ public actor BookSession {
                 // A reader does not take part in the pull of the session that edits the book.
                 try PullSign.check(source.path, state: state, locations)
                 copy.source = source.path
-                try copy.write(to: url, approvals: change.isWhole ? approvals.map(TemplateTrust.onlyTrust) : approvals, sync: sync, locations)
+                try copy.write(to: url, allowed: change.isWhole ? BookAllowances(approvals: allowed.approvals.map(TemplateTrust.onlyTrust)) : allowed, sync: sync, locations)
             }
         }
     }
@@ -1535,7 +1571,7 @@ public actor BookSession {
                 } catch BookError.unfinishedSync {} catch BookError.unfinishedSyncElsewhere {}
                 let documents = try BookDisk.read(source, aside: true).documents
                 try BookFormat.check(documents)
-                try BookCopy(source: source.path, documents: documents, withAsides: true).write(to: url, approvals: state?.bytes(BookClaim.approvals), locations)
+                try BookCopy(source: source.path, documents: documents, withAsides: true).write(to: url, allowed: state.map(BookAllowances.init) ?? BookAllowances(), locations)
                 return try BookFiles.names(in: url.path).filter { BookPath.isKept($0) || BookPath.isAside($0) }.sorted().map(url.appendingPathComponent)
             }
         }
@@ -1548,16 +1584,16 @@ public actor BookSession {
         await editsAskedFor()
         return try await withFiles {
             if let folder = try await locateIfThere() { throw BookError.stillThere(folder) }
-            let (documents, locations, approvals) = (snapshot.documents, self.locations, try await currentApprovals())
-            try await offMain { try BookCopy(source: nil, documents: documents).write(to: url, approvals: approvals, locations) }
+            let (documents, locations, allowed) = (snapshot.documents, self.locations, try await currentAllowances())
+            try await offMain { try BookCopy(source: nil, documents: documents).write(to: url, allowed: allowed, locations) }
             return disk.resources.keys.sorted()
         }
     }
 
     /// The app may have written them since the book was opened.
-    private func currentApprovals() async throws -> Data? {
-        guard let state else { return approvals }
-        return try await offMain { try state.bytes(BookClaim.approvals) }
+    private func currentAllowances() async throws -> BookAllowances {
+        guard let state else { return BookAllowances(approvals: approvals, places: sourceLocations.file()) }
+        return try await offMain { try BookAllowances(state) }
     }
 
     // MARK: - Which book this is
@@ -1572,16 +1608,17 @@ public actor BookSession {
             guard interrupted == nil else { throw BookError.saveInterrupted("Save the book first.") }
             if let pull { throw pull.problem }
             let (locations, folder) = (self.locations, try await locate().path)
-            let (result, approvals) = try await offMain {
+            let (result, allowed) = try await offMain {
                 if try PendingSave.find(state: state) != nil { throw BookError.saveInterrupted("Save the book first.") }
                 var claim = BookClaim(folder, locations)
                 let result = try claim.answer(answer, state, home)
-                return (result, try result.state.bytes(BookClaim.approvals))
+                return (result, try BookAllowances(result.state))
             }
             await edits.enter()
             defer { edits.end() }
             if result.state != state { bookID = result.state.name }
-            (self.state, self.home, self.approvals, question) = (result.state, result.home, approvals, nil)
+            (self.state, self.home, approvals, question) = (result.state, result.home, allowed.approvals, nil)
+            sourceLocations = Self.sourceLocations(allowed, of: snapshot.documents)
             if let lock = result.lock { self.lock = lock }
             renewID()
             changed()

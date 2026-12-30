@@ -56,15 +56,15 @@ final class PanelEditReplayTests: EditingTestCase {
                 continue
             }
             // The store has chosen another id for a book without one than the generator.
-            func expected(_ delta: String, _ base: Data, _ before: Data) throws -> Data {
+            func expected(_ delta: String, _ base: Data, _ before: Data, _ converted: (Data) throws -> Data) throws -> Data {
                 guard step.has(delta) else { return before }
-                return Data(String(decoding: try EditGolden.applying(step[delta], to: base), as: UTF8.self).replacingOccurrences(of: golden.newID, with: id).utf8)
+                return try converted(Data(String(decoding: try EditGolden.applying(step[delta], to: base), as: UTF8.self).replacingOccurrences(of: golden.newID, with: id).utf8))
             }
             let applied = try XCTUnwrap(outcome.edit, "\(place): \(outcome)")
-            last.project = try expected("project", golden.project, last.project)
+            last.project = try expected("project", golden.legacy.project, last.project, EditGolden.converted(project:))
             // None of these commands touches photos.json. The TypeScript Undo writes it all the same, in the app's own form if it had another; the
             // store puts files back byte for byte.
-            if step.string("do") == nil { last.photos = try expected("photos", golden.photos, last.photos) }
+            if step.string("do") == nil { last.photos = try expected("photos", golden.legacy.photos, last.photos, EditGolden.converted(photos:)) }
             XCTAssertTrue(applied.follower.project == last.project, "\(place): project.json differs")
             XCTAssertTrue(applied.follower.photos == last.photos, "\(place): photos.json differs")
             XCTAssertFalse(applied.follower.needsReload, place)

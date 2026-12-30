@@ -66,7 +66,7 @@ final class StripAssets {
                     return shown
                 }
             }.value
-            return (item, .text(shown, dialect: text.dialect, program: item.isAvailable && text.isLinked && Obsidian.address(of: text.path) != nil ? "Obsidian" : nil))
+            return (item, .text(shown, dialect: text.dialect, program: item.isAvailable && text.isLinked && item.path.map { Obsidian.address(of: $0) != nil } == true ? "Obsidian" : nil))
         case .file:
             guard let file = known.sources.files.first(where: { $0.id == id }) else { return nil }
             item.take(file.use)
@@ -93,17 +93,17 @@ final class StripAssets {
         for (kind, all) in [("markdown:", sources.texts), ("file:", sources.files)] {
             for source in all {
                 let key = kind + source.id, isText = kind == "markdown:"
-                if source.isLinked {
+                guard let path = source.path else {
                     guard let own = linked[key] else { continue }
                     // What cannot be read here is shown from the book's copy.
                     let contents = isText ? own.contents ?? (own.state == .available ? nil : BookMirror.copy(of: key, in: book.folder)?.contents) : nil
-                    documents[key] = AssetDocument(state: own.state.rawValue, problem: own.problem, file: own.state == .available ? URL(fileURLWithPath: source.path) : nil,
+                    documents[key] = AssetDocument(state: own.state.rawValue, problem: own.problem, file: own.file,
                                                    excerpt: excerpt(key, contents, source.dialect))
-                } else {
-                    let contents = book.documents[source.path], isThere = contents != nil || book.resources[source.path] != nil
-                    documents[key] = AssetDocument(state: isThere ? "available" : "missing", problem: isThere ? nil : "Missing book file: " + source.path,
-                                                   file: isThere ? book.url(of: source.path) : nil, excerpt: excerpt(key, isText ? contents : nil, source.dialect))
+                    continue
                 }
+                let contents = book.documents[path], isThere = contents != nil || book.resources[path] != nil
+                documents[key] = AssetDocument(state: isThere ? "available" : "missing", problem: isThere ? nil : "Missing book file: " + path,
+                                               file: isThere ? book.url(of: path) : nil, excerpt: excerpt(key, isText ? contents : nil, source.dialect))
             }
         }
         return (AssetState(sources, pictures: details, documents: documents), read)

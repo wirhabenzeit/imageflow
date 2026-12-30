@@ -135,17 +135,25 @@ public struct BookInspection: Sendable {
         let photos = book.photos.record.entries.map { entry -> Record in
             var record = Record(["kind": .text("photo"), "id": .text(entry.key)])
             for own in (entry.value.record?.entries ?? []) + (facts(entry.key)?.entries ?? []) { record.set(own.key, own.value) }
+            if let name = Self.linkedName(entry.value.record) {
+                record.set("linked", .bool(true))
+                record.set("locator", name)
+            }
             record.set("usage", uses(.photo, entry.key))
             return record
         }
         func documents(_ section: Section, _ kind: ExactString) -> [Record] {
             (section.value.record?.entries ?? []).map { entry in
-                let own = entry.value.record
-                return Record(["kind": .text(kind), "id": .text(entry.key), "path": entry.value.text.map(Value.text) ?? own?["path"], "linked": own?["linked"],
+                let own = entry.value.record, locator = Self.linkedName(own)
+                return Record(["kind": .text(kind), "id": .text(entry.key), "path": entry.value.text.map(Value.text) ?? own?["path"], "linked": .bool(locator != nil), "locator": locator,
                                "usage": kind == "text" ? uses(.text, entry.key) : nil])
             }
         }
         return photos + documents(book.texts, "text") + documents(book.files, "file")
+    }
+    /// What the book says of a file that is somewhere else, which is all it says: where that is on this Mac, only `SourceLocations` knows.
+    private static func linkedName(_ entry: Record?) -> Value? {
+        entry?["linked"]?.record.map { .record(Record(["provider": .text("linked"), "name": $0["name"]])) }
     }
     private struct Use: Hashable { let content: Content, source: ExactString }
     /// `sourceUsage` of src/editing.ts: what a photo or text in a parameter is used for does not count, nor content that is set aside.

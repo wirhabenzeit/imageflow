@@ -28,9 +28,8 @@ final class BookInspectionTests: AgentToolsTestCase {
         }
         try? files.removeItem(at: folder.appendingPathComponent("photos"))
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/shared/photos"), to: folder.appendingPathComponent("photos"))
-        for (name, key) in [("project.json", "project"), ("photos.json", "photos")] {
-            try Data(try XCTUnwrap(all.string(key)).utf8).write(to: folder.appendingPathComponent(name))
-        }
+        let converted = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(all.string("project")).utf8), photos: Array(XCTUnwrap(all.string("photos")).utf8)))
+        for (name, bytes) in [("project.json", converted.project), ("photos.json", converted.photos)] { try Data(bytes).write(to: folder.appendingPathComponent(name)) }
         let template = try XCTUnwrap(all.object("template"))
         let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         let book = try await open(folder, Declared(declarations))

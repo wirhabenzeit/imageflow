@@ -8,7 +8,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-export const portable = ['ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
+export const portable = ['ImageFlowLocations', 'ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
   'ImageFlowAgents', 'ImageFlowEditing', 'ImageFlowBookTemplate', 'ImageFlowBookPages', 'ImageFlowSync', 'ImageFlowSyncCloudKit', 'ImageFlowSyncSchedule', 'ImageFlowLibrary',
   'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary', 'ImageFlowWebPages', 'ImageFlowLegacyImport'];
 

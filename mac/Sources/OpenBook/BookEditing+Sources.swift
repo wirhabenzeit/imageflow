@@ -28,7 +28,8 @@ extension BookEditing {
         let (words, files, _, _) = try await take([path], mode: mode, dragged: [])
         if let new = files.first(where: { $0.kind == .file }) { return new.id }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
-        guard let known = sources.files.first(where: { $0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } == real }) else { throw SourceFailure(errorDescription: words) }
+        let places = await session.sourceLocations
+        guard let known = sources.files.first(where: { ($0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } ?? places.path(of: "file:" + $0.id)) == real }) else { throw SourceFailure(errorDescription: words) }
         return known.id
     }
     private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
@@ -58,6 +59,8 @@ extension BookEditing {
             let placing = place.flatMap { at in plan.map { EditOperation.place($0, on: ExactString(at.spread), page: at.page(in: live)) } } ?? []
             let isAsPlanned = place.flatMap { at in plan.flatMap { live.expectation(of: $0, at: at) } }
             let words = try await say([added] + placing, label: "Import assets", ifStale: isAsPlanned.map(EditRequest.StaleRule.applyIf) ?? .apply)
+            // Only saves a lookup.
+            try? await session.note(photos: Dictionary(zip(ids, photos.map(\.local))) { first, _ in first })
             // The command that places them speaks of IDs.
             let said = [words.first ?? "", plan.map { $0.count == 1 ? "Placed in " + ($0.boxes.first?.label ?? "the book") + "." : "Placed \($0.count) of \(sources.count) assets." }].compactMap { $0 }
             return (said.joined(separator: " "), found.files, ids + found.taken.map(\.id), plan != nil)
@@ -144,12 +147,17 @@ extension BookEditing {
     public func photosAddress(of ids: [String]) async throws -> (url: URL, words: String?) {
         guard let libraries = pictures?.libraries else { throw SourceFailure(errorDescription: Self.unsupported) }
         struct Photo: Decodable { struct Place: Decodable { let cloud: String, local: String? }; let photos: Place? }
-        let photos = (try? JSONDecoder().decode([String: Photo].self, from: await session.current.snapshot.photos)) ?? [:]
-        return try await libraries.showInPhotos(ids.compactMap { photos[$0]?.photos.map { ($0.cloud, $0.local) } })
+        let photos = (try? JSONDecoder().decode([String: Photo].self, from: await session.current.snapshot.photos)) ?? [:], here = await session.sourceLocations.photos
+        return try await libraries.showInPhotos(ids.compactMap { id in photos[id]?.photos.map { ($0.cloud, here[id] ?? $0.local) } })
     }
 
     func relocate(_ found: [FoundOriginal]) async throws {
         try await session.approve(found.map { SourceGrant(key: $0.key, path: $0.path, accept: $0.accept) })
+        let book = await session.current.snapshot, listed = Dictionary(uniqueKeysWithValues: FileSource.all(project: book.project, photos: book.photos).map { ($0.key, $0) })
+        // Where a linked file is, is not in the book, which only gets the new name of one. One of formats 1 to 7 is not converted for that.
+        let isLegacy = BookFormat.isLegacy(book.documents)
+        let found = found.filter { new in listed[new.key].map { !$0.isLinked || !isLegacy && $0.name != FoundOriginal.fileName(new.path) } ?? true }
+        guard !found.isEmpty else { return }
         _ = try await say(.relocate(found.map { ($0.kind.list, $0.id, $0.path) }), label: "Locate source")
     }
     /// Reads `photo:<id>`, `markdown:<id>` or `file:<id>`.

@@ -22,7 +22,8 @@ final class SwiftBookRulesTests: XCTestCase {
         let golden = try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object)
         let project = try XCTUnwrap(JSONParser.parse(golden.string("project") ?? "").object)
         if !withID { project["bookId"] = nil }
-        var files: [String: Data] = ["project.json": Data(JSONText.file(project)), "photos.json": Data((golden.string("photos") ?? "").utf8), "template/index.tsx": Data("export default {};\n".utf8)]
+        let book = try XCTUnwrap(LegacyConversion.files(project: JSONText.file(project), photos: Array((golden.string("photos") ?? "").utf8)))
+        var files: [String: Data] = ["project.json": Data(book.project), "photos.json": Data(book.photos), "template/index.tsx": Data("export default {};\n".utf8)]
         for (_, path) in project.object("texts")?.entries ?? [] { if let path = path.string { files[path] = Data("A text.\n".utf8) } }
         for (path, bytes) in files {
             let file = folder.appendingPathComponent(path)
@@ -63,11 +64,11 @@ final class SwiftBookRulesTests: XCTestCase {
         _ = try await apply(session, #"{"op":"relocate_sources","sources":[{"kind":"photo","id":""# + id + #"","path":"/elsewhere/a.jpg"}]}"#, label: "Locate source")
         var now = await session.current
         XCTAssertEqual(now.history.undo, "Count")
-        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("\"name\": \"a.jpg\""))
         _ = try await session.undo()
         now = await session.current
         XCTAssertEqual(now.snapshot.project, start.snapshot.project)
-        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("\"name\": \"a.jpg\""))
         await session.close()
     }
 

@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowLocations
 import ImageFlowPictures
 
 /// A text of the book as the text editor reads and writes it (`openSource` of desktop/markdown-windows.ts). It is looked up by its ID each time: it may be renamed, located or copied into the book
@@ -12,7 +13,7 @@ public final class BookText {
     public let id: String
     /// Its window can outlive the book for a moment.
     private weak var owner: BookEditing?
-    private var known: (revision: BookRevision, source: FileSource, place: Place)?
+    private var known: (revision: BookRevision, locations: SourceLocations, source: FileSource, place: Place)?
     /// What is typed without a long pause is one step of Undo in the book.
     private var run = (id: UUID().uuidString, last: ContinuousClock.now)
     private static let pause = Duration.seconds(60)
@@ -28,17 +29,17 @@ public final class BookText {
 
     public func place() async throws -> Place { try await source().place }
     private func source() async throws -> (source: FileSource, place: Place, book: BookSnapshot) {
-        let editing = try self.editing(), book = await editing.session.current.snapshot
-        if let known, known.revision == book.revision { return (known.source, known.place, book) }
-        guard let source = FileSource.document(id, in: book.project), source.kind == .markdown, let text = try await editing.queue.sources().sources.texts.first(where: { $0.id == id }) else { throw Gone() }
-        let place = Place(name: text.fileName, linkedPath: source.isLinked ? source.path : nil, dialect: text.dialect)
-        known = (book.revision, source, place)
+        let editing = try self.editing(), book = await editing.session.current.snapshot, locations = await editing.session.sourceLocations
+        if let known, known.revision == book.revision, known.locations == locations { return (known.source, known.place, book) }
+        guard let source = FileSource.document(id, in: book.project, locations), source.kind == .markdown, let text = try await editing.queue.sources().sources.texts.first(where: { $0.id == id }) else { throw Gone() }
+        let place = Place(name: text.fileName, linkedPath: source.isLinked && !source.path.isEmpty ? source.path : nil, dialect: text.dialect)
+        known = (book.revision, locations, source, place)
         return (source, place, book)
     }
     /// Of a linked text, the original: throws why it is not there.
     private func original(_ source: FileSource, _ book: BookSnapshot) async throws -> String {
-        let approvals = try await editing().session.approvals
-        return try await Task.detached { try source.original(in: book.folder, approvals: approvals).path }.value
+        let locations = try await editing().session.sourceLocations
+        return try await Task.detached { try source.original(in: book.folder, locations).path }.value
     }
 
     public func read() async throws -> String {

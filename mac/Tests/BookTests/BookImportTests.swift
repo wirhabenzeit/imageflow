@@ -215,7 +215,9 @@ final class BookImportTests: BookTestCase {
         let again = try await open(folder), kept = await again.approvals
         XCTAssertEqual(TemplateTrust(kept).sites, [site])
         XCTAssertTrue(TemplateTrust(kept).isTrusted)
-        XCTAssertEqual(kept.flatMap(JSONObject.init)?.ordered.map(\.key), ["photo:one", "network:" + site, "trust:book"])
+        XCTAssertEqual(kept.flatMap(JSONObject.init)?.ordered.map(\.key), ["network:" + site, "trust:book"])
+        let known = await again.sourceLocations
+        XCTAssertEqual(known.path(of: "photo:one"), "/a.jpg")
         XCTAssertEqual(try contents(folder), before)
         await again.close()
         let reader = try await open(folder, access: .readOnly)

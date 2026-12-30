@@ -23,8 +23,9 @@ class OpenBookTestCase: XCTestCase {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-placement-" + UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
         let golden = try Self.golden(), template = folder.appendingPathComponent("template", isDirectory: true)
         for place in [template, builtIn, folder.appendingPathComponent("texts", isDirectory: true)] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
-        try Data(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8).write(to: folder.appendingPathComponent("project.json"))
-        try Data(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8).write(to: folder.appendingPathComponent("photos.json"))
+        let book = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8), photos: Array(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8)))
+        try Data(book.project).write(to: folder.appendingPathComponent("project.json"))
+        try Data(book.photos).write(to: folder.appendingPathComponent("photos.json"))
         try Data("export default {};\n".utf8).write(to: template.appendingPathComponent("index.tsx"))
         for text in ["arrival", "notebook", "return"] { try Data("A text.\n".utf8).write(to: folder.appendingPathComponent("texts/" + text + ".md")) }
         let hash = try XCTUnwrap(TemplateSnapshot(folder: template).templateHash), bundle = TemplateBundle(files: ["template.js": Data("compiled elsewhere".utf8)], urls: [:], pictureScopes: [:], warnings: [])

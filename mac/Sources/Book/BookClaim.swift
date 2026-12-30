@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// Finds the state of a book folder that is opened for editing, by the book's `bookId`, or makes it.
 ///
@@ -326,13 +327,15 @@ package struct BookClaim: Sendable {
             }
         }
         if let own {
-            for name in [Self.approvals, Self.sources, Self.ledger] { if let bytes = try own.bytes(name) { files[name] = bytes } }
+            for name in [Self.approvals, Self.places, Self.sources, Self.ledger] { if let bytes = try own.bytes(name) { files[name] = bytes } }
             home.formerKey = try BookHome.read(own)?.formerKey ?? home.formerKey
         }
         for (name, bytes) in files { if let bytes { try Self.put(bytes, staged, name) } }
     }
 
     static let approvals = "approvals.json"
+    /// Where the linked sources are. It goes wherever `approvals` goes.
+    static let places = SourceLocations.fileName
     static let sources = "sources.json"
     static let ledger = "history/ledger.jsonl"
 
@@ -362,11 +365,12 @@ package struct BookClaim: Sendable {
 
     /// State for a copy that `BookCopy` begins in the hidden folder `staged`, and the lock that says it is still at it. With
     /// its home known from the start, a copy of the copy cannot take its place, and what a crash leaves can be found.
-    static func begin(_ id: String, at target: String, in staged: String, approvals: Data?, sync: Data? = nil, _ locations: BookLocations) throws -> (StateFolder, FileLock) {
+    static func begin(_ id: String, at target: String, in staged: String, allowed: BookAllowances, sync: Data? = nil, _ locations: BookLocations) throws -> (StateFolder, FileLock) {
         let turn = try turn(locations)
         defer { withExtendedLifetime(turn) {} }
         try BookClaim(target, locations).build(id) { folder in
-            if let approvals { try put(approvals, folder, Self.approvals) }
+            if let approvals = allowed.approvals { try put(approvals, folder, Self.approvals) }
+            if let places = allowed.places { try put(places, folder, Self.places) }
             if let sync { try put(sync, folder, PullPlan.recordName) }
             var home = BookHome(path: target, folder: try FolderIdentity(staged))
             home.creating = staged
