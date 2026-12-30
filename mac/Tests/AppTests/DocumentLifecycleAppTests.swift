@@ -244,6 +244,7 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
     func testAColourThatWaitsForItsPauseIsSavedAndClosedWithTheBook() async throws {
         let folder = folder.appendingPathComponent("Colours.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: Self.repository.appendingPathComponent("sample/typography"), to: folder)
+        try convert(folder)
         let (document, book) = try await open(folder)
         func type(_ colour: String) -> Bool { book.inspector.sections.parameters.beginTyping(key: "accent", text: colour) || book.sidebar.model.settings.beginTyping(key: "accent", text: colour) }
         func accent() throws -> String? { (try project(of: folder)["params"] as? [String: Any])?["accent"] as? String }

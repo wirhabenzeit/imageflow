@@ -369,6 +369,7 @@ final class DocumentEditsAppTests: AppTestCase {
         if hasCover { folder = try starterBook { $0["spreads"] = ($0["spreads"] as? [Any]).map { Array($0.prefix(1)) } } } else {
             folder = self.folder.appendingPathComponent("Short.imageflow", isDirectory: true)
             try FileManager.default.copyItem(at: Self.repository.appendingPathComponent("sample/calendar"), to: folder)
+            try convert(folder)
             var project = try project(of: folder)
             project["spreads"] = (project["spreads"] as? [Any]).map { Array($0.prefix(1)) }
             try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"))

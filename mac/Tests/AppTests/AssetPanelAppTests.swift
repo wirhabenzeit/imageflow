@@ -320,7 +320,7 @@ final class AssetPanelAppTests: AppTestCase {
         for number in 0..<2 {
             stand.add(number, number == 0 ? "#e0d0b0" : "#406080")
             list["lr\(number)"] = ["lightroom": ["catalog": stand.catalog, "uuid": stand.uuid(number), "name": "DSC_000\(number).ARW"]]
-            list["ph\(number)"] = ["photos": ["cloud": picked[number].cloud, "local": picked[number].local, "name": picked[number].filename!]]
+            list["ph\(number)"] = ["photos": ["cloud": picked[number].cloud, "name": picked[number].filename!]]
         }
         try JSONSerialization.data(withJSONObject: list).write(to: folder.appendingPathComponent("photos.json"))
         let (_, book) = try await open(folder), strip = book.assetStrip, header = strip.headerState
@@ -553,7 +553,7 @@ final class AssetPanelAppTests: AppTestCase {
         try await wait(for: "the assets") { item("photo:" + pier)?.provider == "linked" && item(AssetItem.key(.text, note))?.provider == "linked" }
 
         // An original that is away is said before anything is asked, with the others to go on with.
-        let away = outside.pier.deletingLastPathComponent().appendingPathComponent("away.jpg")
+        let away = try trash().appendingPathComponent("pier.jpg")
         try manager.moveItem(at: outside.pier, to: away)
         try await wait(for: "the photo is missing") { book.showAssets(); return item("photo:" + pier)?.state == "missing" }
         try copy()

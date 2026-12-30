@@ -235,7 +235,7 @@ private extension PictureFactsAppTests {
         for (number, id) in ids.enumerated() {
             photos[id] = ["lightroom": ["catalog": lightroom.catalog, "uuid": lightroom.uuid(number), "name": "DSC_000\(number).ARW"]].merging(id == "lr2" ? [:] : ["title": id] as [String: Any]) { $1 }
         }
-        photos["inPhotos"] = ["photos": ["cloud": photo.cloud, "local": photo.local, "name": photo.filename]]
+        photos["inPhotos"] = ["photos": ["cloud": photo.cloud, "name": photo.filename]]
         try JSONSerialization.data(withJSONObject: photos).write(to: folder.appendingPathComponent("photos.json"))
         // The covers of the book and of its second sheet.
         try change(folder) { spreads in
