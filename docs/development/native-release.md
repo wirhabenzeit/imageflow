@@ -161,9 +161,9 @@ The name is not below `release/`. The branches there (`release/1.1.0-beta.7`, `r
 **A workflow run takes its files from its own commit.** A tag on the maintenance branch runs that branch's `release.yml` with that branch's scripts, and a push to it that branch's `packaged.yml` and `ci.yml`. So the maintenance branch needs, as they are on `main` when it is made:
 
 - `.github/workflows/release.yml`, `upgrade-test.yml`, `packaged.yml` and `ci.yml`, and `pages.yml` for its job `release-refresh`, which only starts **Pages** on `main`;
-- `scripts/release-app.mjs`, `release-branch.mjs`, `version-changed.mjs`, `release-metadata.mjs`, `release-draft.mjs`, `release-publish.mjs`, `release-secrets.mjs` and `ci-changes.mjs`.
+- `scripts/release-app.mjs`, `release-branch.mjs`, `version-changed.mjs`, `release-metadata.mjs`, `release-draft.mjs`, `release-publish.mjs`, `release-secrets.mjs`, `ci-changes.mjs`, `mac-suites.mjs`, `local-mac-tests.mjs` and `local-status-notice.mjs`.
 
-Make the branch from a commit of `main` that has all of this and they are there. A later change to one of them that matters to 1.1.x is merged into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its pushes and pull requests skip the Swift job (`nativeTested` in `scripts/ci-changes.mjs`).
+Make the branch from a commit of `main` that has all of this and they are there. A later change to one of them that matters to 1.1.x is merged into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its version commits and releases run no Swift tests, and neither does `npm run test:pr` (`nativeTested` in `scripts/ci-changes.mjs`).
 
 **Its protection**, which has to be set once in the settings of the repository before the first tag; nothing in the repository can set it:
 
@@ -219,7 +219,7 @@ A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`
 
 For the final bridge, for a repair of it, and for macOS 13 and 14 and Intel, which stay on 1.1. Replace `1.1.1` by the version.
 
-1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` still has the code, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); after the Electron app is gone from `main`, the fix exists on the maintenance branch alone. **CI** runs for the pull request, with the desktop smoke tests and without the Swift job.
+1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` still has the code, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); after the Electron app is gone from `main`, the fix exists on the maintenance branch alone. **CI** runs for the pull request on Linux, and `npm run test:pr` runs the desktop smoke tests on your Mac ([Before a pull request](testing.md#before-a-pull-request-the-tests-on-a-mac)), without the Swift tests.
 2. In the same or a next pull request against the branch, set the version and record the templates, as for any release ([Prepare and tag](../releasing.md#prepare-and-tag)):
 
    ```sh
@@ -229,7 +229,7 @@ For the final bridge, for a repair of it, and for macOS 13 and 14 and Intel, whi
    ```
 
    `main` is not touched: its version stays what it is.
-3. The merge starts **Packaged app** on the branch, which tests the Electron app, as the version says. The release repeats those tests, so waiting for it is optional. Start the nightly suite on the branch if the change is more than small.
+3. The merge starts **Packaged app** on the branch, which tests the Electron app, as the version says, with the packaged tests and the desktop smoke tests. The release repeats both before it signs, so waiting for it is optional. Start the nightly suite on the branch if the change is more than small.
 4. Tag that commit and push the tag:
 
    ```sh
@@ -264,12 +264,12 @@ What on `main` reads the Electron tree today, and has to move, be frozen or go b
 | `mac/checks/handover.mjs` | `scripts/upgrade-fixtures.mjs`, `package-mac.mjs`, `sign-upgrade-fixtures.mjs`, `ui-actions.mjs`; `desktop/update-feed.ts` is what it tests | the kept bridge above |
 | `mac/checks/upgrade.mjs`, `release.mjs`, `icloud.mjs`, and `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` | `scripts/mac-identity.mjs`, `mac-release-artifacts.mjs`, `verify-mac-signing.mjs`, `mac-signing-identity.mjs`, `mac-build-options.mjs`, `mac-dmg.mjs`, `mac-paths.mjs`, `mac-credentials.mjs`, `release-secrets.mjs`; `resources/entitlements.icloud.mac.plist`, with which `mac/checks/release.mjs` compares the native entitlements | these modules stay or move into `mac/` (#811); the comparison is frozen |
 | `mac/Tests/BookCoreTests/Generator/` and `mac/Tests/BookPagesTests/Generator/` (`generate.mjs`) | the rules in `src/` and the sample books | not run again: the golden fixtures are frozen as the specification (#801), and the generators go with `src/` |
-| The Swift job of **CI** | `desktop/project.ts` and `desktop/template-library.ts`, whose template bundles the Swift compiler has to match | frozen bundles as fixtures |
+| The Swift tests (`scripts/mac-suites.mjs`) | `desktop/project.ts` and `desktop/template-library.ts`, whose template bundles the Swift compiler has to match | frozen bundles as fixtures |
 | `scripts/released-templates.mjs`, also run by `mac/bundle.sh` and the Release workflow | `desktop/template-hash.mjs` | the hashing moves beside it; `sample/released-templates.json` stays, as books trust by it |
 | `scripts/generate-update-feeds.mjs` | `src/update-feed.ts` | stays ([above](#the-feeds-with-two-release-lines)) |
 | `scripts/release-app.mjs` | nothing; it is the rule about versions and branches | stays whole: the feeds and the refusal of a 1.1.x on `main` go by it, though `main` then builds one app |
 | `template-screenshots.yml` (`npm run screenshots:templates`) | `desktop/sample-book.mjs` and the staged Electron app | drawn by the native app, or stopped |
-| `release.yml` (`mac`), `upgrade-test.yml`, the Electron half of `packaged.yml`, the `desktop` job of `ci.yml`, the `smokes` job of `desktop-full.yml` | the Electron app | deleted on `main`, kept on the maintenance branch |
+| `release.yml` (`mac`), `upgrade-test.yml`, the Electron half of `packaged.yml`, the desktop suite of `scripts/mac-suites.mjs`, the `smokes` job of `desktop-full.yml` | the Electron app | deleted on `main`, kept on the maintenance branch |
 | `tests/*.test.ts` | about 90 of 220 files name `desktop/` | those of the Electron app go with it; `tests/release-*.test.ts`, `tests/update-feed.test.ts` and `tests/handover.test.ts` hold the release rules and are sorted one by one |
 
 ## What only a signed build proves
@@ -304,10 +304,10 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 | `draft`, `publish`, `refresh-feeds` | run | run |
 
 - GitHub skips a job if one above it was skipped. So `draft` has a condition that names the jobs which must have succeeded for this app: a build that failed, was cancelled, or was skipped by mistake makes no draft. `publish` and `refresh-feeds` have conditions for the same reason.
-- **A tag alone is enough.** No other run has to have passed on the commit: the checks of **Packaged app** are in the build jobs, before anything is signed. There is no shortcut for a commit that has a green run already, as that run tested another build than the one that is released.
+- **A tag alone is enough.** No other run has to have passed on the commit: every test of **Packaged app** is in the build jobs, before anything is signed. That run is an early warning, and this one is the gate. There is no shortcut for a commit that has a green run already, as that run tested another build than the one that is released. If a test fails, nothing was signed or published ([Test tags and retries](../releasing.md#test-tags-and-retries)).
 - **Hosted Macs are scarce**, and each job waits for one of its own: an Electron release takes one, a native one two. A job that none took is started again by itself (`.github/workflows/rerun-unacquired.yml`, [Continuous integration](testing.md#continuous-integration)).
-- `mac` does all of an Electron release: it builds, runs the packaged tests, signs, repeats them on the signed app, runs the signed upgrade test and notarizes. It installs packages in a job of the `release` environment, unlike the native jobs, as it always has: its signing (`@electron/osx-sign`) and the upgrade test, which needs signed apps, are npm packages themselves.
-- `build-native` runs `npm ci`, `npm run build` and `bash mac/build.sh --release`, packs that app, and then runs `mac/checks/release.mjs --built` on copies of it and `mac/checks/upgrade.mjs` on the development build. It uploads the app only if both pass. It has no secret and is not in the `release` environment. It passes the unsigned app and its debug information on as one archive, since an artifact by itself keeps neither links nor which files are programs.
+- `mac` does all of an Electron release: it builds, runs the packaged tests and the desktop smoke tests, signs, repeats the packaged tests on the signed app, runs the signed upgrade test and notarizes. It installs packages in a job of the `release` environment, unlike the native jobs, as it always has: its signing (`@electron/osx-sign`) and the upgrade test, which needs signed apps, are npm packages themselves.
+- `build-native` runs `npm ci`, `npm run build` and `bash mac/build.sh --release`, packs that app, and then runs the Swift tests and builds the development app (`node scripts/mac-suites.mjs swift`), `mac/checks/release.mjs --built` on copies of the packed app, and `mac/checks/upgrade.mjs` on the development build. It uploads the app only if all of it passes. It has no secret and is not in the `release` environment. It passes the unsigned app and its debug information on as one archive, since an artifact by itself keeps neither links nor which files are programs.
 - `sign-and-notarize-native` is in the `release` environment, so the approval comes after the build. It checks out the tagged commit again, and installs no package and takes no cache: install scripts and build tools ran on another runner, and cannot reach the secrets. All its scripts use Node and the tools of macOS and Xcode alone (`tests/sign-update.test.ts`).
   1. It validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`).
   2. It unpacks the app, signs it and notarizes it, each with the credentials of Apple in a temporary keychain.
@@ -321,7 +321,7 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 - `draft` and `publish` run without `npm ci`, so their scripts must import no package. `tests/release-app.test.ts` holds them to it.
 - The signed upgrade test in `mac` updates one Electron version to another. The native app has `mac/checks/upgrade.mjs` in `build-native` instead, with ad-hoc signatures; [what only a signed build proves](#what-only-a-signed-build-proves) is not in the workflow.
 
-**Packaged app** (`packaged.yml`) runs on a push to `main` or to the maintenance branch that changes the version in `package.json` (`scripts/version-changed.mjs`, on Linux), and when it is started by hand. No release needs it. It asks the same script about `package.json`, after it has compared that version with the branch. For a native version it runs `npm run build`, `bash mac/build.sh`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs` instead of the packaged tests of the Electron app.
+**Packaged app** (`packaged.yml`) runs on a push to `main` or to the maintenance branch that changes the version in `package.json` (`scripts/version-changed.mjs`, on Linux), and when it is started by hand, as one job on one hosted Mac. No release needs it. It asks the same script about `package.json`, after it has compared that version with the branch. For a native version it runs `node scripts/mac-suites.mjs swift`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs`, and for an Electron one the packaged tests and `node scripts/mac-suites.mjs desktop`.
 
 The **verify** job of `pages.yml` compares the heads of both feeds and of the hand-over, in both channels, with what is live, at both addresses.
 

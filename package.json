@@ -26,6 +26,7 @@
     "test:mac:app": "xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO test",
     "test:mac:quick": "npm run build && bash mac/build.sh && node mac/checks/run.mjs --quick",
     "test:mac": "npm run build && node mac/test.mjs && swift test --package-path mac/AgentHelper && npm run test:mac:app && bash mac/build.sh && node mac/checks/run.mjs",
+    "test:pr": "node scripts/local-mac-tests.mjs",
     "test:unit": "node scripts/test-unit.mjs",
     "test:unit:full": "node scripts/test-unit.mjs --full",
     "feeds:generate": "node scripts/generate-update-feeds.mjs",

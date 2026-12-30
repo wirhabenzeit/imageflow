@@ -13,9 +13,13 @@ import { pathToFileURL } from 'node:url';
 /** How often one run is restarted at most. Restarts by hand count too, as GitHub numbers the attempts of a run together. */
 export const maxRestarts = 4;
 const notAcquired = /^The job was not acquired by Runner\b/;
-/** Workflows whose `concurrency` is of one job and not of the whole run: there a newer run takes the place of an older one only once it has that job. */
-export const groupJobs = { '.github/workflows/packaged.yml': 'packaged' };
+/** Workflows whose `concurrency` is of each of these jobs and not of the whole run: there a newer run takes the place of an older one only once it has a job that the older one lost. */
+export const groupJobs = { '.github/workflows/packaged.yml': ['packaged'] };
 const fine = new Set(['success', 'skipped', 'neutral']);
+
+/** Whether a job ran and failed by itself, or ran out of time, for which GitHub says "cancelled". Nobody stopped its run. */
+const failedItself = ({ conclusion, steps, annotations }) => conclusion === 'timed_out' || (conclusion === 'failure' && (steps ?? []).some((step) => step.conclusion === 'failure'))
+  || (conclusion === 'cancelled' && (annotations ?? []).some((message) => /has exceeded the maximum execution time/.test(message)));
 
 /** Whether no runner took this job. `annotations` is the list of messages of the job: a job that was cancelled while it waited looks the same but for them. */
 export function unacquired({ conclusion, runner_name: runner, steps, annotations }) {
@@ -27,25 +31,31 @@ const newerRuns = (run, others) => others.filter((one) => one.run_number > run.r
 
 /**
  * Decides over a run that has ended. `run` is the run of the Actions API, `attempt` the attempt whose end started this, `jobs` that attempt's jobs, each with its `annotations`,
- * and `others` the runs of the same workflow for the same branch, the newer ones with their `jobs` if the workflow is in `groupJobs`. Every job that did not succeed has to be one that no runner took. So a run with a failed test is left alone,
- * and so is one that a person or a newer run cancelled, or that ran out of time.
+ * and `others` the runs of the same workflow for the same branch, the newer ones with their `jobs` if the workflow is in `groupJobs`. A run that a person or a newer run cancelled is left alone. If another job of it failed by
+ * itself, that one is not repeated: `job` is then the one lost job to start again, and the next lost one follows when that has ended.
  * With `wait` the answer is not known yet: a newer run has still to decide whether it takes the place of this one.
  */
 export function restartDecision({ run, attempt, jobs, others = [] }) {
   const no = (reason) => ({ restart: false, reason });
   if (run.status !== 'completed' || run.run_attempt !== attempt) return no('the run was started again already');
   if (attempt > maxRestarts) return no('it was restarted ' + (attempt - 1) + ' times already');
-  const bad = jobs.filter(({ conclusion }) => !fine.has(conclusion)), other = bad.find((job) => !unacquired(job));
+  const bad = jobs.filter(({ conclusion }) => !fine.has(conclusion)), lostJobs = bad.filter(unacquired), other = bad.find((job) => !unacquired(job) && !failedItself(job));
   if (!bad.length) return no('no job failed');
+  if (!lostJobs.length) return no('"' + bad[0].name + '" ended for another reason (' + bad[0].conclusion + ')');
   if (other) return no('"' + other.name + '" ended for another reason (' + other.conclusion + ')');
   // Its restart would take the place of the newer run in their `concurrency` group and cancel that one.
-  const newer = newerRuns(run, others), group = groupJobs[run.path];
+  const newer = newerRuns(run, others), grouped = groupJobs[run.path], lost = lostJobs.map(({ name }) => name).filter((name) => grouped?.includes(name));
   // GitHub lists a job once those it needs have ended. One that was skipped, or is missing when the run has ended, was never in the group.
-  const place = (one) => { const job = group && one.jobs?.find(({ name }) => name === group); return !group || !one.jobs || (job ? job.conclusion !== 'skipped' : one.status === 'completed' ? false : undefined); };
+  const place = (one) => {
+    if (!lost.length || !one.jobs) return true;
+    const same = one.jobs.filter(({ name }) => lost.includes(name));
+    if (same.some(({ conclusion }) => conclusion !== 'skipped')) return true;
+    return one.status === 'completed' || same.length === lost.length ? false : undefined;
+  };
   const taken = newer.find((one) => place(one) === true), open = newer.find((one) => place(one) === undefined);
   if (taken) return no('a newer run took its place (' + taken.html_url + ')');
   if (open) return { ...no('a newer run may take its place (' + open.html_url + ')'), wait: true };
-  return { restart: true, reason: 'no runner took ' + bad.map(({ name }) => name).join(', ') };
+  return { restart: true, reason: 'no runner took ' + lostJobs.map(({ name }) => name).join(', '), ...(lostJobs.length < bad.length ? { job: lostJobs[0].id } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -70,6 +80,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     // The newer run compares the version in less than a minute, once it has a Linux runner.
     for (let look = 0; decision.wait && look < 8; look++) { await sleep(30_000); decision = await decide(); }
   }
-  console.log(`Run ${id}, attempt ${attempt}: ${decision.restart ? (dry ? 'would be restarted' : 'restarting its failed jobs') : 'left as it is'}, as ${decision.reason}.`);
-  if (decision.restart && !dry) await gh('--method', 'POST', `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`);
+  console.log(`Run ${id}, attempt ${attempt}: ${decision.restart ? (dry ? 'would be restarted' : decision.job ? 'restarting one lost job' : 'restarting its failed jobs') : 'left as it is'}, as ${decision.reason}.`);
+  if (decision.restart && !dry) await gh('--method', 'POST', decision.job ? `repos/${repo}/actions/jobs/${decision.job}/rerun` : `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`);
 }

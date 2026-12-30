@@ -95,6 +95,7 @@ for (const file of (await readdir('.github/workflows')).filter((name) => name.en
   texts[file] = await readFile('.github/workflows/' + file, 'utf8');
   workflows[file] = parse(texts[file]);
 }
+const manifest = await readFile('package.json', 'utf8');
 const branchCheck = 'node scripts/release-branch.mjs';
 
 test('every job with the release credentials first requires the branch of the app, with the whole history', () => {
@@ -169,6 +170,21 @@ test('a release asks for no other run, and runs the packaged checks before anyth
   assert.ok(at(mac, 'npm run package:mac') < at(mac, 'npm run test:packaged:existing') && at(mac, 'npm run test:packaged:existing') < at(mac, 'mac-credentials.mjs sign'));
   // No check may fail without failing its job.
   for (const text of [texts['release.yml'], texts['packaged.yml']]) assert.doesNotMatch(text, /continue-on-error/);
+});
+
+test('the release runs every test of a version commit itself, before anything is signed or uploaded', () => {
+  const { mac, 'build-native': native } = workflows['release.yml'].jobs, steps = workflows['packaged.yml'].jobs.packaged.steps as (Step & { if?: string })[];
+  // What the version commit runs for an app, but for how it chooses that and what only prepares the Mac.
+  const prepares = /^(?:npm ci|brew install|node -e|node scripts\/release-app\.mjs$)/;
+  const of = (app: string) => steps.filter((step) => !step.if || step.if === `steps.app.outputs.app == '${app}'`).flatMap(({ run }) => run && !prepares.test(run) ? run.trim().split('\n') : []);
+  assert.deepEqual(of('native'), ['swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs swift', 'node mac/checks/release.mjs', 'node mac/checks/upgrade.mjs']);
+  assert.deepEqual(of('electron'), ['npm run test:packaged', 'node scripts/mac-suites.mjs desktop']);
+  const at = ({ steps }: Job, line: string) => { const found = steps!.findIndex(({ run }) => run?.split('\n').some((one) => one.trim() === line)); assert.ok(found > 0, line); return found; };
+  // The release checks its own build, not one that the check would make, and has `test:packaged` in its two halves.
+  const upload = native.steps!.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact')), sign = mac.steps!.findIndex(({ run }) => run?.includes('mac-credentials.mjs sign'));
+  for (const line of of('native')) assert.ok(at(native, line === 'node mac/checks/release.mjs' ? line + ' --built' : line) < upload, line);
+  for (const line of of('electron').flatMap((one) => one === 'npm run test:packaged' ? ['npm run package:mac', 'npm run test:packaged:existing'] : one)) assert.ok(at(mac, line) < sign, line);
+  assert.equal(JSON.parse(manifest).scripts['test:packaged'], 'npm run package:mac && npm run test:packaged:existing');
 });
 
 test('an Electron release takes one Mac and a native one two, and only those with credentials wait for the approval', () => {
