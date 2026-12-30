@@ -10,6 +10,8 @@ import XCTest
 /// A book as a user edits it: by the sidebar, the layout picker, the Inspector and the page of its window, each edit compared with what is on the disk (mac/checks/swift-document-edits.mjs).
 @MainActor
 final class DocumentEditsAppTests: AppTestCase {
+    override class var sheets: Set<String>? { ["title", "contents", "coast", "arriving", "headlands", "settlements", "notebook", "weather", "closing"] }
+
     // MARK: Spreads
 
     func testASpreadIsAddedDuplicatedAndDeletedAndUndoBringsAllBack() async throws {

@@ -19,12 +19,14 @@ npm run start:mac    # builds and opens the app with a copy of the starter book
 npm run test:pr            # what a pull request needs: the Swift tests, the app compiled, and the smoke tests of the Electron app if it is touched; posts the result
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
 npm run test:mac           # all Swift tests and all checks of the app
-node mac/test.mjs          # all Swift tests, about a minute; `node mac/test.mjs SyncTests` those of one target
-npm run test:mac:headless  # the same with nothing left out; also nightly in CI
+npm run test:mac:unit      # all tests of the Swift package, about a minute once they are built; `npm run test:mac:unit -- -only-testing:SyncTests` those of one target
+npm run test:mac:headless  # the same with nothing left out, some three minutes; also nightly in CI
+npm run test:mac:app       # the tests in the running app, some three minutes; `npm run test:mac:app -- -only-testing:ImageFlowAppTests/SyncAppTests` those of one class
 ```
 
-`node mac/test.mjs` runs the test targets in four processes at once. It replays the golden cases of each kind once, skips disk images and long timeouts, and does not wait for the disk after each file that is saved (`DiskFlush`), like `swift test --package-path mac`, which each pull request runs.
-`IMAGEFLOW_FULL_TESTS=1` runs everything, as `test:mac:headless` does each night. Set it after a change of the rules, their fixtures or how a book is saved.
+Xcode runs all of these by the two test plans (Cmd+U runs the first), several classes at once: a class is the unit, so one long test holds up only its own. `swift test --package-path mac` runs the tests of the package one after the other, which takes several times as long.
+They replay the golden cases of each kind once, skip disk images and long timeouts, and do not wait for the disk after each file that is saved (`DiskFlush`).
+`IMAGEFLOW_FULL_TESTS=1` leaves nothing out, as `test:mac:headless` does each night; `xcodebuild` hands it to the tests as `TEST_RUNNER_IMAGEFLOW_FULL_TESTS=1`. Set it after a change of the rules, their fixtures or how a book is saved. A new test target has to be added to `ImageFlow.xctestplan` and to the scheme (a unit test compares both with `Package.swift`).
 
 The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
 
@@ -33,12 +35,15 @@ that has both, without `xcode-select` and in a worktree of its own, so that the 
 
 ```sh
 export DEVELOPER_DIR="/path/to/Xcode_26.6.app/Contents/Developer"
-SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bash mac/build.sh   # the tests: swift test --package-path mac, not mac/test.mjs
+SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bash mac/build.sh   # the tests: npm run test:mac:unit
 ```
 
 ### Checks
 
-In-process tests of the running app live in `mac/Tests/AppTests` (`ImageFlowAppTests`, run via Xcode's `ImageFlowApp` test plan or `npm run test:mac:app`).
+In-process tests of the running app live in `mac/Tests/AppTests` (`ImageFlowAppTests`, run via Xcode's `ImageFlowApp` test plan or `npm run test:mac:app`). Xcode shares the classes among up to four copies of the app, and each keeps its settings, books, caches and log in
+`.build/xcode/app-tests/<process>` (`TestFolder.swift`). So a test must not use what the copies share: a fixed path outside its folder, or the clipboard for longer than a moment. Nothing takes `/tmp/imageflow-checks.lock` for them: do not run them beside `mac/checks/run.mjs`.
+
+Most of their time goes into drawing previews. So a test gets a copy of the starter book with small photos and only the sheets its class names (`AppTestCase.sheets`; all 17 only where their number matters), and previews of half the size (`IMAGEFLOW_PREVIEW_WIDTH`). Wait for a state (`wait(for:)`), not for a time, and set the app's own delays low where a test is about what comes after them (`SyncAppTests.timing`).
 
 `node mac/checks/run.mjs` runs the remaining external black-box checks in `mac/checks` (`no-node`, `sandbox`, `upgrade`, `release`) that inspect external processes, OS sandboxing, Sparkle self-replacement or the hardened release build. The app stays in the background meanwhile:
 it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps slows wheel-animation assertions (`caffeinate -du` wakes it and keeps it awake).
@@ -750,7 +755,7 @@ What it finds otherwise than the check of the Electron app (`desktop/typecheck.t
 
 And from the snapshot it is given: dotfiles are not checked, and a link that leads nowhere counts as absent (Electron gives up on the whole check).
 
-**Tests:** `node mac/test.mjs TemplateCompilerTests`, and `node mac/checks/run.mjs template` with the app.
+**Tests:** `npm run test:mac:unit -- -only-testing:TemplateCompilerTests`, and `node mac/checks/run.mjs template` with the app.
 
 Differences from the Electron app, all in what a template hardly does:
 
@@ -1976,7 +1981,7 @@ A kept commit is used only while the index has it with the same size and time, a
 
 ### Tests of the storage
 
-`node mac/test.mjs SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it.
+`npm run test:mac:unit -- -only-testing:SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it.
 
 ## The sync engine
 
@@ -2343,7 +2348,7 @@ After changing the contract:
 
 ```sh
 npm run generate:mcp-contract
-node mac/test.mjs AgentsTests
+npm run test:mac:unit -- -only-testing:AgentsTests
 ```
 
 ## Agent access
@@ -2475,7 +2480,7 @@ Several edits that one save puts on disk have a line each; Electron saves each e
 edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save and no closing; its lines wait
 for the next save and are tried once more when the book closes. At most 1000 wait, as digests; beyond that the oldest are given up. An edit that the user discarded has no line, unless Undo brings it back, and a line that is in the file already is not written again. Synced versions have no line yet, so they count as changes from outside.
 
-`node mac/test.mjs AgentToolsTests` has calls with their recorded answers.
+`npm run test:mac:unit -- -only-testing:AgentToolsTests` has calls with their recorded answers.
 
 **Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
 exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.

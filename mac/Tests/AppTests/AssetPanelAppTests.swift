@@ -15,6 +15,8 @@ import XCTest
 /// Lightroom Classic and Apple Photos are stand-ins (ImportAssetsAppTests.swift), and so is the Trash.
 @MainActor
 final class AssetPanelAppTests: AppTestCase {
+    override class var sheets: Set<String>? { nil }
+
     private var lightroom: LightroomStandIn?
     private static let smallest: CGFloat = 126, usual: CGFloat = 170
     private static let long = "The very long day on which we crossed two passes, lost the map and found the shepherds again"

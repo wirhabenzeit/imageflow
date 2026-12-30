@@ -87,6 +87,8 @@ test('the tests are counted from what the runners print', () => {
   // A number for each class, bundle and run, and a run for each bundle.
   const bundle = (name: string, count: number, state = 'passed') => ['One', name + '.xctest', 'All tests'].map((suite) => `Test Suite '${suite}' ${state} at 2026-12-30 10:00:00.000.\n\t Executed ${count} tests, with 1 test skipped and 0 failures (0 unexpected) in 1.0 (1.1) seconds\n`).join('');
   assert.equal(countTests(bundle('BookTests', 40) + bundle('SyncTests', 3, 'failed') + '✔ Test run with 5 tests in 1 suite passed'), 48);
+  const sideBySide = ['passed', 'failed', 'skipped'].map((state) => `Test case 'SyncTests.test_${state}()' ${state} on 'My Mac - xctest (57605)' (0.384 seconds)\n`).join('');
+  assert.equal(countTests("Test suite 'SyncTests' started on 'My Mac - xctest (57605)'\n" + sideBySide), 3, 'Xcode');
   assert.equal(countTests('Test run with 0 tests in 0 suites passed'), 0);
   for (const said of ['All 12 passed.', '1 of 12 failed.', 'No new failures in 12. 1 known to fail.']) assert.equal(countTests('\n' + said), 12, said);
 });

@@ -25,8 +25,6 @@ final class SyncAppTests: AppTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        // The app asks the folder every two seconds, and not once a minute.
-        setenv("IMAGEFLOW_SYNC_POLL", "2", 1)
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         usual = try XCTUnwrap(controller.setup)
         launch()
@@ -42,7 +40,6 @@ final class SyncAppTests: AppTestCase {
             await sync.stop()
             await laptop?.end()
             controller.start(usual)
-            unsetenv("IMAGEFLOW_SYNC_POLL")
         }
         (usual, sync, templates, laptop, list, agents, link) = (nil, nil, nil, nil, nil, nil, nil)
         try await super.tearDown()
@@ -142,8 +139,8 @@ final class SyncAppTests: AppTestCase {
         // Then the version has to be joined once more, with this.
         try await edit(document, "title", "Changed in the studio", saves: false)
         sync.syncNow()
-        // Less than until the next check.
-        try await Task.sleep(for: .seconds(2))
+        // Less than until the next Book check.
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(sync.isHoldingBack)
         XCTAssertEqual(try headings(folder)["coast"], old, "Nothing is put in place under the user’s hands")
         XCTAssertTrue(window.firstResponder === editor)
@@ -207,8 +204,14 @@ final class SyncAppTests: AppTestCase {
 
     // MARK: Conflicts
 
-    func testAConflictIsDecidedOneByOne() async throws {
-        let (document, laptop, sheet) = try await conflict(["coast", "title"])
+    func testAConflictStaysWhenItIsCancelledAndIsDecidedOneByOne() async throws {
+        let (document, laptop, first) = try await conflict(["coast", "title"]), window = try XCTUnwrap(document.book?.bookWindow)
+        XCTAssertTrue(first.press(title: "Cancel"))
+        try await wait(for: "the sheet is closed") { window.attachedSheet == nil }
+        XCTAssertEqual(try headings(document.fileURL!)["coast"], "coast of the studio")
+        XCTAssertEqual(label(document), "Changed on two Macs")
+        try await asksAboutConflicts(document)
+        let sheet = try XCTUnwrap(window.attachedSheet?.sheetState(ConflictSheetState.self))
         XCTAssertEqual(sheet.texts.first, "Resolve 2 sync conflicts")
         XCTAssertTrue(sheet.texts.contains { $0.contains("Non-conflicting edits from both Macs merge automatically.") }, "\(sheet.texts)")
         // The sheets are named as the sidebar does, not by their ids.
@@ -225,21 +228,16 @@ final class SyncAppTests: AppTestCase {
         try await draws(document, "title", "title of the laptop")
     }
 
-    func testThisMacIsKeptEverywhere() async throws {
-        let (document, laptop, sheet) = try await conflict(["coast", "title"])
-        XCTAssertTrue(sheet.press(title: "Keep This Mac Everywhere"))
-        XCTAssertTrue(sheet.chosenTitles.contains("Keep This Mac Everywhere"))
-        XCTAssertTrue(sheet.press(title: "Merge & Sync"))
-        try await resolved(document, laptop, ["coast": "coast of the studio", "title": "title of the studio"])
-    }
-
-    func testTheOtherMacIsUsedEverywhere() async throws {
-        let (document, laptop, sheet) = try await conflict(["coast", "title"])
-        XCTAssertTrue(sheet.press(title: "Use Other Mac Everywhere"))
-        XCTAssertTrue(sheet.chosenTitles.contains("Use Other Mac Everywhere"))
-        XCTAssertTrue(sheet.press(title: "Merge & Sync"))
-        try await resolved(document, laptop, ["coast": "coast of the laptop", "title": "title of the laptop"])
-        try await draws(document, "coast", "coast of the laptop")
+    func testOneMacIsTakenEverywhereAndThenTheOther() async throws {
+        let (document, laptop) = try await pair()
+        for (choice, winner) in [("Keep This Mac Everywhere", "studio"), ("Use Other Mac Everywhere", "laptop")] {
+            let sheet = try await conflict(document, laptop, ["coast", "title"], winner)
+            XCTAssertTrue(sheet.press(title: choice))
+            XCTAssertTrue(sheet.chosenTitles.contains(choice))
+            XCTAssertTrue(sheet.press(title: "Merge & Sync"))
+            try await resolved(document, laptop, ["coast": "coast of the \(winner)\(winner)", "title": "title of the \(winner)\(winner)"])
+        }
+        try await draws(document, "coast", "coast of the laptoplaptop")
     }
 
     func testBothVersionsAreKeptThisMacsAsABookOfItsOwn() async throws {
@@ -253,16 +251,6 @@ final class SyncAppTests: AppTestCase {
         XCTAssertEqual(try headings(copy)["coast"], "coast of the studio")
         XCTAssertNotEqual(try project(of: copy)["bookId"] as? String, try project(of: folder)["bookId"] as? String)
         XCTAssertEqual(document.sync?.words?.detail.contains(copy.lastPathComponent), true)
-    }
-
-    func testACancelledConflictStaysUntilItIsDecided() async throws {
-        let (document, _, sheet) = try await conflict(["coast"]), window = try XCTUnwrap(document.book?.bookWindow)
-        XCTAssertTrue(sheet.press(title: "Cancel"))
-        try await wait(for: "the sheet is closed") { window.attachedSheet == nil }
-        XCTAssertEqual(try headings(document.fileURL!)["coast"], "coast of the studio")
-        XCTAssertEqual(label(document), "Changed on two Macs")
-        try await asksAboutConflicts(document)
-        XCTAssertEqual(window.attachedSheet?.sheetState(ConflictSheetState.self)?.texts.first, "Resolve sync conflict")
     }
 
     func testAnAgentDecidesConflictsButNotWhileTheUserIsAsked() async throws {
@@ -388,7 +376,7 @@ final class SyncAppTests: AppTestCase {
         XCTAssertEqual(document.sync?.words?.detail.contains("The sync folder “Shared” is not available. Connect its drive"), true)
         try await edit(document, "title", "While it was away")
         document.sync?.syncNow()
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(for: .seconds(1.5))
         XCTAssertFalse(files.fileExists(atPath: shared.path), "It is not made anew")
 
         try files.moveItem(at: away, to: shared)
@@ -414,7 +402,7 @@ final class SyncAppTests: AppTestCase {
         let before = versions(), old = try headings(folder)["coast"]
         try await edit(document, "title", "Not sent")
         // Longer than an edit waits to be sent.
-        try await Task.sleep(for: .seconds(10))
+        try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(versions(), before)
         XCTAssertEqual(try headings(folder)["coast"], old)
 
@@ -431,7 +419,7 @@ final class SyncAppTests: AppTestCase {
         XCTAssertEqual(try offered(window), [false, false, false])
         let sent = versions()
         try await edit(document, "title", "With sync off")
-        try await Task.sleep(for: .seconds(10))
+        try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(versions(), sent)
         try await chooseFolder()
         try await wait(for: "it is sent", within: 40) { versions() > sent && label(document) == "In sync" }
@@ -562,11 +550,17 @@ private extension SyncAppTests {
     var userData: URL { folder.appendingPathComponent("user data", isDirectory: true) }
     var shared: URL { folder.appendingPathComponent("Shared", isDirectory: true) }
 
+    /// The app looks at the folder and sends a saved edit within a second, and not after many.
+    static var timing: SyncTiming {
+        var timing = SyncTiming()
+        (timing.activePoll, timing.poll, timing.idle, timing.heldBack) = (0.5, 0.5, 0.5, 2)
+        return timing
+    }
     /// What the app has for its books from a launch on, over the test's settings.
     func launch() {
         let usual = usual!, templates = AppTemplates(userData, engine: usual.engine)
         self.templates = templates
-        sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures) { templates }
+        sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing) { templates }
         controller.start(DocumentSetup(engine: usual.engine, options: usual.options, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, recents: usual.recents, patience: usual.patience))
         sync.start()
     }
@@ -604,18 +598,22 @@ private extension SyncAppTests {
     }
     /// Both Macs change the headings of these spreads, and the sheet asks. Sync does not go on by itself, which would find the first change alone.
     func conflict(_ spreads: [String]) async throws -> (BookDocument, OtherMac, ConflictSheetState) {
-        let (document, laptop) = try await pair(), window = try XCTUnwrap(document.book?.bookWindow)
+        let (document, laptop) = try await pair()
+        return (document, laptop, try await conflict(document, laptop, spreads))
+    }
+    /// `mark` ends the headings, which have to be new for another conflict of the same books.
+    func conflict(_ document: BookDocument, _ laptop: OtherMac, _ spreads: [String], _ mark: String = "") async throws -> ConflictSheetState {
         try sync.set(automatically: false)
         // It is told to the scheduler a moment later.
         try await Task.sleep(for: .milliseconds(300))
-        for spread in spreads { try await laptop.edit(spread, spread + " of the laptop") }
+        for spread in spreads { try await laptop.edit(spread, spread + " of the laptop" + mark) }
         try await laptop.sync()
-        for spread in spreads { try await edit(document, spread, spread + " of the studio") }
-        XCTAssertEqual(try headings(document.fileURL!)[spreads[0]], spreads[0] + " of the studio", "Nothing came by itself")
+        for spread in spreads { try await edit(document, spread, spread + " of the studio" + mark) }
+        XCTAssertEqual(try headings(document.fileURL!)[spreads[0]], spreads[0] + " of the studio" + mark, "Nothing came by itself")
         document.sync?.syncNow()
         try await shows(document, "Changed on two Macs")
         try await asksAboutConflicts(document)
-        return (document, laptop, try XCTUnwrap(window.attachedSheet?.sheetState(ConflictSheetState.self)))
+        return try XCTUnwrap(document.book?.bookWindow.attachedSheet?.sheetState(ConflictSheetState.self))
     }
     /// Clicks on the status until the sheet is there: a click does nothing for a moment while the one before is still being dealt with.
     func asksAboutConflicts(_ document: BookDocument) async throws {
@@ -822,7 +820,7 @@ private final class OtherLibrary {
     init(_ userData: URL, _ setup: DocumentSetup, templatesOf: AppSync) {
         let templates = AppTemplates(userData, engine: setup.engine)
         (self.userData, self.templates) = (userData, templates)
-        sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil) { templates }
+        sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncAppTests.timing) { templates }
         sync.start()
     }
     func choose(_ folder: URL) async throws { try sync.choose(.folder(folder)) }

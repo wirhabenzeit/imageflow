@@ -10,7 +10,8 @@ import ImageFlowUI
 /// summary, without IDs and history), the template hash, the engine, the build, the spread and
 /// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
 struct PreviewCache: Sendable {
-    static let width = 2400
+    /// The tests in the app draw smaller ones (ImageFlowApp.xctestplan): most of their time goes into the previews.
+    static let width = CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_PREVIEW_WIDTH"].flatMap(Int.init) ?? 2400 : 2400
 
     struct Identity: Sendable {
         let bookKey: String

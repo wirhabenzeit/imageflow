@@ -6,18 +6,20 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ${plan} -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO ${action}`;
+
 /** `minutes`: after which `npm run test:pr` gives a suite up. On a hosted Mac the time limit of the job does that. */
 export const suites = {
   swift: { minutes: 45, env: {}, steps: [
-    'swift test --package-path mac',
-    // The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
-    'swift test --package-path mac/AgentHelper',
     // The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
     'npm run build',
-    // The package has four files of the app itself (mac/Package.swift): its windows and the editor are compiled by this alone, with the optimizer that a release is built with.
+    // One build of the app, of its in-app tests, which sit behind `#if canImport(ImageFlow)`, and of the package's tests, which are then run, several classes at once.
+    xcodebuild('ImageFlowApp', '-quiet build-for-testing'),
+    xcodebuild('ImageFlow', 'test-without-building'),
+    // The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
+    'swift test --package-path mac/AgentHelper',
+    // The app with the optimizer that a release is built with.
     'bash mac/build.sh',
-    // The in-app tests sit behind `#if canImport(ImageFlow)`, and `swift test` skips them.
-    "xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO -quiet build-for-testing",
   ] },
   // A script that fails is run once more (scripts/run-smokes.mjs).
   desktop: { minutes: 20, env: { IMAGEFLOW_HIDE_WINDOW: '1', SMOKE_RETRIES: '1' }, steps: ['npm run test:desktop:smoke -- --visible'] },

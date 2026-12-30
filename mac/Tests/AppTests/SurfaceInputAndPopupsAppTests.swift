@@ -12,6 +12,8 @@ import XCTest
 /// (template-process.mjs). Events go to the view itself: the app is in the background, and no window of it has the keyboard.
 @MainActor
 final class SurfaceInputAndPopupsAppTests: AppTestCase {
+    override class var sheets: Set<String>? { ["title", "coast", "still"] }
+
     private typealias Point = (x: Double, y: Double)
 
     // MARK: The surface

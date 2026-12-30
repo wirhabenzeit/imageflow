@@ -14,6 +14,8 @@ enum QuietChecks {
     static func begin(_ application: NSApplication) {
         application.setActivationPolicy(isOn ? .accessory : .regular)
         guard isOn else { return }
+        // A sheet moves in and out while the main thread waits for it, a quarter of a second each time.
+        UserDefaults.standard.register(defaults: ["NSWindowResizeTime": 0.001])
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A check drives the app")
         // AppKit puts an alert without a window above all others as it runs it, and window open/close
         // animations (`_NSWindowTransformAnimation`) run on GCD worker threads waiting for display vsync,

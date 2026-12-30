@@ -10,6 +10,8 @@ import XCTest
 /// Whether something can be done is said alike by the menu bar, the toolbar, the menus of the panels, the keys and VoiceOver, and what is said is what happens (`UndoRouting`, `AssetCommandRules`, `SpreadCommandRules`).
 @MainActor
 final class CommandRulesAppTests: AppTestCase {
+    override class var sheets: Set<String>? { ["title", "coast", "details", "closing"] }
+
     // MARK: Undo and Redo
 
     func testUndoIsOfTheFieldThatIsTypedInAlsoInTheToolbar() async throws {
