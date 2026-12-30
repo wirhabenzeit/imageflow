@@ -588,7 +588,7 @@ final class BookPullCrashTests: BookPullCase {
             count.value = 0
             // What the store does after an error in a run is just to stop, as a crash does, but for the save journal, which takes the files back.
             let resumed = Result {
-                try PullRun.resume(copy.path, own) { _ in
+                try PullRun.resume(copy.path, own, holding: FolderLock(FolderIdentity(copy.path), own)) { _ in
                     count.value += 1
                     if count.value == stop + 1 { throw Injected() }
                 }
@@ -603,6 +603,30 @@ final class BookPullCrashTests: BookPullCase {
             }
         }
         XCTFail("it never ended")
+    }
+
+    /// The bridge has the book open, in which a pull of this app was cut off: nothing of it is finished. And while it is finished here, the bridge does not get the book.
+    func testAPullIsFinishedOnlyWithTheLockOfBothApps() async throws {
+        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), id = Self.id
+        let first = Box<(URL, BookLocations)?>(nil)
+        await session.setProbe { [afterACrash] step in if step == .pullMarked { first.value = try afterACrash(of: folder, id: id, number: 1000) } }
+        _ = try await take(session, version)
+        await session.close()
+        let (cut, places) = try XCTUnwrap(first.value), before = try contents(cut), file = try lockFile(cut, places)
+        let bridge = try Bridge(file)
+        XCTAssertTrue(bridge.holds)
+        await assertThrows(.alreadyOpen) { try await BookSession.open(cut, locations: places, rules: TestRules(), saving: .onRequest) }
+        let wrong = try FolderLock(FolderIdentity(folder.path), places)
+        XCTAssertThrowsError(try PullRun.resume(cut.path, places, holding: wrong)) { XCTAssertEqual($0 as? BookError, .busy) }
+        XCTAssertEqual(try contents(cut), before)
+        bridge.end()
+
+        let refused = Box(0)
+        _ = try PullRun.resume(cut.path, places, holding: FolderLock(FolderIdentity(cut.path), places)) { step in
+            if step == .pullSettled, try !Bridge(file).holds { refused.value += 1 }
+        }
+        XCTAssertEqual(refused.value, 1)
+        try assertConcluded(version, places)
     }
 
     /// Each call of the system fails once, in turn (in a normal run, some of them). The answer always says how the book is: as before, or on its way.
@@ -1064,7 +1088,7 @@ final class BookPullCrashTests: BookPullCase {
             try home.write(state.path)
             seconds.value.append((copy, own))
         }
-        _ = try BookFiles.$fault.withValue(snapshots(of: middle, second)) { try PullRun.resume(middle.path, places) }
+        _ = try BookFiles.$fault.withValue(snapshots(of: middle, second)) { try PullRun.resume(middle.path, places, holding: FolderLock(FolderIdentity(middle.path), places)) }
         XCTAssertEqual(try book(middle), new)
         XCTAssertGreaterThan(seconds.value.count, 10)
         for (number, (copy, own)) in seconds.value.enumerated() {

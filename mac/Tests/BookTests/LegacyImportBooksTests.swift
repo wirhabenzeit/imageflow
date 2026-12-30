@@ -133,18 +133,19 @@ final class LegacyImportBooksTests: BookTestCase {
         XCTAssertEqual(importer.leftOver(retried: true), [], "no start reads it, so no update waits for it")
     }
 
-    /// The opening of a book that was imported without it finds the state by the folder, and from then on nothing of the Electron app is asked of it: not its lock either.
+    /// The opening of a book that was imported without it finds the state by the folder, and from then on nothing of the Electron app is asked of it.
     func testOpeningTheBookSettlesIt() async throws {
         let folder = try makeBook(), key = try FolderIdentity.electronKey(of: folder.path)
         let old = try leave(key, sync: Self.remote, synced(Self.id))
         _ = scan()
         XCTAssertEqual(try entry(key)?.waiting, .bookNotSeen)
         XCTAssertEqual(try home()?.path, folder.path)
-        // A lock of the kind that names only its process, which is this one: the Electron app has the book open.
-        try write("{\"version\":1,\"pid\":\(getpid()),\"token\":\"t\"}", old, "writer.lock")
+        // The bridge has the book open.
+        let bridge = try Bridge(try lockFile(folder))
+        XCTAssertTrue(bridge.holds)
         await assertThrows(.alreadyOpen) { try await self.open(folder) }
         XCTAssertEqual(try entry(key)?.waiting, .bookNotSeen)
-        try FileManager.default.removeItem(at: old.appendingPathComponent("writer.lock"))
+        bridge.end()
 
         let visit = try await visit(folder)
         XCTAssertNil(visit.question)
@@ -154,8 +155,7 @@ final class LegacyImportBooksTests: BookTestCase {
         XCTAssertEqual(try home()?.assigned, true)
         XCTAssertEqual(try entry(key)?.isDone, true)
         XCTAssertEqual(try names(), [Self.id])
-        // Settled: the lock is not looked for again, and what the Electron app writes later is not read.
-        try write("{\"version\":1,\"pid\":\(getpid()),\"token\":\"t\"}", old, "writer.lock")
+        // Settled: what the Electron app writes later is not read.
         try write("{}", locations.electronApprovals!, key + ".json")
         try await self.visit(folder)
         XCTAssertEqual(text(try stateFolder(), "approvals.json"), approvals)

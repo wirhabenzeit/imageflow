@@ -11,13 +11,13 @@ package protocol FormerApp: Sendable {
     func keys() throws -> [String]
 
     /// A pull that it marked and did not finish is ended, before the book is claimed. Without one this only tidies up after one that has ended. `reader` nil: the marker
-    /// stays, and the claim refuses the book.
-    func resumePull(_ folder: String, _ locations: BookLocations, reader: (any StagedStateReader)?,
+    /// stays, and the claim refuses the book. `holding`: the lock of the folder that both apps take.
+    func resumePull(_ folder: String, _ locations: BookLocations, holding held: FolderLock, reader: (any StagedStateReader)?,
                     probe: @escaping @Sendable (SaveStep) throws -> Void) throws -> (notices: [BookNotice], finished: Set<String>)
     /// The unfinished pulls of its own that a sign of this store names, by key, with where each was begun.
     func pullsBegun(by sign: PullSign, _ locations: BookLocations) throws -> [(key: String, home: BookHome)]
     /// The book folder was another one, known under `key`, until it was moved to another disk. All that is known of it is this folder's from here on.
-    func followPull(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations) throws
+    func followPull(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations, holding held: FolderLock) throws
     /// The book is open, and the user has the notices of the pull. What the store kept for it goes to the book's own state.
     func forgetPull(_ folder: String, _ locations: BookLocations, into state: StateFolder) throws
 }
@@ -48,8 +48,6 @@ package protocol FormerBook: Sendable {
     /// What of the record holds for the folder as another book than the one that synced (`StateFolder.choices`).
     func choices() throws -> Data?
 
-    /// Whether that app has the book open for editing now.
-    func isOpen(_ folder: String) throws -> Bool
     /// A save that it left unfinished, in its state or in the book.
     func unfinishedSave(in folder: String) throws -> PendingSave?
     /// Finishes it, as that app would.

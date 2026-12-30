@@ -136,7 +136,7 @@ public actor BookSession {
     var home: BookHome?
     private var lock: FileLock?
     /// The lock of the folder across both apps (BridgeLock.swift), held as long as `lock`.
-    private var acrossApps: FileLock?
+    private var acrossApps: FolderLock?
     private var watcher: BookWatcher?
     var coordination = Coordinated()
     let edits = Turns()
@@ -284,7 +284,7 @@ public actor BookSession {
         let allowed: BookAllowances
         let home: BookHome?
         let lock: FileLock?
-        let acrossApps: FileLock?
+        let acrossApps: FolderLock?
         let disk: BookDisk
         let notices: [BookNotice]
         var bookID: String? { home == nil ? nil : state?.name }
@@ -304,9 +304,9 @@ public actor BookSession {
                     if try !BookSaver.isManifestAside(url.path) { try Self.checkIsBook(url.path) }
                     var claim = BookClaim(url.path, locations)
                     // Before manifests are put back and a pull is finished: the Electron bridge may have the book.
-                    try claim.hold()
+                    let held = try claim.hold()
                     // The one that `handle` follows.
-                    try claim.checkHolds(identity)
+                    try held.check(identity)
                     // Here, since a save of another session may be under way until now.
                     if try BookSaver.isManifestAside(url.path) {
                         try BookFiles.checkWritable(url.path)
@@ -314,7 +314,7 @@ public actor BookSession {
                     }
                     try Self.checkIsBook(url.path)
                     // First, since the claim refuses a book that is half of one version and half of another.
-                    let pulled = try PullRun.resume(url.path, locations, here: here, reader: reader)
+                    let pulled = try PullRun.resume(url.path, locations, holding: held, here: here, reader: reader)
                     claim.restored.removeAll(where: pulled.finished.contains)
                     return (try claim.settle(), pulled.notices)
                 }
@@ -1509,9 +1509,9 @@ public actor BookSession {
         let (handle, identity, found, held) = try await offMain {
             if !confirmed, case .unknown = try old.place(lastSeen: last.path) { throw BookError.mayReturn(last) }
             // Another folder, so another lock across the apps: the old one goes when this one is held.
-            let identity = try FolderIdentity(place.path), held = isWriter ? try FileLock.acrossApps(identity, locations) : nil
+            let identity = try FolderIdentity(place.path), held = isWriter ? try FolderLock(identity, locations) : nil
             let (handle, found) = (try FolderHandle(place), try coordination.read(place) { try BookDisk.read($0) })
-            // Still the one that is locked, as in `BookClaim.checkHolds`.
+            // Still the one that is locked.
             guard try FolderIdentity(place.path).isSameFolder(identity) else { throw BookError.busy }
             return (handle, identity, found, held)
         }

@@ -19,12 +19,14 @@ struct ElectronFolders: FormerApp {
     func book(key: String, _ locations: BookLocations) throws -> any FormerBook { try ElectronState(key: key, locations) }
     func keys() throws -> [String] { try BookFiles.names(in: state.path) }
 
-    func resumePull(_ folder: String, _ locations: BookLocations, reader: (any StagedStateReader)?,
+    func resumePull(_ folder: String, _ locations: BookLocations, holding held: FolderLock, reader: (any StagedStateReader)?,
                     probe: @escaping @Sendable (SaveStep) throws -> Void) throws -> (notices: [BookNotice], finished: Set<String>) {
-        try ElectronPull.resume(folder, locations, reader: reader, probe: probe)
+        try ElectronPull.resume(folder, locations, holding: held, reader: reader, probe: probe)
     }
     func pullsBegun(by sign: PullSign, _ locations: BookLocations) throws -> [(key: String, home: BookHome)] { try ElectronPull.begun(by: sign, locations) }
-    func followPull(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations) throws { try ElectronPull.follow(folder, from: key, home, locations) }
+    func followPull(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations, holding held: FolderLock) throws {
+        try ElectronPull.follow(folder, from: key, home, locations, holding: held)
+    }
     func forgetPull(_ folder: String, _ locations: BookLocations, into state: StateFolder) throws { try ElectronPull.forget(folder, locations, into: state) }
 }
 
