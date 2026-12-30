@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// How a linked text or parameter file of an open book is now.
 public struct LinkedDocument: Equatable, Sendable {
@@ -9,6 +10,8 @@ public struct LinkedDocument: Equatable, Sendable {
     public var contents: Data?
     /// Of what is in the file.
     public internal(set) var digest: String?
+    /// Where it is, of one that can be read.
+    public internal(set) var file: URL?
     var stamp: String?
 }
 
@@ -48,7 +51,7 @@ actor BookFileSources {
 
     private var place: PicturesPlace?
     private var folder = ""
-    private var approvals = SourceApprovals(nil)
+    private var locations = SourceLocations()
     private var sources: [String: FileSource] = [:]
     private(set) var states: [String: PictureState] = [:]
     private(set) var documents: [String: LinkedDocument] = [:]
@@ -61,6 +64,8 @@ actor BookFileSources {
     /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
     private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
     private var isAway: Set<String> = []
+    /// What was said of files that have moved.
+    private var followed: Set<String> = []
     /// When a missing one may be looked for under another name again, by its key, path and stamp.
     private var renames: [String: (until: Date, wait: TimeInterval)] = [:]
 
@@ -97,8 +102,10 @@ actor BookFileSources {
     /// for; one that was not looked for by then is not among them.
     func unreadable(_ linked: [String: String], within limit: Duration = .seconds(1)) async -> Set<String> {
         let end = ContinuousClock.now + limit
-        while linked.contains(where: { lookedFor[$0.key]?.path != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
-        return Set(linked.filter { key, path in lookedFor[key]?.path == path && documents[key].map { $0.state != .available } ?? false }.keys)
+        // A book of the newest format does not say where: that is what this Mac knows, or nothing.
+        func place(_ key: String) -> String? { lookedFor[key].map { $0.written ?? $0.path } }
+        while linked.contains(where: { place($0.key) != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        return Set(linked.filter { key, path in place(key) == path && documents[key].map { $0.state != .available } ?? false }.keys)
     }
     func report(_ id: String) -> PictureReport? {
         states[id].map { state in
@@ -140,7 +147,7 @@ actor BookFileSources {
     func open(_ all: [FileSource], at place: PicturesPlace) async {
         guard !isClosed else { return }
         if place.state != self.place?.state { memory = FileMemory(place.state) }
-        (self.place, folder, approvals) = (place, place.folder.realPath?.path ?? place.folder.path, SourceApprovals(place.approvals))
+        (self.place, folder, locations) = (place, place.folder.realPath?.path ?? place.folder.path, place.locations)
         // A text or a parameter file in the folder is the session's.
         sources = Dictionary(uniqueKeysWithValues: all.filter { $0.kind == .photo || $0.isLinked }.map { ($0.key, $0) })
         let photos = Set(sources.values.filter { $0.kind == .photo }.map(\.id))
@@ -184,7 +191,7 @@ actor BookFileSources {
     // MARK: Following the files
 
     private func follow() {
-        let linked = Set(sources.values.filter { $0.isLinked && approvals.allows($0) }.map { ($0.path as NSString).deletingLastPathComponent })
+        let linked = Set(sources.values.compactMap { $0.isLinked ? locations.allowed($0.key, at: $0.written) : nil }.map { (($0.place.resolve()?.url.path ?? $0.place.path) as NSString).deletingLastPathComponent })
         let own = sources.values.contains { !$0.isLinked } ? [folder + "/" + FileSource.Kind.photo.folder] : []
         let folders = linked.union(own)
         guard folders != watch?.folders ?? [] else { return }
@@ -233,23 +240,24 @@ actor BookFileSources {
 
     private func lookNow(tell: Bool) async {
         guard !isClosed, place != nil else { return }
-        let (folder, approvals, all) = (folder, approvals, sources.values.sorted { $0.key < $1.key })
+        let (folder, locations, all) = (folder, locations, sources.values.sorted { $0.key < $1.key })
         // A book that is being moved: the session says where it is, or that it is gone.
         guard FileManager.default.fileExists(atPath: folder) else { return }
         let known = Set(all.filter { $0.kind == .photo && facts.fact($0.id) != nil }.map(\.id))
         let seen = await Self.offMain {
             all.map { source -> Seen in
-                let found = source.find(in: folder, approvals)
+                let found = source.find(in: folder, locations)
                 guard source.kind == .photo, !known.contains(source.id), case .success(let file) = found else { return Seen(source: source, found: found, head: nil) }
                 return Seen(source: source, found: found, head: PhotoFile.facts(of: file.file))
             }
         }
-        guard !isClosed, self.folder == folder, self.approvals == approvals else { return }
+        guard !isClosed, self.folder == folder, self.locations == locations else { return }
         var texts: [Seen] = []
         for own in seen where sources[own.source.key] == own.source {
             if case .success = own.found { isAway.remove(own.source.key) } else { isAway.insert(own.source.key) }
             if own.source.kind == .photo { take(own, tell: tell) } else { texts.append(own) }
         }
+        follow(moved: seen)
         await read(documents: texts, tell: tell)
         startWorker()
         tellChanges()
@@ -323,7 +331,7 @@ actor BookFileSources {
     }
 
     private func read(_ source: FileSource, _ found: FileSource.Found) async {
-        let key = source.key, store = store, pace = pace, folder = folder, approvals = approvals
+        let key = source.key, store = store, pace = pace, folder = folder, locations = locations
         reads += 1
         func read() async -> Result<PhotoFile.Contents, PictureProblem> {
             do { return .success(try await work.run(priority: 2) { try PhotoFile.read(found.file, into: store) }) } catch {
@@ -334,12 +342,12 @@ actor BookFileSources {
         if (try? result.get().isWhole) != true, !Task.isCancelled {
             // It may be that its app still writes it.
             try? await Task.sleep(for: pace.half)
-            if case .success(let now) = source.find(in: folder, approvals), now.stamp == found.stamp, case .failure = result { result = await read() }
+            if case .success(let now) = source.find(in: folder, locations), now.stamp == found.stamp, case .failure = result { result = await read() }
         }
-        let now = source.find(in: folder, approvals)
+        let now = source.find(in: folder, locations)
         reading[key] = nil
         progress.done += 1
-        guard !isClosed, sources[key] == source, self.folder == folder, self.approvals == approvals else { return }
+        guard !isClosed, sources[key] == source, self.folder == folder, self.locations == locations else { return }
         mailbox.put(.progress(progress), from: .files)
         guard case .success(let same) = now, same.stamp == found.stamp else {
             // Another one by now.
@@ -384,7 +392,7 @@ actor BookFileSources {
                 next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
                 await follow(renamed: own.source, problem)
             case .success(let found):
-                if before?.state == .available, before?.stamp == found.stamp {
+                if before?.state == .available, before?.stamp == found.stamp, before?.file == found.file {
                     if sources[key] == own.source { lookedFor[key] = own.source }
                     continue
                 }
@@ -394,9 +402,9 @@ actor BookFileSources {
                     lookedFor[key] = nil
                     continue
                 }
-                next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), stamp: stamp)
-                memory[linked: key] = .init(path: own.source.path, stamp: stamp, created: created)
-                if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
+                next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), file: found.file, stamp: stamp)
+                memory[linked: key] = .init(path: found.file.path, stamp: stamp, created: created)
+                if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: found.file.path, contents: contents)) }
             }
             guard sources[key] == own.source else { continue }
             (documents[key], lookedFor[key]) = (next, own.source)
@@ -413,25 +421,35 @@ actor BookFileSources {
         }
     }
 
-    /// Says where a file is now that has another name in its folder. The book says so when it is told.
+    /// Says of the linked files whose bookmark is out of date where they are now, once for each place: they have another name or folder, or a program has put a new file in their place, which the
+    /// bookmark would not follow.
+    private func follow(moved seen: [Seen]) {
+        let found = seen.compactMap { own -> FoundOriginal? in
+            guard own.source.isLinked, case .success(let found) = own.found, found.access?.isStale == true, sources[own.source.key] == own.source,
+                  followed.insert([own.source.key, found.file.path, found.stamp].joined(separator: "\n")).inserted else { return nil }
+            return FoundOriginal(kind: own.source.kind, id: own.source.id, path: found.file.path, accept: locations.accept(own.source.key), from: own.source.path)
+        }
+        if !found.isEmpty { mailbox.put(.renamed(found)) }
+    }
+    /// Says where a file is now that has another name in its folder. The book says so when it is told. For one whose place has no bookmark.
     private func follow(renamed source: FileSource, _ problem: PictureProblem) async {
         // One that was never allowed at its path is not looked for anywhere.
-        guard [.missing, .unapproved].contains(problem.state), approvals.allows(source), let known = memory[linked: source.key], known.path == source.path else { return }
+        guard [.missing, .unapproved].contains(problem.state), locations.allowed(source.key, at: source.written) != nil, let known = memory[linked: source.key], known.path == source.path else { return }
         let looked = [source.key, source.path, known.stamp].joined(separator: "\n"), last = renames[looked]
         guard last.map({ $0.until <= Date() }) ?? true else { return }
         let wait = last.map { min($0.wait * 2, pace.renameLongest) } ?? pace.rename
         renames[looked] = (Date() + wait, wait)
         guard let path = await Self.offMain({ source.renamed(known.stamp, created: known.created) }), sources[source.key] == source else { return }
-        mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: approvals.accept(source.key), from: source.path)]))
+        mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: locations.accept(source.key), from: source.path)]))
     }
 
     private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String, Int64)? {
-        let (folder, approvals) = (folder, approvals)
+        let (folder, locations) = (folder, locations)
         return await Self.offMain {
             var found = found
             for attempt in 0..<5 {
                 if attempt > 0 { usleep(useconds_t(40_000 * attempt)) }
-                guard let contents = try? Data(contentsOf: found.file), case .success(let now) = source.find(in: folder, approvals) else { return nil }
+                guard let contents = try? Data(contentsOf: found.file), case .success(let now) = source.find(in: folder, locations) else { return nil }
                 if now == found { return (contents, now.stamp, now.created) }
                 found = now
             }

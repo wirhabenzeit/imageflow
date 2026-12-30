@@ -1,0 +1,25 @@
+{
+  "photos": [
+    { "what": "a file in the book", "old": { "path": "photos/a.jpg", "caption": "A" }, "new": { "path": "photos/a.jpg", "caption": "A" } },
+    { "what": "a linked file, with what is not known in its place", "old": { "future": 1, "path": "/Users/anna/Export/DSC_0042.jpg", "linked": true, "caption": "Quay" }, "new": { "future": 1, "linked": { "name": "DSC_0042.jpg" }, "caption": "Quay" }, "path": "/Users/anna/Export/DSC_0042.jpg" },
+    { "what": "linked before path", "old": { "linked": true, "title": "T", "path": "/a/b.jpg" }, "new": { "linked": { "name": "b.jpg" }, "title": "T" }, "path": "/a/b.jpg" },
+    { "what": "a path of Windows", "old": { "path": "C:\\Users\\anna\\b c.jpg", "linked": true }, "new": { "linked": { "name": "b c.jpg" } }, "path": "C:\\Users\\anna\\b c.jpg" },
+    { "what": "control characters", "old": { "path": "/a/b\u0007c\n.jpg", "linked": true }, "new": { "linked": { "name": "b-c-.jpg" } }, "path": "/a/b\u0007c\n.jpg" },
+    { "what": "a path without a name", "old": { "path": "///", "linked": true }, "new": { "linked": {} }, "path": "///" },
+    { "what": "not located on this Mac", "old": { "path": "/imageflow-unlocated/c.jpg", "linked": true }, "new": { "linked": { "name": "c.jpg" } }, "path": "/imageflow-unlocated/c.jpg" },
+    { "what": "linked: false", "old": { "path": "photos/a.jpg", "linked": false }, "new": { "path": "photos/a.jpg" } },
+    { "what": "an absolute path that is not marked as linked", "old": { "path": "/Users/anna/a.jpg" }, "new": { "linked": { "name": "a.jpg" } }, "path": "/Users/anna/a.jpg" },
+    { "what": "Lightroom Classic", "old": { "lightroom": { "catalog": "catalog-1", "uuid": "photo-uuid-1", "name": "a.nef" } }, "new": { "lightroom": { "catalog": "catalog-1", "uuid": "photo-uuid-1", "name": "a.nef" } } },
+    { "what": "Apple Photos", "old": { "photos": { "cloud": "CLOUD-0001:001:x", "local": "LOCAL-1/L0/001", "future": [1], "name": "IMG.HEIC" }, "title": "" }, "new": { "photos": { "cloud": "CLOUD-0001:001:x", "future": [1], "name": "IMG.HEIC" }, "title": "" }, "local": "LOCAL-1/L0/001" }
+  ],
+  "texts": [
+    { "what": "a file in the book", "old": "texts/a.md", "new": "texts/a.md" },
+    { "what": "with a dialect", "old": { "path": "texts/a.md", "dialect": "obsidian" }, "new": { "path": "texts/a.md", "dialect": "obsidian" } },
+    { "what": "linked", "old": { "path": "/Users/anna/Vault/Harbour notes.md", "linked": true, "dialect": "obsidian", "future": {} }, "new": { "linked": { "name": "Harbour notes.md" }, "dialect": "obsidian", "future": {} }, "path": "/Users/anna/Vault/Harbour notes.md" },
+    { "what": "an absolute path that is not marked as linked", "old": "/Users/anna/a.md", "new": { "linked": { "name": "a.md" } }, "path": "/Users/anna/a.md" }
+  ],
+  "files": [
+    { "what": "a file in the book", "old": "files/a.gpx", "new": "files/a.gpx" },
+    { "what": "linked", "old": { "path": "/Users/anna/GPS/day-3.gpx", "linked": true }, "new": { "linked": { "name": "day-3.gpx" } }, "path": "/Users/anna/GPS/day-3.gpx" }
+  ]
+}

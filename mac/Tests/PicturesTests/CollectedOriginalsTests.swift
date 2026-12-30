@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowLocations
 @testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 
@@ -15,7 +16,7 @@ final class CollectedOriginalsTests: PicturesTestCase {
         let photos = Data(#"{"own":{"path":"photos/own.jpg"},"out":{"path":"\#(away("linked.jpg"))","linked":true},"p1":{"photos":{"cloud":"CLOUD-0001:001:x","local":"LOCAL-1/L0/001"}}}"#.utf8)
         let project = Data(#"{"texts":{"day":{"path":"\#(away("day.md"))","linked":true}},"files":{"track":{"path":"\#(away("track.csv"))","linked":true}}}"#.utf8)
         let grants = ["photo:out": away("linked.jpg"), "markdown:day": away("day.md"), "file:track": away("track.csv")].mapValues { PictureJSON.object(["path": .string($0), "accept": .array([.string(".csv")])]) }
-        let place = PicturesPlace(folder: book, approvals: try PictureJSON.object(grants).data(), state: nil)
+        let place = PicturesPlace(folder: book, locations: try SourceLocations(nil, approvals: try PictureJSON.object(grants).data()), state: nil)
         let library = FakePhotosLibrary(status: "authorized", assets: [.init(local: "LOCAL-1/L0/001", cloud: "CLOUD-0001:001:x", width: 1600, height: 1200, color: "#336699")])
         let libraries = try PictureLibraries(.init(userData: root.appendingPathComponent("user"), staging: staging, version: "test", looksUpPlaces: false), photos: PhotosLibrarySource(library))
         let pictures = libraries.open(facts: nil, record: { _ in })

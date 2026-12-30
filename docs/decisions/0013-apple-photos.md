@@ -2,6 +2,8 @@
 
 Status: implemented, 2026-11-25 (accepted with the implementation). Builds on [0011](0011-lightroom-classic.md) (the source provider contract, previews and materialization of photos without a file) and [0012](0012-sync-backend-and-library.md) (sync by reach). The measurements behind it are in [`spikes/apple-photos/README.md`](../../spikes/apple-photos/README.md) (#327).
 
+Amended by [0019](0019-book-format-8-source-locations.md): from book format 8 on `local` is not in the locator but in the book's state on each Mac.
+
 ## Problem
 
 Photos from the Mac's Photos library can only reach a book as files today, and the obvious way in is broken: **a drag from Photos imports a 1024 px copy that Photos keeps inside its library**, not the photo. A web view (Chromium) receives only that file from a drop. Imported, it prints at a fraction of the photo's resolution; linked, it points into a library bundle that Photos rewrites. A beta tester has run into this.

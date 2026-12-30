@@ -391,7 +391,7 @@ class SyncEngineTests: EngineTestCase {
         try await inSync(other.engine.sync())
         let tip = try await tips()[0]
         var header = try object(tip.stored()) as? [String: Any] ?? [:]
-        (header["version"], header["commitId"], header["parents"]) = (3, UUID().uuidString.lowercased(), [tip.commitID])
+        (header["version"], header["commitId"], header["parents"]) = (4, UUID().uuidString.lowercased(), [tip.commitID])
         let id = try XCTUnwrap(header["commitId"] as? String)
         _ = try await store.putIfAbsent("books/\(Self.bookID)/snapshots/\(id).json", .bytes(JSONSerialization.data(withJSONObject: header)), sha256: nil, progress: nil)
         for mac in [one, other] {

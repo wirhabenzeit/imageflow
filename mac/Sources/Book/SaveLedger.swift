@@ -17,7 +17,7 @@ public struct BookCheckpoint: Sendable {
     private let label: String, origin: Origin
     private let before: [String], after: [String]
 
-    /// `label` is cut to the 160 characters the format has room for, as JavaScript counts them.
+    /// `label` is cut to 160 UTF-16 code units, the most that a line of the ledger has room for, and is whole characters.
     /// `digest` is of a file: only that is kept of the book, so that lines may wait.
     init(_ label: String, _ origin: Origin, before: BookSnapshot, after: BookSnapshot, digest: (Data) -> String) {
         var label = String(label.prefix(160))
@@ -59,9 +59,10 @@ package struct SaveLedger {
     /// `ledgerLimits`: when it would become larger than the first, the newest lines that fit into the second stay.
     static let maximumSize = 4 << 20, keptSize = 2 << 20
     let state: StateFolder
-    let legacyFolder: String
+    /// Where an early release kept it inside the book.
+    let legacyFolder: String?
 
-    package init(state: StateFolder, legacyFolder: String) { (self.state, self.legacyFolder) = (state, legacyFolder) }
+    package init(state: StateFolder, legacyFolder: String?) { (self.state, self.legacyFolder) = (state, legacyFolder) }
 
     package static func checkpoint(of line: Data) -> String? {
         JSONObject(line)?.string("checkpoint")
@@ -83,7 +84,7 @@ package struct SaveLedger {
         var end = info.st_size
         if end == 0 {
             // The first line here would hide the history an older release kept inside the book.
-            if let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: Self.maximumSize) }), legacy.last == 0x0a { addition = legacy + addition }
+            if let legacyFolder, let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: Self.maximumSize) }), legacy.last == 0x0a { addition = legacy + addition }
         } else {
             var tail = Data(count: Int(min(end, 256 << 10)))
             let start = end - off_t(tail.count)

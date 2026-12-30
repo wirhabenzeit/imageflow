@@ -2,6 +2,8 @@ import Foundation
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowLocations
+import ImageFlowPictures
 
 /// A photo of a book as the app knows it, besides what the book says of it.
 public struct AgentPicture: Sendable {
@@ -16,7 +18,7 @@ public struct AgentPicture: Sendable {
 
 /// `inspect_book`, but for elements: the part of desktop/authoring-service.ts that looks at the saved book and its declarations.
 struct BookInspector: Sendable {
-    let asked: InspectBookArguments, reading: BookReading, pictures: [String: AgentPicture]
+    let asked: InspectBookArguments, reading: BookReading, pictures: [String: AgentPicture], locations: SourceLocations
     private var inspection: BookInspection { reading.inspection }
 
     func result() throws -> InspectBookResult {
@@ -75,11 +77,30 @@ struct BookInspector: Sendable {
     /// Those asked for, and how many there are of each kind.
     private func sources() throws -> (records: [Record], counts: Record) {
         var records = inspection.sources { pictures[$0.text].map { Self.facts($0) } }
+        // Where the linked ones are is no part of the book.
+        let places = placesOfLinked()
+        records = records.map { record in
+            guard let id = Self.text(record, "id"), let place = places[(Self.text(record, "kind") ?? "") + ":" + id] else { return record }
+            var record = record
+            record.set("location", .record(place))
+            return record
+        }
         var counts = Record()
         for kind in InspectBookArguments.Kind.allCases { counts.set(ExactString(kind.rawValue), .number(Double(records.filter { Self.text($0, "kind") == kind.rawValue }.count))) }
         let isChoice = asked.photos != nil || asked.unplaced || asked.captured != nil || asked.sheet != nil
         if let kind = isChoice ? .photo : asked.kind { records = records.filter { Self.text($0, "kind") == kind.rawValue } }
         return (isChoice ? try chosen(from: records) : records, counts)
+    }
+    /// `location` of the linked sources that this Mac knows a place for, by kind and ID.
+    private func placesOfLinked() -> [String: Record] {
+        var places: [String: Record] = [:]
+        for source in FileSource.all(project: reading.book.project, photos: reading.book.photos, locations) where source.isLinked && !source.isUnlocated {
+            let file = try? source.original(in: reading.book.folder, locations)
+            let state = file != nil ? "available" : FileManager.default.fileExists(atPath: source.path) ? "not-allowed" : "missing"
+            let kind = switch source.kind { case .photo: "photo"; case .markdown: "text"; case .file: "file" }
+            places[kind + ":" + source.id] = Record(["path": .text(ExactString(file?.path ?? source.path)), "state": .text(ExactString(state))])
+        }
+        return places
     }
     private static func text(_ record: Record, _ key: ExactString) -> String? { record[key]?.text?.text }
     private static func capturedAt(_ photo: Record) -> String? { photo["captured"]?.record?["dateTime"]?.text?.text }

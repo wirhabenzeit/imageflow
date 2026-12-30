@@ -11,6 +11,8 @@ struct LocalBook {
     let facts: JObject, mirror: JObject
     let pictures: SyncPicturesHere
     var revision: String { state.revision }
+    /// Whether this is the state that a commit names, of either version of the format.
+    func isNamed(by revision: String) -> Bool { state.isNamed(by: revision) }
     var title: String { state.project.string("title") ?? "" }
 
     /// Throws `SnapshotRefused.unreadable` when a file of the book could not be read: without it the book would look as if the file had been removed.
@@ -31,10 +33,10 @@ struct LocalBook {
                 }
             }) { one, _ in one }
         }
-        return try SyncState(BookSchema.load(project: Array(saved.project), photos: Array(saved.photos)), files: readings(saved.files), template: readings(saved.template))
+        return try SyncState.read(project: Array(saved.project), photos: Array(saved.photos), files: readings(saved.files), template: readings(saved.template))
     }
     /// The texts and files a `project.json` has in the book's folder.
-    @Sendable static func ownedFiles(_ project: Data) throws -> [String] { SyncState.ownedFiles(of: try BookSchema.parseProject(JSONParser.parse(Array(project)))) }
+    @Sendable static func ownedFiles(_ project: Data) throws -> [String] { try SyncedSnapshot.ownedFiles(project) }
 
     /// What is seen of the photos, as far as the book's facts are of just that. Where the app has not recorded yet what it sees, there is nothing to send.
     var observed: ObservedPhotos {

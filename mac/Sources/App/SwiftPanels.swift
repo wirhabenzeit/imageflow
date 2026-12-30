@@ -95,11 +95,11 @@ final class SwiftPanels: BookPanels {
             known.photos[ExactString(id)] = .init(isReadable: picture.isDrawn, size: size, revision: picture.revision, state: picture.state.rawValue)
         }
         for text in sources.texts {
-            guard let contents = text.isLinked ? linked["markdown:" + text.id]?.contents : snapshot.documents[text.path] else { continue }
+            guard let contents = text.path.map { snapshot.documents[$0] } ?? linked["markdown:" + text.id]?.contents else { continue }
             known.texts[ExactString(text.id)] = String(decoding: contents, as: UTF8.self)
         }
         for file in sources.files {
-            let stamp = snapshot.resources[file.path].map { "\($0.inode) \($0.size) \($0.modified)" }
+            let stamp = file.path.flatMap { snapshot.resources[$0] }.map { "\($0.inode) \($0.size) \($0.modified)" }
             known.files[ExactString(file.id)] = file.isLinked ? linked["file:" + file.id]?.digest : stamp
         }
         return book.layoutTileKey(for: sheet, sources: known).map { (picker, $0) }
@@ -163,7 +163,7 @@ final class SwiftPanels: BookPanels {
     /// Only a setting that names a file asks for them.
     nonisolated private static func files(for sections: [InspectorModel.Section], of book: LiveBook) -> [InspectorForm.File] {
         guard sections.contains(where: { $0.items.fields.contains(where: \.parameter.namesFile) }) else { return [] }
-        return book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path) }
+        return book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path ?? $0.fileName) }
     }
 
     // MARK: The settings of the book

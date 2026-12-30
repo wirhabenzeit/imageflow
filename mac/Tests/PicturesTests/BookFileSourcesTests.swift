@@ -1,6 +1,7 @@
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+import ImageFlowLocations
 @testable import ImageFlowPictures
 
 /// The photos, texts and parameter files of a book that are files, with real files in a temporary folder.
@@ -36,7 +37,7 @@ final class BookFileSourcesTests: PicturesTestCase {
     private func linked(_ name: String) -> String { outside.realPath!.appendingPathComponent(name).path }
     private func place(allowing keys: [String: String] = [:], accept: [String] = [".csv"]) throws -> PicturesPlace {
         let grants = keys.mapValues { PictureJSON.object(["path": .string($0), "accept": .array(accept.map(PictureJSON.string))]) }
-        return PicturesPlace(folder: book, approvals: try PictureJSON.object(grants).data(), state: state)
+        return PicturesPlace(folder: book, locations: try SourceLocations(nil, approvals: try PictureJSON.object(grants).data()), state: state)
     }
     private func photo(_ id: String, _ path: String, isLinked: Bool = false) -> FileSource { FileSource(.photo, id, path: path, isLinked: isLinked) }
 

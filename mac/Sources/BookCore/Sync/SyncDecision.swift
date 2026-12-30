@@ -59,15 +59,16 @@ public enum SyncDecision: Equatable, Sendable {
     case diverged([CommitHeader])
 
     /// `commits`: every commit the remote lists. `isAhead`: this Mac knows a fact of a photo that the last synced snapshot
-    /// lacks (`ObservedPhotos.areAhead`), which never makes a book diverge.
-    public static func make(isPullInProgress: Bool, tips: [CommitHeader], commits: [CommitHeader], lastSynced: SyncedCommit?, revision: String, betaMergeRevision: String?, isAhead: Bool) -> SyncDecision {
+    /// lacks (`ObservedPhotos.areAhead`), which never makes a book diverge. `isNamed`: whether the book is the state with a revision (`SyncState.isNamed`), which counts by the version of the
+    /// commit that has it.
+    public static func make(isPullInProgress: Bool, tips: [CommitHeader], commits: [CommitHeader], lastSynced: SyncedCommit?, isNamed: (String) -> Bool, isAhead: Bool) -> SyncDecision {
         if isPullInProgress { return .resume }
         if let lastSynced, !commits.contains(where: { $0.commitID == lastSynced.commitID }) { return .remoteBehind }
         guard let tip = tips.first else { return .initialPush }
         if tips.count > 1 { return .diverged(tips) }
-        let isThisState = tip.bookStateRevision == revision || tip.bookStateRevision == betaMergeRevision
+        let isThisState = isNamed(tip.bookStateRevision)
         guard let lastSynced else { return isThisState ? .adopt(tip) : .diverged([tip]) }
-        let isEdited = revision != lastSynced.bookStateRevision
+        let isEdited = !isNamed(lastSynced.bookStateRevision)
         if tip.commitID == lastSynced.commitID { return isEdited || isAhead ? .push(tip) : .inSync(tip) }
         if !isEdited { return .fastForward(tip, thenPush: isAhead) }
         return isThisState ? .adopt(tip) : .diverged([tip])

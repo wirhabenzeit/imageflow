@@ -169,14 +169,11 @@ public struct ConflictNames: Sendable {
     /// What tells an asset from another of the same name, the most telling first. Two assets have the same number of them.
     private func details(_ kind: String, _ id: String) -> [String?] {
         let entry = versions.lazy.compactMap { $0.entry(kind, id) }.first, record = entry?.record, path = entry.flatMap(Self.file)
-        // Another Mac's folder is not known here.
-        let folder = record?["linked"]?.isTrue == true && path?.hasPrefix("/") == true ? path.map { ($0 as NSString).deletingLastPathComponent } : nil
-        let library = record?["lightroom"] != nil ? "Lightroom Classic" : record?["photos"] != nil ? "Photos" : record?["linked"]?.isTrue != true && path != nil ? "in the book" : nil
+        let library = record?["lightroom"] != nil ? "Lightroom Classic" : record?["photos"] != nil ? "Photos" : record?["linked"] != nil ? "linked" : path != nil ? "in the book" : nil
         let fact = facts.lazy.compactMap { $0[ExactString(id)]?.record }.first, size = [fact?["width"], fact?["height"]].compactMap { value in if case .number(let n)? = value { JSONText.number(n) } else { nil } }
         let taken = (fact?["captured"]?.record?["dateTime"]?.text?.text).map { "taken " + $0.prefix(19).replacingOccurrences(of: "T", with: " ") }
-        let name = path.map { ($0 as NSString).lastPathComponent } ?? (record?["lightroom"] ?? record?["photos"])?.record?["name"]?.text?.text
-        return [name, folder.map { ($0 as NSString).lastPathComponent } ?? library, folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? library,
-                taken, size.count == 2 ? size.joined(separator: " × ") : nil, path, id]
+        let name = path.map { ($0 as NSString).lastPathComponent } ?? (record?["linked"] ?? record?["lightroom"] ?? record?["photos"])?.record?["name"]?.text?.text
+        return [name, library, taken, size.count == 2 ? size.joined(separator: " × ") : nil, path, id]
     }
     private func source(_ kind: String, _ id: String) -> String? {
         if let name = sources[kind + ":" + id], !name.isEmpty { return name }
@@ -184,7 +181,7 @@ public struct ConflictNames: Sendable {
         return versions.lazy.compactMap { version -> String? in
             let entry = version.entry(kind, id)
             if kind == "photo", let title = entry?.record?["title"]?.text?.text, !title.isEmpty { return title }
-            return entry.flatMap(Self.file)?.split(separator: "/").last.map(String.init)
+            return entry.flatMap(Self.file)?.split(separator: "/").last.map(String.init) ?? entry?.record?["linked"]?.record?["name"]?.text?.text
         }.first
     }
 }

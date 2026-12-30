@@ -104,7 +104,7 @@ final class PictureFactsAppTests: AppTestCase {
         first.book.importFiles(paths: [outside.path], mode: "link")
         await first.book.editing.whenDone()
         try await close(first.document)
-        let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { ($0.value as? [String: Any])?["path"] as? String == outside.path }?.key)
+        let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { self.place($0.value) == outside.lastPathComponent }?.key)
         try change(place.folder) { spreads in replace(photo: "light", by: linked, in: &spreads) }
 
         let (_, book) = try await open(place.folder)
@@ -235,7 +235,7 @@ private extension PictureFactsAppTests {
         for (number, id) in ids.enumerated() {
             photos[id] = ["lightroom": ["catalog": lightroom.catalog, "uuid": lightroom.uuid(number), "name": "DSC_000\(number).ARW"]].merging(id == "lr2" ? [:] : ["title": id] as [String: Any]) { $1 }
         }
-        photos["inPhotos"] = ["photos": ["cloud": photo.cloud, "local": photo.local, "name": photo.filename]]
+        photos["inPhotos"] = ["photos": ["cloud": photo.cloud, "name": photo.filename]]
         try JSONSerialization.data(withJSONObject: photos).write(to: folder.appendingPathComponent("photos.json"))
         // The covers of the book and of its second sheet.
         try change(folder) { spreads in

@@ -22,7 +22,8 @@ final class SwiftBookRulesTests: XCTestCase {
         let golden = try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object)
         let project = try XCTUnwrap(JSONParser.parse(golden.string("project") ?? "").object)
         if !withID { project["bookId"] = nil }
-        var files: [String: Data] = ["project.json": Data(JSONText.file(project)), "photos.json": Data((golden.string("photos") ?? "").utf8), "template/index.tsx": Data("export default {};\n".utf8)]
+        let book = try XCTUnwrap(LegacyConversion.files(project: JSONText.file(project), photos: Array((golden.string("photos") ?? "").utf8)))
+        var files: [String: Data] = ["project.json": Data(book.project), "photos.json": Data(book.photos), "template/index.tsx": Data("export default {};\n".utf8)]
         for (_, path) in project.object("texts")?.entries ?? [] { if let path = path.string { files[path] = Data("A text.\n".utf8) } }
         for (path, bytes) in files {
             let file = folder.appendingPathComponent(path)
@@ -63,11 +64,11 @@ final class SwiftBookRulesTests: XCTestCase {
         _ = try await apply(session, #"{"op":"relocate_sources","sources":[{"kind":"photo","id":""# + id + #"","path":"/elsewhere/a.jpg"}]}"#, label: "Locate source")
         var now = await session.current
         XCTAssertEqual(now.history.undo, "Count")
-        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("\"name\": \"a.jpg\""))
         _ = try await session.undo()
         now = await session.current
         XCTAssertEqual(now.snapshot.project, start.snapshot.project)
-        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("\"name\": \"a.jpg\""))
         await session.close()
     }
 
@@ -197,6 +198,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Listing: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             if commands.first == UInt8(ascii: "{") { return try await rules.apply(commands, to: book, context: context) }
             let words = String(decoding: commands, as: UTF8.self).split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
@@ -238,6 +240,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Texts: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             let words = String(decoding: commands, as: UTF8.self).split(separator: " ", maxSplits: 2).map { String($0) }
             guard words[0] == "move" else { return BookChange(edits: [words[1]: .write(Data((words[2] + "\n").utf8))], label: "Text", undoable: words[0] == "write") }
@@ -441,6 +444,7 @@ final class SwiftBookRulesTests: XCTestCase {
     private struct Adding: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             guard commands.first == UInt8(ascii: ",") else { return try await rules.apply(commands, to: book, context: context) }
             let photos = try XCTUnwrap(JSONParser.parse(book.photos).object), added = try XCTUnwrap(JSONParser.parse(Data("{".utf8) + commands.dropFirst()).object)

@@ -11,7 +11,7 @@ private extension TestPictures {
 }
 
 /// Photos of a library that both Macs have. Each makes its own preview of an edit there, so the digests differ, and only the content revision tells that it is the same one (#587).
-final class SyncLibraryPhotosTests: EngineTestCase {
+class SyncLibraryPhotosTests: EngineTestCase {
     private func digest(_ mac: Mac, _ content: String) -> String { SyncDigest.of(Data("\(mac.name)'s preview of \(content)".utf8)) }
     /// The library of this Mac shows the photo with this content, and the Mac has made a preview of it.
     private func shows(_ mac: Mac, _ content: String, id: String = "segla", verified: String = "2026-12-01T10:00:00.000Z") async {
@@ -25,7 +25,7 @@ final class SyncLibraryPhotosTests: EngineTestCase {
     /// Two Macs that have synced the photo as it was at first.
     private func library() async throws -> (Mac, Mac) {
         let (one, other) = try await pair()
-        try await one.edit(#"{"project": {"schemaVersion": 4}, "photos": {"segla": {"photos": {"cloud": "CLOUD-0001:001:x"}}}}"#)
+        try await one.edit(#"{"project": {"schemaVersion": \#(isLegacy ? 4 : 8)}, "photos": {"segla": {"photos": {"cloud": "CLOUD-0001:001:x"}}}}"#)
         await shows(one, "first")
         try await inSync(one.engine.sync())
         try await inSync(other.engine.sync())

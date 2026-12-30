@@ -2,6 +2,8 @@
 
 Status: implemented, 2026-11-12. First phase of #40: packages, independent windows, and a standalone start window. Linked-photo storage and its lifecycle are a separate phase.
 
+Amended by [0019](0019-book-format-8-source-locations.md): a legacy `.imageflow/` in a package is resolved when the book is converted to format 8 and not looked at afterwards.
+
 ## Document boundary
 
 A writable book is a directory with the `.imageflow` extension, registered on macOS as `ch.wirhabenzeit.imageflow.book`, conforming to `com.apple.package`. Finder presents the directory as one document. The existing readable layout stays inside it: `project.json`, `photos.json`, `photos/`, `texts/`, `files/`, and `template/`. There is no launcher file, archive container, or separate project folder. A package may also hold a derived `assets-meta.json` (per photo ID: content digest, pixel size, capture metadata and when it was last verified; [ADR 0010](0010-sync-revisions-and-cloud-assets.md)). It regenerates from the originals, so it is safe to delete, may be committed (it keeps the photo sizes and capture dates in the book summary and MCP listing available on a machine without the originals; a photo whose original is missing or unapproved is drawn from a sync proxy found by that digest, while keeping the original's size and capture data) or git-ignored, and never counts as a book edit.

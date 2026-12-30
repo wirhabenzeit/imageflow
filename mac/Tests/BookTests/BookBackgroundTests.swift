@@ -266,6 +266,7 @@ private struct HeldRules: BookRules {
         (validated, self.report) = (Listener(stream), report)
     }
     func validate(_ book: BookSnapshot) async throws { report.yield(book) }
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await offMain { try computing.probe(.checked) }
         return try await TestRules().apply(commands, to: book, context: context)

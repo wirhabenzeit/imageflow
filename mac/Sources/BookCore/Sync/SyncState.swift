@@ -12,24 +12,34 @@ public enum FileReading: Equatable, Sendable {
     case unreadable
 }
 
-/// A book as it is on this Mac, ready to be compared with a remote and to be sent (`captureBookState` of
-/// desktop/revisions.ts, without the disk).
+/// A book as it is on this Mac, ready to be compared with a remote and to be sent. It is sent in the version that the book syncs in, and compared with a commit by the rule of that commit's
+/// version (docs/decisions/0020-sync-format-3.md, section 5).
 public struct SyncState {
-    /// As `BookSchema` reads them.
+    /// As `BookSchema` reads those of the newest format, and `LegacySchema` older ones.
     public let project: JObject, photos: JObject
     /// The digest of every text and file in the book that it refers to, and of every template file.
     public let content: JObject
     /// Texts and files the book refers to that are not on this Mac. The revision leaves them out.
     public let missing: [String]
+    /// By the version that the book syncs in: what its commit says. For any other question there is `isNamed(by:)`.
     public let revision: String
-    /// The same state in the form a merge of 1.0.0-beta.32 named it (`StateRevision.ofBetaMerge`).
-    public let betaMergeRevision: String
+    var version: SyncVersion { SyncVersion(ofBook: project) }
+    /// Whether it is a book of one of the formats 1 to 7, which syncs in version 2.
+    public var isLegacy: Bool { version == .two }
+
+    /// Whether this is the state with this revision, of a commit of either version. So a book that was only converted since its last sync is as it was.
+    public func isNamed(by revision: String) -> Bool {
+        if sameBytes(self.revision, revision) { return true }
+        func isRevision(_ make: (JObject, JObject, JObject) throws -> String) -> Bool { (try? make(project, photos, content)).map { sameBytes($0, revision) } ?? false }
+        // What cannot be converted is no state of version 3.
+        return isRevision(StateRevision.inVersion2) || isRevision(StateRevision.inVersion3) || isRevision(StateRevision.ofBetaMerge)
+    }
 
     /// The texts and files a book holds itself, each once: strings, or records that are not `linked`. They are what a caller
     /// has to read, with every file of `template/`; what nothing refers to, and Undo may bring back, is no part of the book.
     public static func ownedFiles(of project: JObject) -> [String] {
         let references = ["texts", "files"].flatMap { project.object($0)?.allValues ?? [] }
-        let paths = references.compactMap { reference in reference.string ?? reference.object.flatMap { $0["linked"]?.bool == true ? nil : $0.string("path") } }
+        let paths = references.compactMap { reference in reference.string ?? reference.object.flatMap { $0.isLinkedReference ? nil : $0.string("path") } }
         return unique(paths.map(ExactString.init)).map(\.text)
     }
 
@@ -41,8 +51,13 @@ public struct SyncState {
     /// missing was listed a moment ago, so the template is just being changed: that throws. Of a text or file both mean that
     /// it is missing here.
     public init(_ manifests: BookManifests, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
-        project = manifests.project
-        photos = manifests.photos
+        try self.init((manifests.project, manifests.photos), files: files, template: template)
+    }
+    public init(_ manifests: LegacyBook, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
+        try self.init((manifests.project, manifests.photos), files: files, template: template)
+    }
+    init(_ manifests: (project: JObject, photos: JObject), files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
+        (project, photos) = manifests
         let content = JObject()
         var missing: [String] = [], unreadable: [String] = []
         for path in Self.ownedFiles(of: manifests.project) {
@@ -63,17 +78,16 @@ public struct SyncState {
         self.content = content
         self.missing = missing.sorted(by: precedes)
         revision = try StateRevision.of(project: project, photos: photos, content: content)
-        betaMergeRevision = try StateRevision.ofBetaMerge(project: project, photos: photos, content: content)
     }
 
-    /// The state as this Mac's side of a merge.
+    /// The state as a snapshot carries it, and as this Mac's side of a merge. A book of the newest format says nothing of the Mac it is on.
     public var portable: BookVersion {
-        let manifests = PortableManifests.portable(project: BookSchema.withFormat(project, photos), photos: photos)
+        if version == .three { return BookVersion(project: project, photos: photos, content: content) }
+        let manifests = PortableManifests.portable(project: LegacySchema.withFormat(project, photos), photos: photos)
         return BookVersion(project: manifests.project, photos: manifests.photos, content: content)
     }
 
-    /// The snapshot to send of this state, checked as `checkPublishable` of desktop/sync-engine.ts does. `parents` are the
-    /// snapshots it follows. A text that is missing here is refused where one of them has it; one that no parent has is
+    /// The snapshot to send of this state, checked before it is. `parents` are the snapshots it follows. A text that is missing here is refused where one of them has it; one that no parent has is
     /// missing everywhere already, and refusing it would stop the book from ever syncing.
     public func snapshot(following parents: [StateBlob], assetsMeta: JObject = StateBlob.noFacts, originals: OrderedMap<OriginalBlob> = OrderedMap(), named: OrderedMap<NamedOriginal>? = nil,
                          previews: OrderedMap<PreviewBlob> = OrderedMap(), mirror: JObject? = nil) throws -> (blob: StateBlob, bytes: [UInt8], digest: String) {
@@ -85,13 +99,18 @@ public struct SyncState {
         guard Self.givesBack(bytes, digest, revision) else { throw SnapshotRefused.notReadBack }
         return (blob, bytes, digest)
     }
-    /// Whether the stored bytes give the book its commit will name, both as they are and as a Mac writes them that has
-    /// nothing of the book: a commit that does not would be refused by every Mac.
-    private static func givesBack(_ bytes: [UInt8], _ digest: String, _ revision: String) -> Bool {
+    /// Whether the stored bytes give the book its commit will name: a commit that does not would be refused by every Mac. Each version has a check of its own.
+    static func givesBack(_ bytes: [UInt8], _ digest: String, _ revision: String) -> Bool {
         guard let read = try? StateBlob.read(bytes, digest: digest), let own = try? read.revision(named: revision), sameBytes(own, revision) else { return false }
+        if read.version == .three {
+            // Every Mac writes them as they are.
+            guard let written = try? BookSchema.load(project: JSONText.file(read.project), photos: JSONText.file(read.photos)) else { return false }
+            return same(written.project, read.project) && same(written.photos, read.photos)
+        }
+        // Also as a Mac writes them that has nothing of the book.
         let adopted = PortableManifests.adopted(project: read.project, photos: read.photos, here: nil)
-        guard let photos = try? BookSchema.parsePhotos(.object(adopted.photos)), let project = try? BookSchema.parseProject(.object(adopted.project)),
-              let written = try? BookSchema.load(project: JSONText.file(BookSchema.withFormat(project, photos)), photos: JSONText.file(photos)) else { return false }
+        guard let photos = try? LegacySchema.parsePhotos(.object(adopted.photos)), let project = try? LegacySchema.parseProject(.object(adopted.project)),
+              let written = try? LegacySchema.load(project: JSONText.file(LegacySchema.withFormat(project, photos)), photos: JSONText.file(photos)) else { return false }
         return (try? StateRevision.of(project: written.project, photos: written.photos, content: read.content)).map { sameBytes($0, revision) } ?? false
     }
 }

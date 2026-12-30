@@ -142,6 +142,17 @@ public struct StatusBarContentView: View {
                 .measure(in: spaceName) { chrome.statusGeometry.badge = $0 }
             }
 
+            if chrome.isClosedToEditing {
+                Button { chrome.onConvert() } label: {
+                    Text(BookChromeState.closedToEditing)
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help("This book is kept in the format of ImageFlow 1.1, as you chose. Click to convert it.")
+            }
+
             if !chrome.spreadPosition.isEmpty {
                 Text(chrome.spreadPosition)
                     .font(.footnote)

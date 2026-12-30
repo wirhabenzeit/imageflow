@@ -4,8 +4,10 @@ public struct SourceEntry {
     public let kind: Kind, id: String
     /// `package`, `linked`, `lightroom` or `photos`; nil for one this version does not know.
     public let provider: String?
-    /// Of a file: where it is.
+    /// Of a file in the book: where it is in the book's folder.
     public let path: String?
+    /// What the book calls its file, or else its ID.
+    public let name: String
     public var isLinked: Bool { provider == "linked" }
     /// `photo:<id>`, `markdown:<id>` or `file:<id>`.
     public var key: String { kind.rawValue + ":" + id }
@@ -24,21 +26,24 @@ public struct SourceEntry {
         var named: String?, provider: String?, path: String?, own: [(String, JSON)] = []
         switch locator {
         case .package(let place): (provider, path, own) = ("package", place, [("path", .string(place))])
-        case .linked(let place): (provider, path, own) = ("linked", place, [("path", .string(place))])
+        // The pages ask for a path to name it by. It leads nowhere.
+        case .linked(let members):
+            named = SourceLocator.name(members["name"])
+            (provider, own) = ("linked", [("path", .string(named ?? id))])
         case .lightroom(let catalog, let uuid, let name):
             (provider, named, own) = ("lightroom", name, [("catalog", .string(catalog)), ("uuid", .string(uuid))] + (name.map { [("name", .string($0))] } ?? []))
-        case .photos(let cloud, let local, let name):
+        case .photos(let cloud, let name):
             (provider, named) = ("photos", name)
-            own = [("cloud", .string(cloud))] + (local.map { [("local", .string($0))] } ?? []) + (name.map { [("name", .string($0))] } ?? [])
+            own = [("cloud", .string(cloud))] + (name.map { [("name", .string($0))] } ?? [])
         case nil: break
         }
-        (kind, self.id, self.provider, self.path) = (.photo, id, provider, path)
+        (kind, self.id, self.provider, self.path, name) = (.photo, id, provider, path, (path ?? named).map(BookSources.readable) ?? id)
         fields = [("key", .string("photo:" + id)), ("kind", .string("photo")), ("id", .string(id)), ("locator", .record([("provider", .string(provider ?? "unknown"))] + own)),
-                  ("name", .string(path.map(BookSources.readable) ?? named ?? id))]
+                  ("name", .string(name))]
     }
     private init(_ kind: Kind, _ id: String, _ entry: JSON) {
-        let path = entry.string ?? entry.object?.string("path") ?? "", isLinked = entry.object?["linked"]?.bool == true
-        (self.kind, self.id, self.provider, self.path) = (kind, id, isLinked ? "linked" : "package", path)
+        let own = entry.string ?? entry.object?.string("path"), path = own ?? SourceLocator.name(entry.object?.object("linked")?["name"]) ?? id, isLinked = own == nil
+        (self.kind, self.id, self.provider, self.path, name) = (kind, id, isLinked ? "linked" : "package", own, path)
         fields = [("key", .string(kind.rawValue + ":" + id)), ("kind", .string(kind.rawValue)), ("id", .string(id)), ("path", .string(path)), ("linked", .bool(isLinked)),
                   ("name", .string(BookSources.readable(path)))]
     }

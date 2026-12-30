@@ -190,6 +190,31 @@ final class UITests: XCTestCase {
         XCTAssertEqual(answers, [false, true])
     }
 
+    func testTheQuestionBeforeABookIsConverted() {
+        let state = ConversionQuestionState(name: "Summer", copy: "Summer (ImageFlow 1.1).imageflow", copySize: nil), large = ConversionQuestionState(name: "Summer", copy: "Copy.imageflow", copySize: 2_000_000)
+        var answers: [ConversionQuestionState.Answer] = []
+        state.onAnswer = { answers.append($0) }
+        XCTAssertEqual(state.message, "Edit “Summer” with this version of ImageFlow?")
+        XCTAssertEqual(state.buttonTitles, ["Convert", "Keep a Copy and Convert", "Don’t Edit"])
+        XCTAssertTrue(state.texts[1].contains("ImageFlow 1.1 and earlier can then no longer open it"))
+        XCTAssertTrue(state.aboutCopy.contains("“Summer (ImageFlow 1.1).imageflow”") && !state.aboutCopy.contains("takes"))
+        XCTAssertTrue(large.aboutCopy.contains("It takes 2 MB"), large.aboutCopy)
+        for title in state.buttonTitles { XCTAssertTrue(state.press(title: title)) }
+        XCTAssertFalse(state.press(title: "Cancel"))
+        XCTAssertEqual(answers, [.convert, .keepCopy, .decline])
+    }
+
+    func testTheQuestionAfterAnotherMacHasConvertedTheBook() {
+        let state = ConversionQuestionState(name: "Summer", copy: "Copy.imageflow", copySize: nil, isConvertedElsewhere: true)
+        var answers: [ConversionQuestionState.Answer] = []
+        state.onAnswer = { answers.append($0) }
+        XCTAssertEqual(state.message, "“Summer” was converted on another Mac. Convert it here, too?")
+        XCTAssertEqual(state.buttonTitles, ["Convert", "Keep a Copy and Convert", "Not Now"])
+        XCTAssertFalse(state.press(title: "Don’t Edit"))
+        XCTAssertTrue(state.press(title: "Not Now"))
+        XCTAssertEqual(answers, [.notNow])
+    }
+
     func testTheChoicesOfAProofAreRemembered() throws {
         let name = "proof-choices-" + UUID().uuidString, store = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { store.removePersistentDomain(forName: name) }

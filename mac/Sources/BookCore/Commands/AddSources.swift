@@ -8,7 +8,7 @@ struct AddSources: BookCommand {
     static let name = "add_sources"
     static let shape = OperationShape([
         .init(name: "kind", check: .oneOf("photo"), isOptional: true),
-        // What its entry in photos.json says of where it is: `{ "lightroom": { … } }` or `{ "photos": { … } }`.
+        // What its entry in photos.json says of where it is: `{ "lightroom": { … } }` or `{ "photos": { … } }`. A `local` in the latter does not come into the book.
         .init(name: "sources", check: Check { value in
             guard let items = value?.array?.items else { return Check.expected("array", value) }
             if items.contains(where: { SourceLocator(libraryPhoto: $0) == nil }) { return "Invalid photo locator." }
@@ -22,7 +22,7 @@ struct AddSources: BookCommand {
         }, isOptional: true),
         .init(name: "passedOver", check: OperationShape(PassedOver.names.map { OperationShape.optional($0, .number(0...1e6)) }).check, isOptional: true),
     ], rule: { $0.has("sources") || $0.has("files") ? nil : "Choose sources or files." })
-    /// `path` is one in the book, or with `linked` the absolute one of a file elsewhere. Its id is chosen by whoever copies it, since the name of the copy has it.
+    /// `path` is one in the book, or with `linked` the absolute one of a file elsewhere, of which the book gets the name. Its id is chosen by whoever copies it, since the name of the copy has it.
     private static let file = OperationShape([
         OperationShape.required("kind", .oneOf("photo", "text", "file")), OperationShape.required("id", .id), OperationShape.required("path", text),
         OperationShape.optional("linked", .onlyTrue), OperationShape.optional("title", text), OperationShape.optional("dialect", text)])
@@ -51,8 +51,7 @@ struct AddSources: BookCommand {
         for file in files {
             guard let kind = file.string("kind"), let id = file.string("id"), let path = file.string("path") else { continue }
             guard !run.book.lists(ExactString(id)), taken.insert(ExactString(id)).inserted else { throw CommandError("DUPLICATE_SOURCE", "The book already has a source " + id + ".") }
-            let isLinked = file.has("linked"), place = JObject([("path", .string(path))])
-            if isLinked { place["linked"] = .bool(true) }
+            let isLinked = file.has("linked"), place = JObject([isLinked ? SourceLocator.linked(at: path).written : ("path", .string(path))])
             if kind == "photo" {
                 if let title = file["title"] { place["title"] = title }
                 photos.append((ExactString(id), place))
@@ -60,7 +59,7 @@ struct AddSources: BookCommand {
             }
             if kind == "text", let dialect = file["dialect"] { place["dialect"] = dialect }
             // Only a path, where there is nothing else to say.
-            let entry: JSON = place.keys.count == 1 ? .string(path) : .object(place)
+            let entry: JSON = place.keys.count == 1 && !isLinked ? .string(path) : .object(place)
             if kind == "text" { texts[id] = entry; added.texts += 1 } else { others[id] = entry; added.files += 1 }
         }
         let words = passedOver.words(photos: photos.count, texts: added.texts, files: added.files)
@@ -121,7 +120,7 @@ extension SourceLocator {
         switch self {
         case .package, .linked: return nil
         case .lightroom(let catalog, let uuid, _): return "lightroom " + catalog.lowercased() + ":" + uuid.lowercased()
-        case .photos(let cloud, _, _): return "photos " + cloud
+        case .photos(let cloud, _): return "photos " + cloud
         }
     }
 }

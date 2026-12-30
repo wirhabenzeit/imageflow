@@ -43,9 +43,9 @@ final class BookDocumentRulesTests: XCTestCase {
                 do {
                     let book = try BookSchema.load(project: bytes("project"), photos: bytes("photos"))
                     guard item["ok"]?.bool == true else { return "\(what): accepted, not refused with \(item.string("message") ?? "")" }
-                    let made = JSONText.file(book.project), expected = try savedProject.apply(item["project"])
+                    let made = JSONText.file(book.project), expected = try converted(project: savedProject.apply(item["project"]))
                     if made != expected { return "\(what): project.json differs at \(difference(made, expected))" }
-                    let index = JSONText.file(book.photos), expectedIndex = try savedPhotos.apply(item["photos"])
+                    let index = JSONText.file(book.photos), expectedIndex = try converted(photos: savedPhotos.apply(item["photos"]))
                     return index == expectedIndex ? nil : "\(what): photos.json differs at \(difference(index, expectedIndex))"
                 } catch let error as DocumentError {
                     if item["ok"]?.bool == true { return "\(what): refused, \(error.localizedDescription)" }
@@ -70,7 +70,7 @@ final class BookDocumentRulesTests: XCTestCase {
         func message(_ project: String) -> String {
             do { _ = try BookSchema.load(project: Array(project.utf8), photos: photos); return "accepted" } catch { return error.localizedDescription }
         }
-        XCTAssertEqual(message(#"{"schemaVersion": 99}"#), "This book was saved by a newer version of ImageFlow (book format 99; this version reads formats up to 7). Update ImageFlow to open it. The book was not changed.")
+        XCTAssertEqual(message(#"{"schemaVersion": 99}"#), "This book was saved by a newer version of ImageFlow (book format 99; this version reads formats up to 8). Update ImageFlow to open it. The book was not changed.")
         XCTAssertTrue(message("{").begins(with: "project.json: "), message("{"))
         XCTAssertTrue(message("[]").begins(with: "project.json: "), message("[]"))
         XCTAssertEqual(message(try golden.text("project")), "accepted")
@@ -87,11 +87,12 @@ final class BookDocumentRulesTests: XCTestCase {
                 let now = try book("now")
                 var made = try book("then").restored(over: now)
                 if made.id == nil && !made.hasSameProject(as: now) { made.id = "00000000-0000-4000-8000-000000000001" }
-                let (expectedProject, expectedPhotos) = try files("result")
+                let (legacyProject, legacyPhotos) = try files("result"), expectedProject = try converted(project: legacyProject), expectedPhotos = try converted(photos: legacyPhotos)
                 if made.projectFile() != expectedProject { return "project.json differs at \(difference(made.projectFile(), expectedProject))" }
                 if made.photosFile() != expectedPhotos { return "photos.json differs at \(difference(made.photosFile(), expectedPhotos))" }
                 let change = LiveChange(from: now, to: made), writes = texts(item["writes"])
-                if change.project != writes.contains("project") || change.photos != writes.contains("photos") { return "the change names other files than \(writes)" }
+                // It may have changed only what is not in the files any more.
+                if change.project != (writes.contains("project") && now.projectFile() != expectedProject) || change.photos != (writes.contains("photos") && now.photosFile() != expectedPhotos) { return "the change names other files than \(writes)" }
                 return ChangeCheck.problem(change, now, made)
             }
         }

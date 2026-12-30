@@ -31,10 +31,10 @@ final class SourceCommandTests: XCTestCase {
             if random(2) == 0 { photo["title"] = .string("Title \(random(2))") }
             switch random(isWrittenByTheApp ? 4 : 5) {
             case 0: photo["path"] = .string("photos/\(random(2)).jpg")
-            case 1: photo["path"] = .string("/linked/\(random(2)).jpg"); photo["linked"] = .bool(true)
+            case 1: photo["linked"] = .record([("name", .string("\(random(2)).jpg"))])
             case 2: photo["lightroom"] = .record([("catalog", .string("catalog-1")), ("uuid", .string("photo-uuid-\(random(2))"))])
             case 3: photo["photos"] = .record([("cloud", .string("cloud-id-\(random(2))")), ("name", .string("a.jpg"))])
-            default: photo["path"] = .string("photos/old.jpg"); photo["linked"] = .bool(false)
+            default: photo["lightroom"] = .record([("name", .string("a.jpg")), ("uuid", .string("photo-uuid-1")), ("catalog", .string("catalog-1"))])
             }
             if random(3) == 0 { photo["future"] = .number(1) }
             return photo
@@ -42,7 +42,6 @@ final class SourceCommandTests: XCTestCase {
         func checked(_ photos: JObject) throws -> PhotoTable { PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
         func assertSame(_ a: PhotoTable, _ b: PhotoTable, _ what: String) {
             XCTAssertEqual(String(decoding: a.file, as: UTF8.self), String(decoding: b.file, as: UTF8.self), what)
-            XCTAssertEqual(a.namesOtherSources, b.namesOtherSources, what)
             for id in ids { XCTAssertEqual(a[ExactString(id)], b[ExactString(id)], what) }
         }
         for round in 0..<3000 {

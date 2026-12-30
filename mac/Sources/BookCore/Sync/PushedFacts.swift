@@ -73,7 +73,7 @@ public enum PushedFacts {
     /// content revision of the library does. That is only comparable for one picture, as with Apple Photos it holds little more than the time of the last edit. A fact without a revision is
     /// known by its digest. `a` and `b`: what `photos.json` has of the photo, and its fact.
     public static func haveSameContent(_ a: (photo: JObject?, fact: JObject?), _ b: (photo: JObject?, fact: JObject?)) -> Bool {
-        guard let mine = a.fact, let theirs = b.fact, let one = a.photo.flatMap(SourceLocator.init), let other = b.photo.flatMap(SourceLocator.init), one.isSamePicture(as: other) else { return false }
+        guard let mine = a.fact, let theirs = b.fact, let one = a.photo.flatMap(LegacyLocator.init), let other = b.photo.flatMap(LegacyLocator.init), one.isSamePicture(as: other) else { return false }
         func revision(_ fact: JObject) -> String? { fact.object("revisions")?.string("contentRevision") }
         if let one = revision(mine), let other = revision(theirs) { return sameBytes(one, other) }
         guard let one = mine.string("digest"), let other = theirs.string("digest") else { return false }
@@ -87,7 +87,7 @@ public enum PushedFacts {
     public static func ownOriginals(_ photos: JObject) -> [ExactString: String] {
         var found: [ExactString: String] = [:]
         for (id, entry) in photos.entries {
-            guard case .package(let path)? = entry.object.flatMap(SourceLocator.init) else { continue }
+            guard case .package(let path)? = entry.object.flatMap(LegacyLocator.init) else { continue }
             let name = path.split(separator: "/").last ?? "", ext = name.lastIndex(of: ".").map { name[$0...].lowercased() } ?? ""
             if SyncSchema.isExtension(ext) { found[ExactString(id)] = ext }
         }
@@ -96,7 +96,7 @@ public enum PushedFacts {
 
     /// Where in the book's folder the original of a photo belongs; nil for one that is elsewhere, or whose path leads out of `photos`.
     public static func place(of photo: JObject?) -> String? {
-        guard case .package(let path)? = photo.flatMap(SourceLocator.init), path.hasPrefix("photos/"), !path.contains("\0"),
+        guard case .package(let path)? = photo.flatMap(LegacyLocator.init), path.hasPrefix("photos/"), !path.contains("\0"),
               path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8) }) else { return nil }
         return path
     }
@@ -141,7 +141,7 @@ public enum MirrorReadings {
     /// The keys of the texts and files that a book links.
     public static func keys(of project: JObject) -> [String] {
         [("texts", "markdown:"), ("files", "file:")].flatMap { section, kind in
-            (project.object(section)?.entries ?? []).filter { $0.value.object?["linked"]?.bool == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
+            (project.object(section)?.entries ?? []).filter { $0.value.object?.isLinkedReference == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
         }
     }
     /// The same, each with where the book has its original.

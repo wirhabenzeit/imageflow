@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// A book that was opened on this Mac.
 public struct RecentBook: Identifiable, Equatable, Sendable {
@@ -75,7 +76,7 @@ public final class RecentBooks {
         guard at != nil || isOpening else { return }
         var book = at.map { books[$0] } ?? RecentBook(id: UUID().uuidString.lowercased(), folder: folder, title: title, openedAt: time, bookID: bookID)
         (book.folder, book.title, book.bookID) = (folder, title, bookID ?? book.bookID)
-        if book.bookmark == nil || at.map({ books[$0].folder != folder }) == true { book.bookmark = try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) }
+        if book.bookmark == nil || at.map({ books[$0].folder != folder }) == true { book.bookmark = FileBookmark(folder, readOnly: false).data }
         if isOpening {
             book.openedAt = time
             if let at { books.remove(at: at) }
@@ -96,7 +97,7 @@ public final class RecentBooks {
         // It may be in the list with that place already.
         if let other = index(of: folder), other != at { return remove(id) }
         books[at].folder = folder
-        books[at].bookmark = try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        books[at].bookmark = FileBookmark(folder, readOnly: false).data
         write()
     }
     public func remove(_ id: String) {
@@ -137,10 +138,7 @@ public final class RecentBooks {
     private nonisolated static func place(of book: RecentBook) -> URL? {
         func isBook(_ folder: URL) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.json").path) }
         if isBook(book.folder) { return book.folder }
-        var isStale = false
-        guard let bookmark = book.bookmark, let folder = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale), isBook(folder),
-              // Thrown away, it is no book to open.
-              !folder.pathComponents.contains(".Trash") else { return nil }
-        return folder
+        // Thrown away, it is no book to open.
+        return FileBookmark(data: book.bookmark, path: book.folder.path).resolve().flatMap { isBook($0.url) ? $0.url : nil }
     }
 }

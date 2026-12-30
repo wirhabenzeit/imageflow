@@ -177,6 +177,35 @@ final class ScheduledClosingTests: ScheduleTestCase {
         guard case .diverged? = await app.closed?.state else { return XCTFail("it is forgotten") }
     }
 
+    /// Another Mac has converted the book, and this one has a change of its own: nothing happens to it until the user has answered, and it is no error.
+    func testABookThatAnotherMacConvertedWaitsForItsUser() async throws {
+        let (one, other) = try await pair(converts: true)
+        try await other.session.convert(.convert)
+        try await other.title("Theirs")
+        try await inSync(other.engine.sync())
+        await one.session.close()
+        let file = one.folder.appendingPathComponent("project.json"), mine = try Data(String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\n}", with: ",\n  \"mine\": 1\n}").utf8)
+        try mine.write(to: file)
+        let app = app(one)
+        await app.scheduler.syncClosed([one.folder])
+        await eventually("it is known") { if case .convertedElsewhere? = await app.closed?.state { return true }; return false }
+        let overview = await app.scheduler.current
+        XCTAssertEqual(overview.summary, .needsUser(1))
+        try await app.open()
+        await app.rest()
+        time.advance(3600)
+        await app.rest()
+        guard case .convertedElsewhere = await app.state else { return await XCTFail("\(app.state)") }
+        XCTAssertEqual(try Data(contentsOf: file), mine)
+
+        try await one.session.convert(.convert)
+        await app.scheduler.syncNow(app.id)
+        await eventually("it syncs") { await app.isInSync }
+        await app.rest()
+        XCTAssertEqual(try one.title(), "Theirs")
+        XCTAssertNotNil(try one.json("project.json")["mine"])
+    }
+
     /// A commit that is on its way is never cut off, so the end of the app does not wait for it for ever.
     func testQuittingIsBounded() async throws {
         let (one, other) = try await pair()

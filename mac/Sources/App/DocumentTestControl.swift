@@ -78,6 +78,8 @@ final class DocumentTestControl {
         case "state": return await state()
         case "edit":
             guard let editing = try document(command).book?.editing else { throw EditorError("No window") }
+            // The answer to the question before a book of ImageFlow 1.1 is edited, as the starter book is.
+            try await editing.session.convert(.convert)
             let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
             let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
             let edits = [EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))]
@@ -94,7 +96,8 @@ final class DocumentTestControl {
             let sheets = NSApp.windows.flatMap(\.sheets)
             let alerts = NSApp.modalWindow.map { [$0] } ?? sheets
             let wanted = text("title")
-            if alerts.contains(where: { $0.sheetState(ConflictSheetState.self)?.press(title: wanted) == true || $0.sheetState(BookTrustState.self)?.press(title: wanted) == true }) {
+            if alerts.contains(where: { $0.sheetState(ConflictSheetState.self)?.press(title: wanted) == true || $0.sheetState(BookTrustState.self)?.press(title: wanted) == true
+                || $0.sheetState(ConversionQuestionState.self)?.press(title: wanted) == true }) {
                 break
             }
             guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
@@ -264,6 +267,7 @@ final class DocumentTestControl {
                     if let trust = sheet.sheetState(BookTrustState.self) {
                         return ["texts": trust.texts, "buttons": trust.buttonTitles]
                     }
+                    if let question = sheet.sheetState(ConversionQuestionState.self) { return ["texts": question.texts, "buttons": question.buttonTitles] }
                     return ["texts": Self.texts(sheet.contentView), "buttons": Self.buttons(sheet.contentView).map(\.title)]
                 },
             ])

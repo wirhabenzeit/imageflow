@@ -7,8 +7,7 @@ enum NewBookDocuments {
         let firstLayout = declared.template.layouts.keys.first
         let spreads = withOpeningSpreads ? declared.openings.compactMap(\.record).map { spread($0, firstLayout) } : []
         let project = Record([
-            // Sheets shown as pages came with format 2.
-            "schemaVersion": .number(spreads.contains { $0["pages"] != nil } ? 2 : 1), "title": .text(ExactString(title)),
+            "schemaVersion": .number(Double(BookSchema.newestFormat)), "title": .text(ExactString(title)),
             "template": .record(Record(["id": .text(ExactString(declared.template.id)), "version": .text(ExactString(declared.template.version)), "hash": .text(ExactString(hash))])),
             "params": .record(Record()), "texts": .record(Record()), "files": .record(Record()), "spreads": .list(spreads.map(Value.record)),
         ])

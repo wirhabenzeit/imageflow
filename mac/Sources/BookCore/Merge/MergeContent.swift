@@ -19,7 +19,7 @@ extension Merger {
             content[path] = kept.map { winner == .local ? .local($0) : .remote($0) }
         }
         func ownedPaths(_ section: String) -> [String] {
-            let owned = (project.object(section)?.allValues ?? []).filter { $0.object?["linked"]?.bool != true }
+            let owned = (project.object(section)?.allValues ?? []).filter { $0.object?.isLinkedReference != true }
             return unique(owned.compactMap { $0.string ?? $0.object?.string("path") }.map(ExactString.init)).map(\.text).sorted(by: precedes)
         }
         for (section, kind) in [("texts", MergeConflict.Kind.textContent), ("files", .fileContent)] {

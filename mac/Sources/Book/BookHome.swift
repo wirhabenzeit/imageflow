@@ -86,10 +86,14 @@ package struct BookHome: Codable, Equatable, Sendable {
     /// The state of the app before this one that this began with, by its key there (`FormerBook`).
     package var formerKey: String?
     var question: BookQuestion?
+    /// What the user said to the conversion to the newest format (`BookSession+Conversion.swift`); nil until they were asked.
+    var conversion: ConversionDecision?
+    /// The book was converted by a version of another Mac, and the user has not been told yet. Only set, or gone.
+    var convertedBySync: Bool?
 
     /// The names in the file are those of the first release.
     private enum CodingKeys: String, CodingKey {
-        case version, path, folder, content, changed, assigned, aliases, creating, formerKey = "electronKey", question
+        case version, path, folder, content, changed, assigned, aliases, creating, formerKey = "electronKey", question, conversion, convertedBySync
     }
 
     static let name = "home.json"
@@ -108,6 +112,8 @@ package struct BookHome: Codable, Equatable, Sendable {
         (path, content) = (folder, Self.content(of: disk, template: template))
         changed = try Self.changed(folder)
         if BookFormat.id(of: disk.documents[BookPath.project]) == id { assigned = true }
+        // There is nothing left to ask: also when it was made so, or converted on another Mac.
+        if !BookFormat.isLegacy(disk.documents) { conversion = .accepted }
     }
 
     /// Never goes back in a folder that stays the same one.

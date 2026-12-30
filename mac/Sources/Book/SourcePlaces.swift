@@ -5,14 +5,28 @@ import Foundation
 struct SourcePlaces: Sendable {
     private(set) var all: [String: String] = [:]
 
-    /// The paths a book lists. That of a photo of a library is empty.
+    /// The paths a book lists. That of a photo of a library is empty, and that of a linked source its name after a slash: with it `relocate_sources` gives the entry that name again.
+    /// Where the file is, the book does not say, and no step of Undo changes.
     static func listed(_ documents: [String: Data]) -> [String: String] {
         let project = documents[BookPath.project].flatMap(JSONObject.init), photos = documents[BookPath.photos].flatMap(JSONObject.init)
         var paths: [String: String] = [:]
         for (kind, list) in [("text", project?.object("texts")), ("file", project?.object("files")), ("photo", photos)] {
-            for member in list?.members ?? [] { paths[kind + ":" + member.key] = list?.string(member.key) ?? list?.object(member.key)?.string("path") ?? "" }
+            for member in list?.members ?? [] { 
+                let entry = list?.object(member.key)
+                paths[kind + ":" + member.key] = list?.string(member.key) ?? entry?.string("path") ?? entry?.object("linked")?.string("name").map { "/" + $0 } ?? ""
+            }
         }
         return paths
+    }
+
+    /// What a book of format 8 calls the files of its linked sources, by their keys in `SourceLocations`.
+    static func linkedNames(_ documents: [String: Data]) -> [String: String] {
+        let project = documents[BookPath.project].flatMap(JSONObject.init), photos = documents[BookPath.photos].flatMap(JSONObject.init)
+        var names: [String: String] = [:]
+        for (kind, list) in [("markdown", project?.object("texts")), ("file", project?.object("files")), ("photo", photos)] {
+            for member in list?.members ?? [] { names[kind + ":" + member.key] = list?.object(member.key)?.object("linked")?.string("name") }
+        }
+        return names
     }
 
     /// After a change of where sources are.

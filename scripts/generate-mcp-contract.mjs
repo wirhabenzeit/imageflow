@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { nativeInput, nativeToolSchemas } from './mcp-contract-native.mjs';
 import { rulesFor, swiftFor } from './mcp-contract-swift.mjs';
 
 // The agent interface (src/mcp-contract.ts, src/mcp-results.ts) for the native app: what `tools/list` and `initialize`
@@ -14,19 +15,20 @@ await build({ bundle: true, platform: 'node', format: 'esm', packages: 'external
 const contract = await import(pathToFileURL(outfile).href).finally(() => rm(outfile, { force: true }));
 const { contextCapabilities, contextGuide, docTopics, mcpAnnotations, mcpCatalog, mcpFormerToolNames, mcpInstructions, mcpOutputSchemas, mcpToolSchemas, projectOperationSchema } = contract;
 
-// As the Electron app's MCP server lists them, in the order of its keys (the test compares with the server itself).
-const tools = mcpCatalog().map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: { type: 'object', ...tool.input },
+// As the Electron app's MCP server lists them, in the order of its keys, with what the native app adds (scripts/mcp-contract-native.mjs).
+const tools = mcpCatalog().map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: { type: 'object', ...nativeInput(tool.name, tool.input) },
   annotations: mcpAnnotations(tool), outputSchema: tool.output }));
+const toolSchemas = nativeToolSchemas(mcpToolSchemas);
 const ordered = (schemas) => Object.fromEntries(tools.map(({ name }) => [name, schemas[name]]));
 
 const folder = 'mac/Sources/Agents/';
 for (const [path, text] of [
   [folder + 'Resources/mcp-catalog.json', JSON.stringify({ instructions: mcpInstructions, tools }, null, 1) + '\n'],
-  [folder + 'Resources/mcp-rules.json', rulesFor(ordered(mcpToolSchemas), mcpFormerToolNames)],
+  [folder + 'Resources/mcp-rules.json', rulesFor(ordered(toolSchemas), mcpFormerToolNames)],
   // What `get_authoring_context` says of ImageFlow itself.
   [folder + 'Resources/mcp-context.json', JSON.stringify({ guide: contextGuide, capabilities: contextCapabilities, topics: docTopics }, null, 1) + '\n'],
   // The commands of a batch stay JSON: ImageFlowBookCore reads them in that form.
-  [folder + 'AgentContract.generated.swift', swiftFor({ inputs: ordered(mcpToolSchemas), outputs: ordered(mcpOutputSchemas), raw: new Set([projectOperationSchema]) })],
+  [folder + 'AgentContract.generated.swift', swiftFor({ inputs: ordered(toolSchemas), outputs: ordered(mcpOutputSchemas), raw: new Set([projectOperationSchema]) })],
 ]) {
   if (process.argv.includes('--check')) {
     if (await readFile(path, 'utf8').catch(() => '') !== text) {

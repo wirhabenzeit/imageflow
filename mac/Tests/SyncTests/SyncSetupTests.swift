@@ -145,6 +145,12 @@ final class SyncSetupTests: XCTestCase {
         return SyncWords(status, syncs: syncs, place: "Shared") { _ in "12:30" }
     }
 
+    func testABookThatAnotherMacConvertedAsksWhenItIsClicked() {
+        let shown = words(.convertedElsewhere)
+        XCTAssertEqual(shown?.label, "Converted on another Mac")
+        XCTAssertEqual(shown?.click, .conversion)
+    }
+
     // MARK: The cover
 
     /// A field that only has the focus stops holding versions back; one with something typed in it does not until it is left.

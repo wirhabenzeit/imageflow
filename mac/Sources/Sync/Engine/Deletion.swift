@@ -46,7 +46,7 @@ extension SyncEngine {
         let record = try await session.syncRecord()
         let synced = record.remoteID == warning.remoteID ? record.lastSynced : nil
         warning.isSyncedHere = record.remoteID == warning.remoteID && record.hasHistory
-        let commits = try await remote.commits(bookID), history = CommitHistory(commits.map(\.commit)), revision = try await localBook().revision
+        let commits = try await remote.commits(bookID), history = CommitHistory(commits.map(\.commit)), local = try await localBook()
         let book = await session.current.snapshot, index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
         let here = Set((await pictures?.here().files ?? [:]).values.map(\.digest))
         let places = Dictionary(uniqueKeysWithValues: index.keys.compactMap { photo in PushedFacts.place(of: index.object(photo)).map { (ExactString(photo), $0) } })
@@ -64,7 +64,7 @@ extension SyncEngine {
         var others: Set<String> = []
         for tip in tips {
             if let synced, tip.commitID == synced.commitId || history.isAncestor(ExactString(tip.commitID), of: ExactString(synced.commitId)) { continue }
-            if tip.bookStateRevision != revision { warning.versionsNotHere.append(.init(id: tip.commitID, title: tip.title.text, savedAt: SyncTime.date(tip.createdAt), mac: nil)) }
+            if !local.isNamed(by: tip.bookStateRevision) { warning.versionsNotHere.append(.init(id: tip.commitID, title: tip.title.text, savedAt: SyncTime.date(tip.createdAt), mac: nil)) }
             let blob: StateBlob
             do { blob = try await snapshot(tip).blob } catch is SyncFormatError {
                 warning.isIncomplete = true

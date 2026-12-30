@@ -28,7 +28,7 @@ extension AssetState {
             let own = pictures[photo.id] ?? PictureDetails(.unreadable, problem: "ImageFlow does not know yet how this photo is.")
             let isPending = own.state == .pending
             // One that came from another Mac, which only that Mac can find.
-            let isElsewhere = photo.provider == "linked" && own.state == .unapproved && own.isDrawn && photo.path?.hasPrefix("/imageflow-unlocated/") == true
+            let isElsewhere = photo.provider == "linked" && own.state == .unapproved && own.isDrawn && FileSource.isElsewhere(own.problem)
             let repairs = photo.provider == "lightroom" && own.state == .offline ? ["launch"] : photo.provider == "photos" && own.state == .denied ? ["allow"]
                 : photo.provider == "linked" || photo.provider == "package" ? Self.fileRepairs : []
             let named = [photo.title ?? own.title, photo.fileName].compactMap { $0 }.first { !$0.isEmpty } ?? photo.id

@@ -16,6 +16,11 @@ public protocol BookRules: Sendable {
     /// the snapshot, with the revision, that the session begins with; for a change from outside the revision is one nobody sees.
     func validate(_ book: BookSnapshot) async throws
 
+    /// The manifests of a book of formats 1 to 7 in the newest format; nil for a book that is in it, and for rules that write what they are given. Throws if the book cannot be converted as it is.
+    ///
+    /// No default: rules that write a newer format than they are given have to say so, or the store would save it without having asked the user.
+    func conversion(of book: BookSnapshot) async throws -> BookConversion?
+
     /// Carries out `commands`, whose form only the caller and the rules know.
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange
 
@@ -40,6 +45,14 @@ extension BookRules {
     public func apply(_ commands: any RulesInput, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await apply(commands.data, to: book, context: context)
     }
+}
+
+/// A book of formats 1 to 7 in the newest format, and what it said of this Mac, which that has no place for.
+public struct BookConversion: Equatable, Sendable {
+    public let project: Data, photos: Data
+    /// The path of each linked source, by its key, and what Photos here calls a photo, by its ID.
+    public let paths: [String: String], locals: [String: String]
+    public init(project: Data, photos: Data, paths: [String: String] = [:], locals: [String: String] = [:]) { (self.project, self.photos, self.paths, self.locals) = (project, photos, paths, locals) }
 }
 
 /// What the rules are given, as a Swift value of theirs. The store passes it on and does not look into it.

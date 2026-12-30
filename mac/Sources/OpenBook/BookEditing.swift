@@ -30,7 +30,9 @@ public final class BookEditing: DocumentHistory {
     /// The state of the book is that of a disposable copy.
     public let isCopy: Bool
 
-    private let observers = Observers<BookObserver>()
+    let observers = Observers<BookObserver>()
+    /// The question that is asked before a book of formats 1 to 7 is edited.
+    var asking: Task<Bool, Error>?
     /// Attaches a window, or whatever else shows the book. Several can be attached at a time; each is told of every change, whoever made it, and stays until its token is cancelled or gone.
     public func observe(_ observer: BookObserver) -> ObservationToken { observers.add(observer) }
     /// The observer whose user asked for what is going on, for all that is done in its task (`begin`): what is said of it is for that one, and that one goes to the sheet it is about. Without
@@ -70,6 +72,7 @@ public final class BookEditing: DocumentHistory {
             self?.sites.lookSoon()
             self?.observers.each { $0.onTemplateChanged?() }
         }
+        queue.onConversion { [weak self] in try await self?.askConversion() ?? false }
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
         drawings.onBook = { [weak self] book in
@@ -418,6 +421,8 @@ public struct BookObserver {
     public var onTemplateChanged: (() -> Void)?
     /// Told how many of the files of an import, or of Copy into Book, are in the book so far, and nil at its end. `preparing`: of the originals that the libraries make first.
     public var onCopied: (((done: Int, total: Int, stage: BookEditing.CopyStage)?) -> Void)?
+    /// Asks the user whether the book, which is in a format of ImageFlow 1.1, may be converted to be edited. nil if they were not asked, or have not answered.
+    public var askConversion: ((BookToConvert) async -> ConversionAnswer?)?
 
     public init() {}
 }

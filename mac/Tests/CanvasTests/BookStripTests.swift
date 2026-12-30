@@ -19,7 +19,7 @@ final class BookStripTests: XCTestCase {
     }
 
     func testTheStateOfEveryTile() throws {
-        var ready = PictureDetails(.available), gone = PictureDetails(.missing, problem: "Not there."), elsewhere = PictureDetails(.unapproved, problem: "No.")
+        var ready = PictureDetails(.available), gone = PictureDetails(.missing, problem: "Not there."), elsewhere = PictureDetails(.unapproved, problem: FileSource.elsewhere)
         (ready.width, ready.height, ready.title, ready.captured) = (300, 200, "Its library's", "2026-01-01T00:00:00")
         ready.thumbnail = URL(fileURLWithPath: "/t/a.jpg")
         (gone.isDrawn, elsewhere.isDrawn) = (true, true)

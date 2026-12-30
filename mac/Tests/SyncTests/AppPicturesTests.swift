@@ -2,6 +2,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+import ImageFlowLocations
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
 @testable import ImageFlowPictures
@@ -47,7 +48,7 @@ final class AppPicturesTests: EngineTestCase {
         try await one.session.save()
         let session = one.session!, open = libraries.open(facts: nil) { await session.record(pictureFacts: $0) }
         let photos = try Data(contentsOf: one.folder.appendingPathComponent("photos.json")), state = await session.stateFolder
-        await open.follow(photos: photos, at: PicturesPlace(folder: one.folder, approvals: nil, state: state))
+        await open.follow(photos: photos, at: PicturesPlace(folder: one.folder, locations: SourceLocations(), state: state))
         await eventually("both are there") { await open.reports(["segla", "shore"]).values.allSatisfy { $0.state == .available } }
 
         let pictures = AppPictures(open) { jpeg("the cover") }, here = await pictures.here()
@@ -79,7 +80,7 @@ final class AppPicturesTests: EngineTestCase {
         let (one, other) = try await pair(), original = try picture(300, 200), digest = SyncDigest.of(original), mine = try libraries(one), theirs = try libraries(other)
         let session = other.session!, open = theirs.open(facts: nil) { await session.record(pictureFacts: $0) }
         let photos = try Data(contentsOf: other.folder.appendingPathComponent("photos.json")), state = await session.stateFolder
-        await open.follow(photos: photos, at: PicturesPlace(folder: other.folder, approvals: nil, state: state))
+        await open.follow(photos: photos, at: PicturesPlace(folder: other.folder, locations: SourceLocations(), state: state))
         var report = await open.reports(["segla"])["segla"]
         XCTAssertNil(report?.fact)
 
@@ -88,7 +89,7 @@ final class AppPicturesTests: EngineTestCase {
             try original.write(to: folder.appendingPathComponent("photos/segla.jpg"))
         }
         let own = one.session!, sender = mine.open(facts: nil) { await own.record(pictureFacts: $0) }, place = await own.stateFolder
-        await sender.follow(photos: photos, at: PicturesPlace(folder: one.folder, approvals: nil, state: place))
+        await sender.follow(photos: photos, at: PicturesPlace(folder: one.folder, locations: SourceLocations(), state: place))
         await eventually("it is read") { await sender.reports(["segla"])["segla"]?.state == .available }
         try await one.title("With a picture")
         try await inSync(SyncEngine(own, one.remote, pictures: AppPictures(sender)).sync())
@@ -110,7 +111,7 @@ final class AppPicturesTests: EngineTestCase {
     func testThePicturesOfAClosedBookOutliveAPull() async throws {
         let (one, other) = try await pair(), session = other.session!, folder = other.folder
         let pictures = await AppPictures.following(session, in: try libraries(other), facts: { try? Data(contentsOf: folder.appendingPathComponent("assets-meta.json")) }) { session in
-            await PicturesPlace(folder: folder, approvals: nil, state: session.stateFolder)
+            await PicturesPlace(folder: folder, locations: SourceLocations(), state: session.stateFolder)
         }
         try await one.title("Theirs")
         try await inSync(one.engine.sync())
@@ -149,7 +150,7 @@ final class AppPicturesTests: EngineTestCase {
         XCTAssertEqual(copy(other), "Mine.\n", "nobody has looked for the original yet")
         let photos = try Data(contentsOf: other.folder.appendingPathComponent("photos.json")), project = try Data(contentsOf: other.folder.appendingPathComponent("project.json"))
         let allowed = try JSONSerialization.data(withJSONObject: [key: ["path": original.path]]), state = await session.stateFolder
-        await open.follow(photos: photos, project: project, at: PicturesPlace(folder: other.folder, approvals: allowed, state: state))
+        await open.follow(photos: photos, project: project, at: PicturesPlace(folder: other.folder, locations: try SourceLocations(nil, approvals: allowed), state: state))
         let quiet = try await inSync(engine.sync())
         XCTAssertEqual(copy(other), "Mine.\n", "it is here")
         XCTAssertEqual(quiet.pushed, [])

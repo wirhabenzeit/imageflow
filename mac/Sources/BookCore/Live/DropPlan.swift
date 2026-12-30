@@ -178,7 +178,7 @@ extension LiveBook {
     /// The photo of Apple Photos with this identifier, if the book has it.
     public func photo(cloud: String) -> ExactString? {
         photos.record.entries.first { entry in
-            guard case .photos(cloud, _, _)? = entry.value.record.flatMap({ SourceLocator($0.object) }) else { return false }
+            guard case .photos(cloud, _)? = entry.value.record.flatMap({ SourceLocator($0.object) }) else { return false }
             return true
         }?.key
     }

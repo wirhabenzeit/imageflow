@@ -321,15 +321,15 @@ final class BookSessionTests: BookTestCase {
         await assertThrows(.notABook("Missing book file: project.json.")) { try await self.open(self.work) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: locations.books.path), "state for a folder that is no book")
 
-        for (project, expected) in [(Self.project("Future", version: 8), BookError.newerFormat(8)),
+        for (project, expected) in [(Self.project("Future", version: 9), BookError.newerFormat(9)),
                                     ("{ \"schemaVersion\": 1", .unreadable(file: "project.json", reason: "It contains invalid JSON.")),
                                     ("{ \"schemaVersion\": 1 }", .unreadable(file: "project.json", reason: "It does not hold a book."))] {
             try write(project, folder, "project.json")
             await assertThrows(expected) { try await self.open(folder) }
             XCTAssertEqual(text(folder, "project.json"), project)
         }
-        XCTAssertEqual(BookError.newerFormat(8).localizedDescription, "This book was saved by a newer version of ImageFlow (book format 8; "
-            + "this version reads formats up to 7). Update ImageFlow to open it. The book was not changed.")
+        XCTAssertEqual(BookError.newerFormat(9).localizedDescription, "This book was saved by a newer version of ImageFlow (book format 9; "
+            + "this version reads formats up to 8). Update ImageFlow to open it. The book was not changed.")
 
         try write(Self.project("rules-refuse"), folder, "project.json")
         do { _ = try await open(folder); XCTFail("opened") } catch { XCTAssertTrue(error is TestRules.Refused) }

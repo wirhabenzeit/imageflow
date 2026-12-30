@@ -61,7 +61,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertTrue(words.hasPrefix("Imported 2 photos, 1 text and 1 file"), words)
         try await settled(book)
         let added = try listed(folder).filter { before[$0.key] == nil }
-        XCTAssertEqual(Set(added.values), Set([files.far, files.farther, files.day, files.other].map(\.path)), "A link is named by where the original is")
+        XCTAssertEqual(Set(added.values), Set([files.far, files.farther, files.day, files.other].map(\.lastPathComponent)), "A link has the name of the original")
         try await states(book, added.keys, "available")
         XCTAssertEqual(added.keys.compactMap { provider(book, $0) }, Array(repeating: "linked", count: 4))
         // The book keeps a copy of what is no photo, for where the original cannot be had.
@@ -76,7 +76,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(book.editing.undoLabel, "Import policy changed")
         _ = try await outcome(book) { book.assetStrip.performFileDrop([files.cove], optionHeld: false) }
         try await settled(book)
-        XCTAssertTrue(try listed(folder).values.contains(files.cove.path))
+        XCTAssertTrue(try listed(folder).values.contains(files.cove.lastPathComponent))
     }
 
     func testUndoTakesAnImportAwayWithItsFactsAndLeavesTheCopies() async throws {
@@ -90,7 +90,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(words, "Imported 1 photo.")
         try await settled(book)
         let entries = try manifest(folder, "photos.json"), dragged = try XCTUnwrap(entries.first { ($0.value as? [String: Any])?["photos"] != nil })
-        XCTAssertEqual(dragged.value as? NSDictionary, ["photos": ["cloud": one.cloud, "local": one.local, "name": "ph1.HEIC"]])
+        XCTAssertEqual(dragged.value as? NSDictionary, ["photos": ["cloud": one.cloud, "name": "ph1.HEIC"]])
         // A file from inside the library that no drag names is refused.
         let refusals = book.editing.refusals.count
         book.importFiles(paths: [inside], mode: "copy")
@@ -121,14 +121,26 @@ final class ImportAssetsAppTests: AppTestCase {
         _ = try await outcome(book) { book.importFiles(paths: [files.far, files.farther, files.day, files.other].map(\.path), mode: "link") }
         try await settled(book)
         let added = try listed(folder).filter { before[$0.key] == nil }
-        func id(_ file: URL) throws -> String { try XCTUnwrap(added.first { $0.value == file.path }?.key) }
+        func id(_ file: URL) throws -> String { try XCTUnwrap(added.first { $0.value == file.lastPathComponent }?.key) }
         let far = try id(files.far), farther = try id(files.farther), day = try id(files.day), track = try id(files.other)
         try await states(book, added.keys, "available")
         XCTAssertEqual(repairs(book), [false, false, false], "Nothing is missing")
 
         let moved = self.folder.appendingPathComponent("moved/deep")
         try manager.createDirectory(at: moved, withIntermediateDirectories: true)
-        for file in [files.far, files.farther, files.day, files.other] { try manager.moveItem(at: file, to: moved.appendingPathComponent(file.lastPathComponent)) }
+        // A file that is moved on its disk is followed, and nothing is said.
+        let start = try lists(folder), near = self.folder.appendingPathComponent("moved/near.jpg")
+        try manager.moveItem(at: files.far, to: near)
+        try await wait(for: "the moved photo") { book.showAssets(); return self.source(book, far)?.path == near.path && self.source(book, far)?.state == "available" }
+        XCTAssertEqual(try lists(folder), start, "Where it is is no matter of the book")
+        try manager.moveItem(at: near, to: files.far)
+        try await wait(for: "the photo in its old place") { book.showAssets(); return self.source(book, far)?.path == files.far.path }
+
+        // As on another disk: the files there are other ones.
+        for file in [files.far, files.farther, files.day, files.other] {
+            try manager.copyItem(at: file, to: moved.appendingPathComponent(file.lastPathComponent))
+            try manager.removeItem(at: file)
+        }
         try await states(book, added.keys, "missing")
         book.assetStrip.model.setTab(.photo)
         book.assetStrip.select(ids: [far], chooses: true)
@@ -141,7 +153,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(located, "Located far.jpg.")
         try await settled(book)
         try await states(book, [far], "available")
-        XCTAssertEqual(try listed(folder)[far], moved.appendingPathComponent("far.jpg").path)
+        XCTAssertEqual(source(book, far)?.path, moved.appendingPathComponent("far.jpg").path)
         let refusals = book.editing.refusals.count
         book.locateAsset("photo:" + farther, at: moved.appendingPathComponent("day.md").path)
         await book.editing.whenDone()
@@ -163,11 +175,11 @@ final class ImportAssetsAppTests: AppTestCase {
         try await step(book) { $0.undo() }
         XCTAssertEqual(try listed(folder), before)
         try await step(book) { $0.redo() }
-        XCTAssertEqual(try listed(folder)[far], moved.appendingPathComponent("far.jpg").path)
         try await states(book, added.keys, "available")
+        XCTAssertEqual(source(book, far)?.path, moved.appendingPathComponent("far.jpg").path)
 
         // Only a parameter file is gone, while a photo is selected, and it comes back.
-        let away = self.folder.appendingPathComponent("b.gpx")
+        let away = try trash().appendingPathComponent("b.gpx")
         try manager.moveItem(at: moved.appendingPathComponent("b.gpx"), to: away)
         try await states(book, [track], "missing")
         XCTAssertEqual(repairs(book), [true, true, false])
@@ -253,7 +265,7 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(book.statusText, "Imported 2 photos.")
         try await settled(book)
         let added = try await there(book, folder, 2, besides: before), entries = try manifest(folder, "photos.json")
-        XCTAssertEqual(Set(added.compactMap { entries[$0] as? NSDictionary }), Set(picked.map { ["photos": ["cloud": $0.cloud, "local": $0.local, "name": $0.filename!]] as NSDictionary }))
+        XCTAssertEqual(Set(added.compactMap { entries[$0] as? NSDictionary }), Set(picked.map { ["photos": ["cloud": $0.cloud, "name": $0.filename!]] as NSDictionary }))
         try await wait(for: "the facts") { added.allSatisfy { self.facts(folder)[$0]?["revisions"] != nil } }
         XCTAssertEqual(Set(added.compactMap { facts(folder)[$0]?["digest"] as? String }).count, 2)
         XCTAssertEqual(photos.imageRequests.filter(picked.map(\.local).contains).sorted(), picked.map(\.local), "Each picture is asked for once")
@@ -400,7 +412,7 @@ private extension ImportAssetsAppTests {
         for list in [try manifest(folder, "photos.json"), project["texts"] as? [String: Any] ?? [:], project["files"] as? [String: Any] ?? [:]] {
             for (id, entry) in list {
                 let fields = entry as? [String: Any]
-                all[id] = entry as? String ?? fields?["path"] as? String ?? (fields?["photos"] as? [String: Any])?["name"] as? String ?? (fields?["lightroom"] as? [String: Any])?["name"] as? String ?? ""
+                all[id] = place(entry) ?? (fields?["photos"] as? [String: Any])?["name"] as? String ?? (fields?["lightroom"] as? [String: Any])?["name"] as? String ?? ""
             }
         }
         return all

@@ -35,6 +35,8 @@ public enum BookSyncState: Sendable {
     case needsUpdate
     /// The app has to settle first which book this is (`BookSession.answer`), and then calls `questionAnswered`.
     case question(BookQuestion)
+    /// Another Mac has converted the book, and this one has edits that no other has. The user is asked (`BookToConvert`), and a sync goes on once they have said that it may be converted here, too.
+    case convertedElsewhere
     /// `SyncScheduler.resolve` or `keepBoth` goes on.
     case diverged(SyncDivergence)
     /// On another Mac, from sync. The book here stays. nil when it is not known when.
@@ -52,7 +54,7 @@ public enum BookSyncState: Sendable {
     /// Whether nothing goes on without the user.
     public var needsUser: Bool {
         switch self {
-        case .signInNeeded, .storageFull, .needsUpdate, .question, .diverged, .deleted, .stuck, .templateMissing: return true
+        case .signInNeeded, .storageFull, .needsUpdate, .question, .convertedElsewhere, .diverged, .deleted, .stuck, .templateMissing: return true
         case .off(let why): return why == .otherRemote || why == .otherAccount
         case .unavailable, .notYetKnown, .inSync, .waitingForNetwork, .waitingForUser, .remoteBehind, .failed: return false
         }
@@ -81,6 +83,7 @@ public enum BookSyncState: Sendable {
         case .diverged(let divergence): self = .diverged(divergence)
         case .deleted(let at): self = .deleted(at: SyncTime.date(at))
         case .remoteBehind: self = .remoteBehind
+        case .convertedElsewhere: self = .convertedElsewhere
         case .question(let question): self = .question(question)
         case .stuck(let cause): self = .stuck(cause, repairs: SyncRepair.after(BookError.syncStuck(cause)))
         case .off(.neverStarted): self = .off(.neverStarted)

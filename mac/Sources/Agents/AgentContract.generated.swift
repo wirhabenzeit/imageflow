@@ -78,6 +78,8 @@ public enum AgentPreviewBounds: String, Codable, CaseIterable, Sendable { case t
 
 public enum AgentFixtureCase: String, Codable, CaseIterable, Sendable { case typical, longText = "long-text", empty, portraitPhotos = "portrait-photos", malformedFiles = "malformed-files", alternateFiles = "alternate-files" }
 
+public enum AgentConvert: String, Codable, CaseIterable, Sendable { case inPlace = "in-place", keepCopy = "keep-copy" }
+
 public enum AgentSourceKind: String, Codable, CaseIterable, Sendable { case photo, markdown, file }
 
 public enum AgentSyncSide: String, Codable, CaseIterable, Sendable { case local, remote }
@@ -2156,15 +2158,17 @@ public struct ApplyBookChangesArguments: Codable, Equatable, Sendable {
     public var label: String
     public var operations: [AgentValue]
     public var dryRun: Bool
-    public init(project: String, expectedRevision: String, idempotencyKey: String, label: String, operations: [AgentValue], dryRun: Bool) {
+    public var convert: AgentConvert?
+    public init(project: String, expectedRevision: String, idempotencyKey: String, label: String, operations: [AgentValue], dryRun: Bool, convert: AgentConvert? = nil) {
         self.project = project
         self.expectedRevision = expectedRevision
         self.idempotencyKey = idempotencyKey
         self.label = label
         self.operations = operations
         self.dryRun = dryRun
+        self.convert = convert
     }
-    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "label", "operations", "dryRun"], known: ["project", "expectedRevision", "idempotencyKey", "label", "operations", "dryRun"], isOpen: false)
+    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "label", "operations", "dryRun"], known: ["project", "expectedRevision", "idempotencyKey", "label", "operations", "dryRun", "convert"], isOpen: false)
     public init(from decoder: Decoder) throws {
         let fields = try AgentReader(decoder, Self.form)
         self.project = try fields.required("project")
@@ -2173,6 +2177,7 @@ public struct ApplyBookChangesArguments: Codable, Equatable, Sendable {
         self.label = try fields.required("label")
         self.operations = try fields.required("operations")
         self.dryRun = try fields.required("dryRun")
+        self.convert = try fields.optional("convert")
     }
     public func encode(to encoder: Encoder) throws {
         var fields = AgentWriter(encoder)
@@ -2182,6 +2187,7 @@ public struct ApplyBookChangesArguments: Codable, Equatable, Sendable {
         try fields.required("label", label)
         try fields.required("operations", operations)
         try fields.required("dryRun", dryRun)
+        try fields.optional("convert", convert)
     }
 }
 
@@ -2839,15 +2845,17 @@ public struct ImportSourcesArguments: Codable, Equatable, Sendable {
     public var paths: [String]
     public var kind: AgentSourceKind
     public var accept: [String]?
-    public init(project: String, expectedRevision: String, idempotencyKey: String, paths: [String], kind: AgentSourceKind, accept: [String]? = nil) {
+    public var convert: AgentConvert?
+    public init(project: String, expectedRevision: String, idempotencyKey: String, paths: [String], kind: AgentSourceKind, accept: [String]? = nil, convert: AgentConvert? = nil) {
         self.project = project
         self.expectedRevision = expectedRevision
         self.idempotencyKey = idempotencyKey
         self.paths = paths
         self.kind = kind
         self.accept = accept
+        self.convert = convert
     }
-    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "paths", "kind"], known: ["project", "expectedRevision", "idempotencyKey", "paths", "kind", "accept"], isOpen: false)
+    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "paths", "kind"], known: ["project", "expectedRevision", "idempotencyKey", "paths", "kind", "accept", "convert"], isOpen: false)
     public init(from decoder: Decoder) throws {
         let fields = try AgentReader(decoder, Self.form)
         self.project = try fields.required("project")
@@ -2856,6 +2864,7 @@ public struct ImportSourcesArguments: Codable, Equatable, Sendable {
         self.paths = try fields.required("paths")
         self.kind = try fields.required("kind")
         self.accept = try fields.optional("accept")
+        self.convert = try fields.optional("convert")
     }
     public func encode(to encoder: Encoder) throws {
         var fields = AgentWriter(encoder)
@@ -2865,6 +2874,7 @@ public struct ImportSourcesArguments: Codable, Equatable, Sendable {
         try fields.required("paths", paths)
         try fields.required("kind", kind)
         try fields.optional("accept", accept)
+        try fields.optional("convert", convert)
     }
 }
 
@@ -2955,14 +2965,16 @@ public struct RenameSourceArguments: Codable, Equatable, Sendable {
     public var idempotencyKey: String
     public var source: String
     public var name: String
-    public init(project: String, expectedRevision: String, idempotencyKey: String, source: String, name: String) {
+    public var convert: AgentConvert?
+    public init(project: String, expectedRevision: String, idempotencyKey: String, source: String, name: String, convert: AgentConvert? = nil) {
         self.project = project
         self.expectedRevision = expectedRevision
         self.idempotencyKey = idempotencyKey
         self.source = source
         self.name = name
+        self.convert = convert
     }
-    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "source", "name"], known: ["project", "expectedRevision", "idempotencyKey", "source", "name"], isOpen: false)
+    static let form = AgentForm(required: ["project", "expectedRevision", "idempotencyKey", "source", "name"], known: ["project", "expectedRevision", "idempotencyKey", "source", "name", "convert"], isOpen: false)
     public init(from decoder: Decoder) throws {
         let fields = try AgentReader(decoder, Self.form)
         self.project = try fields.required("project")
@@ -2970,6 +2982,7 @@ public struct RenameSourceArguments: Codable, Equatable, Sendable {
         self.idempotencyKey = try fields.required("idempotencyKey")
         self.source = try fields.required("source")
         self.name = try fields.required("name")
+        self.convert = try fields.optional("convert")
     }
     public func encode(to encoder: Encoder) throws {
         var fields = AgentWriter(encoder)
@@ -2978,6 +2991,7 @@ public struct RenameSourceArguments: Codable, Equatable, Sendable {
         try fields.required("idempotencyKey", idempotencyKey)
         try fields.required("source", source)
         try fields.required("name", name)
+        try fields.optional("convert", convert)
     }
 }
 

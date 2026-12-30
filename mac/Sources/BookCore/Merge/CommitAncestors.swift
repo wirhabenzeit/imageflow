@@ -1,5 +1,3 @@
-import Foundation
-
 /// A saved state in the history of a synced book, as far as finding a common ancestor needs it.
 public struct Commit: Equatable, Sendable {
     public let id: ExactString, parents: [ExactString], createdAt: String
@@ -53,7 +51,6 @@ public struct CommitHistory {
         }
         return found
     }
-    /// `a.localeCompare(b) > 0`, the only comparison of the merge that depends on a language. Dates and UUIDs come here,
-    /// which Foundation orders like the app's Chromium.
-    static func isAfter(_ a: String, _ b: String) -> Bool { a.compare(b, options: [], range: nil, locale: Locale(identifier: "en_US")) == .orderedDescending }
+    /// By bytes. Dates and UUIDs in lower case come here, which the locale of the Electron app orders in the same way.
+    static func isAfter(_ a: String, _ b: String) -> Bool { b.utf8.lexicographicallyPrecedes(a.utf8) }
 }

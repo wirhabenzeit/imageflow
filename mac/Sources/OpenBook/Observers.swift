@@ -49,6 +49,12 @@ final class Observers<Handlers> {
     func each(of token: ObservationToken?, _ tell: (Handlers) -> Void) {
         if let token, let entry = current.first(where: { $0.token === token }) { tell(entry.handlers) } else { each(tell) }
     }
+    /// Asks this one, or the first if it is none of them.
+    func first<Answer>(of token: ObservationToken?, _ ask: @MainActor (Handlers) async -> Answer?) async -> Answer? {
+        let known = current
+        guard let entry = known.first(where: { token != nil && $0.token === token }) ?? known.first else { return nil }
+        return await ask(entry.handlers)
+    }
     /// Asks one after another, until one has an answer.
     func first<Answer>(_ ask: @MainActor (Handlers) async throws -> Answer?) async rethrows -> Answer? {
         for entry in current where entry.isActive { if let answer = try await ask(entry.handlers) { return answer } }

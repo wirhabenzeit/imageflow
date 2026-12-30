@@ -35,6 +35,7 @@ struct TestRules: BookRules {
         if String(decoding: book.project, as: UTF8.self).contains("\"rules-refuse\"") { throw Refused() }
     }
 
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         XCTAssertFalse(Thread.isMainThread)
         let command = try JSONDecoder().decode(Command.self, from: commands)

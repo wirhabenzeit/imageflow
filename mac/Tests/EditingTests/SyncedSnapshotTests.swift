@@ -5,21 +5,20 @@ import Foundation
 import ImageFlowBookRules
 @testable import ImageFlowEditing
 
-/// `BookSession.takeIn` with versions as a remote has them, and with the edit queue in front of the session.
+/// `BookSession.takeIn` with versions as a remote has them, of either version of the sync format, and with the edit queue in front of the session.
 final class SyncedSnapshotTests: EditingTestCase {
     private func title(_ text: String) -> EditOperation { EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(text))]))) }
 
     /// A book folder as this Mac would send it.
     private func state(_ folder: URL) throws -> SyncState {
         func bytes(_ name: String) throws -> [UInt8] { Array(try Data(contentsOf: folder.appendingPathComponent(name))) }
-        let manifests = try BookSchema.load(project: bytes("project.json"), photos: bytes("photos.json"))
-        let content = try BookContent.read(folder.path, owned: SyncState.ownedFiles(of: manifests.project))
+        let project = try bytes("project.json"), content = try BookContent.read(folder.path, owned: SyncState.ownedFiles(ofProject: project))
         func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
             var readings: [ExactString: FileReading] = [:]
             for (path, reading) in files { if case .digest(let digest) = reading { readings[ExactString(path)] = .digest(digest) } else { readings[ExactString(path)] = .missing } }
             return readings
         }
-        return try SyncState(manifests, files: readings(content.files), template: readings(content.template))
+        return try SyncState.read(project: project, photos: bytes("photos.json"), files: readings(content.files), template: readings(content.template))
     }
 
     /// What another Mac sends that has the book of `folder` and makes `change` to its copy; staged for `session`, and through the bytes of the remote.
@@ -43,12 +42,25 @@ final class SyncedSnapshotTests: EditingTestCase {
         try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: file)
     }
 
-    /// The first save of a golden gives it its id.
     private func saved() async throws -> Open {
         let book = try await open(EditGolden("everything"))
         _ = await book.ask(title("Before"))
         try await book.session.save()
         return book
+    }
+    /// A book as ImageFlow 1.1 left it.
+    private func legacy() async throws -> Open {
+        let golden = try EditGolden("everything"), book = try await open(golden)
+        await book.session.abandon()
+        let project = try XCTUnwrap(JSONParser.parse(golden.legacy.project).object)
+        project["title"] = .string("Before")
+        if !project.has("bookId") { project["bookId"] = .string(UUID().uuidString.lowercased()) }
+        let folder = book.folder
+        try Data(JSONText.file(project)).write(to: folder.appendingPathComponent("project.json"))
+        try golden.legacy.photos.write(to: folder.appendingPathComponent("photos.json"))
+        let again = work.appendingPathComponent("Legacy " + UUID().uuidString + ".imageflow", isDirectory: true)
+        try FileManager.default.moveItem(at: folder, to: again)
+        return try await open(again, book.rules)
     }
 
     func testASnapshotOfAnotherMacIsTakenIn() async throws {
@@ -90,14 +102,14 @@ final class SyncedSnapshotTests: EditingTestCase {
 
     /// Where a linked source is on this Mac is nothing another Mac can know.
     func testLinkedSourcesKeepTheirPlaceOnThisMac() async throws {
-        let book = try await saved()
+        let book = try await legacy()
         let project = try XCTUnwrap(JSONSerialization.jsonObject(with: book.file("project.json")) as? [String: Any])
         let id = try XCTUnwrap(project["bookId"] as? String)
         await book.session.abandon()
         var linked = project, texts = project["texts"] as? [String: Any] ?? [:]
         texts["elsewhere"] = ["linked": true, "path": "/Users/me/elsewhere.md"]
         linked["texts"] = texts
-        let bytes = try BookSchema.load(project: Array(JSONSerialization.data(withJSONObject: linked)), photos: Array(book.file("photos.json"))).project
+        let bytes = try LegacySchema.load(project: Array(JSONSerialization.data(withJSONObject: linked)), photos: Array(book.file("photos.json"))).project
         try Data(JSONText.file(bytes)).write(to: book.folder.appendingPathComponent("project.json"))
 
         let again = try await open(book.folder, book.rules)
@@ -136,6 +148,26 @@ final class SyncedSnapshotTests: EditingTestCase {
         guard case .mergeAgain(let snapshot, let revision) = taken else { return XCTFail("\(taken)") }
         XCTAssertTrue(String(decoding: snapshot.project, as: UTF8.self).contains("Title 3"))
         XCTAssertEqual(revision, try state(book.folder).revision)
+        await book.session.abandon()
+    }
+
+    /// A version of ImageFlow 1.1 goes into a converted book in the newest format, and into one that nobody has converted as it is.
+    func testAVersionOfABookOfImageFlow11IsTakenIntoAConvertedBook() async throws {
+        let book = try await legacy(), version = try await version(of: book.folder, for: book.session) { try self.replace("\"Before\"", "\"After\"", $0, "project.json") }
+        try await book.session.convert(.convert)
+        let converted = try state(book.folder)
+        XCTAssertTrue(converted.isNamed(by: version.basedOn), "converted alone it is no other book")
+        var mine = StagedVersion(version.book, basedOn: converted.revision, record: version.record)
+        let made = try XCTUnwrap(version.book as? SyncedSnapshot).manifests(project: book.file("project.json"), photos: book.file("photos.json"))
+        let content = try BookContent.read(book.folder.path, owned: version.book.ownedFiles(made.project))
+        mine.stateRevision = try version.book.stateRevision(project: made.project, photos: made.photos, files: content.files, template: content.template)
+        let taken = try await book.session.takeIn(mine)
+        guard case .applied(_, let paths) = taken else { return XCTFail("\(taken)") }
+        XCTAssertEqual(paths, ["project.json"])
+        let now = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
+        XCTAssertEqual(now.number("schemaVersion"), 8)
+        XCTAssertEqual(now.string("title"), "After")
+        XCTAssertTrue(try state(book.folder).isNamed(by: version.record.bookStateRevision))
         await book.session.abandon()
     }
 

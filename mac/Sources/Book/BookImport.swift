@@ -160,29 +160,4 @@ public struct SourceGrant: Equatable, Sendable {
     /// Of a parameter file: the extensions that the template's parameters accept, each with its full stop.
     public let accept: [String]?
     public init(key: String, path: String, accept: [String]? = nil) { (self.key, self.path, self.accept) = (key, path, accept) }
-
-    private static let keptFolders = 8
-    /// `approvals.json` with these, as desktop/source-access.ts writes it. `folder` is one that the user chose to look for originals in: the latest few are kept, the
-    /// latest last. Whatever else is in the file stays.
-    static func adding(_ grants: [SourceGrant], folder: String?, forgetting: [String] = [], to file: Data?) -> Data {
-        var entries = file.flatMap(JSONObject.init)?.ordered ?? []
-        entries.removeAll { entry in forgetting.contains { entry.key == "folder:" + $0 } }
-        func json(_ path: String, _ accept: [String]? = nil) -> Data {
-            var out = Data("{\"path\":".utf8) + JSONObject.quoted(path)
-            if let accept { out += Data(",\"accept\":[".utf8) + Data(accept.map(JSONObject.quoted).joined(separator: Data(",".utf8))) + Data("]".utf8) }
-            return out + Data("}".utf8)
-        }
-        for grant in grants {
-            let value = json(grant.path, grant.accept)
-            if let at = entries.firstIndex(where: { $0.key == grant.key }) { entries[at].value = value } else { entries.append((grant.key, value)) }
-        }
-        if let folder {
-            let prefix = "folder:"
-            entries.removeAll { $0.key == prefix + folder }
-            let older = entries.map(\.key).filter { $0.hasPrefix(prefix) }.dropLast(keptFolders - 1)
-            entries.removeAll { older.contains($0.key) }
-            entries.append((prefix + folder, json(folder)))
-        }
-        return Data("{".utf8) + Data(entries.map { JSONObject.quoted($0.key) + Data(":".utf8) + $0.value }.joined(separator: Data(",".utf8))) + Data("}".utf8)
-    }
 }

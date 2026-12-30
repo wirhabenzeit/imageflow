@@ -74,6 +74,22 @@ final class FrontMatterMergeTests: XCTestCase {
         check(crlf(base), "---\nt: 1\n---\nBody.\n", crlf(titled), text: "---\r\nt: 2\r\n---\r\nBody.\n")
         check(base, crlf("---\nt: 1\n---\nBody.\n"), titled, text: "---\nt: 2\n---\nBody.\r\n")
     }
+    /// #617: a header that ends its file, and a body from the other side.
+    func testABodyIsNotGluedToAHeaderThatEndsItsFile() {
+        for (end, body) in [("---", "\nBody.\n"), ("---\r", "\nBody.\n"), ("---\n", "Body.\n")] {
+            for change in ["u: 1", "u: 2"] {
+                let base = "---\nt: 1\nu: 1\n" + end, titled = base.replacingOccurrences(of: "t: 1", with: "t: 2"), withBody = base.replacingOccurrences(of: "u: 1", with: change) + body
+                for (local, remote) in [(titled, withBody), (withBody, titled)] {
+                    for prefer in [MergeSide.local, .remote] {
+                        let merged = mergeMarkdown(base, local, remote, prefer: prefer), made = Markdown(merged.text)
+                        XCTAssertEqual(made.lines.map { String(decoding: $0, as: UTF8.self) }, ["t: 2", change])
+                        XCTAssertEqual(String(decoding: made.body, as: UTF8.self), "Body.\n")
+                        XCTAssertTrue(merged.conflicts.isEmpty)
+                    }
+                }
+            }
+        }
+    }
     /// #626: what was damaged by #624 and repaired by hand, or noted beside a value, is a change, though YAML reads the same.
     func testAHeaderThatOnlyReadsTheSameIsAChange() {
         let base = "---\ntitle: Harbour\ncreated:\n  \"{ date }\": null\nyear: 2026\n---\nOne.\n\nTwo.\n"

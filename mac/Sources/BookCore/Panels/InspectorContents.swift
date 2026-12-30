@@ -36,8 +36,9 @@ extension LiveBook {
         return !name.isEmpty ? name : facts?.isPending == true ? "Loading photo…" : "Missing photo"
     }
     private func fileName(ofText id: ExactString) -> String {
-        guard let text = texts.value.record?[id], let path = text.text ?? text.record?["path"]?.text else { return "Missing text" }
-        return BookSources.readable(path.text)
+        guard let text = texts.value.record?[id] else { return "Missing text" }
+        if let path = text.text ?? text.record?["path"]?.text { return BookSources.readable(path.text) }
+        return SourceLocator.name(text.record?["linked"]?.record?.object["name"]) ?? id.text
     }
 
     /// `photoInBox`

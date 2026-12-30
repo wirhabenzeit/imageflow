@@ -1,3 +1,4 @@
+import ImageFlowLocations
 import XCTest
 @testable import ImageFlowBook
 
@@ -43,6 +44,51 @@ final class DuplicateTests: BookTestCase {
         XCTAssertEqual(text(linked, "mirror/texts/a.md"), "Mirrored")
         await session.close()
     }
+
+    /// Where the linked files are goes with a copy the app makes, and with one that takes them in not even that. A copy made in the Finder knows nothing of it, and a book that is moved keeps it.
+    func testWhereLinkedFilesAreGoesWithTheCopyTheAppMakes() async throws {
+        let (folder, session, original) = try await opened(), sourceless = work.appendingPathComponent("Whole.imageflow"), linked = work.appendingPathComponent("Linked.imageflow")
+        try await session.approve([SourceGrant(key: "photo:two", path: original.path)], lookingIn: work.path)
+        try await session.note(photos: ["ph": "LOCAL"])
+        let known = await session.sourceLocations
+        XCTAssertEqual(known.path(of: "photo:two"), original.path)
+        try await session.copy(to: linked)
+        try await session.copy(to: sourceless) { CopyChanges(documents: $0.documents, isWhole: true) }
+        await session.close()
+        let finder = work.appendingPathComponent("Finder.imageflow"), moved = work.appendingPathComponent("Moved.imageflow")
+        try FileManager.default.copyItem(at: folder, to: finder)
+        try FileManager.default.moveItem(at: folder, to: moved)
+        for (book, expected) in [(linked, known), (sourceless, SourceLocations()), (moved, known), (finder, SourceLocations())] {
+            let again = try await open(book), found = await again.sourceLocations
+            XCTAssertEqual(found, expected, book.lastPathComponent)
+            await again.close()
+            // A path of this Mac is in no file of a book.
+            for (path, text) in try contents(book) { XCTAssertFalse(text.contains(work.path), path) }
+        }
+        // Another account of this Mac, or another Mac.
+        let other = try await BookSession.open(moved, locations: BookLocations(books: work.appendingPathComponent("other account")), rules: TestRules()), none = await other.sourceLocations
+        XCTAssertEqual(none, SourceLocations())
+        await other.close()
+    }
+
+    /// What a newer version wrote is not replaced by one that cannot read it; what is damaged says nothing that could be kept.
+    func testLocationsThatCannotBeRead() async throws {
+        let (folder, session, original) = try await opened(), state = try await XCTUnwrapAsync(await session.stateFolder), grant = [SourceGrant(key: "photo:two", path: original.path)]
+        await session.close()
+        let file = state.appendingPathComponent("locations.json")
+        try Data(#"{"version":2}"#.utf8).write(to: file)
+        var again = try await open(folder)
+        do { try await again.approve(grant); XCTFail("replaced") } catch { XCTAssertEqual(error as? SourceLocations.Problem, .newer) }
+        XCTAssertEqual(try Data(contentsOf: file), Data(#"{"version":2}"#.utf8))
+        await again.close()
+        try Data("{".utf8).write(to: file)
+        again = try await open(folder)
+        try await again.approve(grant)
+        let known = await again.sourceLocations
+        XCTAssertEqual(known.path(of: "photo:two"), original.path)
+        await again.close()
+    }
+    private func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
 
     /// The disk is full in the middle, or the book has changed since: there is no half of a copy, and the book is as it was.
     func testACopyThatFailsLeavesNothing() async throws {

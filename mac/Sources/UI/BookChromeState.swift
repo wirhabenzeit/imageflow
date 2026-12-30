@@ -66,6 +66,9 @@ public final class BookChromeState {
     public var reportedStatus = "Starting the editor…"
     /// A persistent problem shown ahead of every report and active task.
     public var problem: String?
+    /// The user has said that this book of ImageFlow 1.1 is not to be converted, so it cannot be edited (`ConversionQuestionState`).
+    public var isClosedToEditing = false
+    public static let closedToEditing = "Not Editable. Convert Book…"
     /// Whether quiet background work is running (renders, layout tiles, queued edits).
     public var isBusy = false
     /// Active foreground task progress (export or photo preview loading).
@@ -138,6 +141,7 @@ public final class BookChromeState {
     @ObservationIgnored public var onCancelTask: () -> Void = {}
     @ObservationIgnored public var onShowFindings: () -> Void = {}
     @ObservationIgnored public var onShowAgents: () -> Void = {}
+    @ObservationIgnored public var onConvert: () -> Void = {}
     @ObservationIgnored public var onClickSync: () -> Void = {}
     @ObservationIgnored public var onCancelTransfer: () -> Void = {}
     @ObservationIgnored public var onManageSyncedBooks: () -> Void = {}

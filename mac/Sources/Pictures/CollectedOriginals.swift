@@ -26,7 +26,7 @@ extension OpenBookPictures {
         var found: [CollectedOriginal] = [], missing: [String] = []
         let sources = linkedSources(), originals = await originals(), linked = await linked(), details = await details()
         for source in sources {
-            let name = FileName.readable(source.path), path = Self.place(source.kind, source.id, name)
+            let name = FileName.readable(source.name), path = Self.place(source.kind, source.id, name)
             if source.kind == .photo {
                 guard let file = originals[source.id], Self.isThere(details[source.id]?.state) else { missing.append(name); continue }
                 found.append(CollectedOriginal(kind: .photo, id: source.id, path: path, file: file, contents: nil, title: nil, caption: nil))

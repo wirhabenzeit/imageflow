@@ -2,41 +2,16 @@
 import CoreServices
 #endif
 import Foundation
+import ImageFlowLocations
 
 /// Where an open book is, and what is allowed to it on this Mac.
 public struct PicturesPlace: Equatable, Sendable {
     public var folder: URL
-    /// `approvals.json`: the files outside the book that the user chose. Nothing else outside it is read, nor looked at.
-    public var approvals: Data?
+    /// The files outside the book that the user chose. Nothing else outside it is read, nor looked at.
+    public var locations: SourceLocations
     /// The book's own state folder on this Mac, for what was read of its files. nil for a book that keeps none.
     public var state: URL?
-    public init(folder: URL, approvals: Data?, state: URL?) { (self.folder, self.approvals, self.state) = (folder, approvals, state) }
-}
-
-/// The files the user allowed a book to read outside its folder, as desktop/source-access.ts keeps them.
-struct SourceApprovals: Equatable, Sendable {
-    private struct Grant: Equatable, Sendable { let path: String; let accept: [String]? }
-    private var grants: [String: Grant]
-
-    init(_ file: Data?) {
-        let entries = file.flatMap { try? PictureJSON(parsing: $0) }?.object ?? [:]
-        grants = entries.compactMapValues { entry in entry["path"]?.string.map { Grant(path: $0, accept: entry["accept"]?.array?.compactMap(\.string)) } }
-    }
-    /// The types that a parameter file was approved with; nil for one that never was.
-    func accept(_ key: String) -> [String]? { grants[key]?.accept }
-    /// Where the user has looked for originals, the latest last.
-    var folders: [String] { grants.filter { $0.key.hasPrefix("folder:") }.map(\.value.path).sorted() }
-    /// As if the user had chosen this one, too.
-    func adding(_ found: FoundOriginal) -> SourceApprovals {
-        var all = self
-        all.grants[found.key] = Grant(path: found.path, accept: found.accept)
-        return all
-    }
-    func allows(_ source: FileSource) -> Bool {
-        guard source.isLinked else { return true }
-        guard let grant = grants[source.key], grant.path.utf8.elementsEqual(source.path.utf8) else { return false }
-        return source.kind != .file || grant.accept?.contains(source.fileExtension) == true
-    }
+    public init(folder: URL, locations: SourceLocations, state: URL?) { (self.folder, self.locations, self.state) = (folder, locations, state) }
 }
 
 /// A photo, a text or a parameter file of a book that is a file: in the book's folder, or linked from elsewhere on this Mac (src/source-locations.ts).
@@ -47,33 +22,53 @@ public struct FileSource: Hashable, Sendable {
     }
     public let kind: Kind
     public let id: String
-    /// Absolute of a linked one, else relative to the book.
+    /// Relative to the book; of a linked one where it was last on this Mac, and empty where that is not known.
     public let path: String
     public let isLinked: Bool
+    /// What the book calls its file.
+    public let name: String
+    /// Of a linked one in a book of formats 1 to 7: the path that the book has. Nothing but its manifests know one since.
+    let written: String?
     public var key: String { kind.rawValue + ":" + id }
     /// With its full stop, in lower case.
-    var fileExtension: String { FileName.type(path) }
+    var fileExtension: String { FileName.type(path.isEmpty ? name : path) }
 
-    init(_ kind: Kind, _ id: String, path: String, isLinked: Bool) { (self.kind, self.id, self.path, self.isLinked) = (kind, id, path, isLinked) }
-    private init?(_ kind: Kind, _ id: String, _ entry: PictureJSON) {
-        guard let path = entry.string ?? entry["path"]?.string else { return nil }
-        self.init(kind, id, path: path, isLinked: entry["linked"] == .bool(true))
+    init(_ kind: Kind, _ id: String, path: String, isLinked: Bool) { self.init(kind, id, path, isLinked, name: FileName.last(path), written: isLinked ? path : nil) }
+    private init(_ kind: Kind, _ id: String, _ path: String, _ isLinked: Bool, name: String, written: String?) {
+        (self.kind, self.id, self.path, self.isLinked, self.name, self.written) = (kind, id, path, isLinked, name, written)
+    }
+    private init?(_ kind: Kind, _ id: String, _ entry: PictureJSON, _ locations: SourceLocations) {
+        let key = kind.rawValue + ":" + id, known = locations.path(of: key)
+        // One with a path is of formats 1 to 7, where anything but `true` says nothing.
+        if let linked = entry["linked"], linked.object != nil, entry["path"] == nil {
+            let name = linked["name"]?.string ?? known.map { FileName.last($0) } ?? id
+            self.init(kind, id, known ?? locations.unapproved[key] ?? "", true, name: name, written: nil)
+        } else {
+            guard let path = entry.string ?? entry["path"]?.string else { return nil }
+            let isLinked = entry["linked"] == .bool(true)
+            self.init(kind, id, isLinked ? known ?? path : path, isLinked, name: FileName.last(path), written: isLinked ? path : nil)
+        }
     }
 
-    /// Those of a book, by key in order.
-    public static func all(project: Data?, photos: Data) -> [FileSource] {
+    /// Those of a book, by key in order. `locations`: where its linked ones are, for whoever looks at them.
+    public static func all(project: Data?, photos: Data, _ locations: SourceLocations = SourceLocations()) -> [FileSource] {
         let project = project.flatMap { try? PictureJSON(parsing: $0) }
         let groups: [(Kind, PictureJSON?)] = [(.photo, try? PictureJSON(parsing: photos)), (.markdown, project?["texts"]), (.file, project?["files"])]
-        return groups.flatMap { kind, entries in (entries?.object ?? [:]).compactMap { FileSource(kind, $0.key, $0.value) } }.sorted { $0.key < $1.key }
+        return groups.flatMap { kind, entries in (entries?.object ?? [:]).compactMap { FileSource(kind, $0.key, $0.value, locations) } }.sorted { $0.key < $1.key }
     }
 
     /// The file, if it is there and allowed to the book in `folder` on this Mac. Throws why not, in words. Blocks.
-    public func original(in folder: URL, approvals: Data?) throws -> URL {
-        switch find(in: folder.realPath?.path ?? folder.path, SourceApprovals(approvals)) {
+    public func original(in folder: URL, _ locations: SourceLocations) throws -> URL {
+        switch find(in: folder.realPath?.path ?? folder.path, locations) {
         case .success(let found): return found.file
         case .failure(let problem): throw SourceProblem(problem.text)
         }
     }
+    /// Whether this is what `find` says of an original that was linked on another Mac and never located here.
+    public static func isElsewhere(_ problem: String?) -> Bool { problem == elsewhere }
+    static let elsewhere = "This original was linked on another Mac. Locate it to approve access on this Mac."
+    /// The place that a book of formats 1 to 7 gives an original which it knows from another Mac (`PortableManifests.unlocatedRoot`).
+    public var isUnlocated: Bool { path.isEmpty || path.hasPrefix("/imageflow-unlocated/") }
 
     struct Found: Equatable, Sendable {
         let file: URL
@@ -81,11 +76,14 @@ public struct FileSource: Hashable, Sendable {
         let modified: Date
         /// In nanoseconds; 0 where the volume does not say.
         let created: Int64
+        /// Of a linked one: access to it for as long as this lives.
+        var access: FileAccess?
+        static func == (a: Found, b: Found) -> Bool { a.file == b.file && a.stamp == b.stamp && a.modified == b.modified && a.created == b.created }
     }
 
     /// The file and its state, without reading it: `originalPath` and `observeFile` of desktop/providers/files.ts, with their words. A place outside the
-    /// book that is not approved is not looked at.
-    func find(in folder: String, _ approvals: SourceApprovals) -> Result<Found, PictureProblem> {
+    /// book that is not approved is not looked at. One that is, is where its bookmark leads.
+    func find(in folder: String, _ locations: SourceLocations) -> Result<Found, PictureProblem> {
         func failure(_ state: PictureUnavailable, _ text: String) -> Result<Found, PictureProblem> { .failure(PictureProblem(state: state, text: text)) }
         func unreadable(_ text: String) -> Result<Found, PictureProblem> { failure(.unreadable, "Original unavailable: " + text) }
         func failed() -> Result<Found, PictureProblem> {
@@ -96,10 +94,21 @@ public struct FileSource: Hashable, Sendable {
             }
         }
         let place: String, root = folder + "/" + kind.folder + "/"
+        var access: FileAccess?, type = fileExtension
         if isLinked {
-            guard approvals.allows(self) else { return failure(.unapproved, "Locate this original to approve access on this Mac.") }
-            guard path.hasPrefix("/") else { return unreadable("Linked sources must name an absolute file path.") }
-            place = path
+            guard let allowed = locations.allowed(key, at: written) else { return failure(.unapproved, isUnlocated ? Self.elsewhere : "Locate this original to approve access on this Mac.") }
+            guard allowed.place.path.hasPrefix("/") else { return unreadable("Linked sources must name an absolute file path.") }
+            if allowed.place.data != nil {
+                guard let open = allowed.place.open() else {
+                    var info = stat()
+                    guard lstat(allowed.place.path, &info) == 0 else { return failed() }
+                    return failure(.unapproved, "The file at the original’s place may be another one. Locate this original again.")
+                }
+                access = open
+            }
+            place = access?.url.path ?? allowed.place.path
+            type = FileName.type(place)
+            guard kind != .file || allowed.accept?.contains(type) == true else { return failure(.unapproved, "Locate this original to approve access on this Mac.") }
         } else {
             place = folder + "/" + path
             // As written: `photos/../elsewhere` is nowhere to look.
@@ -113,20 +122,21 @@ public struct FileSource: Hashable, Sendable {
         defer { free(real) }
         let actual = String(cString: real)
         if isLinked {
-            guard actual.utf8.elementsEqual(path.utf8) else { return failure(.unapproved, "The linked target changed. Locate this original again.") }
+            // As characters and not as bytes: the path of a URL is decomposed, and a volume has the name as it was written.
+            guard actual == place else { return failure(.unapproved, "The linked target changed. Locate this original again.") }
             guard !actual.hasPrefix(folder + "/") else { return unreadable("A linked source must be outside the book. Use Copy into Book for internal files.") }
         } else {
             guard actual.hasPrefix(root) else { return unreadable("Source points outside " + kind.folder + "/.") }
         }
         let file = URL(fileURLWithPath: actual, isDirectory: false)
         guard let stamp = FileStamp(file) else { return failed() }
-        if kind == .markdown, fileExtension != ".md" { return unreadable("Expected a Markdown (.md) file.") }
+        if kind == .markdown, type != ".md" { return unreadable("Expected a Markdown (.md) file.") }
         // A photo in the book was checked when it was imported.
         let maximum = kind == .photo && !isLinked ? nil : kind.maximumMegabytes
         guard stamp.isFile, maximum.map({ stamp.size <= Int64($0) << 20 }) ?? true else {
             return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
         }
-        return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9), created: stamp.created))
+        return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9), created: stamp.created, access: access))
     }
 }
 

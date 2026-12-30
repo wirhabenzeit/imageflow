@@ -4933,6 +4933,14 @@
       "type": "boolean",
       "default": false,
       "description": "Validate and report the changes without saving them."
+     },
+     "convert": {
+      "description": "The user's answer to CONVERSION_REQUIRED: save the book in the new format, or keep a copy for ImageFlow 1.1 first. Never decide it yourself.",
+      "type": "string",
+      "enum": [
+       "in-place",
+       "keep-copy"
+      ]
      }
     },
     "required": [
@@ -6135,6 +6143,14 @@
        "description": "A lower-case extension with its dot, such as .gpx."
       },
       "description": "Required with kind file: the extensions the file parameter accepts, matching its accept option."
+     },
+     "convert": {
+      "description": "The user's answer to CONVERSION_REQUIRED: save the book in the new format, or keep a copy for ImageFlow 1.1 first. Never decide it yourself.",
+      "type": "string",
+      "enum": [
+       "in-place",
+       "keep-copy"
+      ]
      }
     },
     "required": [
@@ -6296,6 +6312,14 @@
       "minLength": 1,
       "maxLength": 200,
       "description": "New file name. The extension is kept."
+     },
+     "convert": {
+      "description": "The user's answer to CONVERSION_REQUIRED: save the book in the new format, or keep a copy for ImageFlow 1.1 first. Never decide it yourself.",
+      "type": "string",
+      "enum": [
+       "in-place",
+       "keep-copy"
+      ]
      }
     },
     "required": [

@@ -103,7 +103,7 @@ final class SyncRemoteTests: XCTestCase {
             try await store.putIfAbsent(folder + "\(good.commitID) (1).json", .bytes(data(text)))
             let tips = try await remote.tips(book)
             XCTAssertEqual(tips, [good], "one commit, twice")
-            for newer in [text.replacingOccurrences(of: #""version":2"#, with: #""version":3"#), #"{"version":2.5}"#, text.replacingOccurrences(of: #""version":2"#, with: #""version":2,"mood":"new""#)] {
+            for newer in [text.replacingOccurrences(of: #""version":2"#, with: #""version":4"#), #"{"version":2.5}"#, text.replacingOccurrences(of: #""version":2"#, with: #""version":2,"mood":"new""#)] {
                 try await store.putIfAbsent(folder + "newer.json", .bytes(data(newer)))
                 await assertThrows(.newerFormat) { try await remote.commits(book) }
                 // Also once it is kept.
@@ -111,7 +111,7 @@ final class SyncRemoteTests: XCTestCase {
                 try await store.delete([folder + "newer.json"])
             }
             try await remote.put(commit(other, title: "Other"))
-            try await store.putIfAbsent(folder + "newer.json", .bytes(data(#"{"version":3}"#)))
+            try await store.putIfAbsent(folder + "newer.json", .bytes(data(#"{"version":4}"#)))
             let library = try await remote.library()
             XCTAssertEqual(library.map(\.book), [.init(bookID: other, state: .synced), .init(bookID: book, state: .newer)], "it hides no other book")
         }

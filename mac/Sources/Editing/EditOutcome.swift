@@ -112,6 +112,10 @@ public struct EditRefusal: Error, Equatable, Sendable {
     public static let answered = "ALREADY_ANSWERED"
     /// The request had not come when its sender asked for the answer (`EditQueue.answer(to:)`). The page knows this one (mac/web/sheet/edits.ts).
     public static let notMade = "NOT_MADE"
+    /// The book is in a format of ImageFlow 1.1, and the user has not said yet whether it may be converted (`BookSession.convert`).
+    public static let conversionRequired = "CONVERSION_REQUIRED"
+    /// The same, and they have said that it may not.
+    public static let conversionDeclined = "CONVERSION_DECLINED"
     /// Another reason of the session or the rules.
     public static let failed = "EDIT_FAILED"
 
@@ -119,7 +123,7 @@ public struct EditRefusal: Error, Equatable, Sendable {
     init(_ code: String, _ message: String, suggestion: String? = nil, detail: String? = nil) {
         (self.code, self.message, self.suggestion, self.detail) = (code, message, suggestion, detail)
     }
-    init(_ error: Error) {
+    public init(_ error: Error) {
         self.init(words: error)
         command = error as? CommandError
     }
@@ -134,7 +138,13 @@ public struct EditRefusal: Error, Equatable, Sendable {
         case let error as CommandError where error.code == "ITEM_NOT_FOUND": self.init(error.code, "This is no longer there. The change was not made.", detail: error.message)
         case let error as CommandError: self.init(error.code, error.message)
         case let error as BookError:
-            let code = error == .staleRevision ? Self.stale : error == .closed ? Self.closed : Self.failed
+            let code = switch error {
+            case .staleRevision: Self.stale
+            case .closed: Self.closed
+            case .conversionUndecided: Self.conversionRequired
+            case .conversionDeclined: Self.conversionDeclined
+            default: Self.failed
+            }
             self.init(code, error.localizedDescription, suggestion: error.recoverySuggestion)
         case let error as DocumentError: self.init(Self.failed, general, detail: error.localizedDescription)
         case let error as TemplateDeclarationsError:

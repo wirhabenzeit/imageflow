@@ -1,7 +1,7 @@
 import XCTest
 import Foundation
 @testable import ImageFlowBook
-import ImageFlowBookCore
+@testable import ImageFlowBookCore
 @testable import ImageFlowBookRules
 import ImageFlowEditing
 
@@ -83,8 +83,10 @@ struct EditGolden {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits")
     let folder: URL, declarations: DefaultFormatDeclarations
     var name: String { folder.lastPathComponent }
-    /// As the app writes the files: what the cases are changes of.
+    /// As the app writes the files.
     let project: Data, photos: Data
+    /// As the TypeScript app wrote them: what the cases are changes of.
+    let legacy: (project: Data, photos: Data)
     /// The id the TypeScript rules gave a book without one.
     let newID: String
 
@@ -95,7 +97,8 @@ struct EditGolden {
         self.folder = folder
         let book = try XCTUnwrap(Self.read(folder, "book"))
         func file(_ saved: String, _ read: String) throws -> Data { Data(try XCTUnwrap(book.string(saved) ?? book.string(read)).utf8) }
-        (project, photos) = (try file("savedProject", "project"), try file("savedPhotos", "photos"))
+        legacy = (try file("savedProject", "project"), try file("savedPhotos", "photos"))
+        (project, photos) = (try Self.converted(project: legacy.project), try Self.converted(photos: legacy.photos))
         newID = try XCTUnwrap(book.string("bookID"))
         let template = try XCTUnwrap(book.object("template"))
 // Not as a page reports it: the goldens' template declares a list with a default it does not accept itself, which no page may.
@@ -105,13 +108,16 @@ struct EditGolden {
         let url = folder.appendingPathComponent(file + ".json")
         return FileManager.default.fileExists(atPath: url.path) ? try JSONParser.parse(Data(contentsOf: url)).object : nil
     }
+    /// What the TypeScript rules wrote, as it is after the conversion.
+    static func converted(project: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: try XCTUnwrap(JSONParser.parse(project).object), photos: JObject()).project)) }
+    static func converted(photos: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: JObject(), photos: try XCTUnwrap(JSONParser.parse(photos).object)).photos)) }
     /// The steps of each case of a command; empty for a book without cases of it.
     func cases(_ command: String) throws -> [(name: String, steps: [JObject])] {
         (try Self.read(folder, command)?.array("cases")?.items ?? []).compactMap(\.object).map { ($0.string("name") ?? "", $0.array("steps")?.items.compactMap(\.object) ?? []) }
     }
     var texts: [String] {
         get throws {
-            (try JSONParser.parse(project).object?.object("texts")?.entries ?? []).compactMap { $1.string ?? ($1.object?["linked"]?.bool == true ? nil : $1.object?.string("path")) }
+            (try JSONParser.parse(project).object?.object("texts")?.entries ?? []).compactMap { $1.string ?? $1.object?.string("path") }
         }
     }
     /// A file as changes of a base, by lines (`LineBase`).
@@ -135,6 +141,7 @@ struct TestRules: BookRules {
     var gate: Gate?
 
     func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+    func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         let request = try JSONParser.parse(commands).object
         if let gate { await gate.pass(request?.string("label") ?? "") }

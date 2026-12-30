@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// A file that was found or chosen for a source of the book, and that the book can read once it is approved.
 public struct FoundOriginal: Equatable, Sendable {
@@ -11,8 +12,9 @@ public struct FoundOriginal: Equatable, Sendable {
     /// Where the book has it, of one that was found without the user.
     public internal(set) var from: String?
     init(kind: FileSource.Kind, id: String, path: String, accept: [String]?, from: String? = nil) { (self.kind, self.id, self.path, self.accept, self.from) = (kind, id, path, accept, from) }
-    /// Whether the original is still gone from where the book has it: an app that saves may have moved it aside for a moment.
-    public var isGone: Bool { from.map { URL(fileURLWithPath: $0).realPath?.path != $0 } ?? true }
+    /// Whether the original is still gone from where the book has it: an app that saves may have moved it aside for a moment. One that is where it was is only to be approved anew, as its bookmark
+    /// leads there no longer or would not follow it.
+    public var isGone: Bool { from == path || from.map { URL(fileURLWithPath: $0).realPath?.path != $0 } ?? true }
 }
 public struct SourceProblem: LocalizedError, Equatable {
     public let errorDescription: String?
@@ -23,7 +25,7 @@ public struct SourceProblem: LocalizedError, Equatable {
 /// desktop/source-actions.ts).
 struct SourceSearch: Sendable {
     let folder: String
-    let approvals: SourceApprovals
+    let locations: SourceLocations
     let store: PicturePreviewStore
     static let maximumSize: Int64 = 50 << 20
 
@@ -33,7 +35,9 @@ struct SourceSearch: Sendable {
         let found = FoundOriginal(kind: kind, id: id, path: actual, accept: kind == .file ? accept : nil)
         if kind == .file, accept?.contains(FileName.type(actual)) != true { throw SourceProblem("Choose a file with an extension accepted by the parameter.") }
         let file: FileSource.Found
-        do { file = try FileSource(kind, id, path: actual, isLinked: true).find(in: folder, approvals.adding(found)).get() } catch { throw SourceProblem(error.text) }
+        var chosen = SourceLocations()
+        chosen.grant(URL(fileURLWithPath: actual), to: found.key, accept: accept)
+        do { file = try FileSource(kind, id, path: actual, isLinked: true).find(in: folder, chosen).get() } catch { throw SourceProblem(error.text) }
         if kind == .photo {
             do { _ = try PhotoFile.read(file.file, into: store) } catch { throw SourceProblem((error as? PictureProblem)?.text ?? error.localizedDescription) }
         } else if access(actual, R_OK) != 0 { throw SourceProblem("Access denied") }
@@ -44,15 +48,16 @@ struct SourceSearch: Sendable {
     /// is known to have held. Also returned are those of which several files are the original.
     func look(for missing: [FileSource], in place: String, digests: [String: Set<String>]) -> (found: [FoundOriginal], ambiguous: [FileSource]) {
         guard let root = URL(fileURLWithPath: place).realPath?.path else { return ([], []) }
-        return look(for: missing, among: files(in: root, named: Set(missing.map { FileName.last($0.path) })) ?? [], digests: digests) { source in
+        return look(for: missing, among: files(in: root, named: Set(missing.map(\.name))) ?? [], digests: digests) { source in
             var info = stat()
-            return source.isLinked && !approvals.allows(source) && isIn(root, source.path) && lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && URL(fileURLWithPath: source.path).realPath?.path == source.path
+            // Where a converted book had it counts only while the book calls it so: it may be linked to another file since, on another Mac.
+            return source.isLinked && locations.allowed(source.key, at: source.written) == nil && (source.written != nil || SourceLocations.isName(source.name, of: source.path)) && isIn(root, source.path) && lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && URL(fileURLWithPath: source.path).realPath?.path == source.path
         }
     }
     /// `missing` in the folders that the user chose earlier, without being asked: only by the bytes, never as the file that the book names, so that no book has this Mac read a file by naming it. With
     /// them, the folders that have too much in them to be searched so. Nothing is found while there is one: whether a match is the only one cannot be told.
     func look(for missing: [FileSource], inChosen places: [String], digests: [String: Set<String>], limit: Int = largestChosenFolder) -> (found: [FoundOriginal], tooLarge: [String]) {
-        let names = Set(missing.map { FileName.last($0.path) })
+        let names = Set(missing.map(\.name))
         var candidates: Set<String> = [], tooLarge: [String] = []
         for place in places { if let files = files(in: place, named: names, limit: limit) { candidates.formUnion(files) } else { tooLarge.append(place) } }
         guard tooLarge.isEmpty else { return ([], tooLarge) }
@@ -62,6 +67,17 @@ struct SourceSearch: Sendable {
             own.from = paths[found.key]
             return own
         }, [])
+    }
+    /// Those of `missing` whose bookmark leads nowhere, as after a Mac was restored, but whose file is at the last known path: known by its bytes, for another one can have that place.
+    func stillThere(_ missing: [FileSource], digests: [String: Set<String>]) -> [FoundOriginal] {
+        missing.compactMap { source in
+            let file = URL(fileURLWithPath: source.path)
+            guard let entry = locations.entries[source.key], let known = digests[source.key], file.path.hasPrefix("/"), let size = FileStamp(file)?.size, size <= Self.maximumSize,
+                  let contents = try? Data(contentsOf: file), known.contains(PictureHash.sha256(contents)),
+                  var found = try? check(source.kind, source.id, at: source.path, accept: entry.accept) else { return nil }
+            found.from = source.path
+            return found
+        }
     }
     /// The most entries in a folder that is searched without the user: a whole vault, not a whole disk (`chosenFolderEntries` of desktop/source-actions.ts).
     static let largestChosenFolder = 200_000
@@ -77,14 +93,14 @@ struct SourceSearch: Sendable {
         }
         for source in missing {
             // A book that came from another Mac, or was copied, brings the file with its own type.
-            let accept = source.kind == .file ? approvals.accept(source.key) ?? [source.fileExtension] : nil
+            let accept = source.kind == .file ? locations.accept(source.key) ?? [source.fileExtension] : nil
             func take(_ path: String) { if let own = try? check(source.kind, source.id, at: path, accept: accept) { found.append(own) } }
             if isInPlace(source) {
                 take(source.path)
                 continue
             }
             guard let known = digests[source.key], !known.isEmpty else { continue }
-            let matches = candidates.filter { FileName.last($0) == FileName.last(source.path) && digest($0).map(known.contains) == true }
+            let matches = candidates.filter { FileName.last($0) == source.name && digest($0).map(known.contains) == true }
             if matches.count == 1 { take(matches[0]) } else if matches.count > 1 { ambiguous.append(source) }
         }
         return (found, ambiguous)
@@ -121,55 +137,58 @@ struct SourceSearch: Sendable {
 
 extension OpenBookPictures {
     /// Looks at files the user chose for the book (`FileImport`). `project` and `photos` are the book as it is now. `kind`, `links` and `isExplicit` as there.
-    public func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], project: Data, photos: Data, folder: URL) async -> FileImport {
-        await FileImport.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, sources: FileSource.all(project: project, photos: photos), in: folder.path, store)
+    public func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], project: Data, photos: Data, place: PicturesPlace) async -> FileImport {
+        await FileImport.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, sources: FileSource.all(project: project, photos: photos, place.locations), in: place.folder.path, store)
     }
 
     /// The file at `path` for the source with this key, or why it cannot be one. `accept` are the types of the template's file parameters.
     public func located(_ key: String, at path: String, accept: [String], place: PicturesPlace) async throws -> FoundOriginal {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let kind = FileSource.Kind(rawValue: parts[0]) else { throw SourceProblem("This source is no longer registered.") }
-        let search = SourceSearch(folder: place.folder.path, approvals: SourceApprovals(place.approvals), store: store)
-        return try await Self.offMain { try search.check(kind, parts[1], at: path, accept: accept.isEmpty ? search.approvals.accept(key) : accept) }
+        let search = SourceSearch(folder: place.folder.path, locations: place.locations, store: store)
+        return try await Self.offMain { try search.check(kind, parts[1], at: path, accept: accept.isEmpty ? search.locations.accept(key) : accept) }
     }
 
     /// Every original of the book that is not there and that is in the folder at `path`; and the names of those with several matches. `mirrored` are the digests of the
     /// book's copies of its linked texts and files.
     public func originals(in path: String, mirrored: [String: String], project: Data, photos: Data, place: PicturesPlace) async -> (found: [FoundOriginal], ambiguous: [String]) {
-        let search = SourceSearch(folder: place.folder.path, approvals: SourceApprovals(place.approvals), store: store)
-        let all = FileSource.all(project: project, photos: photos), reports = await reports(Set(all.filter { $0.kind == .photo }.map(\.id)))
+        let search = SourceSearch(folder: place.folder.path, locations: place.locations, store: store)
+        let all = FileSource.all(project: project, photos: photos, place.locations), reports = await reports(Set(all.filter { $0.kind == .photo }.map(\.id)))
         let digests = Dictionary(uniqueKeysWithValues: all.map { source in
             (source.key, Set([source.kind == .photo ? known(source.id) : mirrored[source.key]].compactMap { $0 }))
         })
         let answer = try? await Self.offMain {
             search.look(for: all.filter { source in
-                if case .failure = source.find(in: search.folder, search.approvals) { return true }
+                if case .failure = source.find(in: search.folder, search.locations) { return true }
                 return source.kind == .photo && reports[source.id].map { ![.available, .pending].contains($0.state) } == true
             }, in: path, digests: digests)
         }
-        return (answer?.found ?? [], (answer?.ambiguous ?? []).map { FileName.readable($0.path) })
+        return (answer?.found ?? [], (answer?.ambiguous ?? []).map { FileName.readable($0.name) })
     }
 
     /// Linked originals of the book that are missing here or were never allowed, in the folders that the user chose for it with Locate Folder…; and those of the folders that are too large and should be
     /// forgotten. One on a disk that is not connected is away and not missing: a backup of it is not to take its place. Each source is looked for once, and all again when a folder is there that was not: so a book of which something is away costs one search (`locateInChosenFolders` of
     /// desktop/source-actions.ts).
     public func originalsInChosenFolders(mirrored: @escaping @Sendable () -> [String: String], project: Data, photos: Data, place: PicturesPlace) async -> (found: [FoundOriginal], tooLarge: [String]) {
-        let search = SourceSearch(folder: place.folder.path, approvals: SourceApprovals(place.approvals), store: store)
-        let linked = FileSource.all(project: project, photos: photos).filter(\.isLinked)
-        guard !search.approvals.folders.isEmpty, !linked.isEmpty else { return ([], []) }
+        let search = SourceSearch(folder: place.folder.path, locations: place.locations, store: store)
+        let linked = FileSource.all(project: project, photos: photos, place.locations).filter(\.isLinked)
+        guard !linked.isEmpty else { return ([], []) }
         let known = Dictionary(linked.filter { $0.kind == .photo }.compactMap { source in self.known(source.id).map { (source.key, Set([$0])) } }, uniquingKeysWith: { first, _ in first }), chosen = chosen
         let answer = try? await Self.offMain { () -> (found: [FoundOriginal], tooLarge: [String]) in
             let missing = linked.filter { source in
-                if case .failure(let problem) = source.find(in: search.folder, search.approvals) { return [.missing, .unapproved].contains(problem.state) && !source.isOnAbsentVolume() }
+                if case .failure(let problem) = source.find(in: search.folder, search.locations) { return [.missing, .unapproved].contains(problem.state) && !source.isOnAbsentVolume() }
                 return false
             }
-            let folders = search.approvals.folders.filter { path in
+            let open = search.locations.folders.compactMap { place in place.data == nil ? (place.path, nil) : place.open().map { ($0.url.path, $0) } }.filter { (path: String, _: FileAccess?) in
                 var info = stat()
                 return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
             }
-            guard !folders.isEmpty, chosen.begin(Set(missing.map(\.key)), in: folders) else { return ([], []) }
+            guard !missing.isEmpty, chosen.begin(Set(missing.map(\.key)), in: open.map(\.0)) else { return ([], []) }
             let digests = known.merging(mirrored().mapValues { Set([$0]) }) { $0.union($1) }
-            let answer = search.look(for: missing, inChosen: folders, digests: digests)
+            let back = search.stillThere(missing, digests: digests), others = missing.filter { source in !back.contains { $0.key == source.key } }
+            guard !open.isEmpty, !others.isEmpty else { return (back, []) }
+            var answer = withExtendedLifetime(open) { search.look(for: others, inChosen: open.map(\.0), digests: digests) }
+            answer.found += back
             // The next search is in the folders that are left.
             if !answer.tooLarge.isEmpty { chosen.forget() }
             return answer

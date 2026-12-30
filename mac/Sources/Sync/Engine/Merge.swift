@@ -25,7 +25,7 @@ extension SyncEngine {
         case .keepBoth(let asked, let version):
             guard asked == id else { break }
             guard let target = tips.count == 1 ? tips[0] : tips.first(where: { $0.commitID == version }) else { throw SyncEngineError.versionNeeded }
-            if synced?.commitId != target.commitID || local.revision != synced?.bookStateRevision {
+            if synced?.commitId != target.commitID || synced.map({ local.isNamed(by: $0.bookStateRevision) }) != true {
                 // Everything is here and checked before the copy is made: a remote that is still arriving leaves no stray one.
                 try await stage(snapshot(target).blob.content, [:], local)
                 guard try await keepCopy(local, synced, replacedBy: target, commits, &outcome), try await pull(target, local, synced, &outcome) else { return .again }
@@ -39,7 +39,7 @@ extension SyncEngine {
         // A commit has at most 16 parents. The next step joins the rest.
         let others = Array(versions.filter { $0.0.commitID != synced?.commitId }.prefix(15))
         guard let synced else { return .done(.diverged(try await divergence(id, .noCommonVersion, versions, commits, local, nil))) }
-        let isEdited = local.revision != synced.bookStateRevision
+        let isEdited = !local.isNamed(by: synced.bookStateRevision)
         let past = Past(commits, mine: synced.commitId), mine = Version(id: Past.here, book: local.state.portable), theirs = others.map(Version.init)
         var merge = Joined?.none, parents = others.map(\.0) + tips.filter { $0.commitID == synced.commitId }
         do {
@@ -57,9 +57,15 @@ extension SyncEngine {
                 return .done(.diverged(try await divergence(id, .notMergeable(refusal.reason), versions, commits, local, synced)))
             }
             // The user has chosen this one. What cannot be joined with it is kept as a book of its own, and only then is this the one version of the remote.
-            for (tip, blob) in others where tip.bookStateRevision != target.bookStateRevision { try await keepCopy(of: tip, blob, local, &outcome) }
-            guard let bytes = try await remote.blob(.content(local.id, digest: target.stateDigest)) else { throw SyncFormatError.incomplete }
-            try await send(joining: parents, target.bookStateRevision, target.title.text, bytes, remoteID, synced, &outcome)
+            let kept = try await snapshot(target).blob
+            for (tip, blob) in others where try !isSame(blob, kept) { try await keepCopy(of: tip, blob, local, &outcome) }
+            if isConverted, target.bookFormat == nil {
+                let made = try makeSnapshot(of: kept.book.converted(), following: [kept], kept.facts)
+                try await send(joining: parents, made.state.revision, target.title.text, made.blob, made.bytes, remoteID, synced, &outcome)
+            } else {
+                guard let bytes = try await remote.blob(.content(local.id, digest: target.stateDigest)) else { throw SyncFormatError.incomplete }
+                try await send(joining: parents, target.bookStateRevision, target.title.text, kept, bytes, remoteID, synced, &outcome)
+            }
             request = .sync
             return .again
         }
@@ -84,7 +90,7 @@ extension SyncEngine {
         let blobs = try await blobs(of: parents), made = try makeSnapshot(of: merge.version, following: blobs, try await facts(of: parents, blobs, past))
         let texts = Set(made.blob.content.allValues.compactMap(\.string))
         for (digest, bytes) in joinedTexts where texts.contains(digest) { try await remote.put(try .content(local.id, digest: digest), .bytes(bytes)) }
-        try await send(joining: parents, made.state.revision, made.state.project.string("title") ?? "", made.bytes, remoteID, synced, &outcome)
+        try await send(joining: parents, made.state.revision, made.state.project.string("title") ?? "", made.blob, made.bytes, remoteID, synced, &outcome)
         remember(made.blob, made.digest)
         outcome.pulled += parents.map(\.commitID).filter { $0 != synced.commitId && !outcome.pushed.contains($0) && !outcome.pulled.contains($0) }
         request = .sync
@@ -104,8 +110,8 @@ extension SyncEngine {
         return true
     }
     /// Sends a commit that follows all of `parents`, which are in the order of `CommitHeader.tips`. All that its snapshot refers to is on the remote.
-    private func send(joining parents: [CommitHeader], _ revision: String, _ title: String, _ snapshot: Data, _ remoteID: String, _ synced: SyncedRecord, _ outcome: inout SyncOutcome) async throws {
-        let header = try CommitHeader(joining: CommitHeader.tips(of: parents), bookStateRevision: revision, title: title, stateDigest: SyncDigest.of(snapshot))
+    private func send(joining parents: [CommitHeader], _ revision: String, _ title: String, _ blob: StateBlob, _ snapshot: Data, _ remoteID: String, _ synced: SyncedRecord, _ outcome: inout SyncOutcome) async throws {
+        let header = try CommitHeader(joining: CommitHeader.tips(of: parents), bookStateRevision: revision, title: title, stateDigest: SyncDigest.of(snapshot), bookFormat: blob.bookFormat)
         try Task.checkCancellation()
         try await send(header, snapshot, nil, remoteID, synced, &outcome)
     }
@@ -150,9 +156,12 @@ extension SyncEngine {
 
     /// Joins versions, one after the other, each from what it has in common with those before.
     private func joined(_ versions: [Version], _ past: Past, _ local: LocalBook, _ choices: MergeChoices?) async throws -> Joined {
+        // All in the newest format, if the book is in that anywhere.
+        let converts = isConverted || versions.contains { !$0.book.isLegacy }
+        let versions = converts ? versions.map { Version(id: $0.id, book: $0.book.converted()) } : versions
         var inBook = [versions[0].id], version = versions[0].book, conflicts: [MergeConflict] = [], isDecided = true, found: Set<ExactString> = []
         for next in versions.dropFirst() {
-            let base = try await base(past.common(inBook, and: next.id), past, local), texts = try await texts(base.content, version.content, next.book.content, local)
+            let begin = try await base(past.common(inBook, and: next.id), past, local), base = converts ? begin.converted() : begin, texts = try await texts(base.content, version.content, next.book.content, local)
             // With several versions one place can be in question more than once.
             let prefix = versions.count > 2 ? next.id + " " : ""
             var given = choices ?? MergeChoices()
@@ -218,7 +227,7 @@ extension SyncEngine {
                     let others = versions.enumerated().filter { $0.offset != n }.map(\.element)
                     ways.append(try await joined([version] + others, past, local, first).version)
                 }
-            } catch is NotMergeable { ways = versions.map(\.book) }
+            } catch is NotMergeable { ways = BookVersion.alike(versions.map(\.book)) }
             base = agreement(of: ways) ?? versions[0].book
         }
         bases[names] = base
@@ -282,15 +291,15 @@ extension SyncEngine {
     /// again and compared, and that the disk has. Without a target the user asked for the copy, and it is made whatever is elsewhere. False when the book was edited meanwhile.
     private func keepCopy(_ local: LocalBook, _ synced: SyncedRecord?, replacedBy target: CommitHeader?, _ commits: [CommitHeader], _ outcome: inout SyncOutcome) async throws -> Bool {
         if let target {
-            if [local.revision, local.state.betaMergeRevision].contains(target.bookStateRevision) { return true }
+            if local.isNamed(by: target.bookStateRevision) { return true }
             // Not edited, and `target` follows it. That another version on the remote is just this one does not count: the book goes on without that.
-            if let synced, local.revision == synced.bookStateRevision,
+            if let synced, local.isNamed(by: synced.bookStateRevision),
                CommitHistory(commits.map(\.commit)).isAncestor(ExactString(synced.commitId), of: ExactString(target.commitID)) { return true }
             // As far as a pull got that was given up: there is nothing of the user's in it.
-            if synced == nil, try await session.syncRecord().abandoned?.bookStateRevision == local.revision { return true }
+            if synced == nil, let revision = try await session.syncRecord().abandoned?.bookStateRevision, local.isNamed(by: revision) { return true }
         }
         // Of an attempt before, which another edit or the network ended.
-        if let copy = copies[local.revision], try await revision(ofCopy: copy, local) == local.revision {
+        if let copy = copies[local.revision], try await isCopy(copy, of: [local.revision], local) {
             if !outcome.conflictCopies.contains(copy) { outcome.conflictCopies.append(copy) }
             return true
         }
@@ -303,12 +312,21 @@ extension SyncEngine {
         if copied == local.revision { return true }
         // The book was edited before it was copied. If not, the next copy would be no better.
         let now = try await session.savedBook(ownedFiles: LocalBook.ownedFiles)
-        if try LocalBook.state(now).revision == local.revision { throw SyncEngineError.copyDiffers(copy) }
-        return false
+        guard try LocalBook.state(now).revision == local.revision else { return false }
+        copies[copied] = nil
+        throw await refused(copy, &outcome)
+    }
+    /// A copy that was just made and does not hold what it is to hold: the next attempt makes another, so it goes again.
+    private func refused(_ copy: URL, _ outcome: inout SyncOutcome) async -> SyncEngineError {
+        outcome.conflictCopies.removeAll { $0 == copy }
+        try? await session.removeCopy(copy)
+        return .copyDiffers(copy)
     }
     /// Makes sure that a version of the remote lies beside the book as a book of its own, with all that is known of it here and there: it is about to be none of the latest.
     private func keepCopy(of tip: CommitHeader, _ blob: StateBlob, _ local: LocalBook, _ outcome: inout SyncOutcome) async throws {
         let revision = try blob.revision(for: tip), files = FileManager.default
+        // Beside a book that is converted it is written so, too. What the conversion of a book made by hand says otherwise is a state of its own.
+        let names = blob.book.isLegacy ? [revision, try blob.book.converted().revision()] : [revision]
         // Nobody asks for them again: the copy does not sync, and this version is none of the latest soon.
         try await keepPreviews(local, blob)
         /// The originals that have not arrived yet from the Mac that has them. The copy shows their previews.
@@ -316,7 +334,7 @@ extension SyncEngine {
             let missing = blob.originals.keys.filter { id in PushedFacts.place(of: blob.photos.object(id)).map { !files.fileExists(atPath: copy.appendingPathComponent($0).path) } ?? false }
             if !missing.isEmpty { outcome.missingInCopies[copy] = missing.sorted() }
         }
-        if let copy = copies[revision], try await self.revision(ofCopy: copy, local) == revision {
+        if let copy = copies[revision], try await isCopy(copy, of: names, local) {
             tellWhatIsMissing(in: copy)
             if !outcome.conflictCopies.contains(copy) { outcome.conflictCopies.append(copy) }
             return
@@ -351,13 +369,20 @@ extension SyncEngine {
         let copy = copyPlace(beside: local.saved.folder)
         try await session.makeBook(of: folder, at: copy)
         outcome.conflictCopies.append(copy)
-        guard try await self.revision(ofCopy: copy, local) == revision else { throw SyncEngineError.copyDiffers(copy) }
+        guard try await isCopy(copy, of: names, local) else { throw await refused(copy, &outcome) }
         copies[revision] = copy
         tellWhatIsMissing(in: copy)
     }
-    private func revision(ofCopy copy: URL, _ local: LocalBook) async throws -> String? {
-        guard FileManager.default.fileExists(atPath: copy.path), let book = try? await SavedBook.ofCopy(copy, as: local.id, ownedFiles: LocalBook.ownedFiles) else { return nil }
-        return try? LocalBook.state(book).revision
+    /// Whether the book at `copy` is the state with one of these revisions, whatever format it was written in.
+    private func isCopy(_ copy: URL, of revisions: [String], _ local: LocalBook) async throws -> Bool {
+        guard FileManager.default.fileExists(atPath: copy.path), let book = try? await SavedBook.ofCopy(copy, as: local.id, ownedFiles: LocalBook.ownedFiles) else { return false }
+        guard let state = try? LocalBook.state(book) else { return false }
+        return revisions.contains(where: state.isNamed)
+    }
+    /// Whether two versions of the remote are one state, each by whatever version of the format it has.
+    private func isSame(_ one: StateBlob, _ other: StateBlob) throws -> Bool {
+        let books = BookVersion.alike([one.book, other.book])
+        return try books[0].revision() == books[1].revision()
     }
 
     /// `<Book> (Conflict 2026-11-21 14.33.05).imageflow`, in the time of this Mac, with a number where that is taken.

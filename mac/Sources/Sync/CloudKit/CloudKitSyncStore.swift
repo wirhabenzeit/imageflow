@@ -2,8 +2,8 @@ import Foundation
 import ImageFlowSync
 import os
 
-/// The store over the user's private iCloud database: `CloudKitStore` of desktop/sync-store-cloudkit.ts, with the same zones, names and fields, so each app reads
-/// what the other wrote.
+/// The store over the user's private iCloud database: `CloudKitStore` of desktop/sync-store-cloudkit.ts, with the same zones, names and fields, as the
+/// books in it that nobody has converted are still those of ImageFlow 1.1 (docs/decisions/0020-sync-format-3.md).
 ///
 /// | key | zone | record |
 /// | --- | --- | --- |

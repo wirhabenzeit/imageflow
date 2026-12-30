@@ -108,7 +108,7 @@ public enum BookMirror {
         guard let root = JSONObject(project) else { return [] }
         return Set([("texts", "markdown:"), ("files", "file:")].flatMap { section, kind -> [String] in
             guard let all = root.object(section) else { return [] }
-            return all.members.compactMap { member in all.object(member.key)?.isTrue("linked") == true ? kind + member.key : nil }
+            return all.members.compactMap { member in all.object(member.key).map { $0.isTrue("linked") || $0.object("linked") != nil } == true ? kind + member.key : nil }
         })
     }
 

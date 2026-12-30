@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// Another name for a text or parameter file that is stored in a book, looked at before anything is changed (`renameSource` of desktop/source-actions.ts). The copy keeps the id in front
 /// of its name, its folder and its extension.
@@ -24,7 +25,7 @@ public struct FileRename: Equatable, Sendable {
 
         // Where it is really, also if a folder on the way has been replaced by a link.
         let found: FileSource.Found
-        do { found = try source.find(in: folder, SourceApprovals(nil)).get() } catch { throw SourceProblem(error.text) }
+        do { found = try source.find(in: folder, SourceLocations()).get() } catch { throw SourceProblem(error.text) }
         guard let real = URL(fileURLWithPath: folder + "/" + parent).realPath?.path, let root = URL(fileURLWithPath: folder + "/" + source.kind.folder).realPath?.path,
               real == (found.file.path as NSString).deletingLastPathComponent, real == root || real.hasPrefix(root + "/") else {
             throw SourceProblem("This asset is not stored in the book’s own folder.")
@@ -39,5 +40,7 @@ public struct FileRename: Equatable, Sendable {
 
 extension FileSource {
     /// The text or parameter file with this id in a `project.json`.
-    public static func document(_ id: String, in project: Data) -> FileSource? { all(project: project, photos: Data("{}".utf8)).sorted { $0.kind == .markdown && $1.kind != .markdown }.first { $0.id == id } }
+    public static func document(_ id: String, in project: Data, _ locations: SourceLocations = SourceLocations()) -> FileSource? {
+        all(project: project, photos: Data("{}".utf8), locations).sorted { $0.kind == .markdown && $1.kind != .markdown }.first { $0.id == id }
+    }
 }

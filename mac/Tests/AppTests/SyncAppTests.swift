@@ -120,6 +120,83 @@ final class SyncAppTests: AppTestCase {
         XCTAssertEqual(try headings(laptop.folder)["title"], "From the studio")
     }
 
+    /// The book is one of ImageFlow 1.1 on both Macs, and the other one converts it (docs/decisions/0020-sync-format-3.md, section 6).
+    func testABookThatTheOtherMacConvertsIsConvertedHereAndTheWindowSaysSo() async throws {
+        let (document, laptop) = try await pair(isLegacy: true), book = try XCTUnwrap(document.book)
+        XCTAssertTrue(document.isLegacy)
+        try await laptop.convert()
+        try await laptop.edit("coast", "From the laptop")
+        try await laptop.sync()
+        try await has(document.fileURL!, "coast", "From the laptop")
+        try await wait(for: "the window says so") { !document.isLegacy && book.statusText.contains("converted on another Mac") }
+        XCTAssertNil(book.bookWindow.attachedSheet, "Nothing is asked")
+        XCTAssertEqual(try project(of: document.fileURL!)["schemaVersion"] as? Int, 8)
+        try await edit(document, "coast", "From here")
+        try await shows(document, "In sync")
+    }
+    func testABookWithAnEditOfItsOwnIsAskedAboutBeforeItIsConverted() async throws {
+        let (document, laptop) = try await pair(isLegacy: true), book = try XCTUnwrap(document.book), window = book.bookWindow, folder = try XCTUnwrap(document.fileURL)
+        func isAsked() -> Bool { window.attachedSheet?.sheetState(ConversionQuestionState.self)?.isConvertedElsewhere == true }
+        try sync.set(automatically: false)
+        try await Task.sleep(for: .milliseconds(300))
+        try await laptop.convert()
+        try await laptop.edit("coast", "From the laptop")
+        try await laptop.sync()
+        // As ImageFlow 1.1 edits it.
+        var mine = try project(of: folder)
+        mine["title"] = "From here"
+        try JSONSerialization.data(withJSONObject: mine, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"), options: .atomic)
+        try await wait(for: "the edit") { document.shownTitle == "From here" }
+        document.sync?.syncNow()
+        try await wait(for: "the question, which comes by itself") { isAsked() }
+        book.conversionQuestion.state?.answer(.notNow)
+        try await shows(document, "Converted on another Mac")
+        XCTAssertTrue(document.isLegacy)
+        XCTAssertNotEqual(try headings(folder)["coast"], "From the laptop")
+
+        try await wait(for: "the sheet goes") { window.attachedSheet == nil }
+        try await assertNothingHappens(to: document) {
+            // Another book goes on syncing by itself meanwhile, and nobody is asked again.
+            try sync.set(automatically: true)
+            let second = try await open(starterBook("Second")).document
+            try await startSyncing(second)
+            let before = try versions(second)
+            try await edit(second, "title", "Meanwhile")
+            try await wait(for: "the other book is sent by itself", within: 40) { try versions(second) > before && label(second) == "In sync" }
+            XCTAssertEqual(label(document), "Converted on another Mac")
+            XCTAssertNil(window.attachedSheet)
+            XCTAssertNil(second.book?.bookWindow.attachedSheet)
+            try await close(second)
+        }
+
+        // A click does nothing for a moment while the answer before is still being dealt with.
+        try await wait(for: "the question after a click") {
+            if isAsked() { return true }
+            book.statusBar.clickSync()
+            try await Task.sleep(for: .milliseconds(100))
+            return isAsked()
+        }
+        book.conversionQuestion.state?.answer(.convert)
+        try await has(folder, "coast", "From the laptop")
+        try await shows(document, "In sync")
+        XCTAssertEqual(try project(of: folder)["title"] as? String, "From here")
+    }
+
+    /// Neither to its folder nor to what this Mac and the storage have of it.
+    private func assertNothingHappens(to document: BookDocument, line: UInt = #line, _ body: () async throws -> Void) async throws {
+        func all() async throws -> ([String: Data], SyncRecord, [String]) {
+            let folder = try XCTUnwrap(document.fileURL), paths = try FileManager.default.subpathsOfDirectory(atPath: folder.path), id = try bookID(document)
+            let files = paths.reduce(into: [String: Data]()) { $0[$1] = try? Data(contentsOf: folder.appendingPathComponent($1)) }
+            return (files, try await document.session.syncRecord(), stored(id, "").sorted())
+        }
+        let before = try await all()
+        try await body()
+        let after = try await all()
+        XCTAssertEqual(after.0, before.0, line: line)
+        XCTAssertEqual(after.1, before.1, line: line)
+        XCTAssertEqual(after.2, before.2, line: line)
+    }
+
     func testWhatArrivesWhileTheUserIsTypingWaitsAndIsJoined() async throws {
         let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow), sync = try XCTUnwrap(document.sync)
         let old = try XCTUnwrap(headings(folder)["coast"]), field = NSTextField(string: ""), book = try XCTUnwrap(document.book)
@@ -458,7 +535,7 @@ final class SyncAppTests: AppTestCase {
         try Data("We left ==early==.\n".utf8).write(to: note)
         book.importFiles(paths: [pier.path, note.path], mode: "link")
         try await wait(for: "both are linked") { book.assetOperations.question(of: nil).keys.count == 2 }
-        try files.moveItem(at: pier, to: outside.appendingPathComponent("away.jpg"))
+        try files.moveItem(at: pier, to: trash().appendingPathComponent("pier.jpg"))
         try await wait(for: "the photo is missing") { book.assets?.photos.contains { $0.sourceState == "missing" } == true }
 
         book.assetOperations.copyIntoBook(nil)
@@ -576,9 +653,9 @@ private extension SyncAppTests {
         try await shows(document, "In sync")
     }
     /// A book that is open in the app and on the other Mac, and syncs on both.
-    func pair() async throws -> (BookDocument, OtherMac) {
+    func pair(isLegacy: Bool = false) async throws -> (BookDocument, OtherMac) {
         try await chooseFolder()
-        let mine = try starterBook(), document = try await open(mine).document
+        let mine = try starterBook(isLegacy: isLegacy), document = try await open(mine).document
         try await startSyncing(document)
         try await save(document)
         let theirs = folder.appendingPathComponent("Laptop/Book.imageflow", isDirectory: true)
@@ -766,6 +843,7 @@ private extension SyncAppTests {
     }
     /// How many versions of its books the storage has.
     func versions() -> Int { stored("/snapshots/", ".json").count }
+    func versions(_ document: BookDocument) throws -> Int { try stored("books/" + bookID(document) + "/snapshots/", ".json").count }
 }
 
 private extension EditOperation {
@@ -801,6 +879,8 @@ private final class OtherMac {
         guard case .applied = outcome else { throw NotSynced(result: "\(outcome)") }
         _ = try await session.save(within: 10)
     }
+    /// The first edit of a book of ImageFlow 1.1, once its user has said Convert.
+    func convert() async throws { try await session.convert(.convert) }
     func turnOn() async throws { try inSync(await scheduler.turnOn(id, on: storage)) }
     func sync() async throws { try inSync(await scheduler.sync(id)) }
     private func inSync(_ outcome: SyncOutcome) throws { guard case .inSync = outcome.result else { throw NotSynced(result: "\(outcome.result)") } }

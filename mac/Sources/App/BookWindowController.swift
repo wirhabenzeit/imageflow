@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowBookPages
+import ImageFlowLocations
 import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
@@ -19,7 +20,7 @@ struct BookWindowState: Equatable {
     init(book: URL, sheet: String?, bookmark: Data? = nil) {
         self.book = book
         self.sheet = sheet
-        self.bookmark = bookmark ?? (try? book.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+        self.bookmark = bookmark ?? FileBookmark(book, readOnly: false).data
     }
     /// nil for what is no state of a book. The coder is a secure one: it gives only what is of the class that is asked for.
     init?(_ coder: NSCoder) {
@@ -42,10 +43,7 @@ struct BookWindowState: Equatable {
     /// Resolves the saved book at its path or via its bookmark if renamed/moved while closed, refusing anything in the Trash.
     func resolvedBook() -> URL? {
         if let direct = Self.existingFolder(book) { return direct }
-        guard let bookmark else { return nil }
-        var isStale = false
-        guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
-        return Self.existingFolder(resolved)
+        return FileBookmark(data: bookmark, path: book.path).resolve().flatMap { Self.existingFolder($0.url) }
     }
 
     static func existingFolder(_ url: URL) -> URL? {
@@ -199,6 +197,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let emptyBook = EmptyBookView()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
+    let conversionQuestion = ConversionSheet()
     /// What the user was told is not in the book, as it takes no edit.
     var toldNotTaken: Set<String> = []
     /// The book is being drawn for the first time.
@@ -848,6 +847,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
+        conversionQuestion.dismiss?()
         previews.end()
         editorBridge.end()
     }

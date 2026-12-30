@@ -30,7 +30,7 @@ public struct NewBook: Sendable {
                     try BookFiles.write(bytes, to: opened, file)
                 }
             }
-            try copy.write(to: url, approvals: trusted.map { TemplateTrust.adding($0, hash: templateHash, to: nil) }, locations)
+            try copy.write(to: url, allowed: BookAllowances(approvals: trusted.map { TemplateTrust.adding($0, hash: templateHash, to: nil) }), locations)
         }
     }
 }

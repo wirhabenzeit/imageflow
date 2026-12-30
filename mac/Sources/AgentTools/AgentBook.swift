@@ -86,6 +86,14 @@ public actor AgentBook {
         throw AgentFailure("REVISION_CONFLICT", (changed.isEmpty ? "Inputs changed." : "Changed since that revision: \(named).") + " Inspect or check the book again before editing.", AgentMap(details))
     }
 
+    /// Beside `writable`, which is about the folder: the format of the book, and why it cannot be edited as it is, if so. For `list_books` and the summary of `inspect_book`, where `format` is the
+    /// print format.
+    public func format() async -> [(String, AgentValue)] {
+        let number: [(String, AgentValue)] = [("bookFormat", AgentValue(.number(Double(await session.bookFormat))))]
+        guard let question = try? await session.bookToConvert(), !question.isAccepted else { return number }
+        return number + [("editable", AgentValue(.bool(false))), ("notEditable", AgentValue(.text(question.isDeclined ? "CONVERSION_DECLINED" : "CONVERSION_REQUIRED")))]
+    }
+
     // MARK: Reading
 
     var reported = ReportedFindings()
@@ -123,14 +131,15 @@ public actor AgentBook {
     public func inspect(_ asked: InspectBookArguments, by client: AgentCaller, sync: AgentSync? = nil) async throws -> InspectBookResult {
         var result: InspectBookResult
         if asked.view == .elements { result = try await elements(asked) } else {
-            result = try await read { [window] reading in
-                let pictures = asked.view == .sources ? await window.pictures() : [:]
-                return try BookInspector(asked: asked, reading: await self.drawn(reading, for: asked.project), pictures: pictures).result()
+            result = try await read { [window, session] reading in
+                let pictures = asked.view == .sources ? await window.pictures() : [:], locations = await session.sourceLocations
+                return try BookInspector(asked: asked, reading: await self.drawn(reading, for: asked.project), pictures: pictures, locations: locations).result()
             }
         }
         if asked.view == .summary, case .editing(let editor) = await window.state() {
             result.activeEditor = .init(label: editor.label, spread: editor.spread, page: editor.page.flatMap(AgentPageSide.init), field: editor.field)
         }
+        if asked.view == .summary { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + (await format())) }
         let syncState = asked.view == .summary ? await sync?.state() : nil
         if let state = syncState?.value { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("sync", state)]) }
         let findings = result.diagnostics, news = try reported.news(in: findings, for: client.session)
@@ -276,6 +285,11 @@ public actor AgentBook {
             let judged = Judged()
             do {
                 try await ask()
+                if let question = try await session.bookToConvert(), !question.isAccepted {
+                    try await convert(question, request)
+                    // The book as it is now.
+                    continue
+                }
                 let edit: PreparedEdit<Request.Answer>
                 switch try await request.prepare(now.snapshot, WritePlace(session: session, window: window)) {
                 case .done(let answer, isKept: false): return complete(answer, now.snapshot, nil)
@@ -292,7 +306,7 @@ public actor AgentBook {
                     }
                     return .agent(record: record.saved(report, sources: edit.sources), label: edit.savedAs)
                 }, mayCommit: { try wish.check() })
-                switch await queue.request(EditRequest(basedOn: edit.book.revision, edit: .operations(edit.operations), label: edit.label, context: edit.context), terms: terms) {
+                switch await queue.request(EditRequest(basedOn: edit.book.revision, edit: .operations(edit.operations), label: edit.label, context: edit.context), terms: terms, asks: false) {
                 case .applied(let applied):
                     do { return try await done(applied, edit.answer(judged.report), edit.settle, request, record) } catch is Discarded { continue }
                 case .unchanged(_, let history, _):
@@ -303,13 +317,30 @@ public actor AgentBook {
                     try wish.check()
                     if let obstacle = judged.obstacle { throw obstacle }
                     // The book has changed since, which the next round looks into.
-                    if refusal.code == EditRefusal.stale { continue }
+                    if refusal.code == EditRefusal.stale || refusal.code == EditRefusal.conversionRequired { continue }
                     try await explain(refusal)
                 }
             } catch Obstacle.busy(let what) {
                 try await pause(for: what, until: end)
             } catch is Overtaken { continue }
         }
+    }
+    /// A book in a format of ImageFlow 1.1 is converted only as its user has said, here through the agent. Throws unless that was done.
+    private func convert(_ question: BookToConvert, _ request: some BookWrite) async throws {
+        guard !question.isDeclined else {
+            throw AgentFailure("CONVERSION_DECLINED", "The user chose not to have this book edited: it stays in the format of ImageFlow 1.1 (book format \(question.format)). No changes were made. Only the user can change that, with File → Convert Book… in ImageFlow.")
+        }
+        guard let answer = request.conversion else {
+            throw AgentFailure("CONVERSION_REQUIRED", "This book is in a format of ImageFlow 1.1 (book format \(question.format)). Editing it saves it in format \(question.writes), which ImageFlow 1.1 can no longer open or sync. "
+                                   + "Ask the user, then repeat the call with convert: \"in-place\" or convert: \"keep-copy\".",
+                               ["format": AgentValue(.number(Double(question.format))), "writes": AgentValue(.number(Double(question.writes))),
+                                "options": AgentValue(.list([.text("in-place"), .text("keep-copy")])), "copy": AgentValue(.text(ExactString(question.copy.path)))])
+        }
+        do { try await session.convert(answer) } catch BookError.closed { throw AgentFailure.closed } catch {
+            throw AgentFailure("AUTHORING_FAILED", "The book could not be converted, so no changes were made. " + error.localizedDescription)
+        }
+        // The request was made for the same book, so its revision is that of the converted one, also if it is sent again.
+        told.append((request.expectedRevision, await session.current.snapshot.listed))
     }
     private func unchanged<Request: BookWrite>(_ answer: Request.Answer, _ book: BookSnapshot, _ history: BookHistoryState, _ request: Request, _ record: RequestRecord) -> Request.Answer {
         var result = complete(answer, book, history)
@@ -384,6 +415,7 @@ public actor AgentBook {
                 let (report, book) = try await queue.plan(request.edit) { [window] in await request.facts($0, window) }
                 try wish.check()
                 var result = complete(ApplyBookChangesResult(report, isDryRun: true), book, nil)
+                if try await session.bookToConvert() != nil { result.tell("wouldConvert", AgentValue(.bool(true))) }
                 if let current = result.revision, current != request.expectedRevision {
                     (result.revisionMoved, result.notice) = Self.moved(from: request.expectedRevision, to: current)
                 }

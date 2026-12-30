@@ -49,6 +49,7 @@ extension BookEditing {
         try await settleForSources()
         // A text that cannot be saved is better known before a long copying than after it.
         try await settleTexts(keys.map(Self.texts), holds: false)
+        try await readyToEdit()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in
@@ -104,9 +105,9 @@ extension BookEditing {
     /// The edit, if the sources with these keys are still where `seen` has them: a copy of an original that was replaced meanwhile is not to take the new one's place.
     /// `areCurrent`: asked just before the edit, whether the copies are what the originals are now; if not, it has made them anew.
     private func list(_ keys: [String], of seen: BookSnapshot, _ operation: EditOperation, areCurrent: () async throws -> Bool) async throws -> String {
-        let before = OpenBookPictures.places(project: seen.project, photos: seen.photos)
+        let known = await session.sourceLocations, before = OpenBookPictures.places(project: seen.project, photos: seen.photos, known)
         for _ in 0..<5 {
-            let now = await session.current.snapshot, places = OpenBookPictures.places(project: now.project, photos: now.photos)
+            let now = await session.current.snapshot, places = await OpenBookPictures.places(project: now.project, photos: now.photos, session.sourceLocations)
             guard keys.allSatisfy({ places[$0] == before[$0] }) else { throw SourceFailure(errorDescription: "Assets changed while they were copied. Please try again.") }
             guard try await areCurrent() else { continue }
             switch await queue.request(EditRequest(basedOn: now.revision, edit: .operations([operation]), label: "Copy into book", ifStale: .refuse)) {
@@ -125,7 +126,7 @@ extension BookEditing {
     @discardableResult
     public func follow(_ found: [FoundOriginal]) async -> Int {
         guard !found.isEmpty else { return 0 }
-        let now = await session.current.snapshot, places = OpenBookPictures.places(project: now.project, photos: now.photos)
+        let now = await session.current.snapshot, places = await OpenBookPictures.places(project: now.project, photos: now.photos, session.sourceLocations)
         // Located by the user since, or back after all: an app that saves may have moved it aside for a moment.
         let still = found.filter { original in original.from.map { places[original.key] == "linked " + $0 } ?? (places[original.key] != nil) && original.isGone }
         guard !still.isEmpty else { return 0 }

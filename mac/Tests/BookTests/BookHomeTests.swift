@@ -94,7 +94,7 @@ final class BookHomeTests: BookTestCase {
         let id = BookFiles.newName(), target = work.path + "/Copy.imageflow", staged = work.path + "/" + BookCopy.prefix + BookFiles.newName()
         try FileManager.default.copyItem(atPath: folder.path, toPath: staged)
         do {
-            let (_, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: nil, locations)
+            let (_, lock) = try BookClaim.begin(id, at: target, in: staged, allowed: BookAllowances(), locations)
             // While it is at work nobody touches it.
             try await visit(try makeBook("Other.imageflow"))
             XCTAssertTrue(FileManager.default.fileExists(atPath: staged + "/project.json"))
@@ -105,7 +105,7 @@ final class BookHomeTests: BookTestCase {
         XCTAssertFalse(try names().contains(id))
 
         try FileManager.default.copyItem(atPath: folder.path, toPath: staged)
-        _ = try BookClaim.begin(id, at: target, in: staged, approvals: nil, locations)
+        _ = try BookClaim.begin(id, at: target, in: staged, allowed: BookAllowances(), locations)
         rename(staged, target)
         try await visit(try makeBook("Fourth.imageflow"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: target))

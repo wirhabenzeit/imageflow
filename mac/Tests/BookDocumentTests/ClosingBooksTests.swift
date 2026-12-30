@@ -189,6 +189,7 @@ final class ClosingBooksTests: XCTestCase {
 
     private struct Rules: BookRules {
         func validate(_ book: BookSnapshot) async throws {}
+        func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             BookChange(edits: ["texts/a.md": .write(commands)], label: "Write")
         }

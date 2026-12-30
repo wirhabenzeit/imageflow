@@ -28,9 +28,8 @@ final class BookInspectionTests: AgentToolsTestCase {
         }
         try? files.removeItem(at: folder.appendingPathComponent("photos"))
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/shared/photos"), to: folder.appendingPathComponent("photos"))
-        for (name, key) in [("project.json", "project"), ("photos.json", "photos")] {
-            try Data(try XCTUnwrap(all.string(key)).utf8).write(to: folder.appendingPathComponent(name))
-        }
+        let converted = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(all.string("project")).utf8), photos: Array(XCTUnwrap(all.string("photos")).utf8)))
+        for (name, bytes) in [("project.json", converted.project), ("photos.json", converted.photos)] { try Data(bytes).write(to: folder.appendingPathComponent(name)) }
         let template = try XCTUnwrap(all.object("template"))
         let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         let book = try await open(folder, Declared(declarations))
@@ -76,6 +75,8 @@ final class BookInspectionTests: AgentToolsTestCase {
             let revision = await book.revision
             let answer = try await ask(book, try XCTUnwrap(step.string("tool")), try XCTUnwrap(step.object("args")))
             var given = try XCTUnwrap(answer.value.record, what)
+            // What the book's own format is, which that app does not say.
+            if given["bookFormat"] != nil { given = given.removing(["bookFormat"]) }
             if given["project"] != nil { given.set("project", .text(given["project"]?.text?.text == book.handle ? "HANDLE" : "?")) }
             if given["revision"] != nil { given.set("revision", .text(given["revision"]?.text?.text == revision ? "REVISION" : "?")) }
             if given["root"] != nil { given.set("root", .text(given["root"]?.text?.text == root ? "ROOT" : "?")) }

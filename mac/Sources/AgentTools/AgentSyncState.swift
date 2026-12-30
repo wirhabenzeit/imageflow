@@ -28,6 +28,7 @@ struct AgentSyncState {
         case inSync = "in-sync", toFetch = "to-fetch", toSend = "to-send", diverged, arriving, interrupted, needsUpdate = "needs-update", unavailable, removed, syncing, unknown
     }
     let name: Name, detail: String?
+    static let convertedElsewhere = "Another Mac saved this book in a new format, and this Mac has changes of its own. They sync once this book is converted, too. Ask the user to click “Converted on another Mac” in the status bar."
     private let status: BookSyncStatus, isAutomatic: Bool
 
     /// nil for a book that does not sync here. `isAsSynced`: nothing waits to be sent, as `SyncScheduler.isAsSynced` says it: the status may hear of an edit later. `decisionWaits`: what was decided about its conflicts is still to be carried out.
@@ -57,6 +58,7 @@ struct AgentSyncState {
         case .failed(let reason): return (.unavailable, reason)
         case .waitingForNetwork: return (.unavailable, "This Mac is offline.")
         case .signInNeeded: return (.unavailable, "The user has to sign in to iCloud in System Settings.")
+        case .convertedElsewhere: return (.unavailable, Self.convertedElsewhere)
         case .question: return (.unavailable, "ImageFlow has to know first whether this folder is the book it knows, or a copy. Ask the user to click “Which book is this?” in the status bar.")
         }
     }

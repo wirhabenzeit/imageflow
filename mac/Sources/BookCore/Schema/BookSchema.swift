@@ -1,40 +1,50 @@
 import Foundation
 
-/// `projectSchema` and `photoIndexSchema` of src/project.ts. Those are zod schemas, and the app saves what they return, so
-/// this returns the same: known keys in the schema's order, defaults filled in, keys of a newer app kept after them in
-/// the order they came, `title` trimmed, `schemaVersion` computed anew.
+/// Reads and checks the two files of a book. What it returns is what is saved, as with the zod schemas of src/project.ts that it was made after: known keys in the schema's order, defaults
+/// filled in, keys of a newer app kept after them in the order they came, `title` trimmed.
 ///
-/// A document is accepted here when it is there (the `schema` cases of the tests). The error names the same place, but
-/// not always in zod's words.
+/// A document of formats 1 to 7 is accepted when it is there (the `schema` cases of the tests). The error names the same place, but not always in zod's words.
 public enum BookSchema {
-    /// `bookFormatVersion`.
-    public static let newestFormat = 7
+    /// The one that is written.
+    public static let newestFormat = 8
+    /// What a book may say it `requires`: features that a version without them must not edit. There are none yet.
+    static let knownFeatures: Set<ExactString> = []
 
-    /// `loadProject`: what the app holds after reading the two files.
+    /// What the app holds after reading the two files, in the shape of the newest format whichever one they have. Formats 1 to 7 are read as `loadProject` of the Electron app does
+    /// (`LegacySchema`), and then converted.
     public static func load(project: [UInt8], photos: [UInt8]) throws -> BookManifests {
-        let photos = try parsePhotos(readFile(photos, "photos.json"))
-        return BookManifests(project: withFormat(try parseProject(readFile(project, "project.json")), photos), photos: photos)
+        let photos = try readFile(photos, "photos.json"), project = Result { try readFile(project, "project.json") }
+        if case .success(let written) = project, !isLegacy(written) {
+            return BookManifests(project: try parseProject(written), photos: try parsePhotos(photos))
+        }
+        let index = try LegacySchema.parsePhotos(photos)
+        return try LegacyConversion.converted(LegacyBook(project: LegacySchema.withFormat(try LegacySchema.parseProject(project.get()), index), photos: index))
     }
-    private static func readFile(_ bytes: [UInt8], _ file: String) throws -> JSON {
+    /// Whether project.json is of one of the formats 1 to 7, or of none.
+    static func isLegacy(_ project: JSON) -> Bool { !(project.object?.number("schemaVersion").map { $0 > Double(LegacySchema.newestFormat) } ?? false) }
+    static func readFile(_ bytes: [UInt8], _ file: String) throws -> JSON {
         do { return try JSONParser.parse(bytes) } catch let error as JSONError { throw DocumentError(.unreadable(error.reason), at: [file]) }
     }
 
-    /// `parseDocument(projectSchema, value)`. The format is that of the project alone (`withFormat`).
-    public static func parseProject(_ value: JSON) throws -> JObject {
-        if let version = value.object?.number("schemaVersion"), isNewerFormat(value.object?["schemaVersion"]) {
-            throw DocumentError(.newerFormat(Int(min(version, 1e9))), at: ["project.json"])
-        }
+    /// Refuses what is not of the newest format.
+    static func parseProject(_ value: JSON) throws -> JObject {
+        try refuseNewer(value, than: newestFormat)
         return try inside("project.json") {
             try checkReservedKeys(value)
-            let project = try projectShape(value)
-            project["schemaVersion"] = .number(Double(format(of: project)))
-            return project
+            if let features = value.object?["requires"] {
+                guard let names = features.array?.strings, names.count == features.array?.items.count else { throw DocumentError("Invalid input: expected a list of names", at: ["requires"]) }
+                if let unknown = names.first(where: { !knownFeatures.contains(ExactString($0)) }) { throw DocumentError(.unknownFeature(unknown)) }
+            }
+            return try projectShape(value, projectFields)
         }
     }
-    /// Whether a `schemaVersion` is that of a newer app.
-    static func isNewerFormat(_ version: JSON?) -> Bool { version?.number.map { $0.isFinite && $0 == $0.rounded() && $0 > Double(newestFormat) } ?? false }
-    /// `parseDocument(photoIndexSchema, value)`.
-    public static func parsePhotos(_ value: JSON) throws -> JObject {
+    static func refuseNewer(_ project: JSON, than newest: Int) throws {
+        if let version = project.object?.number("schemaVersion"), isFormat(project.object?["schemaVersion"], newerThan: newest) {
+            throw DocumentError(.newerFormat(Int(min(version, 1e9))), at: ["project.json"])
+        }
+    }
+    static func isFormat(_ version: JSON?, newerThan newest: Int) -> Bool { version?.number.map { $0.isFinite && $0 == $0.rounded() && $0 > Double(newest) } ?? false }
+    static func parsePhotos(_ value: JSON) throws -> JObject {
         try inside("photos.json") {
             try checkReservedKeys(value)
             return try read(value, as: photosShape)
@@ -63,30 +73,6 @@ public enum BookSchema {
             return .list(zip(array.items, source.items).map { inWrittenOrder($0, $1) })
         }
         return parsed
-    }
-
-    // MARK: The book format
-
-    /// `bookFormatOf`: the oldest format that holds everything in the project, and in the photo index if given.
-    static func format(of project: JObject, photos: JObject? = nil) -> Int {
-        let spreads = (project.array("spreads")?.items ?? []).compactMap(\.object)
-        func states(_ spread: JObject) -> [JObject] { [spread] + PageSide.allCases.compactMap { spread.object("pages")?.object($0.rawValue) } }
-        func isTurned(_ box: JObject?) -> Bool { box?.has("rotation") == true || box?.has("mirror") == true }
-        func hasTurnedBox(_ state: JObject) -> Bool { state.object("boxes")?.allValues.contains { isTurned($0.object) } ?? false }
-        if spreads.contains(where: { states($0).contains { $0.object("sets")?.isEmpty == false } }) { return 7 }
-        if project.object("texts")?.allValues.contains(where: { $0.object?.string("dialect")?.isEmpty == false }) == true { return 6 }
-        let displaced = spreads.flatMap { $0.array("displaced")?.items ?? [] }.map { $0.object?.object("state") }
-        if project.object("cover").map(hasTurnedBox) == true || spreads.contains(where: { states($0).contains(where: hasTurnedBox) })
-            || displaced.contains(where: isTurned) { return 5 }
-        if photos?.allValues.contains(where: { $0.object?.string("path") == nil }) == true { return 4 }
-        if project.has("cover") { return 3 }
-        return spreads.contains { $0.has("pages") || $0.has("split") || $0.has("displaced") } ? 2 : 1
-    }
-    /// `withBookFormat`: the project, marked with the format that it needs together with its photo index.
-    static func withFormat(_ project: JObject, _ photos: JObject) -> JObject {
-        let marked = project.shallowCopy()
-        marked["schemaVersion"] = .number(Double(format(of: project, photos: photos)))
-        return marked
     }
 
     // MARK: Keys
@@ -126,10 +112,69 @@ public enum BookSchema {
     private static func reserved(_ key: String, _ path: [String]) -> DocumentError { DocumentError("The key \(key) is reserved. Remove it.", at: path) }
 }
 
-/// The two files of a book, parsed.
+/// The two files of a book in the newest format, parsed.
 public struct BookManifests {
-    public let project: JObject
-    public let photos: JObject
+    public let project: JObject, photos: JObject
+    /// Of a book that was read from an older format: what it said of this Mac.
+    public let locations: LegacyLocations
+    init(project: JObject, photos: JObject, locations: LegacyLocations = LegacyLocations()) { (self.project, self.photos, self.locations) = (project, photos, locations) }
+}
+
+/// The two files of a book in one of the formats 1 to 7, as they were saved until 1.2.0-beta.1 and as version 2 of the sync format carries them.
+public struct LegacyBook {
+    public let project: JObject, photos: JObject
+}
+
+/// `projectSchema` and `photoIndexSchema` of src/project.ts. They never change again: a book of these formats, and a commit of version 2 of the sync format, is read by them for good.
+public enum LegacySchema {
+    public static let newestFormat = 7
+
+    /// `loadProject`
+    public static func load(project: [UInt8], photos: [UInt8]) throws -> LegacyBook {
+        let photos = try parsePhotos(BookSchema.readFile(photos, "photos.json"))
+        return LegacyBook(project: withFormat(try parseProject(BookSchema.readFile(project, "project.json")), photos), photos: photos)
+    }
+    /// `parseDocument(projectSchema, value)`. The format is that of the project alone (`withFormat`).
+    public static func parseProject(_ value: JSON) throws -> JObject {
+        try BookSchema.refuseNewer(value, than: newestFormat)
+        return try inside("project.json") {
+            try BookSchema.checkReservedKeys(value)
+            let project = try projectShape(value, legacyProjectFields)
+            project["schemaVersion"] = .number(Double(format(of: project)))
+            return project
+        }
+    }
+    /// `parseDocument(photoIndexSchema, value)`.
+    public static func parsePhotos(_ value: JSON) throws -> JObject {
+        try inside("photos.json") {
+            try BookSchema.checkReservedKeys(value)
+            return try read(value, as: legacyPhotosShape)
+        }
+    }
+    /// Whether a `schemaVersion` is that of a newer format than these.
+    static func isNewerFormat(_ version: JSON?) -> Bool { BookSchema.isFormat(version, newerThan: newestFormat) }
+
+    /// `bookFormatOf`: the oldest format that holds everything in the project, and in the photo index if given.
+    static func format(of project: JObject, photos: JObject? = nil) -> Int {
+        let spreads = (project.array("spreads")?.items ?? []).compactMap(\.object)
+        func states(_ spread: JObject) -> [JObject] { [spread] + PageSide.allCases.compactMap { spread.object("pages")?.object($0.rawValue) } }
+        func isTurned(_ box: JObject?) -> Bool { box?.has("rotation") == true || box?.has("mirror") == true }
+        func hasTurnedBox(_ state: JObject) -> Bool { state.object("boxes")?.allValues.contains { isTurned($0.object) } ?? false }
+        if spreads.contains(where: { states($0).contains { $0.object("sets")?.isEmpty == false } }) { return 7 }
+        if project.object("texts")?.allValues.contains(where: { $0.object?.string("dialect")?.isEmpty == false }) == true { return 6 }
+        let displaced = spreads.flatMap { $0.array("displaced")?.items ?? [] }.map { $0.object?.object("state") }
+        if project.object("cover").map(hasTurnedBox) == true || spreads.contains(where: { states($0).contains(where: hasTurnedBox) })
+            || displaced.contains(where: isTurned) { return 5 }
+        if photos?.allValues.contains(where: { $0.object?.string("path") == nil }) == true { return 4 }
+        if project.has("cover") { return 3 }
+        return spreads.contains { $0.has("pages") || $0.has("split") || $0.has("displaced") } ? 2 : 1
+    }
+    /// `withBookFormat`: the project, marked with the format that it needs together with its photo index.
+    static func withFormat(_ project: JObject, _ photos: JObject) -> JObject {
+        let marked = project.shallowCopy()
+        marked["schemaVersion"] = .number(Double(format(of: project, photos: photos)))
+        return marked
+    }
 }
 
 /// The result of a shape that returns an object.
@@ -271,9 +316,18 @@ private let spreadFields: [Field] = [Field("id", identifier), Field("definition"
 
 /// zod counts the code points of a string for `max`.
 private let dialect = only("Invalid input") { $0.string.map { (1...64).contains($0.unicodeScalars.count) } ?? false }
-private let linkedText = object([Field("path", text), Field("linked", onlyTrue), .optional("dialect", dialect)])
+/// What an entry has under `linked`. A name that breaks the rule is no reason to refuse a book: nothing is read by it, and it is not shown (`SourceLocator.name`).
+private let linked = object([.optional("name", text)])
+private let packagePath: Shape = { value in
+    guard let path = value.string else { throw DocumentError("Invalid input: expected string") }
+    if path.begins(with: "/") { throw DocumentError("A path is one in the book's folder.") }
+    return value
+}
+private let linkedText = object([Field("linked", linked), .optional("dialect", dialect)])
+private let linkedFile = object([Field("linked", linked)])
+private let legacyLinkedText = object([Field("path", text), Field("linked", onlyTrue), .optional("dialect", dialect)])
 private let dialectText = object([Field("path", text), Field("dialect", dialect)])
-private let linkedFile = object([Field("path", text), Field("linked", onlyTrue)])
+private let legacyLinkedFile = object([Field("path", text), Field("linked", onlyTrue)])
 /// A path in the book, or the first of the shapes that fits.
 private func reference(_ shapes: Shape...) -> Shape {
     { value in
@@ -282,18 +336,34 @@ private func reference(_ shapes: Shape...) -> Shape {
         throw DocumentError("Invalid input")
     }
 }
-private let textReference = reference(linkedText, dialectText)
-private let textsShape = record { value in
-    do { return try textReference(value) } catch {
+private let legacyTextReference = reference(legacyLinkedText, dialectText)
+private let legacyTextsShape = record { value in
+    do { return try legacyTextReference(value) } catch {
         // Where only the length of the dialect is wrong, zod names that, unless either shape could be meant.
         guard let text = value.object, text["dialect"]?.string != nil, text["linked"]?.bool != true else { throw error }
         let shorter = text.shallowCopy()
         shorter["dialect"] = .string("x")
-        guard (try? textReference(.object(shorter))) != nil else { throw error }
+        guard (try? legacyTextReference(.object(shorter))) != nil else { throw error }
         throw DocumentError("It has to be 1 to 64 characters long.", at: ["dialect"])
     }
 }
-private let filesShape = record(reference(linkedFile))
+private let legacyFilesShape = record(reference(legacyLinkedFile))
+
+/// A text or a file is a path in the book, `{ "linked": … }`, or a path with what else is said of a text. Never both.
+private func current(_ linked: @escaping Shape, _ package: Shape?) -> Shape {
+    record { value in
+        if value.string != nil { return try packagePath(value) }
+        guard let entry = value.object else { throw DocumentError("Invalid input") }
+        if entry.has("linked") {
+            if entry.has("path") { throw DocumentError("A linked source has no path.", at: ["path"]) }
+            return try linked(value)
+        }
+        guard let package else { throw DocumentError("Invalid input") }
+        return try package(value)
+    }
+}
+private let textsShape = current(linkedText, object([Field("path", packagePath), Field("dialect", dialect)]))
+private let filesShape = current(linkedFile, nil)
 
 /// zod's `z.uuid()`: in either case, but for the one of only f, which is lower case.
 func isUUID(_ s: String) -> Bool {
@@ -306,15 +376,17 @@ func isUUID(_ s: String) -> Bool {
 /// A SHA-256 as the app writes one.
 func isHash(_ s: String) -> Bool { s.utf8.count == 64 && s.utf8.allSatisfy { isDigit($0) || ($0 >= 0x61 && $0 <= 0x66) } }
 
-private let projectFields: [Field] = [
-    Field("schemaVersion", only("Invalid input") { value in (1...BookSchema.newestFormat).contains { Double($0) == value.number } }),
+private let projectFields = fieldsOfProject(formats: BookSchema.newestFormat...BookSchema.newestFormat, texts: textsShape, files: filesShape)
+private let legacyProjectFields = fieldsOfProject(formats: 1...LegacySchema.newestFormat, texts: legacyTextsShape, files: legacyFilesShape)
+private func fieldsOfProject(formats: ClosedRange<Int>, texts: @escaping Shape, files: @escaping Shape) -> [Field] { [
+    Field("schemaVersion", only("Invalid input") { value in formats.contains { Double($0) == value.number } }),
     Field("title", label), .optional("bookId", only("Invalid UUID") { $0.string.map(isUUID) ?? false }), .optional("importMode", oneOf(["copy", "link"])),
     Field("template", object([Field("id", identifier), Field("version", label), .optional("hash", only("Invalid string") { $0.string.map(isHash) ?? false })])),
-    .optional("format", identifier), .filled("params", values), .filled("texts", textsShape), .filled("files", filesShape),
-    .optional("cover", coverShape), Field("spreads", list(spreadShape))]
+    .optional("format", identifier), .filled("params", values), .filled("texts", texts), .filled("files", files),
+    .optional("cover", coverShape), Field("spreads", list(spreadShape))] }
 
-private func projectShape(_ value: JSON) throws -> JObject {
-    let project = try readFields(value, projectFields)
+private func projectShape(_ value: JSON, _ fields: [Field]) throws -> JObject {
+    let project = try readFields(value, fields)
     var ids = Set<ExactString>()
     for spread in project.array("spreads")?.items ?? [] {
         guard let id = spread.object?.string("id"), ids.insert(ExactString(id)).inserted else { throw DocumentError("Spread IDs must be unique.", at: ["spreads"]) }
@@ -322,13 +394,21 @@ private func projectShape(_ value: JSON) throws -> JObject {
     return project
 }
 
-private let photoFields: [Field] = [.optional("path", text), .optional("linked", flag)] + ["caption", "title", "credit", "altText"].map { .optional($0, text) }
+private let photoTexts: [Field] = ["caption", "title", "credit", "altText"].map { .optional($0, text) }
     + ["captured", "location", "camera"].map { field in .optional(field) { _ in throw DocumentError("\(field) is read from the photo file and is read-only. Remove it from photos.json.") } }
+private let photoFields: [Field] = [.optional("path", packagePath), .optional("linked", linked)] + photoTexts
+private let legacyPhotoFields: [Field] = [.optional("path", text), .optional("linked", flag)] + photoTexts
+private let unreadableSource = DocumentError("This photo has no path and names no source this version of ImageFlow can read. If a newer version of ImageFlow saved it, update ImageFlow to open it.", at: ["path"])
 
+private let legacyPhotosShape = record { value in
+    let photo = try readFields(value, legacyPhotoFields)
+    if LegacyLocator(photo) == nil { throw unreadableSource }
+    return .object(photo)
+}
 private let photosShape = record { value in
     let photo = try readFields(value, photoFields)
-    if SourceLocator(photo) == nil {
-        throw DocumentError("This photo has no path and names no source this version of ImageFlow can read. If a newer version of ImageFlow saved it, update ImageFlow to open it.", at: ["path"])
-    }
+    guard let locator = SourceLocator(photo) else { throw unreadableSource }
+    if case .linked = locator, photo.has("path") { throw DocumentError("A linked source has no path.", at: ["path"]) }
+    if photo.object("photos")?.has("local") == true { throw DocumentError("What this Mac calls a photo is not kept in the book.", at: ["photos", "local"]) }
     return .object(photo)
 }

@@ -85,8 +85,8 @@ class AppTestCase: XCTestCase {
     /// a class names those it is about, and asks for all of them only where their number matters.
     class var sheets: Set<String>? { ["title", "contents", "coast", "notebook", "weather", "closing"] }
 
-    /// A copy of the starter book with `sheets`. `change`: of its project.json.
-    func starterBook(_ name: String = "Book", change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
+    /// A copy of the starter book with `sheets`. `change`: of its project.json. `isLegacy`: as ImageFlow 1.1 has it, so that the first edit asks.
+    func starterBook(_ name: String = "Book", isLegacy: Bool = false, change: (inout [String: Any]) -> Void = { _ in }) throws -> URL {
         let book = folder.appendingPathComponent(name + ".imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: Self.leanStarter.get(), to: book)
         var project = try self.project(of: book)
@@ -99,10 +99,30 @@ class AppTestCase: XCTestCase {
         // As every book has it that ImageFlow has written.
         project["bookId"] = UUID().uuidString.lowercased()
         try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: book.appendingPathComponent("project.json"))
+        if !isLegacy { try convert(book) }
         return book
+    }
+    /// A book of formats 1 to 7 in format 8, before it is opened: its first edit asks nothing.
+    func convert(_ book: URL) throws {
+        let converted = try XCTUnwrap(LegacyConversion.files(project: Array(Data(contentsOf: book.appendingPathComponent("project.json"))), photos: Array(Data(contentsOf: book.appendingPathComponent("photos.json")))))
+        try Data(converted.project).write(to: book.appendingPathComponent("project.json"))
+        try Data(converted.photos).write(to: book.appendingPathComponent("photos.json"))
     }
     func project(of book: URL) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: book.appendingPathComponent("project.json"))) as? [String: Any])
+    }
+
+    /// Where a photo, text or file is by its entry: its path in the book, or the name of a linked one.
+    func place(_ entry: Any?) -> String? {
+        let fields = entry as? [String: Any]
+        return entry as? String ?? fields?["path"] as? String ?? (fields?["linked"] as? [String: Any])?["name"] as? String
+    }
+
+    /// Where a linked file is missing from when it is put there, and back when it is put back: one that is only moved is followed.
+    func trash() throws -> URL {
+        let place = folder.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        return place
     }
 
     /// Opens a book as the Finder does, and waits until it can be edited.

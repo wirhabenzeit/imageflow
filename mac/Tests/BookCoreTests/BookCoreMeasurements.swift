@@ -52,7 +52,7 @@ final class BookCoreMeasurements: XCTestCase {
         let base = try version { _ in }, local = try version { try $0.apply(edits[0].1(1)) }, remote = try version { try $0.apply(edits[2].1(0)) }
         measure("merge of two edits", 20) { _ in XCTAssertTrue(try mergeBooks(base: base, local: local, remote: remote).conflicts.isEmpty) }
 
-        let manifests = try BookSchema.load(project: project, photos: photos), digest = FileReading.digest(String(repeating: "a", count: 64))
+        let manifests = try LegacySchema.load(project: project, photos: photos), digest = FileReading.digest(String(repeating: "a", count: 64))
         let files = Dictionary(uniqueKeysWithValues: SyncState.ownedFiles(of: manifests.project).map { (ExactString($0), digest) })
         measure("the revision for sync", 20) { _ in _ = try SyncState(manifests, files: files, template: [:]) }
         let state = try SyncState(manifests, files: files, template: [:]), snapshot = try state.snapshot(following: [])

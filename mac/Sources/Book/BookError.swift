@@ -28,6 +28,10 @@ public enum BookError: Error, Equatable {
     /// The folder, a manifest or `texts/` cannot be written: a disk or folder without permission, or locked in Finder. The
     /// app opens the book read-only instead.
     case notWritable(String)
+    /// The book is in a format of ImageFlow 1.1, and the user has not said yet whether it may be saved in the newest one: `BookSession.convert` has their answer.
+    case conversionUndecided
+    /// The same, and the user has said that it may not.
+    case conversionDeclined
     /// The edit was computed against a revision that is no longer the current one.
     case staleRevision
     /// The rules returned something the store does not write.
@@ -86,6 +90,8 @@ extension BookError: LocalizedError {
         case .alreadyOpen: return "This book is already open for editing in another ImageFlow session."
         case .readOnly: return "This book is open for reading only."
         case .notWritable(let name): return "\(name) cannot be changed. You may not have permission, or it is locked."
+        case .conversionUndecided: return "This book has to be saved in a new format before it can be edited. It was not changed."
+        case .conversionDeclined: return "This book is kept in the format of ImageFlow 1.1, as you chose, and cannot be edited in this version."
         case .staleRevision: return "The book changed. Try again using the current book."
         case .invalidChange(let reason): return "The edit was not applied. " + reason
         case .changedOutside(let paths): return "The book changed on disk (\(paths.joined(separator: ", "))). Nothing was saved."
@@ -133,6 +139,7 @@ extension BookError {
         case .alreadyOpen: return "Go to the window that shows it, or quit the other ImageFlow and try again."
         case .readOnly: return "To change it, make a copy, or allow writing to the folder in the Finder and open it again."
         case .notWritable: return "Check Sharing & Permissions and Locked in the Finder’s Get Info window. You can also save a copy elsewhere."
+        case .conversionUndecided, .conversionDeclined: return "Choose File → Convert Book… to edit it."
         case .unresolvedConflict: return "Your version is still here, and the other one is on the disk. Nothing is saved until you have chosen."
         case .missing: return "Connect the disk again, or bring the folder back from the Trash. You can also save the texts and the layout as a book elsewhere."
         case .stillThere: return "Open the other folder as a book of its own, or move this one to the Trash first."

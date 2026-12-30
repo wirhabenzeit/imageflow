@@ -1,5 +1,3 @@
-import { commitHeaderSchema, stateBlobSchema } from '../src/sync-snapshot';
-import type { CommitHeader, StateBlob } from '../src/sync-snapshot';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
@@ -11,6 +9,7 @@ import { compileBook, packageBook, type CompiledBook, type PreviewRecord } from 
 import { isNetworkOrigin } from './policy';
 import { renderAt } from './origins';
 import { mergeBookCache, type BookCache } from './sync-cache';
+import { isNewer, newerReason, readHeader, readState, type Header } from './sync-format';
 
 /*
  * A read-only viewer of the books a user syncs to iCloud (#440), straight from the browser with CloudKit JS: no server.
@@ -227,9 +226,11 @@ const imageUrl = async (record: CKRecord, type = 'image/jpeg') => {
 
 // ---- Library
 
-type Book = { bookId: string; records: number; tips: CommitHeader[] };
+/** `newer`: a newer ImageFlow saved the book, and what this page could show of it would be out of date. */
+type Book = { bookId: string; records: number; tips: Header[]; newer: boolean };
 let userRecordName = '';
-const cacheKey = (bookId: string) => `imageflow-viewer/${environment}/${userRecordName}/${bookId}`;
+// The number changes with the versions of the sync format that are read: a cache of before has left out commits it did not know.
+const cacheKey = (bookId: string) => `imageflow-viewer/3/${environment}/${userRecordName}/${bookId}`;
 const loadCache = (bookId: string): BookCache | undefined => { try { return JSON.parse(localStorage.getItem(cacheKey(bookId)) ?? 'null') ?? undefined; } catch { return undefined; } };
 const saveCache = (bookId: string, cache: BookCache) => { try { localStorage.setItem(cacheKey(bookId), JSON.stringify(cache)); } catch (error) { log(`cache not saved: ${describe(error)}`); } };
 const isCommit = (name: string) => /^snapshots\/[^/]+\.json$/.test(name);
@@ -248,16 +249,18 @@ async function readBook(bookId: string): Promise<Book> {
   }
   const commits = feed.changed.map((record) => record.recordName).filter(isCommit);
   const fetched = commits.length ? await timed(`${commits.length} new commit headers of ${id}`, () => fetchRecords(bookId, commits)) : new Map<string, CKRecord>();
-  const parsedCommits = new Map<string, CommitHeader>();
-  let complete = true;
+  const parsedCommits = new Map<string, Header>();
+  let complete = true, newer = false;
   for (const name of commits) {
     const record = fetched.get(name);
     if (!record) { complete = false; log(`${id}: commit ${name} missing from fetch; keeping previous change token`); continue; }
     try {
-      const parsed = commitHeaderSchema.safeParse(await recordJson(record));
-      if (parsed.success) parsedCommits.set(name, parsed.data);
-      // Schema mismatches (e.g. a newer ImageFlow) never resolve on retry: log and still advance the change token.
-      else log(`${id}: commit ${name} unreadable (newer ImageFlow?)`);
+      const header = readHeader(await recordJson(record));
+      // The token stays, so that the page finds the commit again once it can read it.
+      if (header === 'newer') { newer = true; complete = false; log(`${id}: commit ${name} is a newer ImageFlow's`); }
+      else if (header) parsedCommits.set(name, header);
+      // A damaged one never resolves on retry: log and still advance the change token.
+      else log(`${id}: commit ${name} is damaged`);
     } catch (error) {
       complete = false;
       log(`${id}: commit ${name} failed (${describe(error)})`);
@@ -271,7 +274,7 @@ async function readBook(bookId: string): Promise<Book> {
   );
   log(`${id}: ${feed.changed.length} changed and ${feed.deleted.length} deleted records in ${feed.pages} pages, ${merged.records} records${complete ? '' : ' (incomplete)'}`);
   if (merged.cache) saveCache(bookId, merged.cache);
-  return { bookId, records: merged.records, tips: merged.tips };
+  return { bookId, records: merged.records, tips: merged.tips, newer: newer || merged.tips.some(isNewer) };
 }
 
 // The books listed, and the book the address names: `#book/<id>`, so a book can be reloaded, linked and left with Back.
@@ -467,9 +470,8 @@ async function showBook(book: Book) {
   const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
   if (!record) { status('The state of this book has not arrived yet.'); return; }
   const raw = await recordJson(record);
-  const parsed = stateBlobSchema.safeParse(raw);
-  if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); reading it anyway');
-  const state = (parsed.success ? parsed.data : raw) as StateBlob;
+  const state = book.newer ? undefined : readState(raw, log);
+  if (!state) { status(newerReason); return; }
   const facts = Object.entries(state.assetsMeta?.assets ?? {});
   log(`state: ${Object.keys(state.photos ?? {}).length} photos, ${facts.length} facts, ${Object.keys(state.proxies ?? {}).length} previews, ${Object.keys(state.content ?? {}).length} content files`);
 
@@ -781,15 +783,16 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
         log('check before open: ' + describe(error));
       }
     }
+    if (activeBook.newer) throw Object.assign(new Error('newer'), { reason: newerReason });
     const name = `content/${tip.stateDigest}`;
     const record = (await timed('state blob', () => fetchRecords(activeBook.bookId, [name]))).get(name);
     if (!record) throw Object.assign(new Error('not uploaded'), { reason: 'This book has not finished uploading from your Mac yet. Open it in ImageFlow and let it sync.' });
     const raw = await recordJson(record);
     if (replaced()) return;
-    const parsed = stateBlobSchema.safeParse(raw);
-    if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); trying anyway');
+    const state = readState(raw, log);
+    if (!state) throw Object.assign(new Error('newer'), { reason: newerReason });
     let compiled: CompiledBook | undefined = await compileBook(
-      activeBook.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, tip.stateDigest.slice(0, 12),
+      activeBook.bookId, state, { bytes: recordsBytes, log }, tip.stateDigest.slice(0, 12),
     );
     if (replaced()) { compiled = undefined; return; }
 

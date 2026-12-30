@@ -1,6 +1,6 @@
 # 0020: Sync format 3: a snapshot is the book, and each version is read by its own rule
 
-Status: proposed, 2026-12-29 (#805, part of #801). Ships together with [0019](0019-book-format-8-source-locations.md) (book format 8); neither is released alone. Builds on [0010](0010-sync-revisions-and-cloud-assets.md) (snapshots, the portable book-state revision, canonical JSON), [0012](0012-sync-backend-and-library.md) (the object store, the remote layout, commit header version 2), [0015](0015-external-text-sources.md) (the mirror in a snapshot) and [0018](0018-native-app-swift-session.md) (the merge in Swift). On acceptance it amends 0010 and 0012 in the points listed under [What changes](#what-changes).
+Status: accepted and implemented, 2026-12-30 (#805, part of #801; proposed the day before), with the recommendations under [Open questions](#open-questions-for-the-maintainer); [Built differently](#built-differently) has what the code does otherwise. Ships together with [0019](0019-book-format-8-source-locations.md) (book format 8); neither is released alone. Builds on [0010](0010-sync-revisions-and-cloud-assets.md) (snapshots, the portable book-state revision, canonical JSON), [0012](0012-sync-backend-and-library.md) (the object store, the remote layout, commit header version 2), [0015](0015-external-text-sources.md) (the mirror in a snapshot) and [0018](0018-native-app-swift-session.md) (the merge in Swift). On acceptance it amends 0010 and 0012 in the points listed under [What changes](#what-changes).
 
 Decided on 2026-12-29 (#801) and taken as given: a book that 1.2 has pushed is not pulled by the Electron app, which refuses its commit header (`NewerSyncFormatError`, `src/sync-snapshot.ts`).
 
@@ -175,7 +175,7 @@ and `rev3` hashes
 {"content":{…},"photos":{"p1":{"caption":"Harbour","linked":{}}},"project":{…,"texts":{"intro":"texts/intro.md","notes":{"linked":{}}},…},"version":"imageflow-book-state-2"}
 ```
 
-`rev3 = b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43`. (Computed from the definition in section 4 with a script; no code in the app computes it yet.)
+`rev3 = b50ea885e708c90d3e62cdf681c050d15304d8c8e975c73d38b96911b8159f43`. (Computed from the definition in section 4 with a script; `v3/revision.json` holds the app to it.)
 
 Now the questions that come up:
 
@@ -308,7 +308,29 @@ Read in the code of 1.1 as it is on `main` after #802 (#823), not run for this r
 - Sharing a book with another person (#440), which this layout leaves possible.
 - The rules of the book schema that exist because of JavaScript (reserved keys, the names every object has: `BookSchema.inheritedNames`). They say what a valid book is in every format and are not part of the sync format.
 
+## Built differently
+
+- **A state is compared by the rules of both versions**, not only by that of the commit's: `SyncState.isNamed(by:)` asks whether the revision it is given is one that the state has by any rule. The revisions are digests of texts that begin with the version's own tag, so none is another's by accident, and whoever compares need not know which version the commit has.
+- **The version 2 code is not under one name.** `SyncVersion` says which rule applies, and the files hold both: `StateRevision.inVersion2`, `.inVersion3` and `.ofBetaMerge`, `CommitHeader`, `StateBlob` and `SyncSchema` by version. `PortableManifests` and `StagedSnapshot` serve version 2 alone.
+- **A line that has a version 3 commit anywhere is a converted one.** Every version this Mac then makes of the book is version 3, also where the tip is one of version 2.
+- **A book that has nothing of its own is found by the content**, as before: the state last synced, or that of a tip. A legacy book that lacks a text it refers to counts as changed, and is asked about.
+- **What sync leaves for the user to be told** (`home.json`, `convertedBySync`) is written with `locations.json`, before the book is touched. Both say nothing about a book that is still legacy, so a cut leaves one that means what it did. The notice is said once in the line at the bottom of the window, on the next opening for a book that was closed, and not in the sync status.
+- **"Converted on another Mac" is looked at again** as slowly as a conflict is, and says nothing new; it is no error and no question comes from it. The question comes once for each opening, and with a click on the status or Sync Now. Agents see it as `unavailable`, with the reason in `detail`. An answer that was given to an edit before counts here too: the book is converted without another question.
+- **Keep Both on a converted line** whose chosen version is one of version 2 sends that version anew as version 3.
+- **The time of a joined commit of version 3** is that of its last parent cut to milliseconds, as a parent of version 2 may have another fraction.
+- **A copy of a version from the remote** (one that no merge can join) that is written in format 8 has this Mac's location of each linked source that it has under the same key and the same name as the book. The others are there by name only, and nothing else in it is approved. In a copy in formats 1 to 7 nothing is approved, as before.
+- **Beside a converted book a version 2 commit is kept as a copy in format 8**, and compared with what the conversion makes of the version. Of a book made by hand (an absolute path without `linked`, `linked: false`, a member `requires`) that is another state than the one the commit names. For the same reason the record of a version 2 commit that was taken in converted has the revision of the converted state: otherwise such a book would count as edited at once. A copy that does not hold what it is to hold is removed, with its state.
+- **A book in format 8 counts as agreed to** (`BookHome.note` sets `accepted` for every one). So if manifests of formats 1 to 7 come back into it later, from a backup or from Git, they are converted without a question. That holds also where nobody was asked on this Mac, and only the user of another Mac had answered.
+- **A Mac that has not converted the book, and has no edits in it, joins tips of both versions itself** when it sees them, and sends the join as version 3. Its own book is then converted by that commit, as by any other of version 3.
+- **There is no command yet that restores an older synced version.** The row of section 6 is the rule for one. Today it applies to somebody who puts the manifests of such a version into the folder, where they are taken as any change on the disk.
+- **The fixtures of version 3** are `canonical-rfc8785.json`, `order.json` and `v3/header.json`, `revision.json` and `pairing.json`. Merges have none of their own: the engine's tests run a second time with books of format 8 (`NewestFormatTests`), and the rows of section 6 are `FormatTransitionTests`.
+- **The rows with a real bridge build were not run.** The reader that ImageFlow 1.1 has is represented by the schemas of version 2 alone (`FrozenReader`), which take every version 2 commit of these tests and refuse every one of version 3.
+- **The viewer** has its own schemas of version 3 (`viewer/sync-format.ts`) and hands the renderer in `src/` linked sources in the form of version 2, as `src/` stays what ImageFlow 1.1 has. It lists a book of a newer version with its title, and opening it says why it cannot be shown. It does not check the canonical form. Its caches from before are read anew, since they have left out commits of version 3.
+- **#617 and #626** were fixed in the Swift merge before.
+
 ## Open questions for the maintainer
+
+Answered by the recommendations, which are built; 8 is about ImageFlow 1.1 and was not part of it.
 
 1. **Does 1.2 write version 2 at all?** #805 says "only version 3 is written", and its table says that a legacy book "pushes and pulls version 2 as before". *Recommendation: the table is right* (section 1). The alternative is that an unconverted book syncs read-only, or not at all until it is converted: less code, but then sync, not an edit, forces the decision, and a photo's facts from this Mac never reach the others. If the version 2 writer stays, *recommendation:* delete it when 1.1 is no longer supported, and from then on an unconverted book is taken in by a pull and asked about before it is sent.
 2. **A new revision, or version 2's for good?** A version 3 commit could keep recording `imageflow-book-state-1`, computed through the `legacy` projection. Section 5 would shrink to "the revisions are equal". *Recommendation: the new one.* The old one hashes a lowest format number, so it keeps the rule that [0019](0019-book-format-8-source-locations.md) ends alive inside every future commit, and it has to be thought about again at every later format.

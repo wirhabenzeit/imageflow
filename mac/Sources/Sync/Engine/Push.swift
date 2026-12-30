@@ -34,7 +34,7 @@ extension SyncEngine {
             return (tips[0], record, made.blob)
         }
         let header = try CommitHeader(commitID: UUID().uuidString.lowercased(), bookID: local.id, parents: tips.prefix(16).map(\.commitID), bookStateRevision: local.revision,
-                                      createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: cover)
+                                      createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: cover, bookFormat: made.blob.bookFormat)
         let record = made.record(header, local, synced)
         try Task.checkCancellation()
         try await send(header, made.bytes, record, remoteID, synced, &outcome)
@@ -280,7 +280,12 @@ extension SyncEngine {
             wanted.append((key, entry, digest, mine))
         }
         guard !wanted.isEmpty, let pictures else { return }
-        let paths = MirrorReadings.paths(of: (try? JSONParser.parse(Array(local.saved.project)))?.object ?? JObject()), keys = Set(wanted.map(\.key))
+        let keys = Set(wanted.map(\.key)), paths: [String: String]
+        // A book of the newest format does not say where they are, and this Mac may not know.
+        if local.state.isLegacy { paths = MirrorReadings.paths(of: (try? JSONParser.parse(Array(local.saved.project)))?.object ?? JObject()) } else {
+            let known = await session.sourceLocations
+            paths = Dictionary(uniqueKeysWithValues: keys.map { ($0, known.path(of: $0) ?? "") })
+        }
         let unreadable = await pictures.unreadable(paths.filter { keys.contains($0.key) })
         for (key, entry, digest, mine) in wanted where unreadable.contains(key) {
             do {

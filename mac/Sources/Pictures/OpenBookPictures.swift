@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLocations
 
 /// How a picture of an open book is now, for whoever shows the book.
 public struct PictureReport: Equatable, Sendable {
@@ -74,9 +75,9 @@ public final class OpenBookPictures: Sendable {
     }
 
     /// The library pictures of a `photos.json`, by ID in order.
-    static func references(in photos: Data) -> [PictureReference] {
+    static func references(in photos: Data, _ locations: SourceLocations? = nil) -> [PictureReference] {
         let entries = (try? PictureJSON(parsing: photos))?.object ?? [:]
-        return entries.compactMap { id, entry in PictureLocator(entry: entry).map { PictureReference(id: id, locator: $0) } }.sorted { $0.id < $1.id }
+        return entries.compactMap { id, entry in PictureLocator(entry: entry).map { PictureReference(id: id, locator: $0.on(thisMac: locations?.photos[id])) } }.sorted { $0.id < $1.id }
     }
 
     /// The book has these sources now (`photos.json` and `project.json`), and is there: called at its opening and after every change, one call after the other.
@@ -91,7 +92,8 @@ public final class OpenBookPictures: Sendable {
         }
         guard let before else { return [] }
         if photos != before.seen?.photos, let entries = (try? PictureJSON(parsing: photos))?.object { facts.keep(only: Set(entries.keys)) }
-        let all = photos == before.seen?.photos ? before.all : Self.references(in: photos), files = place == nil ? [] : FileSource.all(project: project, photos: photos)
+        let all = photos == before.seen?.photos && place?.locations.photos == before.seen?.place?.locations.photos ? before.all : Self.references(in: photos, place?.locations)
+        let files = place.map { FileSource.all(project: project, photos: photos, $0.locations) } ?? []
         async let ofLibraries = libraries(have: all, before: before.all)
         async let ofFiles = self.files(are: files, at: place, isSame: files == before.files && place == before.seen?.place)
         return await ofLibraries.union(ofFiles)

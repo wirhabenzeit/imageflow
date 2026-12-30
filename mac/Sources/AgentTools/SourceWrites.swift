@@ -11,6 +11,7 @@ import ImageFlowPictures
 extension ImportSourcesArguments: BookWrite {
     static var tool: AgentTool { .importSources }
     var footprint: EditFootprint { .book }
+    var conversion: ConversionAnswer? { convert.map { $0 == .inPlace ? .convert : .keepCopy } }
     private static let maximumSize: Int64 = 100 << 20
 
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<ImportSourcesResult> {
@@ -76,6 +77,7 @@ extension ImportSourcesResult: WriteAnswer {
 extension RenameSourceArguments: BookWrite {
     static var tool: AgentTool { .renameSource }
     var footprint: EditFootprint { .book }
+    var conversion: ConversionAnswer? { convert.map { $0 == .inPlace ? .convert : .keepCopy } }
 
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<RenameSourceResult> {
         if (try? JSONParser.parse(book.photos))?.object?.has(source) == true { throw AgentFailure("INVALID_RENAME", "A photo is named by its title. Change it with set_photo_metadata.") }
