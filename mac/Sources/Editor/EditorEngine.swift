@@ -12,12 +12,10 @@ typealias EditorAnswer = @Sendable (_ url: String, _ upload: HiddenPageUpload?) 
 protocol PresentationProviding {
     /// The page at `url` in a view that fills a window, sharp on its screen. The rest is as for `EditorEngine.makeEditorView`, and `closeEditorView` closes it.
     func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView?
-    /// The view has another size or is on another screen.
-    func presentationMoved(_ view: NSView, scale: CGFloat)
 }
 
 /// The embedded browser that runs the React editor over the selected sheet and renders sheet previews.
-/// CEFEngine is the only implementation; `makeEditorEngine()` makes it.
+/// The embedded Chromium is one (`CEFEngine`), the other shows books with the WebKit of macOS (`WebKitEngine`); `makeEditorEngine` chooses.
 @MainActor
 protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
     var name: String { get }
@@ -26,11 +24,22 @@ protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
     /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engine
     /// makes, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
     /// to its page and back; closing it when the view closes is the caller's. `sites`: its pages load nothing but what the app serves and these
-    /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers https://editor and
-    /// https://render, off the main thread; nil for a blank page.
+    /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers what is at `origins`, off the main thread; nil for a blank page.
     func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView?
     /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
     func closeEditorView(_ view: NSView)
+    /// The view has another frame, or the canvas around it another zoom. `scale`: pixels of the screen for a point of the frame. Afterwards the view's own coordinates are the page's.
+    func fit(_ view: NSView, scale: CGFloat)
+    /// Whether what the page paints is shown.
+    func setActive(_ view: NSView, _ active: Bool)
+    /// Gives the page the keys.
+    func focus(_ view: NSView)
+    /// Whether an open list of the page took the wheel.
+    func handlesWheel(_ view: NSView, _ event: NSEvent) -> Bool
+    /// The app has taken a drag from the page: for it, the button is up, far from its sheet.
+    func endDrag(_ view: NSView)
+    /// Closes an open list of the page.
+    func dismissPopup(_ view: NSView)
     /// A left click at a point in the view's top-left coordinates.
     func click(_ view: NSView, at point: CGPoint)
     /// Evaluates a JavaScript expression (awaiting a promise) and returns its string value, or JSON for others.

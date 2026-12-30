@@ -27,8 +27,10 @@ public final class SwiftPages {
     private let synthetic: URL
 
     public let server: BookPageServer
-    /// The hidden pages in which the previews, the Book check and the print are drawn.
+    /// The hidden pages in which the Book check, the print and what an agent asks for are drawn: `https` on a Mac, also where the book is shown by WebKit.
     public let host: HiddenPageHost
+    /// Those of the previews.
+    let previews: HiddenPageHost
     private let page: EditorPage
     let sites: ReachableSites
     /// Names the open book in the addresses of its photos.
@@ -54,12 +56,14 @@ public final class SwiftPages {
     private var made: (number: Int, changes: Int, book: PageBook)?
     private var making: Task<PageBook, Error>?
 
-    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, syntheticPhotos: URL) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current, syntheticPhotos: URL) {
         (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
+        self.previews = previews ?? host
         self.synthetic = syntheticPhotos
         host.sites = sites
+        self.previews.sites = sites
         // The live page shows an edit, and asks for its pages, before they are made.
-        server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10))
+        server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10), origins: origins, apart: .current)
         page = EditorPage(server, scope: scope) { [weak declarations] in
             guard let declarations else { throw BookError.closed }
             return try await declarations.answerForBook()
@@ -67,6 +71,7 @@ public final class SwiftPages {
     }
     public func end() {
         host.closeAll()
+        previews.closeAll()
         server.close(scope: scope)
     }
 
@@ -132,7 +137,7 @@ public final class SwiftPages {
             content.fixture = fixture
             content.pictures = try await SyntheticPhotos.all(in: synthetic)
         }
-        let scope = scope, own = own, all = content, origins = server.origins
+        let scope = scope, own = own, all = content, origins = server.apart
         let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
         server.add(book)
         return (book, { [server] in server.remove(book.id) })
@@ -178,7 +183,7 @@ public final class SwiftPages {
         return folder
     }
     private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
-        let scope = scope, own = own, origins = server.origins
+        let scope = scope, own = own, origins = server.apart
         let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
         server.add(book)
         return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)

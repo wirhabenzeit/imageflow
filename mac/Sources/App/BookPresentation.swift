@@ -28,7 +28,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
     init?(_ editing: BookEditing, engine: any EditorEngine, from sheet: String, title: String, on screen: NSScreen,
           onEnd: @escaping (_ sheet: String, _ problem: String?) -> Void) {
         let channel = PageChannel(), frame = NSRect(origin: .zero, size: screen.frame.size)
-        guard let view = engine.makePresentationView(frame: frame, url: EditorPage.presentation(from: sheet), renderURL: BookPageServer.origin + "/",
+        guard let view = engine.makePresentationView(frame: frame, url: EditorPage.presentation(from: sheet, origins: engine.origins), renderURL: engine.origins.render + "/",
                                                      sites: editing.sites.reachable, channel: channel, server: editing.pages.editor) else { return nil }
         (self.editing, self.engine, self.view, self.sheet, self.onEnd, page) = (editing, engine, view, sheet, onEnd, channel)
         window = PresentationWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -63,7 +63,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         fit()
         QuietChecks.keepBack(window)
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(view)
+        engine.focus(view)
     }
 
     /// Of the book, beside that of the window it was started from.
@@ -91,7 +91,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
 
     // MARK: The window
 
-    private func fit() { engine.presentationMoved(view, scale: window.backingScaleFactor) }
+    private func fit() { engine.fit(view, scale: window.backingScaleFactor) }
     func windowDidResize(_ notification: Notification) { fit() }
     func windowDidChangeBackingProperties(_ notification: Notification) { fit() }
     /// Its screen has another size, or is gone.

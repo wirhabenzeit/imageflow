@@ -11,6 +11,10 @@ extension NativeSettings {
     public var appearance: AppAppearance { (read()["appearance"] as? String).flatMap(AppAppearance.init) ?? .system }
     public func set(appearance: AppAppearance) throws { try update { $0["appearance"] = appearance == .system ? nil : appearance.rawValue } }
 
+    /// Whether the Mac app shows books with the WebKit of macOS in place of its own Chromium, as an iPad does. An experiment, from the next launch on; checks and PDFs stay with Chromium.
+    public var showsBooksWithWebKit: Bool { read()["showsBooksWithWebKit"] as? Bool ?? false }
+    public func set(showsBooksWithWebKit: Bool) throws { try update { $0["showsBooksWithWebKit"] = showsBooksWithWebKit ? true : nil } }
+
     /// Whether the app looks for updates by itself. On until the user turns it off.
     public var automaticUpdates: Bool { read()["automaticUpdates"] as? Bool ?? true }
     public func set(automaticUpdates: Bool) throws { try update { $0["automaticUpdates"] = automaticUpdates ? nil : false } }

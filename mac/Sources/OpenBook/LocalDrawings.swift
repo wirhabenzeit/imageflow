@@ -188,11 +188,11 @@ public final class LocalDrawings {
     }
     private func take(_ book: PageBook, isEdit: Bool = false, redraw: Set<String>? = nil) {
         self.book = book
-        drawing = ShownDrawing(number: book.number, id: book.id, previews: Dictionary(book.sheets.map { ($0, Self.url(book.id, [("view", "sheet"), ("spread", $0)])) }) { first, _ in first },
+        drawing = ShownDrawing(number: book.number, id: book.id, previews: Dictionary(book.sheets.map { ($0, Self.url(pages.server.origins, book.id, [("view", "sheet"), ("spread", $0)])) }) { first, _ in first },
                                followsEdit: isEdit, redraw: redraw)
     }
-    private static func url(_ id: String, _ query: [(String, String?)]) -> String {
-        var url = URLComponents(string: BookPageServer.origin + "/render/" + id)!
+    private static func url(_ origins: PageOrigins, _ id: String, _ query: [(String, String?)]) -> String {
+        var url = URLComponents(string: origins.render + "/render/" + id)!
         url.queryItems = query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         return url.string!
     }
@@ -341,7 +341,7 @@ public final class LocalDrawings {
     /// Where the layouts of a sheet are drawn, all on one page (`view=layouts` of src/render.tsx); nil unless this very book is drawn, with its pictures.
     public func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {
         guard isOpen, let book, book.revision == revision, !isMaking, !isDue, changedPictures.waiting.isEmpty else { return nil }
-        return Self.url(book.id, [("view", "layouts"), ("spread", sheet), ("sentinel", Self.sentinel()), ("page", page)])
+        return Self.url(pages.server.origins, book.id, [("view", "layouts"), ("spread", sheet), ("sentinel", Self.sentinel()), ("page", page)])
     }
     /// The colours that tell the page's picture from an older one (`makeSentinel` of src/capture-sentinel.ts).
     private static func sentinel() -> String {

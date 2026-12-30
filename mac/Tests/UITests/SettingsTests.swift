@@ -65,6 +65,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains { try Data(contentsOf: $0) == damaged })
     }
 
+    func testTheEngineThatShowsBooks() throws {
+        let settings = NativeSettings(userData: folder)
+        XCTAssertFalse(settings.showsBooksWithWebKit)
+        try settings.set(showsBooksWithWebKit: true)
+        XCTAssertTrue(NativeSettings(userData: folder).showsBooksWithWebKit)
+        try settings.set(showsBooksWithWebKit: false)
+        XCTAssertFalse(NativeSettings(userData: folder).showsBooksWithWebKit)
+        try Data(#"{"showsBooksWithWebKit":"yes"}"#.utf8).write(to: settings.file)
+        XCTAssertFalse(settings.showsBooksWithWebKit)
+        XCTAssertTrue(PlatformCapabilities.macOS.choosesEngine)
+        XCTAssertFalse(PlatformCapabilities.iPadOS.choosesEngine)
+    }
+
     func testSettingsThatCannotBeReadKeepTheirDefaults() throws {
         try electron(#"{"appearance":"blue","agentAccess":"yes","sync":{"kind":"s3","bucket":"books"},"keepOriginals":0.5}"#)
         let settings = NativeSettings(userData: folder)

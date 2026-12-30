@@ -207,6 +207,23 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(found, [200, 404, 404])
     }
 
+    /// The Mac app shows a book with one engine and checks it with the other, each at its own addresses, from one server.
+    func testBooksApartHaveAddressesOfTheirOwn() async throws {
+        let (book, whole, content, _) = try open(origins: .app), files = OwnFiles()
+        let server = BookPageServer(app: whole.app, files: nil, store: PageStore(limit: 100, largest: 60, most: 4), origins: .app, apart: .https)
+        server.add(book)
+        let copy = try PageBook(content, id: UUID().uuidString.lowercased(), scope: book.scope, files: files, origins: server.apart)
+        server.add(copy)
+        for (one, origins) in [(book, PageOrigins.app), (copy, .https)] {
+            let page = await server.answer(origins.render + "/render/" + one.id + "?view=sheet&spread=one"), data = await server.answer(origins.render + "/render/" + one.id + "/data")
+            XCTAssertEqual(page?.headers["content-security-policy"]?.contains("frame-ancestors " + origins.editor), true)
+            guard case .data(let body)? = data?.body else { return XCTFail("no data") }
+            let text = String(decoding: body, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")
+            XCTAssertTrue(text.contains(origins.render + "/render/"))
+            XCTAssertFalse(text.contains((origins == .app ? PageOrigins.https : .app).render + "/"))
+        }
+    }
+
     func testKeptPicturesTakeNoMoreThanTheirRoom() {
         let store = PageStore(limit: 100, largest: 100, most: 3)
         func bytes(_ value: UInt8, _ count: Int = 40) -> Data { Data(repeating: value, count: count) }

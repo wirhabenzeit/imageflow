@@ -55,6 +55,8 @@ public final class BookPageServer: @unchecked Sendable {
     private static let most = 16
     let app: URL
     public let origins: PageOrigins
+    /// Of the books that are drawn apart (`PageBook.isApart`), which another engine may load than the one that shows the book.
+    public let apart: PageOrigins
     private let files: PagePictureFiles?, store: PageStore, patience: Duration
     private let lock = NSLock()
     /// The newest last.
@@ -64,8 +66,8 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// `app`: the folder of the built editor app. `files`: nil where the app could not set up its libraries.
     /// `patience`: how long a page waits for a book that is still being made: the editor shows a change before that.
-    public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero, origins: PageOrigins = .current) {
-        (self.app, self.files, self.store, self.patience, self.origins) = (app, files, store, patience, origins)
+    public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero, origins: PageOrigins = .current, apart: PageOrigins? = nil) {
+        (self.app, self.files, self.store, self.patience, self.origins, self.apart) = (app, files, store, patience, origins, apart ?? origins)
     }
 
     /// From now on there are pages of this book. Called before anybody is told of its id.
@@ -115,7 +117,7 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// Nil for an address of another host. `upload`: what the page sends with it (PUT).
     public func answer(_ address: String, upload: Upload? = nil) async -> Answer? {
-        guard let parts = URLComponents(string: address), PageOrigins.has(origins.render, parts) else { return nil }
+        guard let parts = URLComponents(string: address), let asked = [origins, apart].first(where: { PageOrigins.has($0.render, parts) }) else { return nil }
         let path = parts.percentEncodedPath, steps = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         if steps.count == 2, steps[0] == "assets" { return upload == nil ? asset(steps[1]) : Self.nothing(405) }
         guard steps.count >= 2, steps[0] == "render" else { return Self.nothing(404) }
@@ -126,7 +128,7 @@ public final class BookPageServer: @unchecked Sendable {
         if rest.count == 2, ["picture", "place"].contains(rest[0]) { return picture(rest[0], rest[1], of: book, upload) }
         guard upload == nil else { return Self.nothing(405) }
         switch rest {
-        case [], [""]: return page(book)
+        case [], [""]: return page(book, editor: asked.editor)
         case ["data"]: return Self.answer(book.data, "application/json; charset=utf-8", ["cache-control": "no-store"])
         case ["template-preview"]:
             let named = parts.queryItems?.first { $0.name == "path" }?.value ?? "", folder = book.folder.appendingPathComponent("template")
@@ -135,8 +137,8 @@ public final class BookPageServer: @unchecked Sendable {
         }
     }
 
-    private func page(_ book: PageBook) -> Answer {
-        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network, editor: origins.editor)])
+    private func page(_ book: PageBook, editor: String) -> Answer {
+        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network, editor: editor)])
     }
     /// `renderPolicy` of desktop/csp.ts.
     static func policy(_ network: [String], editor: String) -> String {

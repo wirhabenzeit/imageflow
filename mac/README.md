@@ -244,6 +244,40 @@ the harness chooses or cancels its command without entering AppKit's modal menu 
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
 menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
 
+## Books shown with WebKit
+
+**Settings → General → Experimental → Show books with WebKit** (off at first) tries on real books what an iPad has to use. It is read once, when the app starts.
+
+| | WebKit | Chromium, as always |
+| --- | --- | --- |
+| **Shown** | The live sheet and its editing, the previews, the layout picker, the presentation | |
+| **Decided, or leaves the app** | | What a template declares, the Book check, PDFs, agents' checks and pictures |
+
+A line can therefore break elsewhere in a PDF than in the window. The Book check goes by the PDF.
+
+- `WebKitEngine` (`Sources/Editor/WebKit`) is the `EditorEngine` of this mode. It has a `CEFEngine` for the right column, so Chromium still starts and its memory is not all saved.
+- `Sources/WebPages` is what an iPad app would share: the hidden pages, the live page, and what keeps a template in.
+- WebKit lets no app answer `https`. So a book that is shown is at `imageflow-render://render` and its editor at `imageflow-editor://editor`, and a copy that is checked or printed stays at
+  `https://render` (`PageOrigins`; `BookPageServer.origins` and `apart`).
+- **Zoom:** the canvas would only stretch a web view. `WebSheetView` makes it as large as the sheet is on the screen and zooms the page by as much, once the pinch pauses. The page stays 1200 points
+  wide, for which the view has to be a whole number of points wide, and `testASheetIsLaidOutTheSameAtEveryZoom` checks that its lines break at the same words. Before macOS 27 WebKit draws no
+  letter smaller than 9 points of the web view, so a page that was zoomed out had larger letters and other line breaks: there the page is never zoomed below its own size, and the view shrinks its
+  picture (`leastZoom`).
+- **Network:** a content rule list blocks everything but the app's own schemes and the sites the template may reach, before the first page loads and again when trust is taken away. No rule and no policy sees WebRTC,
+  which gets out of a page. So a template's page has an origin of its own (`sandbox allow-scripts`, `WebPages.apart`), and a script removes the `RTC…` names from every window. Neither is enough alone;
+  together they need no private API ([`spikes/webkit-isolation`](../spikes/webkit-isolation)). Messages from such a page come from the origin `null`: who listens goes by `event.source`.
+- **Hidden pages** are in a window that is never on the screen and says that it is (`Backstage`): WebKit gives a page that nobody can see no `requestAnimationFrame`, and a map would never be done.
+  Whoever shows the book makes the stage and hands it over (`WebHiddenPages(on: WebStage())`; on an iPad `WebStage(behind:)` with a view of the scene): two scenes share none, and nothing is static.
+- **Keys and menus:** a frame of another origin gets the keys only from the app, so the field of a text asks for them (`WebEditorPage.focusField`). A right click goes to the frame that draws the sheet although it
+  takes no clicks; the page gets it back. A drag that the app takes over is ended with `pointercancel` (`EditorEngine.endDrag`), as WebKit goes by the button of the mouse itself.
+- **Animation frames:** WebKit gives a frame of another origin only 30 a second until the user has done something in it, and the frame that draws a sheet takes no clicks. The sheet waits for four frames before
+  it says that it is drawn, so another sheet came after 133 ms where Chromium takes 67. A script that the app runs in a frame counts as the user's doing: `WebEditorPage.lively` runs an empty one in each frame as it
+  gets a document. The template's page is then one the user "has been active" in, and may do no more for it: a new window, the file panel and moving the top page stay refused. WebKit does not promise the frames
+  ([`spikes/ipad-webkit`](../spikes/ipad-webkit#what-closes-the-difference-in-showing)).
+- The previews are kept apart from Chromium's (`PreviewCache` goes by the engine's name).
+
+`WebPagesTests` tries the ways out of a page against a listener on this Mac, and the zoom, clicks, typing and undo of a sheet. `ImageFlowAppTests` run with Chromium; those of `SurfaceInputAndPopupsAppTests` are about its surface alone.
+
 ## The live sheet
 
 The sheet that is edited is a page of its own, `https://editor/`: `web/sheet-editor.tsx` with the modules of `web/sheet/`. It draws that one sheet and the editors that open on it. The app draws everything around it: the other sheets as previews,
@@ -347,9 +381,10 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`, which hosts `ImageFlowUI`'s [`SidebarView`](#the-list-of-sheets) and gives it the keys and the menus of AppKit, and `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
-| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the 20 portable modules that `node mac/check-ios.mjs` builds. |
+| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the 21 portable modules that `node mac/check-ios.mjs` builds. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing+Mac.swift` supplies the Mac compiler, caches and Lightroom hooks for `ImageFlowOpenBook`'s `BookEditing`; `UndoRouting.swift` shares one Undo/Redo target resolver across menus, toolbar and commands; `PreviewCache` keeps previews between launches. Parts of the window's work have classes of their own: `PreviewPipeline` draws the pictures of the sheets that are not live (the previews of the canvas and the sidebar, one pass at a time, and the tiles of the layout picker), `EditorBridge` is the window's side of the live editor page, and `AssetOperationsController` does what the asset strip and its menus ask for. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
-| `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, and `CEF`, the one there is: Chromium, like the Electron app's artwork and print path. |
+| `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, `CEF`, Chromium, like the Electron app's artwork and print path, and `WebKit`, which shows books with the system's engine when the user turns it on (see [Books shown with WebKit](#books-shown-with-webkit)). |
+| `Sources/WebPages` | `ImageFlowWebPages`: the pages of a book in WebKit, for the Mac and an iPad: `WebHiddenPages`, `WebEditorPage`, `WebWall` (what they reach), and the Mac's `WebSheetView`. |
 | `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `BookEditing` (queueing edits, undo history, texts, sources and copies), `BookPlacement` (validated spread placement planning and commit), `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`node mac/check-ios.mjs`). |
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
 | `web` | The page of the [live sheet](#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |

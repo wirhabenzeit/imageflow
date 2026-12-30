@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { bookLayout, renderOrigin } from './desktop';
+import { bookLayout, isRenderOrigin, renderOrigin, renderTarget } from './desktop';
 import { frameRange, refitBookGeometry, scaleBookGeometry } from './view-anchor';
 import type { BookGeometry, BookView, RenderStatus, TemplateInfo } from './desktop';
 import type { PresentationView } from './presentation-model';
@@ -59,7 +59,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // Pictures the shown frame draws after it was ready (ADR 0006): how many are still drawing, and those that failed.
   onPictures?: (pictures: PictureStatus, project: string) => void;
 }) {
-  const origin = renderOrigin;
+  const origin = renderTarget;
   // A presentation frame for a later revision replaces one on show, so it waits to be told the spread on screen
   // (renderPresentation); the first one starts there. Decided once per revision, so the URL never changes under a frame.
   const shownRef = useRef<string>(undefined);
@@ -69,7 +69,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   const [refit, setRefit] = useState<{ id: number; forProject: string }>();
   const refitCounter = useRef(0);
   const activeRefit = refit?.forProject === project ? refit.id : 0;
-  const target = hold ? undefined : origin + '/render/' + project + '?view=' + view + (query && '&' + query) + (replacing ? '&replacement' : '') + (activeRefit ? '&refit=' + activeRefit : '');
+  const target = hold ? undefined : renderOrigin + '/render/' + project + '?view=' + view + (query && '&' + query) + (replacing ? '&replacement' : '') + (activeRefit ? '&refit=' + activeRefit : '');
   const [shown, setShown] = useState<string>();
   shownRef.current = shown;
   // The frame shown before `shown`, kept beneath it for a moment. Without it, a tall book's replacement frame showed
@@ -194,7 +194,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
 
   const receive = useEffectEvent((event: MessageEvent<BookGeometry | RenderStatus | PictureStatus | { type: 'viewport-request' | 'reorder-ready' } | { type: 'inline-editing-applied'; key: string }
     | { type: 'template'; template: TemplateInfo }>) => {
-    if (event.origin !== origin || !event.data) return;
+    if (!isRenderOrigin(event.origin) || !event.data) return;
     const id = ids.find((key) => refs.current.get(key)?.contentWindow === event.source);
     if (!id) return;
     if (id !== shown && accept && !accept(project)) return;

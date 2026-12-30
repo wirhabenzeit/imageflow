@@ -88,7 +88,6 @@ final class EditorBridge {
     private(set) var editorContainer: EditorContainerView?
     /// Over the editor while it has yet to draw a swap of the sheet's pages (BookWindowController+Swap.swift).
     var swappedLiveSheet: SwappedSheetView? { didSet { if oldValue !== swappedLiveSheet { oldValue?.removeFromSuperview() } } }
-    private let presentation = EditorPresentation()
 
     /// The way to the editor page and back, one for each editor view. The page tells what the edit bar shows and whether
     /// the user is in the middle of something; it is asked only to act (README, "The channel between the page and the app").
@@ -279,11 +278,11 @@ final class EditorBridge {
         if let container = editorContainer, let browser {
             host.prepareEditor(browser, container: container, rect: rect)
         } else {
-            var parts = URLComponents(string: EditorPage.url)!
+            var parts = URLComponents(string: EditorPage.url(at: engine.origins))!
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
             let channel = makePageChannel()
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
-                                                   renderURL: BookPageServer.origin + "/",
+                                                   renderURL: engine.origins.render + "/",
                                                    sites: editing.sites.reachable, channel: channel, server: editing.pages.editor) else {
                 forgetQueued()
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor."))
@@ -722,7 +721,7 @@ final class EditorBridge {
     private func applyToEditBar(_ state: EditBarState) {
         let hadKeys = (bookWindow.firstResponder as? NSView)?.isDescendant(of: editBar) == true
         editBar.apply(state)
-        if hadKeys, state.kind == .none, let browser { bookWindow.makeFirstResponder(browser) }
+        if hadKeys, state.kind == .none, let browser { engine.focus(browser) }
     }
 
     /// Tells what draws the book whether the user is editing in the page (an open editor, typing, a drag): it holds back the
@@ -766,7 +765,7 @@ final class EditorBridge {
         // over an open CropEditor's photo box, which zooms the photo inside its frame via the edit bar bridge.
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === self.bookWindow, let browser = self.browser else { return event }
-            if self.presentation.handlePopupWheel(browser, event) { return nil }
+            if self.engine.handlesWheel(browser, event) { return nil }
             guard self.isOverEditor(event.locationInWindow) else { return event }
             if event.modifierFlags.contains(.control), let point = self.cropPhotoPoint(for: event.locationInWindow) {
                 let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.008 : 0.08
@@ -782,7 +781,7 @@ final class EditorBridge {
         // Trackpad pinching over the editor zooms the canvas, except over an open CropEditor's photo box.
         pinchMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
             guard let self, event.window === self.bookWindow, let browser = self.browser else { return event }
-            if event.phase.contains(.began) || event.phase.isEmpty { self.presentation.dismissPopup(browser) }
+            if event.phase.contains(.began) || event.phase.isEmpty { self.engine.dismissPopup(browser) }
             if let point = self.cropPhotoPoint(for: event.locationInWindow) {
                 let factor = max(0.05, 1 + event.magnification)
                 if abs(event.magnification) > 0.0001 {
@@ -875,9 +874,7 @@ final class EditorBridge {
 
     /// Let go far from its sheet, the page ends its own drag and changes nothing.
     func endDragOfPage() {
-        guard let browser, let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -10_000, y: -10_000), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                       windowNumber: bookWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
-        browser.mouseUp(with: up)
+        if let browser { engine.endDrag(browser) }
     }
 
     private func carriedImage(_ content: DraggedContent) -> NSImage {

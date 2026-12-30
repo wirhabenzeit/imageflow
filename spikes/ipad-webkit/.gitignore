@@ -1,0 +1,5 @@
+Resources/
+.build/
+out/
+Vendor/
+shared/

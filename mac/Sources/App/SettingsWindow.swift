@@ -30,6 +30,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         super.init(window: NSWindow([.titled, .closable]))
         wire()
         state.version = Self.version
+        state.isShowingBooksWithWebKit = engine is WebKitEngine
         access.onChange { [weak self] in self?.refresh() }
         sync.onChange { [weak self] in self?.refresh() }
         refresh()
@@ -96,6 +97,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     private func wire() {
         state.onSetAppearance = { [weak self] in self?.set(appearance: $0) }
+        state.onSetShowsBooksWithWebKit = { [weak self] in self?.set(webKit: $0) }
         state.onSource = { [weak self] in self?.act($0) }
         state.onAddAgent = { [weak self] id in if let app = AgentApp(rawValue: id) { self?.add(to: app) } }
         state.onCopyConfiguration = { [weak self] in self?.copyConfiguration() }
@@ -119,6 +121,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         do { try sync.settings.set(appearance: appearance) } catch { show(error) }
         refresh()
         appearance.apply()
+    }
+
+    private func set(webKit: Bool) {
+        do { try sync.settings.set(showsBooksWithWebKit: webKit) } catch { show(error) }
+        refresh()
     }
 
     // MARK: Sources
@@ -250,6 +257,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     private func refresh() {
         state.appearance = sync.settings.appearance
+        state.showsBooksWithWebKit = sync.settings.showsBooksWithWebKit
         state.syncChoice = AppSettingsState.SyncChoice(sync.setting)
         state.canChooseICloud = SyncConnection.hasICloud
         state.canChooseFolder = !CheckMode.isRelease

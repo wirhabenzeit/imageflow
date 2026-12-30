@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookFrame } from './BookFrame';
 import { withDefaultCover } from './default-cover';
-import { renderOrigin } from './desktop';
+import { isRenderOrigin, renderTarget } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { hasFacingPages } from './format';
 import { presentationPage, presentationUnits, presentsCover } from './presentation-model';
@@ -145,7 +145,7 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
       event.preventDefault(); event.stopImmediatePropagation(); key(event);
     };
     const message = (event: MessageEvent) => {
-      if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
+      if (covered || !isRenderOrigin(event.origin) || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);
@@ -159,7 +159,7 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
     const send = () => {
       frameId = 0;
       const iframe = scroller.querySelector<HTMLIFrameElement>('iframe.book-frame-present:not(.book-frame-pending)');
-      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderOrigin);
+      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderTarget);
     };
     const schedule = () => { if (!frameId) frameId = requestAnimationFrame(send); };
     send();

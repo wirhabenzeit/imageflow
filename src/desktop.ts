@@ -29,7 +29,11 @@ export const templatesURL = desktopScheme + '://editor/templates';
 export const syncURL = desktopScheme + '://editor/sync';
 export const settingsURL = desktopScheme + '://editor/settings';
 export const renderOrigin = origins.render;
-export const isRenderOrigin = (origin: string) => origin === renderOrigin;
+// In WebKit a render page has an origin of its own that no page shares (`sandbox` in what `WebSchemes` answers): its messages come from 'null', and one to it can name no origin. Who listens
+// looks at `event.source` as well, and `frame-src` lets a frame show nothing but render pages.
+const isOpaque = renderOrigin.startsWith('imageflow-render:');
+export const renderTarget = isOpaque ? '*' : renderOrigin;
+export const isRenderOrigin = (origin: string) => origin === (isOpaque ? 'null' : renderOrigin);
 
 // Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable
 // rendition-key path across edits (#485).

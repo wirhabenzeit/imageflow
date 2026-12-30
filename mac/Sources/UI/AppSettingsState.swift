@@ -29,6 +29,9 @@ public final class AppSettingsState {
     // MARK: General
     public var appearance: AppAppearance = .system
     public var version = ""
+    public var showsBooksWithWebKit = false
+    /// What shows books until the app is opened again.
+    public var isShowingBooksWithWebKit = false
     public let updates: UpdatesState
 
     // MARK: Sources (macOS)
@@ -76,6 +79,7 @@ public final class AppSettingsState {
 
     // MARK: Actions
     @ObservationIgnored public var onSetAppearance: ((AppAppearance) -> Void)?
+    @ObservationIgnored public var onSetShowsBooksWithWebKit: ((Bool) -> Void)?
     @ObservationIgnored public var onSource: ((SourceStatus.Action) -> Void)?
     @ObservationIgnored public var onAddAgent: ((String) -> Void)?
     @ObservationIgnored public var onCopyConfiguration: (() -> Void)?
@@ -87,6 +91,9 @@ public final class AppSettingsState {
     @ObservationIgnored public var onSetAutomatically: ((Bool) -> Void)?
     @ObservationIgnored public var onSetKeepOriginals: ((Bool) -> Void)?
     @ObservationIgnored public var onManageSyncedBooks: (() -> Void)?
+
+    static let webKitTitle = "Show books with WebKit"
+    static let engineNote = "Quit ImageFlow and open it again to change this."
 
     public init(updates: UpdatesState? = nil) { self.updates = updates ?? UpdatesState() }
 
@@ -121,6 +128,7 @@ public final class AppSettingsState {
     /// Presses one of `buttonTitles(of:)`, or chooses an appearance.
     @discardableResult
     public func press(_ title: String, in pane: SettingsPane) -> Bool {
+        if pane == .general, title == Self.webKitTitle { onSetShowsBooksWithWebKit?(!showsBooksWithWebKit); return true }
         if pane == .general, let next = AppAppearance.allCases.first(where: { $0.title == title }) { onSetAppearance?(next); return true }
         guard buttonTitles(of: pane).contains(title) else { return false }
         switch pane {

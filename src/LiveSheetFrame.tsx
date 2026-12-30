@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { renderOrigin } from './desktop';
+import { isRenderOrigin, renderOrigin, renderTarget } from './desktop';
 import type { SheetMetadata } from './desktop';
 import type { CropPreview, EmptiedBox, InlineEditing } from './BookFrame';
 import type { RenderProject } from './project';
@@ -57,7 +57,7 @@ export function LiveSheetFrame({
   /** What a revision of the book is drawn with, where the page has another way than `window.imageflow` to read it. */
   renderData?: (revision: string) => Promise<RenderProject | null>;
 }) {
-  const origin = renderOrigin;
+  const origin = renderTarget;
   const frameSeq = useRef(0);
   const nextFrameId = () => 'f' + (++frameSeq.current);
   const [initialId] = useState(() => nextFrameId());
@@ -149,7 +149,7 @@ export function LiveSheetFrame({
     | { type: 'sheet-update-failed'; spread: string; revision: string; message: string }
     | { type: 'inline-editing-applied'; key: string }
   >) => {
-    if (event.origin !== origin || !event.data || typeof event.data !== 'object' || !('type' in event.data)) return;
+    if (!isRenderOrigin(event.origin) || !event.data || typeof event.data !== 'object' || !('type' in event.data)) return;
     const current = stateRef.current;
     const id = Object.keys(current.frames).find((key) => refs.current.get(key)?.contentWindow === event.source);
     if (!id) return;

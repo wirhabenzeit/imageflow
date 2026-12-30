@@ -4,6 +4,8 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowOpenBook
 import ImageFlowSyncCloudKit
+import ImageFlowSyncSetup
+import ImageFlowUI
 
 /// Where the app keeps what is only of this run. `mac/run.mjs` and the checks pass it: `--work DIR`.
 struct LaunchOptions {
@@ -91,7 +93,8 @@ do { try documentLaunch.refuseFoldersOfUser(inICloud: CloudKitEntitlements.ofThi
 // Before Chromium starts, whose folder the other app may have open.
 if CheckMode.isRelease { MainActor.assumeIsolated { yieldToOtherInstance() } }
 let options = LaunchOptions(CommandLine.arguments)
-let engine = MainActor.assumeIsolated { makeEditorEngine() }
+// Which one is chosen in Settings, and is read once.
+let engine = MainActor.assumeIsolated { makeEditorEngine(webKit: NativeSettings(userData: documentLaunch.settings).showsBooksWithWebKit) }
 var startFailure: String?
 // CEF must hook NSApplication before it is first used.
 do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }

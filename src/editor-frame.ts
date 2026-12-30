@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { renderOrigin } from './desktop';
+import { isRenderOrigin, renderTarget } from './desktop';
 
 // The messages a template-supplied editor frame (an element editor or layout-family controls) posts to its host.
 // Drafts and committed values are the frame's own report, so each host validates them before using them.
@@ -55,7 +55,7 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
   }, [flushing, flushError]);
 
   const receive = useEffectEvent((event: MessageEvent<FrameMessage>) => {
-    if (event.origin !== renderOrigin || event.source !== frame.current?.contentWindow || !event.data) return;
+    if (!isRenderOrigin(event.origin) || event.source !== frame.current?.contentWindow || !event.data) return;
     const data = event.data;
     if ('state' in data) {
       if (data.state === 'error') {
@@ -108,7 +108,7 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
     setFlushing(request);
     setFlushTimedOut(false);
     setError('');
-    target.postMessage({ type: 'editor-flush', request }, renderOrigin);
+    target.postMessage({ type: 'editor-flush', request }, renderTarget);
     return true;
   }
 

@@ -3,7 +3,7 @@ import { appliesOnReturn, composingKey } from './editor-keys';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ImportMode } from './source-locations';
-import { renderOrigin } from './desktop';
+import { renderOrigin, renderTarget } from './desktop';
 import type { BookGeometry, EditOperation, Rect, TemplateInfo } from './desktop';
 import type { Edit } from './Inspector';
 import { isParameterValue, resolveParams } from './parameters';
@@ -160,7 +160,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
       const accept = Array.isArray(data.accept) ? data.accept.filter((value): value is string => typeof value === 'string') : [];
       // The import starts a new render session; the frame reads the new file from it.
       const reply = (imported?: { id: string; project: string }) => frame.current?.contentWindow?.postMessage(
-        { type: 'editor-imported', request: data.request, ...imported }, renderOrigin);
+        { type: 'editor-imported', request: data.request, ...imported }, renderTarget);
       if (failed || stale || blocked || rejected.current || !importFile || !accept.length) reply();
       else void importFile(accept, data.mode === 'copy' || data.mode === 'link' ? data.mode : undefined).then(reply, () => reply());
     },
@@ -216,7 +216,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const rects = JSON.stringify(Object.fromEntries((canvasReady ? geometry?.boxes ?? [] : [])
     .filter((box) => box.spread === spread.id && box.page === target.page && box.type === 'element' && box.rect).map((box) => [box.id, box.rect])));
   useEffect(() => {
-    if (mounted) frame.current?.contentWindow?.postMessage({ type: 'editor-context', project, elementRects: JSON.parse(rects) }, renderOrigin);
+    if (mounted) frame.current?.contentWindow?.postMessage({ type: 'editor-context', project, elementRects: JSON.parse(rects) }, renderTarget);
   }, [mounted, generation, project, rects]);
 
   const owned = editor?.parameters ?? [];
@@ -343,7 +343,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   // The generated controls' values reach the frame, so the editor previews the whole draft (such as a calendar
   // drawn from the week start chosen below it). The frame shows them but never sends them back.
   useEffect(() => {
-    if (ready && Object.keys(local).length) frame.current?.contentWindow?.postMessage({ type: 'editor-values', values: local }, renderOrigin);
+    if (ready && Object.keys(local).length) frame.current?.contentWindow?.postMessage({ type: 'editor-values', values: local }, renderTarget);
   }, [ready, local]);
 
   // Inline: the frame keeps its last place while the node is briefly off the page (a layout switch re-rendering),
@@ -368,11 +368,11 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     if (!showing || !click || clicked.current || !at) return;
     clicked.current = true;
     // The same point of the node, in the frame's own (printed) size, wherever the page has moved since.
-    frame.current?.contentWindow?.postMessage({ type: 'editor-click', x: click.x * at.width / at.zoom, y: click.y * at.height / at.zoom, altKey: click.alt }, renderOrigin);
+    frame.current?.contentWindow?.postMessage({ type: 'editor-click', x: click.x * at.width / at.zoom, y: click.y * at.height / at.zoom, altKey: click.alt }, renderTarget);
   }, [showing]);
   const zoom = at?.zoom;
   useEffect(() => {
-    if (inline && ready && zoom) frame.current?.contentWindow?.postMessage({ type: 'editor-scale', scale: zoom }, renderOrigin);
+    if (inline && ready && zoom) frame.current?.contentWindow?.postMessage({ type: 'editor-scale', scale: zoom }, renderTarget);
   }, [inline, ready, zoom]);
 
   // Events inside the editor stay there: the canvas below neither selects, moves nor drops onto what is under it.
@@ -407,7 +407,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
           };
           const timeout = setTimeout(() => { window.removeEventListener('message', loaded); resolve(); }, 5000);
           window.addEventListener('message', loaded);
-          target.postMessage({ type: 'editor-files', project: imported.project }, renderOrigin);
+          target.postMessage({ type: 'editor-files', project: imported.project }, renderTarget);
         });
       }
       return imported?.id;
