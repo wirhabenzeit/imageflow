@@ -24,6 +24,8 @@ export type LifecycleView = {
   sheet: { spread: string; side?: PageSide } | undefined;
   /** What the live frame last said was ready: the revision it shows and the sheet. */
   ready: { project: string; spread: string } | undefined;
+  /** The sheet that its frame could not draw, of which revision, and why. */
+  failed?: { project: string; spread: string; message: string };
   /** Why no other sheet can be drawn, while the template of the book cannot be read. */
   held: string | undefined;
   /** Shows a sheet and selects the page of it; a side already selected stays where the caller leaves it. */
@@ -112,11 +114,12 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
     if (held !== undefined && ready?.spread !== spread) throw new Error(held);
     view().open(spread, page);
     await waitFor(() => {
-      const { facts, sheet } = view();
+      const { facts, sheet, failed } = view();
       // Undo may take the sheet away again before it is drawn.
       if (facts.summary && !hasSheet(facts, spread)) {
         throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' is no longer in the open book.'), { code: 'gone' });
       }
+      if (sheet?.spread === spread && failed?.spread === spread && failed.project === facts.summary?.id) throw new Error(failed.message);
       return sheet?.spread === spread && isReady();
     }, 60_000, 'the spread ' + JSON.stringify(spread) + ' to become ready');
     // The sheet takes the keys, unless the user has opened an editor on it meanwhile, which has them.

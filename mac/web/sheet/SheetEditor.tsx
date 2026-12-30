@@ -46,6 +46,8 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   factsRef.current = facts;
   const [sheet, setSheet] = useState<{ spread: string; side?: PageSide }>();
   const [liveReady, setLiveReady] = useState<{ project: string; spread: string }>();
+  /** Why the frame of a sheet could not draw it. */
+  const [failed, setFailed] = useState<{ project: string; spread: string; message: string }>();
   const [metadata, setMetadata] = useState<SheetMetadata>();
   /** The layout of the sheet as its frame last drew it for the book the page shows; marks wait for it. */
   const [shownLayout, setShownLayout] = useState<string>();
@@ -85,7 +87,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   }
 
   // What was ready of a sheet is not when it is opened again after another: its frame says so anew.
-  useLayoutEffect(() => () => setLiveReady(undefined), [sheetId]);
+  useLayoutEffect(() => () => { setLiveReady(undefined); setFailed(undefined); }, [sheetId]);
 
   const [{ queue, bar }] = useState(() => ({ queue: createEditQueue(host), bar: installEditBar(host.channel) }));
   const sheetView: SheetView = { facts, template, spread: sheetId, geometry, interactive };
@@ -95,7 +97,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   editingRef.current = editors.editing;
   const usage = useMemo(() => usageOf(facts, template), [facts, template]);
   const view = useRef<LifecycleView>(undefined!);
-  view.current = { facts, sheet, ready: liveReady, held: held.why, open, showFinding: setFound, editors };
+  view.current = { facts, sheet, ready: liveReady, failed, held: held.why, open, showFinding: setFound, editors };
   const [lifecycle] = useState(() => createSheetLifecycle(() => view.current, queue));
   // A wait the page is holding is looked at again whenever its state has changed.
   useEffect(() => { lifecycle.settle(); });
@@ -227,7 +229,9 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
               inlineEditing={text.hidden ?? templateEditor.hidden} onInlineEditing={(key) => { if (key === 'null') templateEditor.uncovered(); }}
               accept={(revision) => revision === factsRef.current.summary?.id}
               onNames={(names, revision) => tellNames(host.channel, factsRef.current, names, revision)}
+              onFailed={(project, spread, message) => setFailed({ project, spread, message })}
               onReady={(project, spread) => {
+                setFailed(undefined);
                 const entry = { project, spread };
                 if (project === factsRef.current.summary?.id) setLiveReady(previous => previous?.project === project && previous.spread === spread ? previous : entry);
               }}
