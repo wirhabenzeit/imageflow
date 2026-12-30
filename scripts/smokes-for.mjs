@@ -87,7 +87,7 @@ export const areas = [
   [/^(src\/((Sources|SourceInspector|SourceManager|SourceMarks|SourceBadge|PhotoFilter|PhotoViewMenu|AssetsWindow)\.tsx|(source|asset)-[a-z-]+\.ts|photo-(filter|metadata|sets|view)\.ts|file-(findings|icons)\.ts)|desktop\/(source-|photos-|asset-|provided-|renamed-|materialized-|capture-time|place-zones|file-stamp|leftover-files|proxy-store))/,
     'asset-panel source-marks ui-details asset-drag photo-sets linked-sources files'],
   [/^(desktop\/(lightroom|providers)\/|src\/(LightroomSettings|PhotosSettings)\.tsx$)/, 'lightroom source-marks'],
-  [/^(desktop\/(network-gate|csp)\.ts|src\/network-access\.ts)$/, 'network-gate'],
+  [/^(desktop\/network-gate\.ts|viewer\/csp\.ts|src\/network-access\.ts)$/, 'network-gate'],
   [/^(desktop\/(updates|update-environment|update-feed)\.ts|src\/((updates|update-feed)\.ts|useUpdateState\.ts|UpdateNotice\.tsx))$/, 'updates quit'],
   [/^(src\/((SettingsPanel|AgentSettings|AgentStatus)\.tsx|settings\.ts)|desktop\/settings\.ts)$/, 'sync-settings updates mcp-context management-windows'],
   [/^(src\/WindowChrome\.tsx|desktop\/mac-header\.ts|desktop\/native\/|scripts\/(mac-header-state\.mjs|build-mac-header\.mjs|fixtures\/mac-header-state))/,

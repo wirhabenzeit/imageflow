@@ -140,7 +140,7 @@ public final class BookPageServer: @unchecked Sendable {
     private func page(_ book: PageBook, editor: String) -> Answer {
         file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network, editor: editor)])
     }
-    /// `renderPolicy` of desktop/csp.ts.
+    /// `renderPolicy` of viewer/csp.ts.
     static func policy(_ network: [String], editor: String) -> String {
         let sites = network.isEmpty ? "" : " " + network.joined(separator: " ")
         return "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'\(sites); connect-src 'self'\(sites); img-src 'self' data: blob:\(sites)"

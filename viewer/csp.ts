@@ -1,4 +1,4 @@
-// Content security policies for render frames.
+// The content security policy of a render frame. The app has the same rule in Swift (`BookPageServer`, `DeclarationsPage`).
 
 /**
  * The render frame policy. Pictures drawn by <RenderedImage> are shown from blob: URLs. With network origins the

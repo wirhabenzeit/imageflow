@@ -1,4 +1,4 @@
-import { renderPolicy } from '../desktop/csp';
+import { renderPolicy } from './csp';
 
 /*
  * What a render frame may reach (ADR 0006), for the viewer, which decides it, and the Worker, which serves it.
@@ -55,11 +55,11 @@ export function renderIdOrigins(id: string): string[] | undefined {
   } catch { return undefined; }
 }
 
-// The app's policy for a packaged build (desktop/main.ts `csp`).
+// The policy of the app's own render frames (`BookPageServer.policy`, mac/Sources/BookPages/BookPageServer.swift).
 const base = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:";
 
 /**
- * A render frame's policy: the app's (desktop/csp.ts), shown only inside the viewer. The frame sets its base to the
+ * A render frame's policy: the app's (csp.ts), shown only inside the viewer. The frame sets its base to the
  * template's folder. It is sandboxed to scripts and its own origin's storage, so template code cannot open a window or
  * navigate the viewer's page away, which would carry a book's data past `connect-src`.
  */

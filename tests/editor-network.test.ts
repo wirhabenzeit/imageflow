@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { renderPolicy } from '../desktop/csp';
+import { renderPolicy } from '../viewer/csp';
 import { templateSchema } from '../src/template';
 
 const offline = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:";

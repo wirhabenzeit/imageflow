@@ -47,7 +47,7 @@ import sharp from './sharp-runtime';
 import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, maxCanvasIds, maxThumbnailIds, desktopScheme, editorURL, renderOrigin, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, BookStatusEvent, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
-import { renderPolicy } from './csp';
+import { renderPolicy } from '../viewer/csp';
 import { assetTypes, loadProject, renderData, TemplateCompileError, updateProject } from './project';
 import type { OpenProject } from './project';
 import { resolveKeyedPhoto } from './photo-route';
