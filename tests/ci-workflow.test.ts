@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 // Import the scripts by URL: bundled into this file they would see themselves as the entry point and run their main code.
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
 const { desktopRelevant, swiftRelevant, onlyMacScriptsDiffer, nativeTested } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean; onlyMacScriptsDiffer(before: string, after: string): boolean; nativeTested(target?: string): boolean }>('ci-changes');
-const { requirePackagedRun } = await script<{ requirePackagedRun(sha: string, runs: unknown[]): unknown }>('release-packaged');
+const { versionChanged } = await script<{ versionChanged(before: string | undefined, after: string): boolean }>('version-changed');
 const { reloadBook } = await script<{ reloadBook(page: unknown, options?: { timeout?: number }): Promise<unknown> }>('ui-actions');
 const { shardOf, storeReruns } = await script<{ shardOf(names: string[], shard: string): string[]; storeReruns: string[] }>('test-parts');
 
@@ -81,8 +82,6 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
   assert.match(workflow, /\n      - run: swift test --package-path mac\/AgentHelper\n/);
 });
 
-const run = (over: Record<string, unknown>) => ({ head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/run', ...over });
-
 test('the maintenance branch of 1.1 does not wait for the tests of the native app', async () => {
   assert.deepEqual([nativeTested('main'), nativeTested('some/feature'), nativeTested(undefined), nativeTested(''), nativeTested('maintenance/1.1')], [true, true, true, true, false]);
   // The job is told the branch a pull request is for, or the one that was pushed.
@@ -93,13 +92,30 @@ test('the maintenance branch of 1.1 does not wait for the tests of the native ap
   assert.doesNotMatch(run('main'), /Swift tests skipped/);
 });
 
-test('a release needs a passing packaged-app run on exactly the tagged commit', () => {
-  const sha = 'a'.repeat(40);
-  assert.ok(requirePackagedRun(sha, [run({ conclusion: 'failure' }), run({})]), 'a rerun that passed counts');
-  assert.throws(() => requirePackagedRun(sha, []), /No Packaged app run exists for aaaaaaa/);
-  assert.throws(() => requirePackagedRun(sha, [run({ head_sha: 'b'.repeat(40) })]), /No Packaged app run exists/);
-  assert.throws(() => requirePackagedRun(sha, [run({ conclusion: 'failure' })]), /failure/);
-  assert.throws(() => requirePackagedRun(sha, [run({ status: 'in_progress', conclusion: null })]), /has not finished/);
+test('the packaged app is built for a push that changes the version, and when that cannot be told', async () => {
+  const manifest = (version: string, dependency = '1') => JSON.stringify({ version, dependencies: { react: dependency } });
+  assert.equal(versionChanged(manifest('1.2.0-beta.1'), manifest('1.2.0-beta.2')), true);
+  assert.equal(versionChanged(manifest('1.2.0-beta.1'), manifest('1.2.0-beta.1', '2')), false, 'a dependency');
+  assert.equal(versionChanged(undefined, manifest('1.2.0')), true);
+  assert.equal(versionChanged('{', manifest('1.2.0')), true);
+  // The script itself, in a repository whose last push had two commits: the first changed the version, the second did not.
+  const folder = await mkdtemp(join(tmpdir(), 'imageflow-version-'));
+  try {
+    const git = (...args: string[]) => { const done = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: folder, encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr); return done.stdout.trim(); };
+    git('init', '-q');
+    const commits: string[] = [];
+    for (const text of [manifest('1.0.0'), manifest('1.0.1'), manifest('1.0.1', '2')]) {
+      await writeFile(join(folder, 'package.json'), text);
+      git('add', '.');
+      git('commit', '-qm', 'one');
+      commits.push(git('rev-parse', 'HEAD'));
+    }
+    const build = (event: string, before: string) => { const done = spawnSync(process.execPath, [resolve('scripts/version-changed.mjs')], { cwd: folder, encoding: 'utf8', env: { ...process.env, EVENT_NAME: event, BEFORE_SHA: before, GITHUB_OUTPUT: '' } }); assert.equal(done.status, 0, done.stderr); return /is built and tested/.test(done.stdout); };
+    assert.equal(build('push', commits[0]), true, 'against the commit before the push, not the parent');
+    assert.equal(build('push', commits[1]), false);
+    assert.equal(build('push', '0'.repeat(40)), false, 'a new branch: against the parent');
+    assert.equal(build('workflow_dispatch', ''), true);
+  } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
 test('reloading the book waits out a busy book and fails loudly if the reload never happens', async () => {
