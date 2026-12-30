@@ -71,9 +71,9 @@ struct ElectronState: FormerBook {
     /// Where the previews of linked pictures are, by which they are shown while the original's disk is not connected.
     func sources() throws -> Data? { try locations.electronSources.flatMap(StateFolder.init(existing:))?.bytes(key + ".json") }
 
-    /// The history of saves; releases before ADR 0010 kept it inside the book.
+    /// The history of saves; releases before ADR 0010 kept it inside the book, where it can still be read after the rest was taken.
     func ledger(of folder: String?) throws -> Data? {
-        if let bytes = try state?.bytes("history/ledger.jsonl") { return bytes }
+        if try !isTaken, let bytes = try state?.bytes("history/ledger.jsonl") { return bytes }
         return try folder.flatMap(BookFormat.earlyFolder).flatMap { try StateFolder(existing: URL(fileURLWithPath: $0 + "/history")) }?.bytes("ledger.jsonl")
     }
 }

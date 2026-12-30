@@ -86,6 +86,20 @@ final class BookElectronTests: BookTestCase {
         XCTAssertTrue(try ElectronState(folder.path, locations).isSettled)
     }
 
+    /// Nor does the history: with its file lost here, 1.0's old one is not shown in its place.
+    func testTheHistoryIsTakenOverOnlyOnce() async throws {
+        let folder = try makeBook()
+        try leaveState(folder, sync: Self.remote, Self.synced(Self.id))
+        let reader = try await open(folder, access: .readOnly), before = try await reader.savedHistory()
+        XCTAssertEqual(before.lines, Data(line.utf8), "not taken over yet")
+        await reader.close()
+        try await visit(folder)
+        try FileManager.default.removeItem(at: try stateFolder().appendingPathComponent("history/ledger.jsonl"))
+        let session = try await open(folder), after = try await session.savedHistory()
+        XCTAssertEqual(after.lines, Data())
+        await session.close()
+    }
+
     /// Stopped anywhere, the next opening ends the same way: one state folder, complete.
     func testTakingOverCanBeInterruptedAnywhere() async throws {
         enum Kind: CaseIterable { case same, noID, copy }
