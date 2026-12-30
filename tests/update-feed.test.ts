@@ -110,7 +110,7 @@ test('generator preserves documentation while adding feeds, and API errors never
       await mkdir(join(folder, 'assets'));
       await writeFile(join(folder, 'index.html'), '<h1>Documentation</h1>');
       await writeFile(join(folder, 'assets/docs.css'), 'body { color: black }');
-      await generateUpdateFeeds(${JSON.stringify([version('1.0.0-beta.1'), withDMG(version('0.9.0'))])}, folder);
+      await generateUpdateFeeds(${JSON.stringify([version('1.0.0-beta.1'), withDMG(version('0.9.0'))])}, folder, undefined, { pins: { stable: null, beta: null } });
       assert.equal(await readFile(join(folder, 'index.html'), 'utf8'), '<h1>Documentation</h1>');
       assert.equal(await readFile(join(folder, 'assets/docs.css'), 'utf8'), 'body { color: black }');
       const beta = JSON.parse(await readFile(join(folder, 'updates/beta/darwin-arm64/RELEASES.json')));

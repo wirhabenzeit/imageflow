@@ -47,9 +47,14 @@ export function compareVersions(a, b) {
   }
   return 0;
 }
-/** The files of a release, all of which it needs. Those of the native app are `nativeAppAssets` of src/update-feed.ts, which needs a package; a test holds them together. */
+/**
+ * The files of a release, all of which it needs. The first four of the native app are `nativeAppAssets` of src/update-feed.ts, which needs a package; a test holds them together. By those
+ * names the pinned release is found (scripts/handover-pin.mjs), so `-native-` can go from them once no later release can become the pinned one. The last two are the signed appcasts
+ * (mac/appcast.mjs).
+ */
 export const releaseAssets = (version, app = appOfVersion(version)) => app === 'native'
-  ? [`ImageFlow-${version}-native-mac-arm64.zip`, `ImageFlow-${version}-native-mac-arm64.json`, `ImageFlow-${version}-native-arm64.dmg`, `ImageFlow-${version}-native-mac-arm64.dSYM.zip`]
+  ? [`ImageFlow-${version}-native-mac-arm64.zip`, `ImageFlow-${version}-native-mac-arm64.json`, `ImageFlow-${version}-native-arm64.dmg`, `ImageFlow-${version}-native-mac-arm64.dSYM.zip`,
+    ...['stable', 'beta'].map((channel) => `ImageFlow-${version}-appcast-${channel}.xml`)]
   : [`ImageFlow-${version}-mac-arm64.zip`, `ImageFlow-${version}-arm64.dmg`];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

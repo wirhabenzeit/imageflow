@@ -15,6 +15,7 @@ const { requireReleaseFiles, previousTag, publishDraft } = await load('scripts/r
 const { releaseBranch, requireVersionOfBranch } = await load('scripts/release-branch.mjs');
 const { publishRelease } = await load('scripts/release-publish.mjs');
 const { generateUpdateFeeds } = await load('scripts/generate-update-feeds.mjs');
+const { appcastAsset, channels } = await load('mac/appcast.mjs');
 const { buildNumber } = await load('scripts/mac-identity.mjs');
 const { checkPrivateKey, throwawayKey } = await load('mac/update-key.mjs');
 
@@ -98,7 +99,7 @@ test('the notes of a release start at the release before it of the same app', as
 });
 
 test('a draft gets exactly the files of its app', () => {
-  assert.deepEqual(releaseAssets('1.2.0'), Object.values(nativeAppAssets('1.2.0')), 'by the names under which the feed looks for them');
+  assert.deepEqual(releaseAssets('1.2.0'), [...Object.values(nativeAppAssets('1.2.0')), ...channels.map((channel: string) => appcastAsset('1.2.0', channel))], 'by the names under which the feeds look for them');
   for (const version of ['1.1.0-beta.8', '1.2.0-beta.1', '1.2.0-test.1']) {
     const files = releaseAssets(version).map((name: string) => 'release-assets/' + name).reverse();
     requireReleaseFiles(version, files);
@@ -153,37 +154,37 @@ test('a later 1.1 for older Macs does not become the latest download again', asy
   assert.equal(await publish('1.1.1', ['1.2.0-beta.1', '1.1.0']), '--prerelease=false --latest=true', 'before the native app is final');
 });
 
-const repo = 'wirhabenzeit/imageflow', signature = JSON.parse(await readFile('mac/Tests/UpdatesTests/Fixtures/update-feed.json', 'utf8')).release.edSignature;
+const repo = 'wirhabenzeit/imageflow', signature = JSON.parse(await readFile('tests/native-update-feed.json', 'utf8')).release.edSignature;
 const release = (version: string, published: string, names: string[] = releaseAssets(version)): PublishedRelease => ({ tag_name: 'v' + version, draft: false, prerelease: version.includes('-'), published_at: published, name: version, body: '',
   assets: names.map((name) => ({ name, size: 1000, state: 'uploaded', digest: 'sha256:' + 'a'.repeat(64), browser_download_url: `https://github.com/${repo}/releases/download/v${version}/${name}` })) });
-const signed = (...versions: string[]) => new Map(versions.map((version) => [version, { version, build: buildNumber(version), minimumSystemVersion: '15.0', size: 1000, sha256: 'a'.repeat(64), edSignature: signature }]));
+const signed = (...versions: string[]) => new Map(versions.map((version) => [version, { version, build: buildNumber(version), minimumSystemVersion: '15.0', size: 1000, sha256: 'a'.repeat(64), legacyImport: true, edSignature: signature }]));
 /** The versions that the generated files name: [stable, beta] of each feed and of what the bridge hands over to, and the disk images of the website. */
-async function heads(releases: PublishedRelease[], native: ReturnType<typeof signed>) {
+async function heads(releases: PublishedRelease[], pins: { stable: string | null, beta: string | null }) {
   const folder = await mkdtemp(join(tmpdir(), 'if-feeds-'));
   try {
-    await generateUpdateFeeds(releases, folder, repo, native);
+    await generateUpdateFeeds(releases, folder, repo, { pins, assets: signed(...Object.values(pins).filter((pin) => pin !== null)) });
     const json = async (path: string) => JSON.parse(await readFile(join(folder, 'updates', path), 'utf8'));
     const of = async (base: string, file = 'RELEASES.json') => Promise.all(['stable', 'beta'].map(async (channel) => (await json(`${base}${channel}/darwin-arm64/${file}`)).release?.version ?? null));
-    const { stable, beta } = await json('downloads.json');
-    return { electron: await of(''), native: await of('native/'), handover: await of('native/', 'HANDOVER.json'), downloads: [stable?.version ?? null, beta?.version ?? null] };
+    const images = async (path: string) => { const { stable, beta } = await json(path); return [stable?.version ?? null, beta?.version ?? null]; };
+    return { electron: await of(''), native: await of('native/'), handover: await of('native/', 'HANDOVER.json'), downloads: await images('downloads.json'), nativeDownloads: await images('native/downloads.json') };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 
-test('each feed names the newest release of its own app, in whichever order they were published', async () => {
-  const bridge = [release('1.1.0-beta.8', '2027-01-01T00:00:00Z'), release('1.1.0', '2027-01-02T00:00:00Z')];
-  assert.deepEqual(await heads(bridge, signed()), { electron: ['1.1.0', '1.1.0'], native: [null, null], handover: [null, null], downloads: ['1.1.0', '1.1.0'] });
-  const beta = [release('1.2.0-beta.1', '2027-01-03T00:00:00Z'), ...bridge];
-  assert.deepEqual(await heads(beta, signed('1.2.0-beta.1')), { electron: ['1.1.0', '1.1.0'], native: [null, '1.2.0-beta.1'], handover: [null, '1.2.0-beta.1'], downloads: ['1.1.0', '1.1.0'] });
-  // GitHub lists the newest first: here a fix for macOS 13 and 14, after the native app was final.
-  const all = [release('1.1.2-beta.1', '2027-03-02T00:00:00Z'), release('1.1.1', '2027-03-01T00:00:00Z'), release('1.2.0', '2027-02-01T00:00:00Z'), ...beta], both = signed('1.2.0-beta.1', '1.2.0');
-  const wanted = { electron: ['1.1.1', '1.1.2-beta.1'], native: ['1.2.0', '1.2.0'], handover: ['1.2.0', '1.2.0'], downloads: ['1.1.1', '1.1.2-beta.1'] };
-  assert.deepEqual(await heads(all, both), wanted);
-  assert.deepEqual(await heads([...all].reverse(), both), wanted);
+test('the feed of the Electron app names its newest release, and that of the native app the pinned one, in whichever order they were published', async () => {
+  const bridge = [release('1.1.0-beta.8', '2027-01-01T00:00:00Z'), release('1.1.0', '2027-01-02T00:00:00Z')], none = { stable: null, beta: null }, first = { stable: null, beta: '1.2.0-beta.1' };
+  assert.deepEqual(await heads(bridge, none), { electron: ['1.1.0', '1.1.0'], native: [null, null], handover: [null, null], downloads: ['1.1.0', '1.1.0'], nativeDownloads: [null, null] });
+  const beta = [release('1.2.0-beta.1', '2027-01-03T00:00:00Z'), ...bridge], one = [null, '1.2.0-beta.1'];
+  assert.deepEqual(await heads(beta, first), { electron: ['1.1.0', '1.1.0'], native: one, handover: one, downloads: ['1.1.0', '1.1.0'], nativeDownloads: one });
+  // GitHub lists the newest first: here a fix for macOS 13 and 14, after the native app was final. No later release changes what is handed over.
+  const all = [release('1.1.2-beta.1', '2027-03-02T00:00:00Z'), release('1.1.1', '2027-03-01T00:00:00Z'), release('1.3.0-beta.1', '2027-02-02T00:00:00Z'), release('1.2.0', '2027-02-01T00:00:00Z'), ...beta];
+  const wanted = { electron: ['1.1.1', '1.1.2-beta.1'], native: one, handover: one, downloads: ['1.1.1', '1.1.2-beta.1'], nativeDownloads: ['1.2.0', '1.3.0-beta.1'] };
+  assert.deepEqual(await heads(all, first), wanted);
+  assert.deepEqual(await heads([...all].reverse(), first), wanted);
+  // Until the pin is moved.
+  assert.deepEqual((await heads(all, { stable: '1.2.0', beta: '1.2.0' })).handover, ['1.2.0', '1.2.0']);
   // Files that someone put into a release of the other app by hand, and a tag that is no version.
   const mixed = [release('1.3.0', '2027-04-01T00:00:00Z', releaseAssets('1.3.0', 'electron')), release('1.1.3', '2027-04-02T00:00:00Z', releaseAssets('1.1.3', 'native')), { ...release('1.0.0', '2027-04-03T00:00:00Z'), tag_name: 'docs' }, ...all];
-  assert.deepEqual(await heads(mixed, new Map([...both, ...signed('1.1.3')])), wanted);
-  // With no other native release, there is none to hand over to.
-  assert.deepEqual((await heads([release('1.1.3', '2027-04-02T00:00:00Z', releaseAssets('1.1.3', 'native')), ...bridge], signed('1.1.3'))).handover, [null, null]);
+  assert.deepEqual(await heads(mixed, first), wanted);
 });
 
 test('what the release jobs run before or without `npm ci` needs no package', async () => {
@@ -191,7 +192,7 @@ test('what the release jobs run before or without `npm ci` needs no package', as
   try {
     for (const path of ['scripts', 'src', 'desktop', 'package.json']) await cp(path, join(folder, path), { recursive: true });
     await mkdir(join(folder, 'mac'));
-    for (const file of ['update-key', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
+    for (const file of ['update-key', 'appcast', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
     const files = [...['branch', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'scripts/version-changed.mjs', 'scripts/rerun-unacquired.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', files.map((file) => `await import(${JSON.stringify(pathToFileURL(join(folder, file)).href)});`).join('\n')], { cwd: folder, encoding: 'utf8', timeout: 20000 });
     assert.equal(result.status, 0, result.stderr);
