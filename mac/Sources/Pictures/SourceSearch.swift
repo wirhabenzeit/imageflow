@@ -50,7 +50,8 @@ struct SourceSearch: Sendable {
         guard let root = URL(fileURLWithPath: place).realPath?.path else { return ([], []) }
         return look(for: missing, among: files(in: root, named: Set(missing.map(\.name))) ?? [], digests: digests) { source in
             var info = stat()
-            return source.isLinked && locations.allowed(source.key, at: source.written) == nil && isIn(root, source.path) && lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && URL(fileURLWithPath: source.path).realPath?.path == source.path
+            // Where a converted book had it counts only while the book calls it so: it may be linked to another file since, on another Mac.
+            return source.isLinked && locations.allowed(source.key, at: source.written) == nil && (source.written != nil || SourceLocations.isName(source.name, of: source.path)) && isIn(root, source.path) && lstat(source.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && URL(fileURLWithPath: source.path).realPath?.path == source.path
         }
     }
     /// `missing` in the folders that the user chose earlier, without being asked: only by the bytes, never as the file that the book names, so that no book has this Mac read a file by naming it. With

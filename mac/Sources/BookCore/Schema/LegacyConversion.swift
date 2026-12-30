@@ -34,7 +34,10 @@ public enum LegacyConversion {
     /// The change alone, of files that nobody has checked.
     static func converted(project: JObject, photos: JObject) -> BookManifests {
         var locations = LegacyLocations()
-        let project = project.shallowCopy()
+        // No version of these formats knew `requires`, so whoever wrote it meant something else than the newest format does, by which the book could not be opened. It stays, under a name that says nothing here.
+        var other = "legacyRequires"
+        while project.has(other) { other += "_" }
+        let project = project.has("requires") ? JObject(project.entries.map { ($0.key == "requires" ? other : $0.key, $0.value) }) : project.shallowCopy()
         project["schemaVersion"] = .number(Double(BookSchema.newestFormat))
         for (section, kind) in [("texts", "markdown"), ("files", "file")] {
             guard let entries = project.object(section)?.entries else { continue }
@@ -51,7 +54,11 @@ public enum LegacyConversion {
     /// Whether a path leads out of the book. One without `linked` is of a book made by hand: no version ever read it, and here it is a linked source that nobody has approved.
     private static func isElsewhere(_ path: String, _ entry: JObject?) -> Bool { entry?["linked"]?.bool == true || path.begins(with: "/") }
     private static func reference(_ entry: JSON, _ found: (String) -> Void) -> JSON {
-        guard let path = entry.string ?? entry.object?.string("path"), isElsewhere(path, entry.object) else { return entry }
+        guard let path = entry.string ?? entry.object?.string("path"), isElsewhere(path, entry.object) else {
+            // Whatever else than `true` was there said nothing, and would say that it is linked now.
+            guard let object = entry.object, object.has("linked") else { return entry }
+            return .object(JObject(object.entries.filter { $0.key != "linked" }))
+        }
         found(path)
         return .object(linked(entry.object ?? JObject([("path", entry)]), at: path))
     }

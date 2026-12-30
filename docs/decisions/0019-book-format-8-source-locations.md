@@ -105,6 +105,7 @@ A label is synced but is not what the user made. So it does not count in the boo
 - **An entry is the approval.** A source with no entry is not approved on this Mac, whatever any file says. A manifest was never permission to read a file ([0005](0005-linked-sources.md)); now it cannot even name one.
 - **`accept`** as today, for parameter files.
 - **`folders`**: the folders the user chose with Locate Folder… for this book, the latest eight, the latest last, as the `folder:<path>` grants of `approvals.json` are today (`SourceGrant.adding`, `Book/BookImport.swift`), each now with a bookmark, so that a sandboxed app can search them again.
+- **`unapproved`**: see [Built differently](#built-differently).
 - **`photos`**: this Mac's `localIdentifier` per photo ID. A cache; when it is missing the provider looks the photo up by `cloud`, as it already does for a locator from another Mac.
 
 `approvals.json` keeps what is not a source: `trust:book` and `network:<site>` (`TemplateTrust`, `Book/TemplateTrust.swift`). It is not changed by this record.
@@ -380,6 +381,10 @@ To be noted under each when this record is accepted:
 - **A legacy photo with an absolute path and no `linked`** becomes a linked source without permission. `linked: false` is dropped.
 - **A half-converted pair**, `project.json` in format 8 beside a `photos.json` with paths, is refused as unreadable.
 - **New books are written in format 8.**
+- **Paths of sources that nobody had approved are kept**, in the member `unapproved` of `locations.json` (`{ "photo:p3": "/Users/anna/Export/DSC_0043.jpg" }`), as after the conversion nothing else has them. Such a path is never an approval and nothing is read by it. Only *Locate Folder…* uses it, as it used the path in the book: what is in the chosen folder at its own path is approved without a known digest, while the book still calls the file so. A path goes from there when its source is located.
+- **`approvals.json` still counts for a book in format 8**, for a source without an entry in `locations.json`: the book was converted while it was closed here, or before the user answered that it is the book this Mac knows. The path of the grant has nothing in the book to be compared with any more. It counts if its file has the name that the book gives, or, where the path in `unapproved` is known, if it is that one. So nothing is read that the user did not choose for this source of this book.
+- **A damaged `locations.json`** is read entry by entry, and before it is written anew it is kept as `locations-damaged-<digest>.json` beside it. An entry whose bookmark cannot be read is none.
+- **A member `requires` in a book of formats 1 to 7** was an unknown one there. The conversion calls it `legacyRequires`, as under its own name format 8 would obey it. `linked` with anything but `true` is dropped, for texts and files as for photos.
 
 ## Open questions for the maintainer
 

@@ -8,7 +8,12 @@ final class ConversionTests: BookTestCase {
     /// The rules of the test, with the conversion of the core.
     private struct Rules: BookRules {
         let rules = TestRules()
-        func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        /// Refuses what the core cannot read.
+        var isStrict = false
+        func validate(_ book: BookSnapshot) async throws {
+            if isStrict { _ = try BookSchema.load(project: Array(book.project), photos: Array(book.photos)) }
+            try await rules.validate(book)
+        }
         func conversion(of book: BookSnapshot) async throws -> BookConversion? {
             try LegacyConversion.files(project: Array(book.project), photos: Array(book.photos)).map {
                 BookConversion(project: Data($0.project), photos: Data($0.photos), paths: $0.locations.paths, locals: $0.locations.locals)
@@ -36,6 +41,10 @@ final class ConversionTests: BookTestCase {
         let grants = ["photo:two": ["path": original.path], "folder:" + work.path: ["path": work.path], "trust:book": ["path": "trusted"]]
         try JSONSerialization.data(withJSONObject: grants, options: .sortedKeys).write(to: try stateFolder().appendingPathComponent("approvals.json"))
         return (folder, try contents(folder))
+    }
+    private func converted(_ old: (project: String, photos: String)) throws -> (project: Data, photos: Data) {
+        let new = try XCTUnwrap(try LegacyConversion.files(project: Array(old.project.utf8), photos: Array(old.photos.utf8)))
+        return (Data(new.project), Data(new.photos))
     }
     private func editIntro(_ session: BookSession, _ words: String = "Edited") async throws -> BookCommit { try await edit(session, ["texts/intro.md": words]) }
     private func format(_ folder: URL) throws -> Int? { BookFormat.version(["project.json": try Data(contentsOf: folder.appendingPathComponent("project.json"))]) }
@@ -258,6 +267,83 @@ final class ConversionTests: BookTestCase {
         XCTAssertNotNil(known.allowed("photo:two", at: nil))
         _ = try await editIntro(session)
         await session.close()
+    }
+
+    /// The same while the book was closed: its state has only `approvals.json`, by which a file is allowed at a path that the book no longer has.
+    func testTheConvertedBookThatComesWhileItIsClosedKeepsItsFiles() async throws {
+        let (folder, _) = try await makeLegacy(), new = try converted(legacy())
+        try new.project.write(to: folder.appendingPathComponent("project.json"))
+        try new.photos.write(to: folder.appendingPathComponent("photos.json"))
+        for _ in 0..<2 {
+            let session = try await open(folder, rules: Rules()), known = await session.sourceLocations
+            XCTAssertEqual(known.entries.mapValues(\.place.path), ["photo:two": original.path])
+            XCTAssertEqual(known.folders.map(\.path), [work.path])
+            // The next file that is located writes the others down with it.
+            try await session.note(photos: ["ph": "LOCAL-2/L0/001"])
+            await session.close()
+        }
+        let written = try SourceLocations(Data(contentsOf: stateFolder().appendingPathComponent("locations.json")))
+        XCTAssertNotNil(written.entries["photo:two"]?.place.data)
+    }
+
+    /// The two files come one after the other, and the first alone is no book.
+    func testTheConvertedBookThatComesInTwoHalvesKeepsItsFiles() async throws {
+        let new = try converted(legacy()), files = [("project.json", new.project), ("photos.json", new.photos)]
+        for (round, order) in [files, files.reversed()].enumerated() {
+            if round > 0 { try FileManager.default.removeItem(at: locations.books) }
+            let (folder, _) = try await makeLegacy("Halves \(round).imageflow"), session = try await open(folder, rules: Rules(isStrict: true))
+            for (at, file) in order.enumerated() {
+                try file.1.write(to: folder.appendingPathComponent(file.0))
+                await session.checkOutside()
+                let format = await session.bookFormat
+                XCTAssertEqual(format, at == 0 ? 5 : 8)
+            }
+            let known = await session.sourceLocations
+            XCTAssertEqual(known.entries.keys.sorted(), ["photo:two"])
+            await session.close()
+        }
+    }
+
+    /// A book that was moved, or restored, opens with a state of its own. The user converts it, and then says that it is the book this Mac knows.
+    func testTheAnswerAfterTheConversionBringsTheFilesBack() async throws {
+        let (folder, _) = try await makeLegacy(), moved = try copy(folder, "Moved.imageflow")
+        try disconnect(Self.id)
+        let session = try await open(moved, rules: Rules()), question = await session.question
+        XCTAssertNotNil(question)
+        try await session.convert(.convert)
+        var known = await session.sourceLocations
+        XCTAssertEqual(known.entries, [:])
+        XCTAssertEqual(known.unapproved, ["photo:two": original.path, "photo:no": "/nowhere/three.jpg"], "where they were is kept, and is no approval")
+        try await session.answer(.same)
+        known = await session.sourceLocations
+        XCTAssertEqual(known.entries.mapValues(\.place.path), ["photo:two": original.path])
+        await session.close()
+        let again = try await open(moved, rules: Rules())
+        known = await again.sourceLocations
+        XCTAssertEqual(known.entries.keys.sorted(), ["photo:two"])
+        await again.close()
+    }
+
+    /// One that cannot be read, wholly or in part, is kept beside the new one.
+    func testADamagedStoreIsSetAside() async throws {
+        let (folder, _) = try await makeLegacy(), session = try await open(folder, rules: Rules())
+        try await session.convert(.convert)
+        await session.close()
+        let state = try stateFolder(), place = state.appendingPathComponent("locations.json"), whole = try String(contentsOf: place, encoding: .utf8)
+        try FileManager.default.removeItem(at: state.appendingPathComponent("approvals.json"))
+        for (round, damaged) in [String(whole.dropLast(3)), whole.replacingOccurrences(of: "\"photo:two\" : {", with: "\"photo:x\" : 1,\n    \"photo:two\" : {")].enumerated() {
+            XCTAssertNotEqual(damaged, whole)
+            try Data(damaged.utf8).write(to: place)
+            let session = try await open(folder, rules: Rules())
+            XCTAssertEqual(try String(contentsOf: place, encoding: .utf8), damaged, "it is not written by opening the book")
+            try await session.approve([SourceGrant(key: "photo:no", path: original.path, accept: nil)])
+            let known = await session.sourceLocations
+            XCTAssertEqual(known.entries.keys.sorted(), round == 0 ? ["photo:no"] : ["photo:no", "photo:two"])
+            await session.close()
+            let kept = try FileManager.default.contentsOfDirectory(atPath: state.path).filter { $0.hasPrefix("locations-damaged-") }
+            XCTAssertEqual(kept.count, round + 1)
+            XCTAssertTrue(try kept.contains { try String(contentsOf: state.appendingPathComponent($0), encoding: .utf8) == damaged })
+        }
     }
 
     /// What is in the folder of an early release means nothing in a book that no such release opens.

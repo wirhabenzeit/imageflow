@@ -104,8 +104,8 @@ final class ConversionCallsTests: AgentToolsTestCase {
             XCTAssertEqual(pier?["location"]?.record?["state"], .text("available"))
             XCTAssertTrue(pier?["location"]?.record?["path"]?.text?.text.hasSuffix(work.path + "/Holiday/Pier.md") == true)
             XCTAssertEqual(gone?["locator"]?.record?["name"], .text("gone.jpg"))
-            // It was never allowed on this Mac, so nobody knows where it is once the book does not say it.
-            XCTAssertEqual(gone?["location"]?.record?["state"], isConverted ? nil : .text("missing"))
+            // It was never allowed on this Mac. Where the book had it is kept when the book does not say it any more.
+            XCTAssertEqual(gone?["location"]?.record?["state"], .text("missing"))
             XCTAssertNil(item("arrival")?["location"])
         }
     }

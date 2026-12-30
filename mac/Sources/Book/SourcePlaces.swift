@@ -19,6 +19,16 @@ struct SourcePlaces: Sendable {
         return paths
     }
 
+    /// What a book of format 8 calls the files of its linked sources, by their keys in `SourceLocations`.
+    static func linkedNames(_ documents: [String: Data]) -> [String: String] {
+        let project = documents[BookPath.project].flatMap(JSONObject.init), photos = documents[BookPath.photos].flatMap(JSONObject.init)
+        var names: [String: String] = [:]
+        for (kind, list) in [("markdown", project?.object("texts")), ("file", project?.object("files")), ("photo", photos)] {
+            for member in list?.members ?? [] { names[kind + ":" + member.key] = list?.object(member.key)?.object("linked")?.string("name") }
+        }
+        return names
+    }
+
     /// After a change of where sources are.
     mutating func moved(from old: [String: Data], to new: [String: Data]) {
         let before = Self.listed(old)
