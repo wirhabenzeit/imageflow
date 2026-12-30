@@ -204,6 +204,17 @@ final class UITests: XCTestCase {
         XCTAssertEqual(answers, [.convert, .keepCopy, .decline])
     }
 
+    func testTheQuestionAfterAnotherMacHasConvertedTheBook() {
+        let state = ConversionQuestionState(name: "Summer", copy: "Copy.imageflow", copySize: nil, isConvertedElsewhere: true)
+        var answers: [ConversionQuestionState.Answer] = []
+        state.onAnswer = { answers.append($0) }
+        XCTAssertEqual(state.message, "“Summer” was converted on another Mac. Convert it here, too?")
+        XCTAssertEqual(state.buttonTitles, ["Convert", "Keep a Copy and Convert", "Not Now"])
+        XCTAssertFalse(state.press(title: "Don’t Edit"))
+        XCTAssertTrue(state.press(title: "Not Now"))
+        XCTAssertEqual(answers, [.notNow])
+    }
+
     func testTheChoicesOfAProofAreRemembered() throws {
         let name = "proof-choices-" + UUID().uuidString, store = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { store.removePersistentDomain(forName: name) }
