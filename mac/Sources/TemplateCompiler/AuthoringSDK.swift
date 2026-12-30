@@ -3,7 +3,7 @@ import Foundation
 import ImageFlowBookCore
 
 /// What the app writes into a book for the people and agents who edit its template: the declarations of `imageflow` for their editors in `template/.imageflow-sdk/`, and the
-/// skill that explains the template API in `.claude/skills/`. The files are those of the Electron app (desktop/authoring-sdk.ts), so each app sees whether the other's are its own.
+/// skill that explains the template API in `.claude/skills/`. The files are those of the Electron app (scripts/authoring-sdk.ts), so each app sees whether the other's are its own.
 ///
 /// Neither is part of the book. They are written when somebody rebuilds the template's packages, and never when a book opens. A new book and an exported template have the declarations from the start.
 public struct AuthoringSDK: Sendable {

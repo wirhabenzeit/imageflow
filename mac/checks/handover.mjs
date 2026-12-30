@@ -1,12 +1,15 @@
-// The Electron app hands over to the native one: an installed Electron build finds the native app in the native feed (checkUpdateFeed in desktop/update-feed.ts), Squirrel.Mac installs it in its own place, and the watcher that the Electron app leaves behind opens it (desktop/open-after-handover.ts), with the user's data.
+// The Electron app hands over to the native one: an installed Electron build finds the native app in the native feed (checkUpdateFeed in desktop/update-feed.ts of maintenance/1.1), Squirrel.Mac installs it in its own place, and the watcher that the Electron app leaves behind opens it (desktop/open-after-handover.ts), with the user's data.
 // That is the pinned release (scripts/handover-pin.mjs). It takes over what the Electron app left, and then updates itself with Sparkle to the newest one, which HANDOVER.json does not name.
 // Squirrel takes only an app with the installed one's bundle ID and team, so this needs a Developer ID (docs/development/native-release.md, What only a signed build proves), and it is
-// not one of mac/checks/run.mjs. Both apps have the ID of the upgrade tests of the Electron app and stay in .build/upgrade-test.
+// not one of mac/checks/run.mjs. Both apps have the ID of the upgrade tests of the Electron app and stay in .build/upgrade-test of the bridge's checkout.
+// The Electron app is built from its own branch, whose scripts prepare, package and sign it (mac/checks/bridge.mjs): by default in a temporary worktree of origin/maintenance/1.1, with npm ci.
 //   APPLE_SIGNING_IDENTITY="Developer ID Application: …" node mac/checks/handover.mjs
 //       trusts a certificate for 127.0.0.1 while it runs, for which macOS asks once
 //   node mac/checks/handover.mjs --rehearsal
 //       signs nothing and trusts nothing: the Electron app takes the native one for downloaded (`handover` of its fixture), and restarts into it as in a real hand-over, but the test puts it in place instead of Squirrel. Everything but the update itself is tried
 //   --channel stable|beta    beta if not given. Both have to pass before a pin is moved
+//   --bridge-ref REF         another commit, tag or branch to build the Electron app from
+//   --bridge PATH            a checkout that is there, in which npm ci and npm run build have run. It stays
 // First: npm run build && bash mac/build.sh
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -17,27 +20,30 @@ import { createServer as createWebServer } from 'node:http';
 import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
 import { macBuildOptions } from '../../scripts/mac-build-options.mjs';
 import { createMacZip } from '../../scripts/mac-release-artifacts.mjs';
 import { run } from '../../scripts/verify-mac-signing.mjs';
-import { waitForPage, waitForProject } from '../../scripts/ui-actions.mjs';
-import { child, planFile, readPlan, work } from '../../scripts/upgrade-fixtures.mjs';
 import { nativeUpdateURL } from '../../src/update-feed.ts';
 import { appcast, signAppcast } from '../appcast.mjs';
+import { bridgeCheckout } from './bridge.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
 import { signUpdate, throwawayKey } from '../update-key.mjs';
 
-const { values: { rehearsal, channel } } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false }, channel: { type: 'string', default: 'beta' } } });
+const { values: { rehearsal, channel, bridge: path, 'bridge-ref': ref } } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false }, channel: { type: 'string', default: 'beta' }, bridge: { type: 'string' }, 'bridge-ref': { type: 'string' } } });
 if (!['stable', 'beta'].includes(channel)) throw new Error('No channel: ' + channel);
 const { identity, keychain } = rehearsal ? {} : macBuildOptions();
 if (!rehearsal && !identity) {
   console.error('APPLE_SIGNING_IDENTITY is required: Squirrel installs only an app of the same Developer ID team. Without one, --rehearsal tries everything but the update.');
   process.exit(1);
 }
+await access('.build/mac/ImageFlow.app');
+const bridge = await bridgeCheckout({ path, ref }), ofBridge = (script) => import(pathToFileURL(join(bridge.folder, 'scripts', script)).href);
+const { child, planFile, readPlan, work } = await ofBridge('upgrade-fixtures.mjs'), { waitForPage, waitForProject } = await ofBridge('ui-actions.mjs');
 const id = 'ch.wirhabenzeit.imageflow.upgrade-test', to = '9.9.10', [from, newest] = channel === 'beta' ? ['9.9.9-beta.1', '9.9.11-beta.1'] : ['9.9.9', '9.9.11'], platform = 'darwin-arm64', heading = 'Kept through the hand-over';
 const began = Date.now(), ok = (text) => console.log(`ok   ${text} (${Math.round((Date.now() - began) / 1000)} s)`);
 const until = async (what, read, seconds = 120) => {
@@ -214,6 +220,7 @@ try {
   for (const path of traces) if (!earlier.has(path)) await rm(path, { recursive: true, force: true });
   // A development build with a Developer ID is for nobody.
   await rm(work, { recursive: true, force: true, maxRetries: 5 });
+  await bridge.remove().catch((error) => { console.error('The bridge\'s checkout is still there: ' + error.message); });
 }
 async function running() {
   return (await run('ps', ['-axo', 'pid=,command='], { maxBuffer: 1 << 26 })).stdout.split('\n').filter((line) => line.includes(work + sep)).map((line) => Number(/^\s*(\d+)/.exec(line)[1])).filter((pid) => pid !== process.pid);

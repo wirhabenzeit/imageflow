@@ -16,7 +16,6 @@ import { fixtureRequestSchema, fixtureSpread, planFixtures } from '../src/fixtur
 import type { FixtureCase, FixtureCell, FixtureSourceIds } from '../src/fixtures';
 import type { ListItem } from '../src/parameters';
 import type { RenderProject } from '../src/project';
-import { fileIsAssigned } from '../desktop/source-actions';
 
 const tracks = p.list({
   label: 'Tracks',
@@ -222,12 +221,6 @@ test('the Book check reports a missing or wrong file per list item', () => {
     { code: 'file-type', message: 'Map · Tracks 3 · GPX track: notes.txt is not a .gpx file. Choose another file.', parameter: 'tracks', source: 'notes' },
   ]);
   assert.match(findings[0].suggestion!, /\(item b, field track\)/);
-});
-
-test('a file held in a list item is assigned, so it cannot be removed', () => {
-  const book = { project: files().project } as Parameters<typeof fileIsAssigned>[0];
-  assert.equal(fileIsAssigned(book, 'gpx2'), true);
-  assert.equal(fileIsAssigned(book, 'notes'), false);
 });
 
 test('fixtures fill list items, including a malformed file and long text', () => {

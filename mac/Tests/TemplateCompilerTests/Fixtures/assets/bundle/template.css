@@ -1,0 +1,10 @@
+/* parts/type.css */
+@font-face {
+  font-family: Own;
+  src: url("./asset-own-S527Q7ZV.woff2");
+}
+
+/* styles.css */
+.sheet {
+  background: url("./asset-paper-B5W2K3RP.svg"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E");
+}

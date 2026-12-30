@@ -1,6 +1,6 @@
 # Large-book authoring benchmark
 
-> **Historical document, not maintained.** This is a measurement of two commits from 2026-11-11, kept as the record of that optimization. The numbers are not those of the current app; `node scripts/bench-authoring.mjs` measures it again.
+> **Historical document, not maintained.** This is a measurement of two commits from 2026-11-11, kept as the record of that optimization. The numbers are not those of the current app; `scripts/bench-authoring.mjs`, which measured it, is on the branch `maintenance/1.1`.
 
 On the fixture measured here, repeated context and inspection calls fell from about 31 seconds to 0.12 seconds. A requested preview fell from a 22.3-second median to 1.10 seconds. All 18 tool calls in each run completed successfully, with no layout diagnostics or timeouts.
 

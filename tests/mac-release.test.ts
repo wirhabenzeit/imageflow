@@ -9,7 +9,7 @@ const release = pathToFileURL(resolve('scripts/mac-release-artifacts.mjs')).href
 function check(source: string) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
-    import { verifyMacVersion, signingEntitlements } from ${JSON.stringify(verification)};
+    import { verifyMacVersion } from ${JSON.stringify(verification)};
     import { prepareMacRelease, notarizeMacRelease } from ${JSON.stringify(release)};
     ${source}
   `], { encoding: 'utf8' });
@@ -20,14 +20,6 @@ test('an existing packaged app must match the release version before notarizatio
   const execute = async () => ({ stdout: JSON.stringify({ CFBundleShortVersionString: '1.2.3' }) });
   await verifyMacVersion('/example/ImageFlow.app', '1.2.3', execute);
   await assert.rejects(verifyMacVersion('/example/ImageFlow.app', '2.0.0', execute), /Packaged app version 1.2.3 does not match package.json version 2.0.0/);
-`));
-
-test('missing signing entitlements fail clearly before invoking the plist converter', () => check(`
-  let calls = 0;
-  await assert.rejects(signingEntitlements('/example/ImageFlow.app', async (command) => {
-    calls++; assert.equal(command, 'codesign'); return { stdout: '', stderr: 'Executable=/example/ImageFlow.app' };
-  }), /Missing signing entitlements for \\/example\\/ImageFlow.app/);
-  assert.equal(calls, 1);
 `));
 
 test('a release prepares its workspace on a clean checkout and removes only stale matching artifacts', () => check(`
@@ -43,14 +35,14 @@ test('a release prepares its workspace on a clean checkout and removes only stal
     const dmg = join(root, 'out/ImageFlow-1.2.3-arm64.dmg');
     const other = join(root, 'out/ImageFlow-1.2.2-arm64.dmg');
     await Promise.all([zip, dmg, other].map(path => writeFile(path, 'old artifact')));
-    const prepared = await prepareMacRelease({ root, version: '1.2.3', arch: 'arm64', notarization: { appleApiKey: key } });
+    const prepared = await prepareMacRelease({ root, paths: { zip, dmg }, notarization: { appleApiKey: key } });
     await access(prepared.work);
     await access(other);
     await assert.rejects(access(zip), { code: 'ENOENT' });
     await assert.rejects(access(dmg), { code: 'ENOENT' });
     await rm(prepared.work, { recursive: true });
     let builds = 0;
-    await assert.rejects(notarizeMacRelease({ root, version: '1.2.3', arch: 'arm64', notarization: { appleApiKey: key } }, async () => {
+    await assert.rejects(notarizeMacRelease({ root, version: '1.2.3', paths: { zip, dmg }, notarization: { appleApiKey: key } }, async () => {
       builds++; throw new Error('test build failed');
     }), /test build failed/);
     assert.equal(builds, 1);

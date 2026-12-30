@@ -13,16 +13,12 @@ import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
 import { CompactRow, Field, ModelFields } from '../src/Fields';
 import { arrange, editBlocks, editorSpreadSettings, fieldIsOn, fieldPath, fieldsOf, inspectorModel, shownFields, withDrafts, writeField } from '../src/inspector-model';
-import type { FieldNode, InspectorModel, InspectorNode, InspectorSelection, Shown } from '../src/inspector-model';
-import { Choice } from '../src/choice';
-import { axisOptions, pickerAxes } from '../src/layouts';
-import { FamilyChoice } from '../src/LayoutFamilyPicker';
+import type { FieldNode, InspectorNode, InspectorSelection, Shown } from '../src/inspector-model';
 import { stableTemplate } from '../src/panel-model';
 import { p, resolveParams } from '../src/parameters';
 import type { Parameter, Parameters } from '../src/parameters';
-import { boxDeclaration } from '../src/photo-sets';
-import { coverInstance, photoIndexSchema, projectSchema, scopeSpread } from '../src/project';
-import type { PageSide, Project, SpreadState, Values } from '../src/project';
+import { coverInstance, photoIndexSchema, projectSchema } from '../src/project';
+import type { Project, Values } from '../src/project';
 import { applyProjectCommands } from '../src/project-commands';
 import { sheetTemplate } from '../src/cover-sheet';
 
@@ -114,16 +110,6 @@ function book(spreads: object[] = [], cover: object | null = { definition: 'wrap
 const story = (more: object = {}) => ({ id: 's1', definition: 'story', params: {}, boxes: {}, elements: {}, ...more });
 const select = (sheet: string, more: Partial<InspectorSelection> = {}): InspectorSelection => ({ sheet, ...more });
 
-const variantLayout = (variant: Record<string, string>) => ({ label: 'V ' + Object.values(variant).join('/'), span: 'spread' as const, parameters: {}, boxes: {}, elements: {}, family: 'fam', variant });
-const familyInfo = (picker: NonNullable<TemplateInfo['layoutFamilies']>[string]['picker']): TemplateInfo => ({
-  ...base, editors: undefined, controls: undefined, parameters: {},
-  layoutFamilies: { fam: { label: 'Family', ...(picker ? { picker } : {}) } },
-  spreads: { 'w-l': variantLayout({ width: 'wide', tone: 'light' }), 'w-d': variantLayout({ width: 'wide', tone: 'dark' }),
-    'n-l': variantLayout({ width: 'narrow', tone: 'light' }), 'n-d': variantLayout({ width: 'narrow', tone: 'dark' }), other: { label: 'Other', span: 'spread', parameters: {}, boxes: {}, elements: {} } },
-});
-const widthChoice = { tag: 'width', options: { wide: 'Wide', narrow: 'Narrow' } };
-const toneAxis = { tag: 'tone', label: 'Tone', options: { light: 'Light', dark: 'Dark' } };
-
 const noop = () => {};
 
 // ---- What the surfaces drew before the model: `Fields` and `ControlList` of src/Fields.tsx, and `FamilyChoice` of src/LayoutFamilyPicker.tsx, as they were. ----
@@ -148,20 +134,6 @@ function LegacyFields({ schema, values, update = noop, controls, exclude, compac
   return createElement('div', { className: 'compact-fields' },
     createElement(CompactRow<ControlNode>, { items: nodes, fits: (node) => node.kind === 'field' && compactParameter(node.param),
       draw: (items, inline) => createElement(LegacyList, { nodes: items, field: field(inline) }) }));
-}
-function LegacyFamilyChoice({ template, spread, family, page, readOnly, blocked }: {
-  template: TemplateInfo; spread: SpreadState; family: string; page?: PageSide; readOnly: boolean; blocked?: string;
-}) {
-  const declared = template.layoutFamilies?.[family];
-  const axes = pickerAxes(declared);
-  const selected = scopeSpread(spread, page);
-  const current = spread.split && !page ? '' : selected?.definition ?? '';
-  if (!declared || !axes.length) return null;
-  const body = axes.map((axis, index) => {
-    const { options, shown } = axisOptions(template.spreads, family, current, axis, axes);
-    return createElement(Choice, { key: axis.tag + index, label: axis.label, value: shown, options, disabled: readOnly || !!blocked, onChange: () => {} });
-  });
-  return createElement('div', { className: 'layout-family-field', role: 'region', 'aria-label': declared.picker?.label ?? declared.label, title: blocked }, body);
 }
 
 const html = (node: ReactNode) => renderToStaticMarkup(node as never);
@@ -235,27 +207,6 @@ test('a field of the model-driven renderer sends its edit with the address and t
   const sent: unknown[] = [];
   const element = createElement(ModelFields, { nodes: hero.nodes, values: hero.values, update: (node: FieldNode, value: Values[string]) => sent.push([node.target, node.param.label, value]) });
   assert.ok(html(element).includes('Caption'));
-});
-
-test('the family\'s axes drawn from the model are the controls the family choice drew from the template', () => {
-  let compared = 0;
-  for (const picker of [{ label: 'Width', choice: widthChoice }, { choices: [{ tag: 'width', label: 'Width', options: widthChoice.options }, toneAxis] }, { choices: [toneAxis], component: true }, { label: 'Pick one', choices: [toneAxis] }] as const) {
-    const info = familyInfo(picker as never);
-    for (const definition of ['w-l', 'w-d', 'n-l', 'n-d']) {
-      for (const [readOnly, blocked] of [[false, undefined], [true, undefined], [false, 'The book preview is updating.']] as const) {
-        const sheet = story({ definition }) as SpreadState;
-        const project = book([sheet], null);
-        const family = inspectorModel(info, project, select('s1')).family!;
-        const state = project.spreads[0];
-        const before = html(createElement(LegacyFamilyChoice, { template: info, spread: state, family: 'fam', readOnly, blocked }));
-        const after = html(createElement(FamilyChoice, { template: info, family: 'fam', axes: family.axes, current: definition, readOnly, blocked, chooseLayout: noop }));
-        assert.equal(after, before, JSON.stringify([picker, definition, readOnly, blocked]));
-        assert.ok(before.includes('layout-family-field'));
-        compared++;
-      }
-    }
-  }
-  assert.equal(compared, 48);
 });
 
 // ---- The popover's blocks, with drafts, are what `arrange` shows ----

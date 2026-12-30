@@ -52,16 +52,12 @@ These keep their own licences, which are included next to them:
   `scripts/notices/starter-vendor.json`; `node scripts/generate-notices.mjs --starter-licences` writes the files from
   them, and a unit test (`tests/notices.test.ts`) fails when one is missing or differs.
 - React and csstype type declarations: MIT. Their folder, `template/.imageflow-sdk/`, is not in the repository: the
-  build writes it into each starter and the app writes it into every book it creates (`desktop/authoring-sdk.ts`),
+  build writes it into each starter and the app writes it into every book it creates (`scripts/authoring-sdk.ts`),
   each package with its `LICENSE`.
 
 ## Third-party software in the app
 
-Official builds contain third-party software: sharp with a prebuilt libvips, TypeScript, esbuild, React, pdf-lib and
-the other packages bundled into the app's code. Every build writes the list, with each package's version, declared
-licence, source and licence texts, to `THIRD-PARTY-NOTICES.txt` (`scripts/generate-notices.mjs`; the file is build
-output and not in the repository). **Help → Acknowledgements** opens it; in a packaged app it is
-`Contents/Resources/app.asar.unpacked/THIRD-PARTY-NOTICES.txt`.
-
-Electron and Chromium bring their own notices, which packaging copies into the app as
-`Contents/Resources/LICENSE.electron.txt` and `Contents/Resources/LICENSES.chromium.html`.
+The app contains third-party software: Chromium (CEF), Sparkle, esbuild, TypeScript, React, the packages of the agents'
+helper and the other packages bundled into its pages. Every build writes the list, with each one's version, declared
+licence, source and licence texts, to `Contents/Resources/Acknowledgements.txt` (`mac/acknowledgements.mjs`; the file is
+build output and not in the repository). **Help → Acknowledgements** opens it.

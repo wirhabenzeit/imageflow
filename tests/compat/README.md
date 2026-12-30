@@ -6,7 +6,7 @@ checks fail when something existing books rely on is removed or changed.
 
 ## Compatibility books
 
-`books/` holds one book per built-in starter, made by `node scripts/compat-books.mjs --write` from the starter's
+`books/` holds one book per built-in starter, made by a script of the Electron app (`scripts/compat-books.mjs` on the branch `maintenance/1.1`) from the starter's
 complete sample book: the sample's content (which File › New no longer copies into new books), its own copy of the
 template, and that template's hash in `project.json`. They are kept apart from `sample/`, which keeps evolving.
 
@@ -19,15 +19,14 @@ features were removed and the starter's `vendor/LICENSES/` was completed. They w
 commit. They hold Photobook starter 0.16.0, with its cover and page layouts and the sample's recorded route, Wall
 calendar 1.5.1 and Typography 0.2.1.
 
-- `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
-  source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer
-  `schemaVersion` is refused and left unchanged: with a request to update ImageFlow on a Mac that can run the version that saved
-  it, and otherwise with the reason why this Mac cannot open it (#802).
-- `scripts/smoke-compat-books.mjs` (desktop smoke suite): each book renders without errors, and without warnings other than those
-  `expected.json` records for it (the starter's sample shows two empty example boxes on purpose), keeps the
-  format, page count and trim size in `expected.json`, exports a print PDF with one trimmed page per book page, and no
-  file changes. It also opens a newer-format book in the app and checks the update message;
-  `scripts/smoke-newer-book.mjs` does the same as on a Mac that has no update to take.
+- `mac/Tests/BookCoreTests/BookFormatTests.swift` and `mac/Tests/BookTests/BookSessionTests.swift`: each book reads with the current schema, opens, and is not
+  changed by opening.
+- `mac/Tests/TemplateCompilerTests/FrozenBundleTests.swift`: each book's own template copy compiles to the bundle that the Electron app made of it, and has the
+  hash the Electron app gave it.
+- `tests/compat-books.test.ts`: there is a book for every built-in starter.
+
+`expected.json` has what the last Electron release made of each book: its format, page count and trim size, and the warnings that a sample shows on purpose (the
+starter's shows two empty example boxes). The desktop smoke suite that rendered and exported the books against it is on the branch `maintenance/1.1`.
 
 If one of these fails, the app no longer opens an existing book the way it did. Fix the app. Recreating the books
 hides the break from every book people have already made.

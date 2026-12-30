@@ -10,8 +10,8 @@ import { bookIndex, chooseFormat, normalizeTemplate, Spread, SpreadView, templat
 import type { RenderContext } from '../src/template';
 import { textAssignments } from '../src/text-assignments';
 
-// One Markdown box over several rectangles (`rects`): the markup it draws. How the text flows through them is covered by
-// scripts/smoke-spread-text.mjs, which needs a browser.
+// One Markdown box over several rectangles (`rects`): the markup it draws. How the text flows through them needs a browser
+// and is not tested here.
 const format = printFormat({ label: 'Book', trim: { width: mm(200), height: mm(240) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(10), binding: mm(18) },
   pageCount: { min: 2, max: 100, step: 2 }, ends: 'inside-covers' });

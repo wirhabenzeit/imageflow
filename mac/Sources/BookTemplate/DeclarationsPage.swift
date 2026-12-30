@@ -18,7 +18,7 @@ public struct DeclarationsPage: Sendable {
     public static let defaultOrigin = "imageflow-render://render"
     #endif
     static let origin = defaultOrigin
-    /// `renderPolicy` (desktop/csp.ts) without a site: declarations need no network.
+    /// `renderPolicy` (viewer/csp.ts) without a site: declarations need no network.
     static let policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob:"
         + "; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
     /// `assetTypes` (desktop/project.ts)

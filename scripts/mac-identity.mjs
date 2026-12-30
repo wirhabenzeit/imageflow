@@ -1,8 +1,8 @@
-// What macOS knows ImageFlow by, for the Electron app (package-mac.mjs) and for a release build of the native one (mac/identity.mjs), which takes its place: with another
+// What macOS knows ImageFlow by. The Electron app had the same, whose place a release build (mac/identity.mjs) takes: with another
 // ID or other types it would be another app, without the user's settings and documents.
 export const bundleId = 'ch.wirhabenzeit.imageflow';
 export const category = 'public.app-category.photography';
-// The copyright holder as LICENSE names it; the About panel (desktop/main.ts) shows the same line.
+// The copyright holder as LICENSE names it.
 export const copyright = '© 2026 the ImageFlow authors';
 // macOS 26 and later show the layered Icon Composer icon from Assets.car; earlier versions use ImageFlow.icns.
 export const bundleIcons = { CFBundleIconFile: 'ImageFlow.icns', CFBundleIconName: 'ImageFlow' };

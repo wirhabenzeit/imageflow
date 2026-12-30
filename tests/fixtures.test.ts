@@ -1,28 +1,13 @@
 import assert from 'node:assert/strict';
-import { mergeFormatFindings } from '../desktop/fixtures';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { checkedOutput } from './mcp-output-check';
 import { test } from 'node:test';
-import type { TestContext } from 'node:test';
-import { createAuthoringService } from '../desktop/authoring-service';
-import { checkProject } from '../desktop/check';
-import type { BookPreview } from '../desktop/preview';
-import { loadProject } from '../desktop/project';
-import type { OpenProject } from '../desktop/project';
-import { ProjectSession } from '../desktop/project-session';
 import { contactSheetLayout, fixtureBannerHeight } from '../src/authoring-artwork';
-import type { AuthoringCheckResult } from '../src/authoring-check';
-import type { RenderStatus, TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/desktop';
 import { FixtureError, fixtureFiles, fixtureMarkdown, fixtureProject, fixtureRequestSchema, planFixtures, sampleExtension, valuesLabel } from '../src/fixtures';
 import type { FixtureSourceIds } from '../src/fixtures';
 import { mm } from '../src/format';
 import type { PrintFormat } from '../src/format';
 import { parseMcpArguments } from '../src/mcp-contract';
 import { p } from '../src/parameters';
-import { PreviewError } from '../src/preview';
-import type { PreviewRequest } from '../src/preview';
 import type { Project } from '../src/project';
 
 const format = (label: string, width: number): PrintFormat => ({
@@ -161,193 +146,6 @@ test('check_book accepts fixtures only on their own', () => {
   assert.throws(() => parseMcpArguments('check_book', { project, fixtures: { preview: { maxEdge: 64 } } }));
 });
 
-const saved = { schemaVersion: 1, title: 'Fixture book', template: { id: 'test', version: '1' }, format: 'square',
-  spreads: [{ id: 'one', definition: 'main' }, { id: 'two', definition: 'chapter' }] };
-type Render = { book: OpenProject; preview?: PreviewRequest };
-// `fails` lets a test make a fixture book throw, either naming the failing spreads or as a whole.
-type Failure = (book: OpenProject) => { spreads?: string[]; message: string } | undefined;
-
-async function service(t: TestContext, fails?: Failure) {
-  const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-fixtures-')));
-  t.after(() => rm(work, { recursive: true, force: true }));
-  const folder = join(work, 'book'), cache = join(work, 'cache');
-  await mkdir(join(folder, 'template'), { recursive: true });
-  await mkdir(cache);
-  await writeFile(join(folder, 'project.json'), JSON.stringify(saved));
-  await writeFile(join(folder, 'photos.json'), '{}');
-  await writeFile(join(folder, 'template/index.tsx'), 'export default {};');
-  const session = new ProjectSession(await loadProject(folder, cache, true));
-  t.after(() => session.close());
-  const renders: Render[] = [];
-  const statusFor = (book: OpenProject): Extract<RenderStatus, { state: 'ready' }> => {
-    const errors: Extract<RenderStatus, { state: 'ready' }>['errors'] = [
-      { message: 'Page count is odd.', code: 'page-sequence' },
-    ];
-    const warnings: typeof errors = [];
-    for (const spread of book.project.spreads) {
-      if (spread.id.startsWith('fixture-long-text-main')) {
-        errors.push({ message: 'Text does not fit.', code: 'text-overflow', spread: spread.id, where: 'Pages 1–2 · Story', box: 'story',
-          source: spread.boxes.story?.text, details: { overflowCharacters: 900, boxes: 1, path: 'synthetic/long-text.md' } });
-      }
-      if (spread.definition === 'main' && spread.boxes.hero?.photo) {
-        warnings.push({ message: 'Low resolution.', code: 'photo-resolution-low', spread: spread.id, box: 'hero' });
-      }
-      if (spread.id === 'fixture-long-text-cover') warnings.push({ message: 'Title is outside the safe area.', code: 'text-outside-safe-area', spread: spread.id });
-    }
-    return { state: 'ready', template, pages: book.project.spreads.length * 2, units: [], errors, warnings, flow: {}, anchors: [] };
-  };
-  const hooks: Parameters<typeof createAuthoringService>[0] = {
-    session: () => session, cache, docs: resolve('docs'),
-    check: (book, request, signal, index, draft) => checkProject(book, cache, request, async (snapshot, preview) => {
-      renders.push({ book: snapshot, preview });
-      const failure = snapshot.fixture ? fails?.(snapshot) : undefined;
-      if (failure) {
-        throw new PreviewError('render-failed', failure.message, { template,
-          failure: { layoutFailures: failure.spreads?.map((spread) => ({ spread, message: failure.message })) } });
-      }
-      const status = statusFor(snapshot);
-      if (!preview) return { status };
-      const target = preview.target as { spreads: string[] };
-      const image: BookPreview = { kind: 'contact-sheet', width: 300, height: 200, bounds: 'trim', columns: 3,
-        banner: { text: snapshot.fixture?.banner ?? '', height: 14 },
-        cells: target.spreads.map((spread) => ({ spread, x: 0, y: 14, width: 10, height: 10, widthMm: 400, heightMm: 200, bounds: 'trim' as const,
-          side: 'spread' as const, page: {}, label: 'FIXTURE · ' + snapshot.fixture?.labels[spread] })),
-        bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png', status };
-      return { status, preview: image };
-    }, signal, index, undefined, draft),
-    changed: () => assert.fail('Fixtures must not change the book.'),
-    recovery: (message) => assert.fail('Unexpected save recovery: ' + message),
-    import: async () => assert.fail('Fixtures must not import sources.'),
-  };
-  const run = createAuthoringService(hooks);
-  const call = (name: string, args: Record<string, unknown> = {}) => run(name, { project: session.handle, ...args }, new AbortController().signal).then((result) => checkedOutput(name, result));
-  return { folder, session, renders, call, cache };
-}
-
-test('fixture checks render unused layouts per format with synthetic content and never save', async (t) => {
-  const { folder, session, renders, call } = await service(t);
-  const before = await readFile(join(folder, 'project.json'), 'utf8');
-  const history = structuredClone(session.history);
-  const result = await call('check_book', { fixtures: { formats: 'all', layouts: ['main', 'cover'], preview: { printFormat: 'landscape',
-    cells: [{ layout: 'main', case: 'long-text' }, { layout: 'cover', case: 'typical' }] } } }) as AuthoringCheckResult;
-
-  assert.equal(result.state, 'ready');
-  assert.equal(result.checks.layout, 'completed');
-  assert.equal(result.checks.fixtures, 'completed');
-  // The saved book keeps its own diagnostics; fixture findings are reported apart from them.
-  assert.ok(result.diagnostics.some(({ code }) => code === 'page-sequence'));
-  assert.ok(!result.diagnostics.some(({ location }) => location?.spread?.startsWith('fixture-')));
-  const report = result.fixtures!;
-  assert.equal(report.synthetic, true);
-  assert.equal(report.committed, false);
-  assert.equal(report.revision, result.revision);
-  assert.deepEqual(report.matrix.formats, ['square', 'landscape']);
-  assert.deepEqual(report.matrix.layouts, ['main', 'cover']);
-  assert.equal(report.coverage.planned, 14);
-  assert.equal(report.coverage.rendered, 14);
-  assert.equal(report.cells.length, 14);
-  assert.ok(report.coverage.skipped.some(({ layout, case: fixture }) => layout === 'main' && fixture === 'malformed-files'));
-  const passed = report.cells.find(({ state }) => state === 'passed')!;
-  assert.deepEqual(Object.keys(passed).sort(), ['case', 'format', 'layout', 'state'], 'one that passed says no more');
-  const long = report.cells.find((cell) => cell.layout === 'main' && cell.case === 'long-text' && cell.format === 'landscape')!;
-  assert.deepEqual([long.state, long.errors, long.codes], ['errors', 1, ['text-overflow']]);
-  // Synthetic photos cannot judge resolution, and the arrangement of a fixture book is not a page-sequence finding.
-  assert.ok(!report.diagnostics.some(({ code }) => code === 'photo-resolution-low' || code === 'page-sequence'));
-  const overflow = report.diagnostics.find(({ code }) => code === 'text-overflow')!;
-  assert.deepEqual(overflow.fixture, { layout: 'main', case: 'long-text', format: 'square', formats: ['square', 'landscape'] }, 'the same finding in both formats is listed once');
-  assert.equal(report.diagnostics.filter(({ code }) => code === 'text-overflow').length, 1);
-  assert.equal(overflow.location?.spread, undefined);
-  assert.equal(overflow.location?.where, 'Fixture · Story · Long text');
-  assert.equal(overflow.details?.path, undefined);
-  assert.match(overflow.suggestion ?? '', /Synthetic text/);
-  assert.equal(report.cells.find((cell) => cell.layout === 'cover' && cell.case === 'long-text')?.state, 'warnings');
-  assert.ok(report.notEvaluated.some((line) => /Print preflight/.test(line)));
-
-  // One render for the saved book, then one fixture book per format.
-  const books = renders.filter(({ book }) => book.fixture);
-  assert.equal(renders.length, 3);
-  assert.deepEqual(books.map(({ book }) => book.project.format), ['square', 'landscape']);
-  for (const { book } of books) {
-    assert.deepEqual(book.project.spreads.map(({ id }) => id), report.cells.filter(({ format: tested }) => tested === book.project.format)
-      .map(({ layout, case: fixture }) => 'fixture-' + fixture + '-' + layout));
-    assert.match(book.fixture!.banner, /^SYNTHETIC FIXTURES · (Square|Landscape) · not the saved book$/);
-    const photo = book.photos.get('fixture-photo-portrait')!;
-    assert.equal(photo.cache, book.cache);
-    assert.ok(photo.height > photo.width);
-    assert.ok((await stat(photo.original)).isFile());
-    assert.equal(book.texts['fixture-text-long-text-main'], fixtureMarkdown.long);
-  }
-  assert.equal(books[0].preview, undefined);
-  assert.deepEqual(books[1].preview?.target, { spreads: ['fixture-long-text-main', 'fixture-typical-cover'], columns: 3 });
-
-  assert.equal(result.image?.fixture, true);
-  assert.equal(result.image?.draft, undefined);
-  assert.equal(await readFile(join(folder, 'project.json'), 'utf8'), before);
-  assert.deepEqual(session.history, history);
-});
-
-test('a layout that throws on fixture content fails only its fixture', async (t) => {
-  const { renders, call } = await service(t, (book) => {
-    const failing = book.project.spreads.filter(({ id }) => id === 'fixture-malformed-files-map' || id === 'fixture-empty-cover').map(({ id }) => id);
-    return failing.length ? { spreads: failing, message: 'Cannot read the track.' } : undefined;
-  });
-  const result = await call('check_book', { fixtures: { preview: { cells: [{ layout: 'map', case: 'malformed-files' }, { layout: 'main', case: 'typical' }] } } }) as AuthoringCheckResult;
-  const report = result.fixtures!;
-  assert.equal(result.checks.fixtures, 'completed');
-  assert.equal(report.coverage.failed, 2);
-  assert.equal(report.coverage.rendered, report.coverage.planned - 2);
-  const map = report.cells.find(({ layout, case: fixture }) => layout === 'map' && fixture === 'malformed-files')!;
-  assert.deepEqual([map.state, map.message, map.codes], ['failed', 'Cannot read the track.', ['layout-render-failed']]);
-  assert.ok(report.diagnostics.some(({ code, fixture }) => code === 'layout-render-failed' && fixture.layout === 'cover' && fixture.case === 'empty'));
-  // The first fixture render names the failures; the second renders the rest, including what remains of the requested sheet.
-  const books = renders.filter(({ book }) => book.fixture);
-  assert.equal(books.length, 2);
-  assert.ok(!books[1].book.project.spreads.some(({ id }) => id === 'fixture-malformed-files-map'));
-  assert.deepEqual(books[1].preview?.target, { spreads: ['fixture-typical-main'], columns: 3 });
-  assert.equal(result.image?.fixture, true);
-});
-
-test('an unattributed fixture failure is bisected within the render budget', async (t) => {
-  const { call } = await service(t, (book) => book.project.spreads.some(({ id }) => id === 'fixture-typical-chapter')
-    ? { message: 'Anchors could not be declared.' } : undefined);
-  const result = await call('check_book', { fixtures: {} }) as AuthoringCheckResult;
-  const report = result.fixtures!;
-  const chapter = report.cells.find(({ layout }) => layout === 'chapter')!;
-  assert.deepEqual([chapter.state, chapter.message], ['failed', 'Anchors could not be declared.']);
-  assert.equal(report.coverage.failed, 1);
-  assert.equal(report.coverage.notIsolated, 0);
-  assert.equal(report.coverage.rendered, report.coverage.planned - 1);
-  assert.equal(result.checks.fixtures, 'completed');
-});
-
-test('fixture checks require a loaded template and the expected revision', async (t) => {
-  const { folder, call } = await service(t);
-  await assert.rejects(call('check_book', { expectedRevision: 'a'.repeat(64), fixtures: {} }), { code: 'REVISION_CONFLICT' });
-  await assert.rejects(call('check_book', { fixtures: { layouts: ['missing'] } }), { code: 'LAYOUT_NOT_FOUND' });
-  await writeFile(join(folder, 'template/index.tsx'), 'export default { broken syntax');
-  const broken = await call('check_book', { fixtures: {} }) as AuthoringCheckResult;
-  assert.equal(broken.checks.bundle, 'failed');
-  assert.equal(broken.checks.fixtures, 'not-run');
-});
-
-test('fixture isolation starts no render after the time budget runs out', async (t) => {
-  // A controlled clock: the first isolation render (the first half of the bisection) takes past the 60-second budget.
-  let now = 1_000_000, fixtureRenders = 0;
-  t.mock.method(Date, 'now', () => now);
-  const { renders, call } = await service(t, (book) => {
-    if (++fixtureRenders === 2) now += 61_000;
-    return book.project.spreads.some(({ id }) => id === 'fixture-typical-chapter') ? { message: 'Anchors could not be declared.' } : undefined;
-  });
-  const result = await call('check_book', { fixtures: {} }) as AuthoringCheckResult;
-  const report = result.fixtures!;
-  // The full fixture book, then the first half. Neither its own halves nor the second half start after the deadline.
-  assert.equal(renders.filter(({ book }) => book.fixture).length, 2);
-  assert.equal(report.coverage.rendered, 0);
-  assert.equal(report.coverage.notIsolated, report.coverage.planned);
-  assert.ok(report.cells.every(({ state, message }) => state === 'not-isolated' && /budget ran out: Anchors could not be declared/.test(message ?? '')));
-  assert.equal(result.checks.fixtures, 'failed');
-});
-
 test('facing-page fixtures exercise every allowed side with independent text and blank disallowed sides', () => {
   const pages: TemplateInfo = { ...template, spreads: {
     either: { ...template.spreads.main, span: 'page' },
@@ -382,22 +180,6 @@ test('facing-page fixtures exercise every allowed side with independent text and
   const standalone = fixtureProject(saved, calendar, 'calendar', cells, ids);
   assert.equal(standalone.project.schemaVersion, 1);
   assert.ok(standalone.project.spreads.every(({ split, pages, boxes }) => !split && !pages && boxes.story.text));
-});
-
-test('a fixture finding found in several formats is listed once with its formats', () => {
-  const finding = (format: string, message = 'Text overflows box body.') => ({ code: 'text-overflow', stage: 'render' as const, severity: 'warning' as const,
-    message, location: { where: 'Fixture · Story · long' }, fixture: { layout: 'story', case: 'long-text' as const, format } });
-  const merged = mergeFormatFindings([finding('a4'), finding('square'), finding('a4', 'Other'), finding('letter'), finding('a4')]);
-  assert.equal(merged.length, 2);
-  assert.deepEqual(merged[0].fixture, { layout: 'story', case: 'long-text', format: 'a4', formats: ['a4', 'square', 'letter'] });
-  assert.deepEqual(merged[1].fixture, { layout: 'story', case: 'long-text', format: 'a4' }, 'a finding of one format keeps its shape');
-  const measured = (format: string, characters: number) => ({ ...finding(format, characters + ' characters overflow.'), details: { overflowCharacters: characters, box: 'body' } });
-  const overflow = mergeFormatFindings([measured('a4', 1200), measured('square', 310), { ...measured('letter', 5), details: { overflowCharacters: 5, box: 'note' } }]);
-  assert.deepEqual(overflow.map(({ message, fixture }) => [message, fixture.formats ?? fixture.format]), [['1200 characters overflow.', ['a4', 'square']], ['5 characters overflow.', 'letter']],
-    'what was measured differs per format; another box is another finding');
-  const lines = mergeFormatFindings([measured('a4', 3), measured('a4', 9), measured('square', 3), measured('square', 9), measured('letter', 4)]);
-  assert.deepEqual(lines.map(({ message, fixture }) => [message, fixture.formats ?? fixture.format]),
-    [['3 characters overflow.', ['a4', 'square', 'letter']], ['9 characters overflow.', ['a4', 'square']]], 'two findings of one format both stay');
 });
 
 test('fixtures test settings at the values a request gives, and choose the layouts that have them (API-021)', () => {
@@ -443,20 +225,4 @@ test('fixtures test settings at the values a request gives, and choose the layou
   assert.deepEqual(project.params, { dayHeads: false, paper: 'white' });
   assert.equal(valuesLabel({ params: { cells: 'fill' }, document: { dayHeads: false } }), 'dayHeads false, cells fill');
   assert.equal(valuesLabel({ params: { theme: 'dark' }, document: { theme: 'light' } }), 'theme light, theme dark', 'one name in both is named twice');
-});
-
-test('fixture checks report the values they tested and mark the sheet with them (API-021)', async (t) => {
-  const { renders, call } = await service(t);
-  const result = await call('check_book', { fixtures: { params: { heading: 'x' } } }).catch((error) => error);
-  assert.equal(result.code, 'INVALID_PARAMETER_VALUE');
-  const tested = await call('check_book', { fixtures: { layouts: ['main'], cases: ['typical'], document: { theme: 'dark' }, preview: {} } }).catch((error) => error);
-  assert.equal(tested.code, 'PARAMETER_NOT_FOUND', 'the test template declares no document settings');
-  assert.equal(renders.filter(({ book }) => book.fixture).length, 0, 'a request with unknown settings renders no fixture');
-
-  const ruled = await call('check_book', { fixtures: { params: { rule: true }, preview: {} } }) as AuthoringCheckResult;
-  assert.deepEqual(ruled.fixtures!.matrix, { layouts: ['chapter'], formats: ['square'], cases: [...ruled.fixtures!.matrix.cases], params: { rule: true } });
-  const [book] = renders.filter(({ book }) => book.fixture).map(({ book }) => book);
-  assert.deepEqual(book.project.spreads.map(({ params }) => params.rule), [true]);
-  assert.equal(book.fixture!.banner, 'SYNTHETIC FIXTURES · Square · rule true · not the saved book');
-  assert.ok(ruled.fixtures!.notEvaluated.some((line) => /values in params and document/.test(line)));
 });

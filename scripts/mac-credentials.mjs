@@ -1,11 +1,10 @@
+// The temporary keychain of a CI job that signs or notarizes (mac/credentials.mjs).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-import { decodeSecret, validateProvisioningProfile, validateReleaseSecrets } from './release-secrets.mjs';
+import { decodeSecret, validateReleaseSecrets } from './release-secrets.mjs';
 import { run } from './verify-mac-signing.mjs';
 
 export const keychainList = (output) => output.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => JSON.parse(line));
@@ -81,25 +80,4 @@ export async function withMacCredentials({ mode, env = process.env, temporary = 
   if (cleanupErrors.length) throw new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], 'Could not fully clean up temporary signing credentials.');
   if (failure) throw failure;
   return result;
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.platform !== 'darwin') throw new Error('Run temporary Mac credential operations on a Mac.');
-  const { values, positionals } = parseArgs({ options: { arch: { type: 'string' } }, allowPositionals: true });
-  const mode = positionals.length === 1 ? positionals[0] : undefined;
-  const root = fileURLToPath(new URL('../', import.meta.url));
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  process.on('SIGINT', stop); process.on('SIGTERM', stop);
-  try {
-    const credentialMode = mode === 'sign-fixtures' ? 'sign' : mode;
-    // Signing is where the profile is used: a tag that will be published is not signed without it. Upgrade-test
-    // fixtures have another bundle ID and never take it.
-    if (mode === 'sign') validateProvisioningProfile();
-    const script = mode === 'sign-fixtures' ? 'sign-upgrade-fixtures.mjs' : mode === 'sign' ? 'sign-mac.mjs' : 'notarize-mac.mjs';
-    await withMacCredentials({ mode: credentialMode }, (env) => {
-      controller.signal.throwIfAborted();
-      return runCredentialChild([join(root, 'scripts', script), ...(values.arch ? ['--arch', values.arch] : [])], { env, signal: controller.signal });
-    });
-  } finally { process.off('SIGINT', stop); process.off('SIGTERM', stop); }
 }

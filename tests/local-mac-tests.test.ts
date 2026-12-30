@@ -7,52 +7,39 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
-type Needed = { swift: boolean; desktop: boolean; unread?: string };
+type Needed = { swift: boolean; unread?: string };
 type State = { head: string; clean: boolean };
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href);
 const { chosenSuites, statusRefusal, repositoryOf, countTests, statusOf, postStatus, outdatedPackage, runSuite, isPullRequestHead } = await load('local-mac-tests');
 const { suites } = await load('mac-suites');
 const { notices } = await load('local-status-notice') as { notices(needed: Needed, statuses?: { context: string; state: string }[]): string[] };
-const { neededSuites } = await load('ci-changes') as { neededSuites(given: { git(...args: string[]): string; base: string; head?: string; target?: string; read?(file: string): string }): Needed };
+const { neededSuites } = await load('ci-changes') as { neededSuites(given: { git(...args: string[]): string; base: string; head?: string }): Needed };
 
 /** A git that has `files` as the change. */
-const git = (files: string[], manifests: [string, string] = ['{}', '{}'], untracked: string[] = []) => (...args: string[]) => {
+const git = (files: string[], untracked: string[] = []) => (...args: string[]) => {
   if (args[0] === 'merge-base') return 'start\n';
   if (args[0] === 'diff') return files.join('\n') + '\n';
   if (args[0] === 'ls-files') return untracked.join('\n');
-  if (args[0] === 'show') return manifests[args[1].startsWith('start:') ? 0 : 1];
   throw new Error(args.join(' '));
 };
 
-test('a change runs the suites that it touches, against the merge base with its branch', () => {
-  const needed = (files: string[], target = 'main') => { const { swift, desktop } = neededSuites({ git: git(files), base: 'origin/' + target, head: 'HEAD', target }); return [swift, desktop]; };
-  assert.deepEqual(needed(['mac/Sources/Book/BookSession.swift']), [true, false]);
-  assert.deepEqual(needed(['src/App.tsx']), [false, true]);
-  assert.deepEqual(needed(['src/App.tsx', 'mac/Sources/Book/BookSession.swift']), [true, true]);
-  assert.deepEqual(needed(['docs/decisions/0001-x.md', '.github/workflows/ci.yml']), [false, false]);
-  assert.deepEqual(needed([]), [false, false], 'no change at all');
-  // The maintenance branch releases no native app.
-  assert.deepEqual(needed(['src/App.tsx', 'mac/Sources/Book/BookSession.swift'], 'maintenance/1.1'), [false, true]);
-  // The commands of the native app in package.json are no change of the Electron app, whether committed or not.
-  const manifest = (command: string) => JSON.stringify({ scripts: { 'test:mac': command } }), files = ['package.json', 'mac/README.md'];
-  assert.equal(neededSuites({ git: git(files, [manifest('a'), manifest('b')]), base: 'b', head: 'HEAD' }).desktop, false);
-  assert.equal(neededSuites({ git: git(files, [manifest('a'), 'unused']), base: 'b', read: () => manifest('b') }).desktop, false);
+test('a change needs the Swift tests if it touches them, against the merge base with its branch', () => {
+  const needed = (files: string[]) => neededSuites({ git: git(files), base: 'origin/main', head: 'HEAD' }).swift;
+  assert.deepEqual([['mac/Sources/Book/BookSession.swift'], ['src/main.tsx', 'mac/Sources/Book/BookSession.swift'], ['src/main.tsx'], ['docs/decisions/0001-x.md', '.github/workflows/ci.yml']].map(needed), [true, true, false, false]);
+  assert.equal(needed([]), false, 'no change at all');
   // Without a commit to look at, files that git does not know yet count.
-  assert.equal(neededSuites({ git: git([], undefined, ['src/new.ts']), base: 'b' }).desktop, true);
-  // What cannot be read runs both.
-  const unread = neededSuites({ git: () => { throw new Error('no such commit'); }, base: 'gone', target: 'main' });
-  assert.deepEqual([unread.swift, unread.desktop, unread.unread], [true, true, 'no such commit']);
+  assert.equal(neededSuites({ git: git([], ['mac/Sources/New.swift']), base: 'b' }).swift, true);
+  // What cannot be read runs them.
+  const unread = neededSuites({ git: () => { throw new Error('no such commit'); }, base: 'gone' });
+  assert.deepEqual([unread.swift, unread.unread], [true, 'no such commit']);
 });
 
-test('a flag runs a suite whether it is needed or not, and alone', () => {
-  const never = () => { throw new Error('not asked'); }, needs = (swift: boolean, desktop: boolean) => () => ({ swift, desktop });
-  assert.deepEqual(chosenSuites({ all: true }, never), ['swift', 'desktop']);
+test('a flag runs the tests whether they are needed or not', () => {
+  const never = () => { throw new Error('not asked'); }, needs = (swift: boolean) => () => ({ swift });
   assert.deepEqual(chosenSuites({ swift: true }, never), ['swift']);
-  assert.deepEqual(chosenSuites({ desktop: true }, never), ['desktop']);
-  assert.deepEqual(chosenSuites({ desktop: true, swift: true }, never), ['swift', 'desktop']);
-  assert.deepEqual(chosenSuites({}, needs(false, true)), ['desktop']);
-  assert.deepEqual(chosenSuites({}, needs(false, false)), []);
+  assert.deepEqual(chosenSuites({}, needs(true)), ['swift']);
+  assert.deepEqual(chosenSuites({}, needs(false)), []);
 });
 
 test('a status is posted only for a commit that is what was tested, and that the remote has', () => {
@@ -72,8 +59,8 @@ test('the status names the suite, the versions and the count, and nothing of the
   postStatus((args: string[]) => calls.push(args), 'owner/name', 'abc', statusOf('swift', result));
   assert.deepEqual(calls, [['api', '--method', 'POST', '--silent', 'repos/owner/name/statuses/abc', '-f', 'state=success', '-f', 'context=local/swift',
     '-f', 'description=Passed: 1290 tests, 7 min, macOS 27.3, Swift 6.4.4']]);
-  const failed = statusOf('desktop', { ...result, passed: false, tests: 12, failedStep: 'npm run test:desktop:smoke -- --visible' });
-  assert.deepEqual([failed.state, failed.context, failed.description], ['failure', 'local/desktop', 'Failed at npm run test:desktop:smoke: 12 smoke scripts, 7 min, macOS 27.3, Swift 6.4.4']);
+  const failed = statusOf('swift', { ...result, passed: false, tests: 12, failedStep: 'npm run build -- --visible' });
+  assert.deepEqual([failed.state, failed.context, failed.description], ['failure', 'local/swift', 'Failed at npm run build: 12 tests, 7 min, macOS 27.3, Swift 6.4.4']);
   // GitHub refuses a longer one.
   for (const step of suites.swift.steps) assert.ok(statusOf('swift', { ...result, passed: false, failedStep: step }).description.length <= 140);
 });
@@ -90,7 +77,6 @@ test('the tests are counted from what the runners print', () => {
   const sideBySide = ['passed', 'failed', 'skipped'].map((state) => `Test case 'SyncTests.test_${state}()' ${state} on 'My Mac - xctest (57605)' (0.384 seconds)\n`).join('');
   assert.equal(countTests("Test suite 'SyncTests' started on 'My Mac - xctest (57605)'\n" + sideBySide), 3, 'Xcode');
   assert.equal(countTests('Test run with 0 tests in 0 suites passed'), 0);
-  for (const said of ['All 12 passed.', '1 of 12 failed.', 'No new failures in 12. 1 known to fail.']) assert.equal(countTests('\n' + said), 12, said);
 });
 
 test('packages that are not those of the lock file are named', () => {
@@ -124,12 +110,12 @@ test('the time of a suite is for all its steps, and a suite that takes longer fa
   assert.deepEqual(times, [45, 15]);
   assert.deepEqual([result.passed, result.timedOut, result.seconds], [false, true, 45 * 60]);
   assert.deepEqual([statusOf('swift', { ...result, macOS: '27.3', swift: '6.4.4' }).state, statusOf('swift', { ...result, macOS: '27.3', swift: '6.4.4' }).description], ['failure', 'Timed out: no tests counted, 45 min, macOS 27.3, Swift 6.4.4']);
-  assert.deepEqual([suites.swift.minutes, suites.desktop.minutes], [45, 20]);
+  assert.equal(suites.swift.minutes, 45);
 });
 
 test('the status says how far the branch is behind its base', () => {
-  const said = (behind: number) => statusOf('desktop', { passed: true, tests: 12, macOS: '27.3', swift: '6.4.4', seconds: 180, behind, base: 'main' }).description;
-  assert.deepEqual([said(0), said(1), said(3)], ['', ', tested 1 commit behind main', ', tested 3 commits behind main'].map((end) => 'Passed: 12 smoke scripts, 3 min, macOS 27.3, Swift 6.4.4' + end));
+  const said = (behind: number) => statusOf('swift', { passed: true, tests: 12, macOS: '27.3', swift: '6.4.4', seconds: 180, behind, base: 'main' }).description;
+  assert.deepEqual([said(0), said(1), said(3)], ['', ', tested 1 commit behind main', ', tested 3 commits behind main'].map((end) => 'Passed: 12 tests, 3 min, macOS 27.3, Swift 6.4.4' + end));
 });
 
 test('the last commit of a pull request may get a status, also from a fork', () => {
@@ -141,17 +127,15 @@ test('the last commit of a pull request may get a status, also from a fork', () 
 });
 
 test('the script of the suites refuses a name that it does not have', () => {
-  for (const names of [[], ['toString'], ['swift', 'desktop']]) assert.equal(spawnSync(process.execPath, ['scripts/mac-suites.mjs', ...names]).status, 2, names.join());
+  for (const names of [[], ['toString'], ['desktop'], ['swift', 'swift']]) assert.equal(spawnSync(process.execPath, ['scripts/mac-suites.mjs', ...names]).status, 2, names.join());
 });
 
 test('a pull request without a green local status gets a warning for each suite that it needs', () => {
-  const all = { swift: true, desktop: true };
-  assert.deepEqual(notices(all, [{ context: 'local/swift', state: 'success' }, { context: 'local/desktop', state: 'success' }]), []);
-  assert.deepEqual(notices({ swift: false, desktop: false }, []), []);
-  const [swift, desktop, ...more] = notices(all, [{ context: 'local/desktop', state: 'failure' }, { context: 'ci/other', state: 'success' }]);
-  assert.match(swift, /^::warning title=local\/swift is missing::.*npm run test:pr/);
-  assert.match(desktop, /^::warning title=local\/desktop is not green::/);
-  assert.deepEqual([more, notices(all, undefined)], [[], []]);
+  assert.deepEqual(notices({ swift: true }, [{ context: 'local/swift', state: 'success' }]), []);
+  assert.deepEqual(notices({ swift: false }, []), []);
+  assert.match(notices({ swift: true }, [{ context: 'ci/other', state: 'success' }]).join('\n'), /^::warning title=local\/swift is missing::.*npm run test:pr.*$/);
+  assert.match(notices({ swift: true }, [{ context: 'local/swift', state: 'failure' }]).join('\n'), /^::warning title=local\/swift is not green::/);
+  assert.deepEqual(notices({ swift: true }, undefined), []);
 });
 
 test('the notice reads the merge commit of a pull request, and ends well whatever GitHub answers', async () => {
@@ -170,7 +154,7 @@ test('the notice reads the merge commit of a pull request, and ends well whateve
     // A `gh` that answers, or refuses as it does without the permission.
     await mkdir(join(folder, 'bin'));
     const answer = (script: string) => writeFile(join(folder, 'bin/gh'), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
-    const notice = () => run(process.execPath, [resolve('scripts/local-status-notice.mjs')], { PATH: join(folder, 'bin') + ':' + process.env.PATH, GH_REPO: 'owner/name', HEAD_SHA: 'abc', TARGET_BRANCH: 'main' });
+    const notice = () => run(process.execPath, [resolve('scripts/local-status-notice.mjs')], { PATH: join(folder, 'bin') + ':' + process.env.PATH, GH_REPO: 'owner/name', HEAD_SHA: 'abc' });
     await answer('echo \'{"statuses":[]}\'');
     assert.match(notice(), /^::warning title=local\/swift is missing::[^\n]*\n$/);
     await answer('[ "$2" = "repos/owner/name/commits/abc/status?per_page=100" ] && echo \'{"statuses":[{"context":"local/swift","state":"success"}]}\'');

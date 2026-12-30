@@ -1,5 +1,5 @@
 import { coverInstance, scopeState, sheetIn, storedBoxes } from './project';
-import type { LayoutState, PageSide, Project, SpreadState, Values } from './project';
+import type { LayoutState, PageSide, Project, ProjectFiles, SpreadState, Values } from './project';
 import { resolveValue } from './parameters';
 import type { Parameter, Parameters } from './parameters';
 import { shownBoxes } from './layouts';
@@ -7,6 +7,9 @@ import { boxDeclaration } from './photo-sets';
 import { hasFacingPages, spanAllowedAt, spanRequiredAt } from './format';
 import type { PrintFormat } from './format';
 import type { LayoutBoxes, Layouts } from './layouts';
+
+/** An edit of the book's files, in place. */
+export type Edit = (files: ProjectFiles) => void;
 
 export function newSpread(definition: string): SpreadState {
   return { id: crypto.randomUUID(), definition, params: {}, boxes: {}, elements: {} };

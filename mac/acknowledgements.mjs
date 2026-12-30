@@ -1,6 +1,5 @@
 // Writes the app's Acknowledgements.txt (Help › Acknowledgements): what is in the bundle and is not ImageFlow's own, with the licence texts each came with.
-// mac/bundle.sh runs it last, when the licences of the agent helper are in the bundle. The Electron app has a list of its own (scripts/generate-notices.mjs), whose
-// reading of packages this shares.
+// mac/bundle.sh runs it last, when the licences of the agent helper are in the bundle.
 //   node mac/acknowledgements.mjs CONTENTS [CEF SDK]
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -10,12 +9,11 @@ import { readPackage } from '../scripts/generate-notices.mjs';
 const [contents, sdk] = process.argv.slice(2), licenses = join(contents, 'Resources/licenses');
 const manifest = async (folder) => JSON.parse(await readFile(join(folder, 'package.json'), 'utf8'));
 
-// The packages of the editor page, and theirs. Of the app's dependencies these are not in the page: the Electron app's own process uses them.
-const notInPage = /^(electron|sharp$|@img\/|esbuild$|@esbuild\/|chokidar|@modelcontextprotocol\/)/;
+// The packages of the pages, and theirs: the `dependencies` of package.json, where nothing else is.
 const packages = new Map();
 async function add(name, within) {
   const folder = [within && join(within, 'node_modules', name), join('node_modules', name)].find((place) => place && existsSync(join(place, 'package.json')));
-  if (!folder || notInPage.test(name) || packages.has(folder)) return;
+  if (!folder || packages.has(folder)) return;
   packages.set(folder, undefined);
   packages.set(folder, await readPackage(folder));
   for (const next of Object.keys((await manifest(folder)).dependencies ?? {})) await add(next, folder);

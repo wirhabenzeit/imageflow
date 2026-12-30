@@ -1,6 +1,6 @@
 # Releasing the native Mac app
 
-The native app (`mac/`, #715) is to replace the Electron app under the same name and bundle ID. This page has what a release build is, how it is signed and packaged, the workflow that makes it, and what the owner has to do and to check. One workflow releases both apps, and the version decides which: below 1.2.0 it is the Electron app, 1.2.0-beta.1 and everything later is the native one (`scripts/release-app.mjs`). The native app is tagged on `main`, a 1.1.x on the maintenance branch `maintenance/1.1` ([Two release lines](#two-release-lines)). How to tag and what is published is in [Releasing ImageFlow for Mac](../releasing.md).
+The native app (`mac/`, #715) replaces the Electron app under the same name and bundle ID. This page has what a release build is, how it is signed and packaged, the workflow that makes it, and what the owner has to do and to check. The version decides which app a release is: below 1.2.0 it is the Electron app, 1.2.0-beta.1 and everything later is the native one (`scripts/release-app.mjs`). The native app is tagged on `main`, a 1.1.x on the maintenance branch `maintenance/1.1` ([Two release lines](#two-release-lines)). How to tag and what is published is in [Releasing ImageFlow for Mac](../releasing.md).
 
 ```sh
 npm ci && npm run build
@@ -154,14 +154,14 @@ The last Electron releases are the bridge. They look in the native feed first, o
 
 The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
 
-In the code, `checkUpdateFeed` in `desktop/update-feed.ts` is what each check of the Electron app runs, and `selectHandover` in `src/update-feed.ts` decides whether a native release is one to hand over to:
+In the code, `checkUpdateFeed` in `desktop/update-feed.ts` (of the maintenance branch, as all of `desktop/`) is what each check of the Electron app runs, and `selectHandover` in `src/update-feed.ts` decides whether a native release is one to hand over to:
 
 1. It reads the old feed, `native/<channel>/darwin-arm64/HANDOVER.json`, and the `update.json` of the release in it, which has to agree with it. A native release has to be later than the running app, and to run on this macOS. The stable channel takes no beta.
 2. If the old feed has an Electron release between the running app and the native one, that comes first. So **a bridge that cannot hand over is repaired by another Electron release**, such as `1.1.1`. Squirrel's failures arrive long after the check, and the app keeps no record of them.
 3. Otherwise Squirrel gets the address of the native `update.json`. It has what Squirrel's server mode reads (`url`, `name`, `notes`, `pub_date`), and Squirrel ignores the rest.
 4. With no native release to take, or any trouble with its feed, only the old feed counts, as before the bridge. Trouble with the old feed does not stop a hand-over. What is read before a hand-over may take 10 seconds in all. macOS 13 and 14 and Intel do not ask for the native feed.
 
-A Mac that stays on the bridge meets books that the native app has saved, once it writes a later book format and a later sync format (#804, #805). The bridge opens and syncs none of them, and writes nothing (`unsupportedBookMessage`, `NewerSyncFormatError`). What it says follows the same rule as the hand-over, `runsNativeApp`: where the native app runs, to update ImageFlow; on macOS 13 and 14 and on Intel, that the book was saved by ImageFlow 1.2 or later, which needs macOS 15 on Apple silicon, and that this Mac can no longer open or sync it. The texts are in `src/newer-format.ts`. The main process tells that module once at its start, and each window in a start-up argument. In sync such a book has a state of its own (`newer`), which stops its automatic sync and leaves the other books syncing. `scripts/smoke-newer-book.mjs` runs both kinds of Mac with `IMAGEFLOW_TEST_NATIVE_APP`. **This has to be in 1.1.0: a bridge that is already installed on such a Mac gets no later wording.**
+A Mac that stays on the bridge meets books that the native app has saved, once it writes a later book format and a later sync format (#804, #805). The bridge opens and syncs none of them, and writes nothing (`unsupportedBookMessage`, `NewerSyncFormatError`). What it says follows the same rule as the hand-over, `runsNativeApp`: where the native app runs, to update ImageFlow; on macOS 13 and 14 and on Intel, that the book was saved by ImageFlow 1.2 or later, which needs macOS 15 on Apple silicon, and that this Mac can no longer open or sync it. The texts are in `src/newer-format.ts`. The main process tells that module once at its start, and each window in a start-up argument. In sync such a book has a state of its own (`newer`), which stops its automatic sync and leaves the other books syncing. `scripts/smoke-newer-book.mjs` of the maintenance branch runs both kinds of Mac with `IMAGEFLOW_TEST_NATIVE_APP`. **This has to be in 1.1.0: a bridge that is already installed on such a Mac gets no later wording.**
 
 If the download fails or Squirrel refuses the native app, Settings says that the new version could not be installed, with a button to the releases on GitHub, and the next check tries again. `tests/handover.test.ts` has the cases, and `mac/checks/handover.mjs` does the whole hand-over with a Developer ID.
 
@@ -190,27 +190,22 @@ Since #794 each app is released from a branch of its own, and `main` never has a
 | | Tagged on | Versions | Built |
 |---|---|---|---|
 | The native app | `main` | 1.2.0-beta.1 and later | `mac/` |
-| The Electron app, which is the bridge and its repairs | `maintenance/1.1` | 1.1.x | `desktop/`, `src/` |
+| The Electron app, which is the bridge and its repairs | `maintenance/1.1` | 1.1.x | `desktop/`, `src/` of that branch |
 
-`scripts/release-app.mjs` has both rules: which app a version is, and which branch releases it. `scripts/release-branch.mjs` applies them. In the Release workflow it runs before the approval, and there and in the signed upgrade test again before the first step with a credential, and refuses a tag whose commit is not in the history of its branch on `origin`: a 1.1.x on `main`, a native version on the maintenance branch, and either on a branch that was not merged. What both branches have, the commits from before the maintenance branch was made, is accepted for both; the tag still has to match `package.json` there.
+`scripts/release-app.mjs` has both rules: which app a version is, and which branch releases it. `scripts/release-branch.mjs` applies them. In the Release workflow it runs before the approval, and again before the first step with a credential, and refuses a tag whose commit is not in the history of its branch on `origin`: a 1.1.x on `main`, a native version on the maintenance branch, and either on a branch that was not merged. What both branches have, the commits from before the maintenance branch was made, is accepted for both; the tag still has to match `package.json` there.
 
 The name is not below `release/`. The branches there (`release/1.1.0-beta.7`, `release/native-pipeline`) are the finished pull requests of single versions, `release/1.1` beside `release/1.1.0-beta.1` reads as one more of them, and a protection rule for `release/*` would cover them all.
 
-**A workflow run takes its files from its own commit.** A tag on the maintenance branch runs that branch's `release.yml` with that branch's scripts, and a push to it that branch's `packaged.yml` and `ci.yml`. So the maintenance branch needs, as they are on `main` when it is made:
+**A workflow run takes its files from its own commit.** A tag on the maintenance branch runs that branch's `release.yml` with that branch's scripts, and a push to it that branch's `packaged.yml` and `ci.yml`. The two sets of files differ since the Electron app went from `main`: the workflows of `main` know the native app alone and end at their start for a version of the other. A repair of a script that both have and that matters to 1.1.x, such as `scripts/release-publish.mjs`, goes into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its version commits and releases run no Swift tests, and neither does its `npm run test:pr`.
 
-- `.github/workflows/release.yml`, `upgrade-test.yml`, `packaged.yml` and `ci.yml`, and `pages.yml` for its job `release-refresh`, which only starts **Pages** on `main`;
-- `scripts/release-app.mjs`, `release-branch.mjs`, `version-changed.mjs`, `release-metadata.mjs`, `release-draft.mjs`, `release-publish.mjs`, `release-secrets.mjs`, `ci-changes.mjs`, `mac-suites.mjs`, `local-mac-tests.mjs` and `local-status-notice.mjs`.
-
-Make the branch from a commit of `main` that has all of this and they are there. A later change to one of them that matters to 1.1.x is merged into both branches. The branch keeps its copy of `mac/`, which nothing there builds: its version commits and releases run no Swift tests, and neither does `npm run test:pr` (`nativeTested` in `scripts/ci-changes.mjs`).
-
-**Its protection**, which has to be set once in the settings of the repository before the first tag; nothing in the repository can set it:
+**Its protection** is in the settings of the repository; nothing in the repository can set it:
 
 - No force push and no deletion. A tag is accepted because its commit is in the branch, so a branch that could be rewritten would accept anything.
 - Changes through pull requests, with the status check `check` required, as on `main`.
-- Only the owner may push to it or merge into it, and only the owner may create a branch of this name. Without the rule about creation, whoever may push branches could make `maintenance/1.1` while it does not exist, or again after it was deleted.
+- Only the owner may push to it or merge into it, and only the owner may create a branch of this name. Without the rule about creation, whoever may push branches could make `maintenance/1.1` again after it was deleted.
 - The **release** environment stays as it is: it accepts `v*` tags, requires the owner's approval and has no administrator bypass. Tags of both branches match.
 
-**Packaged app** runs on a push to either branch that changes the version, and first compares it with the branch (`node scripts/release-branch.mjs --pushed`): an Electron version on `main`, or a native one on the maintenance branch, turns the run red before it takes a Mac. A tag of such a version is refused by the Release workflow itself. The nightly suite runs on `main` only, as a schedule does; before a 1.1.x start it on the branch with `gh workflow run desktop-full.yml --ref maintenance/1.1`, where it leaves out the native app.
+**Packaged app** runs on a push to either branch that changes the version, and first compares it with the branch (`node scripts/release-branch.mjs --pushed`): an Electron version on `main`, or a native one on the maintenance branch, turns the run red before it takes a Mac. A tag of such a version is refused by the Release workflow itself. The nightly suite runs on `main` only, as a schedule does; before a 1.1.x start that of the branch with `gh workflow run desktop-full.yml --ref maintenance/1.1`. GitHub starts a workflow by hand only if `main` has a file of that name too, so `upgrade-test.yml` of the branch runs as part of its releases alone.
 
 ### The feeds with two release lines
 
@@ -222,7 +217,7 @@ Make the branch from a commit of `main` that has all of this and they are there.
 
 What follows from it:
 
-- `main` keeps what makes the old feed for as long as a 1.1.x may be published: `scripts/generate-update-feeds.mjs`, `buildUpdateFeeds` in `src/update-feed.ts`, and the rule of `scripts/release-app.mjs` about versions. They are not part of the Electron app that is deleted.
+- `main` keeps what makes the old feed for as long as a 1.1.x may be published: `scripts/generate-update-feeds.mjs`, `buildUpdateFeeds` in `src/update-feed.ts`, and the rule of `scripts/release-app.mjs` about versions. They did not go with the Electron app.
 - The bridge stays the newest release of the old feed without a rule to remember: every 1.1.x is tagged on a branch that was made from the bridge, so each of them has it.
 - The native feeds and `HANDOVER.json` never name a 1.1.x, and the old feed never a native release.
 - A 1.1.x does not become GitHub's *Latest* release while a later final version is published (`scripts/release-publish.mjs`).
@@ -238,7 +233,7 @@ What follows from it:
 The betas of the bridge up to `1.1.0-beta.9`, which repairs `1.1.0-beta.8` ([above](#what-squirrel-does-not-do)), were released from `main`, before there were two lines: `main` had their version for the time of the release. `1.1.0-beta.9` is the last tag of the Electron app on `main`. From here on:
 
 1. Once `1.1.0-beta.9` is published, set the version on `main` forward to that of the native app again, and only then merge the workflows and scripts above: with them **Packaged app** fails a version of the Electron app on `main`. What the final bridge needs beyond the beta (#802, #821 and the repair of the hand-over are in it) is merged into `main` before the next step.
-2. Run the hand-over test with your Developer ID on that commit, which still builds both apps ([below](#what-only-a-signed-build-proves)). Do not go on if it fails.
+2. Run the hand-over test with your Developer ID on that commit ([below](#what-only-a-signed-build-proves)). Do not go on if it fails.
 3. Make the maintenance branch from that commit and push it, then set its [protection](#two-release-lines). If this first push starts **Packaged app**, the run fails, as the branch still has the native version of `main`. That is the check working.
 
    ```sh
@@ -251,7 +246,7 @@ The betas of the bridge up to `1.1.0-beta.9`, which repairs `1.1.0-beta.8` ([abo
 6. Publish the next beta, the first with signed appcasts, try the way from the bridge and from `1.2.0-beta.1` to it, and [move the beta pin](#the-pinned-release) to it. Until then neither `1.2.0-beta.1` nor the bridge gets it.
 7. Publish `1.2.0` from `main`. It has the import. Run the hand-over test for the stable channel, and set the stable pin to it, which starts the hand-over for everybody. The beta pin can go there too.
 8. A release without the import comes only after that. The pins stay on `1.2.0`, or a later 1.2.x that has it.
-9. Delete the Electron app from `main` once [what it waits for](#before-the-electron-app-is-deleted-from-main) is there.
+9. The Electron app went from `main` after `1.1.0` ([below](#the-electron-app-is-gone-from-main)).
 
 A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`, `1.1.0-test.N` on the maintenance branch, each with that version in `package.json` of its branch. Both stay drafts.
 
@@ -259,7 +254,7 @@ A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`
 
 For the final bridge, for a repair of it, and for macOS 13 and 14 and Intel, which stay on 1.1. Replace `1.1.1` by the version.
 
-1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` still has the code, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); after the Electron app is gone from `main`, the fix exists on the maintenance branch alone. **CI** runs for the pull request on Linux, and `npm run test:pr` runs the desktop smoke tests on your Mac ([Before a pull request](testing.md#before-a-pull-request-the-tests-on-a-mac)), without the Swift tests.
+1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` has the code too, as with a module of `src/`, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); a fix of the Electron app exists on the maintenance branch alone. **CI** runs for the pull request on Linux, and `npm run test:pr` runs the desktop smoke tests on your Mac ([Before a pull request](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac), on the branch), without the Swift tests.
 2. In the same or a next pull request against the branch, set the version and record the templates, as for any release ([Prepare and tag](../releasing.md#prepare-and-tag)):
 
    ```sh
@@ -285,32 +280,26 @@ A tag of this version on a commit of `main` that the branch does not have is ref
 
 Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
 
-### Before the Electron app is deleted from `main`
+### The Electron app is gone from `main`
 
-The removal (#794, #801) waits for the following. None of it is built yet; this says where each would live, so that it runs on `main` without `desktop/`.
+`desktop/`, `portable/`, the parts of `src/` that only its windows used, its smoke tests, its packages and its build, signing and release are on `maintenance/1.1` alone (#794, #801). Comments and older notes that name a file in `desktop/` or a smoke test mean the one on [that branch](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/desktop). What `main` had read of it:
 
-- [ ] **The maintenance branch exists, is protected, and 1.1.0 final was released from it.** After that nothing on `main` builds a release from `desktop/`.
-- [ ] **A reproducible, signed 1.1 bridge that the checks can start** (#805, #821). `mac/checks/handover.mjs` builds its Electron side from the checkout today (`scripts/upgrade-fixtures.mjs`, `scripts/package-mac.mjs --upgrade-fixture`, `scripts/sign-upgrade-fixtures.mjs`), with the ID `ch.wirhabenzeit.imageflow.upgrade-test` and a feed on this Mac, so the published ZIP of 1.1.0 cannot stand in for it. It would be built and signed by a job of the maintenance branch in the **release** environment, from a tagged commit, and kept as a file of a GitHub release whose tag is no version (the feeds skip such a release, and no workflow starts for it), since the artifacts of a run expire. `main` would have its address and SHA-256 beside the check, which downloads and verifies it instead of building.
+| What | Now |
+|---|---|
+| `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, until they are sorted (#809, #792). `src/main.tsx` and `index.html` have the two pages that the native app loads from `dist/`: the render frame and the presentation. The policy of the viewer's frames is in `viewer/csp.ts` |
+| `mac/checks/handover.mjs` | builds the bridge from the maintenance branch, with that branch's scripts (`mac/checks/bridge.mjs`, [below](#what-only-a-signed-build-proves)) |
+| `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` and `mac/checks/*` | what they import of `scripts/` stays there, without what only the Electron app needed (#811). `resources/entitlements.icloud.mac.plist` stays as it was in 1.1, for the comparison in `mac/checks/release.mjs` |
+| The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([`mac/README.md`](../../mac/README.md)) |
+| The template bundles that the Swift compiler has to match | fixtures in `mac/Tests/TemplateCompilerTests/Fixtures`, as `desktop/project.ts` of 1.1 made them |
+| `scripts/released-templates.mjs` | hashes with `scripts/template-hash.mjs` beside it |
+| `scripts/generate-update-feeds.mjs`, `src/update-feed.ts`, `scripts/release-app.mjs` | whole: the feeds of both apps and the refusal of a 1.1.x on `main` go by them |
+| The images of the template screenshots | [of 1.1](docs-site.md#template-screenshots), until the native app draws them |
+
+Still open:
+
 - [ ] **Fixtures of an interrupted save and an interrupted pull** (#803): one folder for each write that matters, of each step of `applyStagedPull` (`desktop/sync-pull.ts`) and of the save journal, with what a correct recovery leaves. Written once by a generator on the maintenance branch, which has the code that leaves such folders, and committed to `main` below `mac/Tests/BookTests/Fixtures/`, where the tests of `mac/Sources/Book/ElectronPull.swift` and of the saving read them.
-- [ ] **A rehearsal of the real upgrade** (#810): 1.1 → the pinned release → the newest native release, on both channels. `mac/checks/handover.mjs --channel stable|beta` does it with builds of the checkout; it is to start the kept bridge above, and the published pinned release cannot stand in for the native one either, as it has the real ID and key. It needs a Developer ID, so it is a step for the owner or a job in the **release** environment, and not one of `mac/checks/run.mjs`.
+- [ ] **A rehearsal of the real upgrade** (#810): 1.1 → the pinned release → the newest native release, on both channels. `mac/checks/handover.mjs --channel stable|beta` does it with a bridge built from the maintenance branch and native apps of the checkout; the published ones cannot stand in, as they have the real ID and key. It needs a Developer ID, so it is a step for the owner, and not one of `mac/checks/run.mjs`.
 - [ ] **The web viewer reads what the native app wrote** (#805): books and sync data, with commit headers of version 3, as fixtures written by the native app and read by `tests/viewer-*.test.ts`.
-
-What on `main` reads the Electron tree today, and has to move, be frozen or go before it is deleted:
-
-| What | Reads | Then |
-|---|---|---|
-| `mac/web` | about 46 modules of `src/` | they move first (#809, #792) |
-| `viewer/` | 16 modules of `src/` and `desktop/csp` | they stay, or move with those of `mac/web` |
-| `mac/checks/handover.mjs` | `scripts/upgrade-fixtures.mjs`, `package-mac.mjs`, `sign-upgrade-fixtures.mjs`, `ui-actions.mjs`; `desktop/update-feed.ts` is what it tests | the kept bridge above |
-| `mac/checks/upgrade.mjs`, `release.mjs`, `icloud.mjs`, and `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` | `scripts/mac-identity.mjs`, `mac-release-artifacts.mjs`, `verify-mac-signing.mjs`, `mac-signing-identity.mjs`, `mac-build-options.mjs`, `mac-dmg.mjs`, `mac-paths.mjs`, `mac-credentials.mjs`, `release-secrets.mjs`; `resources/entitlements.icloud.mac.plist`, with which `mac/checks/release.mjs` compares the native entitlements | these modules stay or move into `mac/` (#811); the comparison is frozen |
-| `mac/Tests/BookCoreTests/Generator/` and `mac/Tests/BookPagesTests/Generator/` (`generate.mjs`) | the rules in `src/` and the sample books | not run again: the golden fixtures are frozen as the specification (#801), and the generators go with `src/` |
-| The Swift tests (`scripts/mac-suites.mjs`) | `desktop/project.ts` and `desktop/template-library.ts`, whose template bundles the Swift compiler has to match | frozen bundles as fixtures |
-| `scripts/released-templates.mjs`, also run by `mac/bundle.sh` and the Release workflow | `desktop/template-hash.mjs` | the hashing moves beside it; `sample/released-templates.json` stays, as books trust by it |
-| `scripts/generate-update-feeds.mjs` | `src/update-feed.ts` | stays ([above](#the-feeds-with-two-release-lines)) |
-| `scripts/release-app.mjs` | nothing; it is the rule about versions and branches | stays whole: the feeds and the refusal of a 1.1.x on `main` go by it, though `main` then builds one app |
-| `template-screenshots.yml` (`npm run screenshots:templates`) | `desktop/sample-book.mjs` and the staged Electron app | drawn by the native app, or stopped |
-| `release.yml` (`mac`), `upgrade-test.yml`, the Electron half of `packaged.yml`, the desktop suite of `scripts/mac-suites.mjs`, the `smokes` job of `desktop-full.yml` | the Electron app | deleted on `main`, kept on the maintenance branch |
-| `tests/*.test.ts` | about 90 of 220 files name `desktop/` | those of the Electron app go with it; `tests/release-*.test.ts`, `tests/update-feed.test.ts` and `tests/handover.test.ts` hold the release rules and are sorted one by one |
 
 ## What only a signed build proves
 
@@ -318,7 +307,7 @@ What on `main` reads the Electron tree today, and has to move, be frozen or go b
 
 - An update of another team is refused. `ArchiveCheck` compares the team only if the running app has one.
 - Sparkle's helpers run with the hardened runtime, a team and library validation, and replace a notarized app that Gatekeeper then accepts.
-- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team) and installs it, and the bridge's watcher then opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. It goes on to a second native release by the signed appcast, and takes `--channel stable` or `beta`. Its `--rehearsal` needs none: there the test puts the native app into place, the watcher opens it, and all but Squirrel is tried. If the test fails, it prints what Squirrel's installer said.
+- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team) and installs it, and the bridge's watcher then opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. It builds the Electron app in a temporary worktree of `origin/maintenance/1.1` (`.build/bridge`), with `npm ci` and the scripts of that branch, and removes it afterwards: no signed bridge is kept anywhere. `--bridge-ref REF` takes another commit, and `--bridge PATH` a checkout that has run `npm ci` and `npm run build`. The test goes on to a second native release by the signed appcast, and takes `--channel stable` or `beta`. Its `--rehearsal` needs none: there the test puts the native app into place, the watcher opens it, and all but Squirrel is tried. If the test fails, it prints what Squirrel's installer said.
 
 ## Before the first release
 
@@ -334,34 +323,26 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 
 ## The workflow
 
-`.github/workflows/release.yml` has a build job for each app, and `version` says which one runs. Its output `app` is `electron` or `native`, from `scripts/release-app.mjs`; the workflow has no rule of its own.
+`.github/workflows/release.yml` releases the native app: `version`, `build-native`, `sign-and-notarize-native`, `draft`, `publish` and `refresh-feeds`, one after the other. The maintenance branch has a workflow of its own by this name for a 1.1.x. `version` fails for a version of the Electron app (`scripts/release-app.mjs`); the workflow has no rule of its own.
 
-| Job | Electron, below 1.2 | Native, from 1.2 on |
-|---|---|---|
-| `version` | runs | runs |
-| `mac` | runs | skipped |
-| `build-native`, `sign-and-notarize-native` | skipped | run |
-| `draft`, `publish`, `refresh-feeds` | run | run |
-
-- GitHub skips a job if one above it was skipped. So `draft` has a condition that names the jobs which must have succeeded for this app: a build that failed, was cancelled, or was skipped by mistake makes no draft. `publish` and `refresh-feeds` have conditions for the same reason.
+- `draft`, `publish` and `refresh-feeds` have conditions that name the jobs which must have succeeded: a build that failed, was cancelled, or was skipped by mistake makes no draft.
 - **A tag alone is enough.** No other run has to have passed on the commit: every test of **Packaged app** is in the build jobs, before anything is signed. That run is an early warning, and this one is the gate. There is no shortcut for a commit that has a green run already, as that run tested another build than the one that is released. If a test fails, nothing was signed or published ([Test tags and retries](../releasing.md#test-tags-and-retries)).
-- **Hosted Macs are scarce**, and each job waits for one of its own: an Electron release takes one, a native one two. A job that none took is started again by itself (`.github/workflows/rerun-unacquired.yml`, [Continuous integration](testing.md#continuous-integration)).
-- `mac` does all of an Electron release: it builds, runs the packaged tests and the desktop smoke tests, signs, repeats the packaged tests on the signed app, runs the signed upgrade test and notarizes. It installs packages in a job of the `release` environment, unlike the native jobs, as it always has: its signing (`@electron/osx-sign`) and the upgrade test, which needs signed apps, are npm packages themselves.
+- **Hosted Macs are scarce**, and each job waits for one of its own: a release takes two. A job that none took is started again by itself (`.github/workflows/rerun-unacquired.yml`, [Continuous integration](testing.md#continuous-integration)).
 - `build-native` runs `npm ci`, `npm run build` and `bash mac/build.sh --release`, packs that app, and then runs the Swift tests and builds the development app (`node scripts/mac-suites.mjs swift`), `mac/checks/release.mjs --built` on copies of the packed app, and `mac/checks/upgrade.mjs` on the development build. It uploads the app only if all of it passes. It has no secret and is not in the `release` environment. It passes the unsigned app and its debug information on as one archive, since an artifact by itself keeps neither links nor which files are programs.
 - `sign-and-notarize-native` is in the `release` environment, so the approval comes after the build. It checks out the tagged commit again, and installs no package and takes no cache: install scripts and build tools ran on another runner, and cannot reach the secrets. All its scripts use Node and the tools of macOS and Xcode alone (`tests/sign-update.test.ts`).
   1. It validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`).
   2. It unpacks the app, signs it and notarizes it, each with the credentials of Apple in a temporary keychain.
   3. It signs the ZIP for updates (`node mac/sign-update.mjs`) and writes the signed appcasts, in a step that has this key and no Apple credentials, and uploads the files.
   4. It launches the signed app (`mac/checks/release.mjs --signed`). This comes last because the app has programs from npm packages in it (esbuild, tsc), which must not run before a step with a secret. If it fails, the job fails and there is no draft; the two submissions to Apple were then for nothing.
-- The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
+- The secrets are those of [Mac signing](../signing.md#github-actions-credentials) and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
 - **What remains open:** a malicious package can still change the app while it is built, and the signature then covers that. `mac/sign.mjs` refuses programs it does not know, but not a changed one.
-- `version` first requires the tagged commit on the branch of its app (`scripts/release-branch.mjs`, [Two release lines](#two-release-lines)), and `mac`, `sign-and-notarize-native` and the upgrade test that is started by hand require it again before their first credential. `tests/release-workflow.test.ts` holds every job of the `release` environment to that.
-- `version` fails unless its output `app` is one of the two, or both builds would be skipped and the run would end green without a release. `tests/release-workflow.test.ts` tries the conditions of the later jobs with every combination of results.
+- `version` first requires the tagged commit on the branch of its app (`scripts/release-branch.mjs`, [Two release lines](#two-release-lines)), and `sign-and-notarize-native` requires it again before its first credential. `tests/release-workflow.test.ts` holds every job of the `release` environment to that.
+- `tests/release-workflow.test.ts` tries the conditions of the later jobs with every combination of results.
 - `scripts/release-draft.mjs` takes exactly the files of the app that the version is, and `scripts/release-publish.mjs` publishes only a release that has all of them and none of the other app.
 - `draft` and `publish` run without `npm ci`, so their scripts must import no package. `tests/release-app.test.ts` holds them to it.
-- The signed upgrade test in `mac` updates one Electron version to another. The native app has `mac/checks/upgrade.mjs` in `build-native` instead, with ad-hoc signatures; [what only a signed build proves](#what-only-a-signed-build-proves) is not in the workflow.
+- An update of the app is tested in `build-native` (`mac/checks/upgrade.mjs`), with ad-hoc signatures; [what only a signed build proves](#what-only-a-signed-build-proves) is not in the workflow.
 
-**Packaged app** (`packaged.yml`) runs on a push to `main` or to the maintenance branch that changes the version in `package.json` (`scripts/version-changed.mjs`, on Linux), and when it is started by hand, as one job on one hosted Mac. No release needs it. It asks the same script about `package.json`, after it has compared that version with the branch. For a native version it runs `node scripts/mac-suites.mjs swift`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs`, and for an Electron one the packaged tests and `node scripts/mac-suites.mjs desktop`.
+**Packaged app** (`packaged.yml`) runs on a push to `main` that changes the version in `package.json` (`scripts/version-changed.mjs`, on Linux), and when it is started by hand, as one job on one hosted Mac. No release needs it. It compares the version with the branch first, then runs `node scripts/mac-suites.mjs swift`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs`.
 
 The **verify** job of `pages.yml` compares the heads of both feeds and of the hand-over, and the signed appcasts, in both channels, with what is live, at both addresses.
 
@@ -369,11 +350,9 @@ The **verify** job of `pages.yml` compares the heads of both feeds and of the ha
 
 After a `1.2.0-test.N` tag:
 
-- `mac` is skipped, `build-native` and `sign-and-notarize-native` run, and `draft` and `publish` run although a job above them was skipped. `refresh-feeds` is skipped.
+- `build-native`, `sign-and-notarize-native`, `draft` and `publish` run. `refresh-feeds` is skipped.
 - The signed app launches on the runner with library validation, and Apple accepts the app and the disk image within the time limit.
 - The draft has the files under [What a release publishes](#what-a-release-publishes) and no other, and stays a draft.
-
-After a `1.1.0-test.N` tag, `build-native` and `sign-and-notarize-native` are skipped and the draft has the ZIP and the DMG of the Electron app.
 
 ## Steps for the owner
 
@@ -419,6 +398,8 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
    npm run build && bash mac/build.sh
    APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team ID>)" node mac/checks/handover.mjs
    ```
+
+   It fetches and builds the Electron app of `origin/maintenance/1.1` first, which takes some minutes.
 
    Check: the second line that begins with `ok` says that Squirrel installed the native app and the watcher opened it.
 

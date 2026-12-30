@@ -13,10 +13,12 @@ Apple Photos and Lightroom Classic — and repairs missing linked originals (Ret
 changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). Books are documents of the app, which
 needs no Node for them (see [Books as documents](#books-as-documents) and [Pages of an open book](#pages-of-an-open-book)).
 
+Where this page or a comment names a file in `desktop/`, it is one of the Electron app, on the branch [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1), whose rules this app took over.
+
 ```sh
 npm run build        # the renderer the app embeds, and the type check of mac/web
 npm run start:mac    # builds and opens the app with a copy of the starter book
-npm run test:pr            # what a pull request needs: the Swift tests, the app compiled, and the smoke tests of the Electron app if it is touched; posts the result
+npm run test:pr            # what a pull request needs: the Swift tests and the app compiled; posts the result
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
 npm run test:mac           # all Swift tests and all checks of the app
 npm run test:mac:unit      # all tests of the Swift package, about a minute once they are built; `npm run test:mac:unit -- -only-testing:SyncTests` those of one target
@@ -505,7 +507,7 @@ would fetch every preview of every book again); the plugin protocol; the preview
 renditions (512 MB), so thumbnails made by Electron are used. The renditions and the originals for print can be made again, so they are in
 `~/Library/Caches/<bundle id>/pictures`, which the system may clear and no backup holds; the release build moves the Electron app's `<userData>/Cache/renditions` and
 `Cache/originals` there once (`PictureLibraries.ofApp`). An app that was given `--user-data`, and every check, keeps them in that folder. `Tests/PicturesTests/Fixtures`
-holds what the Electron app's own code wrote; `node mac/Tests/PicturesTests/Fixtures/make.mjs` writes it again.
+holds what the Electron app's own code wrote, and stays as it is.
 
 **`BookPictures`** is the part a book's session uses. `open(pictures)` returns how each is shown now and fetches missing
 previews in the background, one fetch per library (4 pictures at once from Photos, jobs of 24 from Lightroom, 8
@@ -874,7 +876,7 @@ The Book check and the print come from the page that drew the book, in place of 
 - PDFKit writes the PDF. It keeps every stream of a Chromium PDF byte for byte (photos, fonts, contents), and leaves out a crop or bleed box that is the whole page, which is what a
   missing one means.
 
-Tests: `BookPagesTests` compares a small book with what the TypeScript gives for it (`Fixtures/book.json`, made anew with `node mac/Tests/BookPagesTests/Generator/generate.mjs`).
+Tests: `BookPagesTests` compares a small book with what the TypeScript gives for it (`Fixtures/book.json`, which stays as it is).
 A book of 43 sheets and 1,193 photos is made in about 0.2 s.
 
 ## Text that is being typed
@@ -1847,30 +1849,19 @@ It differs from TypeScript where a Swift string or the parser holds less, or a r
 - A date of a photo in another spelling than the app writes counts as unknown.
 - A template file that was listed and is gone when it is read (`.missing`) stops the snapshot; TypeScript leaves it out. A link without a target is not such a file.
 
-### The rules are written twice
+### The golden cases
 
-The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
-and compare every answer, refusal and written file byte for byte. After changing a rule in `src/`, or `yaml`, regenerate them and make the
-Swift tests pass again. The generator keeps the history of an open book by itself (`Generator/session.ts`), as `ProjectSession` needs a
-book folder; `tests/book-core-session.test.ts` fails when the two part:
+The rules were written in TypeScript first, for the Electron app. The Swift tests replay golden cases that this code produced and compare every answer, refusal
+and written file byte for byte. The scripts that wrote the cases went with the Electron app (#794), so **the files in `Tests/BookCoreTests/Fixtures` are the
+specification now**: nothing writes them again, and a test that fails on one says that the app no longer treats a book as it did. The rules in `src/` that the
+pages use (which layouts fit, what a gesture changes) are still there; a change of one of them is made in Swift too, with a test in each language.
 
 ```sh
-npm ci
-node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 21 s
 IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
 ```
 
-The same sources give the same fixtures, so `git diff` shows what a rule change did. The tests themselves need neither Node
-nor network. The fixtures hold only the sample books and books made up in `Generator/books.ts`. **Never commit cases of a
-real book.** Two kinds stay outside the repository:
-
-```sh
-node mac/Tests/BookCoreTests/Generator/generate.mjs --large /tmp/large                             # 400 spreads, 10,000 photos
-node mac/Tests/BookCoreTests/Generator/generate.mjs --book <book folder> --name real --out /tmp/real   # work on a copy
-IMAGEFLOW_BOOK_GOLDENS=/tmp/large:/tmp/real swift test --package-path mac --filter BookCoreTests
-```
-
-Of a book given with `--book` the tests report only how many cases differ, never its content.
+The tests need neither Node nor network. The fixtures hold only the sample books and made-up ones. **Never commit cases of a real book.** The folders named by
+`IMAGEFLOW_BOOK_GOLDENS` are replayed too, for cases that were made of a copy of one earlier; of those the tests report only how many differ, never their content.
 
 `PortabilityTests` fails on any import other than Foundation, and in the full run type-checks the core for the iOS Simulator where Xcode has that SDK
 (skipped elsewhere). That is not a build for iOS.
@@ -1881,35 +1872,26 @@ Of a book given with `--book` the tests report only how many cases differ, never
    `run` finds and changes things only through `CommandRun`, which checks each changed sheet. What several commands of one group need goes into a file of that group, as an extension of `CommandRun`.
 2. Add its line to the list of its group (`SpreadCommands.swift`, `ValueCommands.swift`, `BoxCommands.swift` or
    `SourceCommands.swift`), in alphabetical order.
-3. Write its cases, accepted and refused ones, in `Tests/BookCoreTests/Generator/edits/<name>.ts`, add its line to
-   `edits/index.ts`, and regenerate the fixtures. A test fails for a command that changes nothing in any case of some book. Where the
-   template leaves it nothing to do, the file says so with `cases.refusedHere = '<why>'`, and every case has to be refused or change nothing.
+3. Write its tests in Swift, for accepted and refused operations, Undo included. The golden cases have only the commands there were when they were written.
 
-Each file there has its own random sequence and becomes one fixture per book, `Fixtures/edits/<book>/<name>.json`; cases
-are numbered per name. So a new command, or a new case, changes the fixtures of that command only, and several people can
-add commands at once. (`Fixtures/edits/<book>/book.json` is the book its cases start from; `histories` and `batches` mix the
-commands there are, `sources` holds steps no command makes, and these grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
-Fixtures are never merged by hand: after a conflict, regenerate them.
-
-What a template declares has cases of its own, `Fixtures/template/<template>.json` from `Generator/template.ts`: of every template
-in the repository and of `complete`, made up there, which declares everything there is. `TemplateTests` reads each into the model
+What a template declares has cases of its own, `Fixtures/template/<template>.json`: of every template
+that was in the repository and of `complete`, a made-up one, which declares everything there is. `TemplateTests` reads each into the model
 (`Sources/BookCore/Template/`) and writes it back, so a declaration the model drops fails, and compares what follows from it:
 sizes, covers, page sequences, the variant a picker leads to, resolved values. `Template(reported:)` is the way in for
-declarations a page reported: it refuses what `infoSchema` of `Generator/declarations.ts` refuses. `Template(json:)` checks
-less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model, `TemplateSchema.swift`, `complete` and the test's `Declared`.
+declarations a page reported: it refuses what `infoSchema`, the schema the cases were made with, refuses. `Template(json:)` checks
+less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model and `TemplateSchema.swift`, with a test of its own.
 
 The cases of the layout picker, `Fixtures/layout-picker/<book>.json`, are answers of the Node process that the first native versions had,
 for every sheet, then again after layout switches, other edits and changes of the format. A photo's revision and the ID of a drawing are
 different in every run, so names stand for them. The tile key is TypeScript's byte for byte, except for a text whose front matter
-is YAML that Swift does not read (see above): the key then holds the header as it is written. That process is gone, so nothing writes these files anew; `main.ts` leaves them alone.
+is YAML that Swift does not read (see above): the key then holds the header as it is written.
 `Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. See [The layout picker and the Inspector](#the-layout-picker-and-the-inspector). `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
-conditions of Electron, with what is on the sheet, the formats and the selected photo from `Generator/inspector-parts.ts`. `Generator/inspector.ts`
-writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
-declarations from `Fixtures/template/`, so `main.ts` writes those first.
-The list of sheets is compared with what that Node process answered in many states of each book: `Fixtures/sheet-list/<book>.json`, which nothing writes anew either.
+conditions of Electron, with what is on the sheet, the formats and the selected photo. `Fixtures/inspector/<book>.json` has every sheet, page, box and element of the sample books as the
+selection, with the declarations of `Fixtures/template/`.
+The list of sheets is compared with what that Node process answered in many states of each book: `Fixtures/sheet-list/<book>.json`.
 
-The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
-`Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
+The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` and
+`Fixtures/merge-rules/<topic>.json`. `mixed` has edits of its own, not those of the
 other families.
 
 **What the commands can rely on:**
@@ -2364,7 +2346,7 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
 - *Saving* stays the session's. `saveNow` includes every edit submitted before, for an export or a book check.
 
 `EditingTests` replays the edits of the native panels from the golden cases through all layers: the first few of each kind, and all
-with `IMAGEFLOW_EDITING_REPLAY=all`, as the nightly run does. How long an edit takes on a real book, of which `<cases>` were made as [above](#the-rules-are-written-twice):
+with `IMAGEFLOW_EDITING_REPLAY=all`, as the nightly run does. How long an edit takes on a real book, of which `<cases>` were made before the scripts for it went ([above](#the-golden-cases)):
 
 ```sh
 IMAGEFLOW_REAL_BOOK=<book> IMAGEFLOW_EDITING_MEASURE=<cases>/edits/<name> swift test --package-path mac -c release -Xswiftc -enable-testing --filter EditingMeasurements

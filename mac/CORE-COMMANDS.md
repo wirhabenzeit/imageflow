@@ -1,15 +1,11 @@
-# The commands of the document core, and what is still to port
+# The commands of the document core
 
 `src/project-commands.ts` has 28 operations; the tables say which are ported. The editor's drop, `drag_content`, is a command here that
 the TypeScript rules do not have. An operation that is not ported is refused as `UNSUPPORTED_OPERATION`.
 How to add one: [mac/README.md](README.md#adding-a-command).
 
-The remaining ones form four groups. Each group has its own list file and its own block in the generator's `edits/index.ts`,
-so four people can work at once without editing the same Swift file.
-
-The groups share `CommandRun.swift`, `cases.ts`, `operations.ts` and `inserts.ts` (the last three in `Generator/edits/`). **A group
-does not edit them.** A change to the two last changes the fixtures of every command, as they pick the operations at random. What a
-group needs beyond them goes into a file of its own.
+The commands form four groups, each with its own list file. They share `CommandRun.swift`; what commands of one group need beyond it goes into a file of that group, as an
+extension of `CommandRun`.
 
 - **Changes** names what the command writes: *spreads*, *cover*, *book* (title, format, settings, document parameters),
   *photos*, *texts*, *files*. "Takes sources out" means the step has a membership that Undo and Redo go by.
@@ -64,10 +60,3 @@ group needs beyond them goes into a file of its own.
 | `replace_source` | yes | spreads, cover, photos | – | The app has to pass `originals` (`RulesContext`); `SwiftBookRules` refuses it without them |
 | `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |
 | `set_text_dialect` (new) | yes | texts | own | No operation of the TypeScript rules |
-
-What is still needed is needed inside one group only, so it goes into a file of that group, as an extension of
-`CommandRun` where commands share it.
-
-The new commands have no TypeScript operation, so their cases need the editor's own functions as the reference. Such a step is
-an `EditorCommand` of `Generator/edits/cases.ts`: the operation as Swift gets it, a function that changes the files as the
-editor does, and the answer Swift has to give. `drag_content.ts` makes its cases with it.

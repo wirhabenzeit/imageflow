@@ -4,7 +4,6 @@ import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from 
 import { cachedPreviewText, printProblem } from '../src/source-locations';
 import type { SourceStatus } from '../src/source-locations';
 import { awayDiagnostics, awayOriginal, awayProblem, awayText, sourceWarnings, takeAway, withoutReported } from '../src/away-originals';
-import { exportErrorList, foundText, proofCoverUnavailable } from '../src/export-errors';
 import { isUnavailableSource } from '../src/source-diagnostics';
 import type { Issue } from '../src/desktop';
 
@@ -105,26 +104,6 @@ test('a source that a page reports is not reported again as an asset, whatever i
     // A finding of another kind about a photo, or about a text of that ID, reports nothing of its original.
     { message: 'low', code: 'photo-resolution-low', source: 'b', spread: 's' }, { message: 'x', code: 'text-source-missing', source: 'b', sourceKind: 'markdown', spread: 's' }];
   assert.deepEqual(withoutReported(warnings, errors).map(({ source }) => source), ['b']);
-});
-
-test('exports still name, count and mark originals that are elsewhere', () => {
-  const { errors, warnings } = secondMac();
-  const list = exportErrorList(errors).split('\n');
-  assert.equal(list[0], 'Original on another Mac: 40 photos on 12 spreads and the cover will print from cached previews.');
-  assert.equal(list.filter((line) => line.includes('another Mac')).length, 1, 'named once');
-  assert.equal(list.length, 3, 'and the two other errors');
-  // What marks PDF and proof pages, and what asks before the export, still sees every one of them.
-  assert.equal(errors.filter(isUnavailableSource).length, 41);
-  assert.ok(errors.filter(isUnavailableSource).every(({ code, spread, cover }) => code === 'source-unavailable' && (spread || cover)));
-  assert.equal(foundText({ errors, warnings }, 'print'), ' 2 errors in Book check. 40 photos print from previews, on marked pages.');
-  assert.equal(foundText({ errors: [], warnings: [] }, 'proof'), '');
-});
-
-test('a proof that left its cover out says why, and does not count that as a Book check warning (F-061)', () => {
-  const omitted: Issue = { message: 'The proof has no cover: This format does not have an exterior cover.', code: proofCoverUnavailable, cover: true, where: 'Cover' };
-  assert.equal(foundText({ errors: [], warnings: [omitted] }, 'proof'), ' The proof has no cover: This format does not have an exterior cover.');
-  assert.equal(foundText({ errors: [], warnings: [omitted, { message: 'Text overlaps.', code: 'text-overlap', spread: 's1' }] }, 'proof'),
-    ' 1 warning in Book check; problem spreads are marked in the proof. The proof has no cover: This format does not have an exterior cover.');
 });
 
 test('a check reports originals that are elsewhere as one warning with every place', () => {

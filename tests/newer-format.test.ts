@@ -45,7 +45,7 @@ test('a Mac that can run ImageFlow 1.2 is pointed to the update', (t) => {
 });
 
 test('the Macs that are pointed to the update are the ones the hand-over reaches', () => {
-  // The main process says `runsNativeApp` of its own platform and macOS (desktop/main.ts): the rule of the hand-over.
+  // `runsNativeApp` is the rule of the hand-over, which 1.1 asked of its own platform and macOS.
   for (const [platform, system, runs] of [['darwin-arm64', '15.0', true], ['darwin-arm64', '26.1', true], ['darwin-arm64', '14.7.2', false],
     ['darwin-arm64', '13.6', false], ['darwin-x64', '15.3', false], ['darwin-x64', '13.0', false]] as const) {
     assert.equal(runsNativeApp(platform, system), runs, platform + ' on macOS ' + system);

@@ -1,24 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
-import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import * as jsx from 'react/jsx-runtime';
-import { diagnosticsSince } from '../desktop/authoring-service';
-import { loadProject, renderData } from '../desktop/project';
-import { copySample } from '../desktop/sample-book.mjs';
-import { configureSourceStore, SourceStore } from '../desktop/source-store';
 import { mm, pageSequence, printFormat, resolveFormat } from '../src/format';
 import { layoutFootprint } from '../src/layouts';
 import { measureLayouts, slowLayoutMs, slowLayoutWarnings, stopMeasuringLayouts } from '../src/layout-time';
 import type { LayoutTime } from '../src/layout-time';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
-import { bookIndex, chooseFormat, memoize, normalizeTemplate, Page, runtime, setTemplateAssets, setTemplateFiles, Spread, SpreadView, templateSchema } from '../src/template';
+import { bookIndex, chooseFormat, memoize, Page, Spread, SpreadView, templateSchema } from '../src/template';
 import type { Template } from '../src/template';
 import { textAssignments } from '../src/text-assignments';
 
@@ -100,35 +90,4 @@ test('nothing is measured outside a check, such as in an export', () => {
   renderToStaticMarkup(createElement(SpreadView, { book: input, template: declared, format: resolveFormat(format), spread: input.project.spreads[0],
     page: sequence.spreads[0].page, index: bookIndex(input, declared, sequence), positions: {}, renderPhotos: false }));
   assert.equal(times.size, 0);
-});
-
-test('a later check that measures another time does not report the same slow layout to an agent as new', () => {
-  const seen = new Map<string, ReadonlySet<string>>();
-  const found = (seconds: number, layout = 'search') => [{ code: 'layout-slow', stage: 'render', severity: 'warning', message: 'Layout ' + layout + ' takes ' + seconds + ' s.',
-    location: { spread: 'b' }, details: { layout, renderMs: seconds * 1000 } }] as Parameters<typeof diagnosticsSince>[2];
-  diagnosticsSince(seen, 's', found(5.1));
-  assert.deepEqual(diagnosticsSince(seen, 's', found(5.3)).diagnostics, []);
-  assert.equal(diagnosticsSince(seen, 's', found(5.3, 'other')).diagnostics.length, 1, 'another layout is');
-});
-
-for (const name of ['starter', 'calendar', 'typography']) test('no layout of the ' + name + ' sample is slow', async (t) => {
-  const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-layout-time-')));
-  t.after(async () => { await SourceStore.drain(); await SourceStore.release(join(work, 'book')); await rm(work, { recursive: true, force: true }); });
-  configureSourceStore(join(work, 'source-cache'));
-  const folder = join(work, 'book');
-  // The whole starter: the lean copy of the unit tests has no map library, which its template sets up when it loads.
-  await copySample(resolve('sample', name), folder);
-  const opened = await loadProject(folder, join(work, 'cache'));
-  Object.assign(globalThis, { ImageFlowRuntime: runtime, ImageFlowReact: React, ImageFlowJSX: jsx });
-  const bundle = join(work, 'template.mjs');
-  await writeFile(bundle, opened.assets.files.get('template.js')!);
-  const input = renderData(opened, 'check', 'export');
-  setTemplateAssets(input.template.assets);
-  setTemplateFiles(input.files);
-  const declared = chooseFormat(templateSchema.parse(normalizeTemplate((await import(pathToFileURL(bundle).href)).default)), input.project.format);
-  const times = check(input, declared);
-  assert.ok(times.length >= input.project.spreads.length, 'every sheet was measured');
-  const slowest = times.reduce((most, time) => time.ms > most.ms ? time : most);
-  t.diagnostic('slowest: ' + slowest.layout + ' on ' + slowest.spread + ', ' + slowest.ms.toFixed(1) + ' ms');
-  assert.deepEqual(slowLayoutWarnings(times, located), []);
 });

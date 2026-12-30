@@ -3,7 +3,7 @@ import XCTest
 
 /// The parts of the merge on their own, and front matter as the `yaml` package reads and writes it.
 final class MergeRulesTests: XCTestCase {
-    /// `plainJson` of Generator/merge-rules/values.ts: a value with what JSON cannot hold spelled out.
+    /// `plainJson` of the generator: a value with what JSON cannot hold spelled out.
     private func plain(_ value: JSON) -> JSON {
         switch value {
         case .number(let n) where !n.isFinite: return .string("§" + (n.isNaN ? "NaN" : n < 0 ? "-Infinity" : "Infinity"))

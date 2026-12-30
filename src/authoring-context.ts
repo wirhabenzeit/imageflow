@@ -16,7 +16,7 @@ export const contextCapabilities = { commands: true, dryRun: true, batchReferenc
   templateApi: { contract: 1, baseline: [...contract1Capabilities],
     extensions: [...templateCapabilities].filter((name) => !(contract1Capabilities as readonly string[]).includes(name)), exports: [...runtimeExports] },
   diagnostics: 'Codes, locations, measurements and suggested fixes.',
-  // Short: the starter book's context has a size budget (smoke-mcp-context).
+  // Short: the starter book's context has to stay small.
   draftProtection: 'An open editor blocks saves that touch its spread or page, book-wide changes and imports (EDIT_IN_PROGRESS). Dry runs and checks read saved inputs.',
   imports: 'Copy files to inbox/, then call import_sources. One Undo step.',
   idempotency: 'Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints.' };

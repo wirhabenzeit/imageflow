@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { renderOrigin, renderTarget } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
+import type { Edit } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
 import type { EditOperations } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
@@ -15,7 +16,6 @@ import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } fro
 import type { CaptionPlace } from './inline-caption';
 import { backUpInlineDraft, forgetInlineDraft, inlineDraftField, recoverableInlineDraft } from './inline-draft';
 import { captionKey, captionParameter, saveInlineText, textEditorOwner, textProblem } from './inline-text';
-import type { Edit } from './Inspector';
 import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';

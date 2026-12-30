@@ -1,14 +1,11 @@
 version: 2.1
 
-# The Swift tests and the desktop smoke tests on a Mac of CircleCI. Nothing starts them by itself: pull requests run no Mac jobs since `npm run test:pr`
+# The Swift tests on a Mac of CircleCI. Nothing starts them by itself: pull requests run no Mac jobs since `npm run test:pr`
 # (docs/development/testing.md). They run only when the parameters below are set in the API or on the website of CircleCI, for example for a commit that no Mac at hand can
 # test. The defaults keep the pipeline of a normal push empty and free; without this file, CircleCI would report a missing configuration for each push.
 
 parameters:
   run_swift:
-    type: boolean
-    default: false
-  run_desktop:
     type: boolean
     default: false
   target_sha:
@@ -68,37 +65,8 @@ jobs:
             swift test --package-path mac
             swift test --package-path mac/AgentHelper
 
-  desktop:
-    macos:
-      xcode: "27.3.0"
-    resource_class: m4pro.medium
-    environment:
-      IMAGEFLOW_HIDE_WINDOW: "1"
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-    steps:
-      - checkout
-      - verify_revision
-      - ensure_node_22
-      - run:
-          name: Check Apple Silicon runner
-          command: node -e "if (process.arch !== 'arm64') throw new Error('Desktop CI requires an arm64 runner')"
-      - run:
-          name: Install dependencies
-          command: npm ci
-      - run:
-          name: Install Poppler
-          command: brew install poppler
-      - run:
-          name: Run desktop smoke suite
-          command: npm run test:desktop:smoke -- --visible
-
 workflows:
   swift-fallback:
     when: << pipeline.parameters.run_swift >>
     jobs:
       - swift
-  desktop-fallback:
-    when: << pipeline.parameters.run_desktop >>
-    jobs:
-      - desktop

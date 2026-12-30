@@ -1,8 +1,7 @@
-// The two suites of tests that need a Mac. This is the only list of their steps: the version commits (packaged.yml), the releases (release.yml) and `npm run test:pr`
+// The tests that need a Mac. This is the only list of their steps: the version commits (packaged.yml), the releases (release.yml) and `npm run test:pr`
 // (scripts/local-mac-tests.mjs) all run it.
 //
 //   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves dist/ and .build/mac/ImageFlow.app
-//   node scripts/mac-suites.mjs desktop    the desktop smoke tests of the Electron app, with its windows visible
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -21,8 +20,6 @@ export const suites = {
     // The app with the optimizer that a release is built with.
     'bash mac/build.sh',
   ] },
-  // A script that fails is run once more (scripts/run-smokes.mjs).
-  desktop: { minutes: 20, env: { IMAGEFLOW_HIDE_WINDOW: '1', SMOKE_RETRIES: '1' }, steps: ['npm run test:desktop:smoke -- --visible'] },
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

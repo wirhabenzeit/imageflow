@@ -1,8 +1,8 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The Inspector of every sheet, box and element of the sample books and of four made up (Generator/inspector.ts), as
-/// `inspectorModel` of src/inspector-model.ts has it, and what Generator/inspector-parts.ts adds to it.
+/// The Inspector of every sheet, box and element of the sample books and of four made up, as
+/// `inspectorModel` of src/inspector-model.ts has it, and what the generator added to it.
 final class InspectorTests: XCTestCase {
     func testInspectorsAsTypeScript() throws {
         let files = try FileManager.default.contentsOfDirectory(atPath: Golden.fixtures.appendingPathComponent("inspector").path).filter { $0.hasSuffix(".json") }.sorted()

@@ -1,13 +1,12 @@
 name: Packaged app
 
-# The early warning before a release is tagged: one hosted Mac builds the app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app
-# from 1.2 on), tests it as packaged, and runs the suite of its code (scripts/mac-suites.mjs): the Swift tests for the native app, the desktop smoke tests for the Electron app.
-# By itself only for a push that changes that version, on a branch that releases an app: main, and the maintenance branch of 1.1, which this file has to be on as well. Start it
-# from Actions for any other commit. No release waits for it: the Release workflow runs all of these steps again on the tagged commit, before anything is signed, and that is
-# the gate. Pull requests are tested on a developer's Mac (`npm run test:pr`, docs/development/testing.md).
+# The early warning before a release is tagged: one hosted Mac builds the app, tests it as packaged, and runs the Swift tests (scripts/mac-suites.mjs). By itself only for a push to
+# main that changes the version in package.json. Start it from Actions for any other commit. No release waits for it: the Release workflow runs all of these steps again on the
+# tagged commit, before anything is signed, and that is the gate. Pull requests are tested on a developer's Mac (`npm run test:pr`, docs/development/testing.md).
+# The maintenance branch of 1.1 has a workflow of its own by this name, for the Electron app.
 on:
   push:
-    branches: [main, maintenance/1.1]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +28,7 @@ jobs:
         with:
           node-version: '22.x'
           package-manager-cache: false
-      # main never has a version of the Electron app, and the maintenance branch never one of the native app. A run started by hand on another branch may have any version.
+      # main never has a version of the Electron app. A run started by hand on another branch may have any version.
       - name: Require a version of the app that this branch releases
         run: node scripts/release-branch.mjs --pushed
       - name: Compare the version with that before the push
@@ -47,12 +46,10 @@ jobs:
       group: packaged-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-latest
-    # The native app takes the longest: about 25 minutes, and the Swift tests, which without a cached build take 20 more.
+    # About 25 minutes, and the Swift tests, which without a cached build take 20 more.
     timeout-minutes: 90
     env:
       IMAGEFLOW_HIDE_WINDOW: '1'
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,20 +60,10 @@ jobs:
           cache: npm
       - name: Check Apple silicon runner
         run: node -e "if (process.arch !== 'arm64') throw new Error('Packaged tests require an arm64 runner')"
-      - name: Choose the app by the version
-        id: app
-        run: node scripts/release-app.mjs
-      - name: Cache Electron downloads
-        if: steps.app.outputs.app == 'electron'
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/electron-cache
-            ~/Library/Caches/electron
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
+      - name: Require a version of the native app
+        run: node scripts/release-app.mjs --require native
       # What mac/bundle.sh downloads and verifies, unpacked. The version is in that file, and it gets another one itself if these are not of it.
       - name: Cache CEF and Sparkle
-        if: steps.app.outputs.app == 'native'
         uses: actions/cache@v5
         with:
           path: |
@@ -86,7 +73,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-app-sdks-
       - name: Cache the agent helper
-        if: steps.app.outputs.app == 'native'
         uses: actions/cache@v5
         with:
           path: .build/mac-agent-helper
@@ -95,7 +81,6 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-agent-helper-
       - name: Cache the Swift build
-        if: steps.app.outputs.app == 'native'
         uses: actions/cache@v5
         with:
           path: |
@@ -107,25 +92,13 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-
       - run: npm ci
-      - name: Install PDF test tools
-        if: steps.app.outputs.app == 'electron'
-        run: brew install poppler
-      - name: Build the Electron app without release credentials and test it
-        if: steps.app.outputs.app == 'electron'
-        run: npm run test:packaged
-      - name: Run the desktop smoke tests
-        if: steps.app.outputs.app == 'electron'
-        run: node scripts/mac-suites.mjs desktop
       # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
       - name: Run the Swift tests and build the native app
-        if: steps.app.outputs.app == 'native'
         run: |
           swift --version && xcrun --show-sdk-version
           node scripts/mac-suites.mjs swift
       # It builds the release build too, with a throwaway key for updates, and signs both ad hoc.
       - name: Test the native release build
-        if: steps.app.outputs.app == 'native'
         run: node mac/checks/release.mjs
       - name: Test an update of the native app
-        if: steps.app.outputs.app == 'native'
         run: node mac/checks/upgrade.mjs

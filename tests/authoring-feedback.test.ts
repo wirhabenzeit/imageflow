@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contactSheetLayout, photoSheetLayout } from '../src/authoring-artwork';
-import { fitted } from '../desktop/photo-sheet';
 import { parseMcpArguments } from '../src/mcp-contract';
 import { artworkTarget, parsePreviewRequest, PreviewError } from '../src/preview';
 import { mm, pageSequence, printFormat } from '../src/format';
@@ -95,11 +94,4 @@ test('a photo sheet stays within its edge, with more columns when the rows would
       assert.ok(cell.label.y + cell.label.line * 2 <= grid.height);
     }
   }
-});
-
-test('a photo sheet fits each label to its cell, keeping the start and end of an ID', () => {
-  assert.equal(fitted('2024-06-01 18:20:30', 300, 11), '2024-06-01 18:20:30');
-  const short = fitted('2024-06-01 18:20:30', 40, 11);
-  assert.ok(short.length * 11 * 0.58 <= 40 + 11 && short.includes('…'), short);
-  assert.equal(fitted('a1b2c3d4-e5f6-7890-abcd-ef0123456789', 120, 11), 'a1b2c3d4-…23456789');
 });

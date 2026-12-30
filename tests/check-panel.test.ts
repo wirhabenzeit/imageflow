@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { transform } from 'esbuild';
-import { templateLocation } from '../desktop/source-location';
 import { checkPanel, statusPanel } from '../src/check-panel';
 import { cachedPreviewText } from '../src/source-locations';
 import type { Issue, RenderStatus } from '../src/desktop';
-import { templateLocator } from '../src/template-location';
 
 // Only what the panel reads of a book.
 const book = { project: { spreads: [], params: {}, texts: { story: 'texts/story.md' }, files: { track: 'files/track.gpx' } }, texts: { story: '# The way north\n\nIt rained.' },
@@ -40,20 +37,4 @@ test('what the app found itself comes with the page’s findings, with its place
   assert.deepEqual(rows.map(({ title }) => title), ['TypeScript error', 'Low resolution']);
   assert.deepEqual(rows[0].items.map(({ path, line, column }) => [path, line, column]), [['template/index.tsx', 4, 2]]);
   assert.match(rows[0].items[0].copy, /\(template\/index\.tsx:4\)$/);
-});
-
-test('a layout that threw names the line of the template, as the Electron app does', async () => {
-  const source = 'export function a(x: number) {\n  if (x > 1) {\n    throw new Error("one");\n  }\n  return x;\n}\n';
-  const { code, map } = await transform(source, { loader: 'ts', sourcemap: true, sourcefile: 'index.tsx', format: 'esm' });
-  const lines = code.split('\n'), line = lines.findIndex((text) => text.includes('throw')), column = lines[line].indexOf('throw');
-  const stack = 'Error: one\n    at r (https://host/assets/render.js:9:9)\n    at a (https://host/render/x/template/template.js:' + (line + 1) + ':' + (column + 3) + ')';
-  const locate = templateLocator(map)!;
-  const expected = templateLocation(stack, { assets: { files: new Map([['template.js.map', Buffer.from(map)]]) } } as unknown as Parameters<typeof templateLocation>[1]);
-  assert.deepEqual(expected?.line, 3);
-  assert.deepEqual(locate(stack), expected);
-  assert.equal(locate('Error\n    at r (https://host/assets/render.js:1:1)'), undefined);
-  assert.equal(templateLocator('not a map'), undefined);
-  const failed = { state: 'error', message: 'x', layoutFailures: [{ spread: 's1', message: 'Layout could not render: one', stack }] } as unknown as RenderStatus;
-  const [row] = statusPanel(book, failed, locate);
-  assert.deepEqual([row.title, row.items[0].spread, row.items[0].path, row.items[0].line], ['Layout failed', 's1', 'template/index.tsx', 3]);
 });

@@ -1,18 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { photoDetails } from '../desktop/photos';
-import { importIntoProject, loadProject, renderData, updateProject } from '../desktop/project';
-import { configureSourceStore } from '../desktop/source-store';
-import { configureSourceAccess } from '../desktop/source-access';
 import { captureMetadata, exifDateTime, exifOffset } from '../src/photo-metadata';
 import { photoIndexSchema } from '../src/project';
 import { projectOperationsSchema } from '../src/project-commands';
-import { copySample } from '../desktop/sample-book.mjs';
-import './persistence-root';
 
 type Exif = Parameters<ReturnType<typeof sharp>['withExif']>[0];
 const jpeg = (exif?: Exif, width = 60, height = 40) => {
@@ -62,57 +53,6 @@ test('missing, stripped, placeholder and out-of-range metadata is left out, neve
   assert.equal(exifOffset('+15:00'), null);
   assert.equal(exifOffset('-00:00'), '+00:00');
   assert.equal(exifOffset('2 hours'), null);
-});
-
-test('photos import and load with capture metadata, existing books get it, and a replaced linked source refreshes it', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'if-capture-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  configureSourceStore(join(root, 'source-cache'));
-  configureSourceAccess(join(root, 'source-access'));
-  const folder = join(root, 'Book.imageflow');
-  const cache = join(root, 'cache');
-  const external = join(root, 'external');
-  await Promise.all([mkdir(cache), mkdir(external)]);
-  await copySample(resolve('sample/starter'), folder);
-  const owned = join(external, 'owned.jpg');
-  const linked = join(external, 'linked.jpg');
-  await writeFile(owned, await jpeg(full));
-  await writeFile(linked, await jpeg({ IFD0: { Model: 'Phone' } }));
-  // A photo without EXIF still imports and renders.
-  const plain = join(external, 'plain.png');
-  await sharp({ create: { width: 30, height: 30, channels: 3, background: '#000' } }).png().toFile(plain);
-  assert.equal('captured' in await photoDetails(plain), false);
-
-  let book = await loadProject(folder, cache);
-  book = (await importIntoProject(book, { kind: 'photo', mode: 'copy' }, [owned, plain])).book;
-  book = (await importIntoProject(book, { kind: 'photo', mode: 'link' }, [linked])).book;
-  const linkedId = Object.entries(book.photoIndex).find(([, photo]) => photo.linked)![0];
-  // Nothing extracted is written to photos.json: it is read from the files each time the book opens.
-  const index = JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
-  assert.equal(JSON.stringify(index).includes('FUJIFILM'), false);
-  const reopened = await loadProject(folder, cache);
-  const ownedPhoto = [...reopened.photos.entries()].find(([, photo]) => photo.camera?.make === 'FUJIFILM');
-  assert.ok(ownedPhoto, 'the copied photo has its camera');
-  assert.deepEqual(ownedPhoto[1].captured, { dateTime: '2024-06-01T18:20:30', offset: '+02:00' });
-  const data = renderData(reopened, 'id', 'export');
-  assert.deepEqual(data.photos[ownedPhoto[0]].location, { latitude: 46.56, longitude: 7.975 });
-  assert.deepEqual(data.photos[linkedId].camera, { model: 'Phone' });
-  assert.equal(data.photos[linkedId].captured, undefined);
-
-  // User-written metadata is kept beside it, and saving the book changes nothing about the extracted fields.
-  const files = structuredClone({ project: reopened.project, photoIndex: reopened.photoIndex });
-  files.photoIndex[ownedPhoto[0]].caption = 'Lake';
-  const saved = await updateProject(reopened, files);
-  assert.equal(saved.photos.get(ownedPhoto[0])!.caption, 'Lake');
-  assert.equal(saved.photos.get(ownedPhoto[0])!.camera?.model, 'X-T5');
-
-  // Replacing the linked original refreshes its metadata on the next load, under the same photo ID.
-  const replacement = join(external, 'replacement.jpg');
-  await writeFile(replacement, await jpeg({ IFD0: { Make: 'Leica', Model: 'Q3' }, IFD2: { DateTimeOriginal: '2025:01:02 03:04:05' } }));
-  await rename(replacement, linked);
-  const refreshed = await loadProject(folder, cache);
-  assert.deepEqual(refreshed.photos.get(linkedId)!.camera, { make: 'Leica', model: 'Q3' });
-  assert.deepEqual(refreshed.photos.get(linkedId)!.captured, { dateTime: '2025-01-02T03:04:05', offset: null });
 });
 
 test('extracted fields are read-only: photos.json and set_photo_metadata reject writes instead of dropping them', () => {

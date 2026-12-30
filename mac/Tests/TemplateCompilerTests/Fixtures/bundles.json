@@ -1,0 +1,101 @@
+{
+ "tests/compat/books/calendar": {
+  "templateHash": "5a4c230e01d55a26faa12a9fc1d47109011277da64594f4baef83d7a8b608f85",
+  "files": {
+   "asset-inter-latin-300-normal-CX5WADKC.woff2": "be0276550393a72b94d673505567dceba801511d5e1ca5a87793190dc5d5a6ca",
+   "asset-inter-latin-400-normal-55WT6UWF.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+   "asset-inter-latin-700-normal-SU5XVJMF.woff2": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491",
+   "template.css": "486e1f6b1fc2c4c11b266a265972320fc16e1315a253cf3c085ec6a744d2b48f",
+   "template.css.map": "1b185f62c6d237bc6faba269a8950e03b319711df161187ee9b737da1844e11a",
+   "template.js": "1fbfbb866302aebe52755bfe39a5c28f3aa1597ca5bc8ee3d3e4902377d5bdce",
+   "template.js.map": "af4cc076131911d62e6f1976f06815c14923f260653b13bcc2fe105d03abcd52"
+  },
+  "urls": {},
+  "pictureScopes": {
+   "index.tsx": "d4255177cfc0fe8e9e2104c825f0ec83154f640bb7bf56e54a7c7bf25aff5be7"
+  },
+  "warnings": []
+ },
+ "tests/compat/books/starter": {
+  "templateHash": "6e350cc5ffb6730553d5437839388d6723cd2fb701d52206307aeba1795ff2d1",
+  "files": {
+   "asset-inter-cyrillic-500-normal-PQK3XKF6.woff2": "b77a86ec16aadc157f4a99e8898d71cd75ea264753d9bdf13f962f8c3988cbb0",
+   "asset-inter-cyrillic-ext-500-normal-7YGZWFHX.woff2": "1c2db92d3cd9b237ca7c9c07af556d542f28ded1db54cd4382cf776501c5291f",
+   "asset-inter-latin-500-normal-W62DVTXI.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+   "asset-source-serif-4-cyrillic-400-italic-OP4LCDPK.woff2": "18148c0920aa7272b106614f585dfa46d08d01aca5734e5c990f02e649c33aeb",
+   "asset-source-serif-4-cyrillic-400-normal-HY2SWSDV.woff2": "4899e71407c11bcafe49dfa3573415740a5b47a87028917eedd39731237369c0",
+   "asset-source-serif-4-cyrillic-600-italic-B5H6TFNQ.woff2": "412ea27f8a2726a5ba584cfa6084212505a7e2ab80c862190d7b674e57cbec6e",
+   "asset-source-serif-4-cyrillic-600-normal-PBNCXW43.woff2": "881a5cd61ba36255b82c4e99ca68a21dab3fc62fd91d780501c597f82cae477a",
+   "asset-source-serif-4-cyrillic-800-italic-FU2UFOBK.woff2": "c5c3720ec5032e85037c7cad14dba0d936ca391014d01a4eb2f884f218bf28fe",
+   "asset-source-serif-4-cyrillic-800-normal-QJ4U2LQZ.woff2": "c8a56745d1a53bf807e11b5a92e6ece2681c32d783aab5204fabbe801338a49e",
+   "asset-source-serif-4-cyrillic-ext-400-italic-3RQSPGRM.woff2": "bc17398c9c8b2c1e63a7c79335e55897ec322987f153e5c057c11844864e96ef",
+   "asset-source-serif-4-cyrillic-ext-400-normal-LAJCCUJJ.woff2": "29b1be650eb1ec292046e55b130997dc74cb3983d811c200644afe7176bd97c2",
+   "asset-source-serif-4-cyrillic-ext-600-italic-MXQWOGJW.woff2": "3850d9ba45ca04c397f24cff44d123ad8f182b2ffdde78c1e39b838fafaec54e",
+   "asset-source-serif-4-cyrillic-ext-600-normal-4W75A3FT.woff2": "424aad3c02eafc047e2ed438ef02ddfec38e72e97291865ba27399fc25ef3002",
+   "asset-source-serif-4-cyrillic-ext-800-italic-PEWS2WVS.woff2": "97478b4a2d9ce6f71a4b9477726ebbf27f7a12921d6909a85a19a0491d68ce81",
+   "asset-source-serif-4-cyrillic-ext-800-normal-5DU6TD7E.woff2": "4b4b1568c630b05af407b9ce761ed88e566acbd97a0c4071b436546d9fcfb83b",
+   "asset-source-serif-4-latin-400-italic-QH2PBJT5.woff2": "882b7c150c29f29d4f8daae6b8dcae8662aac7f28ca34b34615305154136ecfd",
+   "asset-source-serif-4-latin-400-normal-IDFWSPAZ.woff2": "02194deb92d3975dd30e11a3824a1f1db32b48c93654e60560cb81ce8e7b5f95",
+   "asset-source-serif-4-latin-600-italic-NINY43PF.woff2": "cdee523b89692709393643e25fdc066be137d5b0b9782548779e8382c3c11ce7",
+   "asset-source-serif-4-latin-600-normal-6CNTK5AD.woff2": "f2b7e1cf1d277b7608231868135648f8ad8e2b58d8e97ca088bee15dc357bee7",
+   "asset-source-serif-4-latin-800-italic-AOLCRBAC.woff2": "06a1127f4e6fa67ff32c4ababe243260b5d20f17fb344d851bb6645684ccc50d",
+   "asset-source-serif-4-latin-800-normal-I2P7EQS7.woff2": "96c9b28d61407078182d1d11ce2838ae99e035c44e9c29471ecf1148914ba16b",
+   "template.css": "a3e11a494aa75e40cb3f3e3afe41d1563738b57c6da0b3850d5ec2253a90db27",
+   "template.css.map": "de8856e47ddbdcf8f8a47fd4bfa87a878a6ce374bde62cb05c4b1b9793423259",
+   "template.js": "949aeeabf50d81bb946eb05bb1e146a2f440d56be491fb6ed8f265e5c040d16c",
+   "template.js.map": "86e2e7efb5424005dc03695ff4125bf05bd49c00a2db003675657b158253b57d"
+  },
+  "urls": {},
+  "pictureScopes": {
+   "index.tsx": "3eebd7e0fabb9f820880c47fd718e2b6d7e5f7f514570aacea3cc5579d466369",
+   "map.tsx": "fb9a3d2bff4dc445d82c6550560a8a3d5048eda222e215a1fd0a4811fc92b99d",
+   "print-presets.ts": "6ff50102772df23f3534ed1a175e0505e0a17e842f04cbe5f0e177a977b0859d"
+  },
+  "warnings": []
+ },
+ "tests/compat/books/typography": {
+  "templateHash": "a7941d5244bc7634faaaccc58d09de2cf1b2bf4021d15cfe8e74d97ec0d4f73d",
+  "files": {
+   "asset-inter-latin-500-normal-W62DVTXI.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+   "asset-source-serif-4-latin-400-italic-QH2PBJT5.woff2": "882b7c150c29f29d4f8daae6b8dcae8662aac7f28ca34b34615305154136ecfd",
+   "asset-source-serif-4-latin-400-normal-IDFWSPAZ.woff2": "02194deb92d3975dd30e11a3824a1f1db32b48c93654e60560cb81ce8e7b5f95",
+   "asset-source-serif-4-latin-800-italic-AOLCRBAC.woff2": "06a1127f4e6fa67ff32c4ababe243260b5d20f17fb344d851bb6645684ccc50d",
+   "asset-source-serif-4-latin-800-normal-I2P7EQS7.woff2": "96c9b28d61407078182d1d11ce2838ae99e035c44e9c29471ecf1148914ba16b",
+   "template.css": "3cafdf6986123472fa23fc7caddead8ccf7ad3f74ea06a36a636d9828ef050ba",
+   "template.css.map": "eed3bf9113bea06921ebcc3c8658a110c92a0dd2f406714b2e392b4cabefc96f",
+   "template.js": "794c31915fcf660293ca75c8586914830fdb713c6431b3d0dafd8f88b2dcdb0b",
+   "template.js.map": "45f221424578ed026e3c91f0944c8607adb06a107e0f9c0acbc500afc1d667b7"
+  },
+  "urls": {},
+  "pictureScopes": {
+   "index.tsx": "30e9ad1535c8fbf91d674cb8317f9f4ec2452cf45edc9b38644a82f616ec3970"
+  },
+  "warnings": []
+ },
+ "mac/Tests/TemplateCompilerTests/Fixtures/assets": {
+  "templateHash": "75144ffbf0a403f13e8f8325090c79371eab21d584c83f6b6cf45307f5226024",
+  "files": {
+   "asset-extra-2.svg": "aa84da33da1e20ffb1ab8fe0c476ea7148947f754451ed52563aca6d1e17c932",
+   "asset-extra-3.svg": "14b7032267000f96372d1c4df40cbc0da191f9c4beb7673d50405d314bb3ce7a",
+   "asset-own-S527Q7ZV.woff2": "12b5cb723fbc296a830eca7c22d134d1ecaadbd224e23c5372aa8f94ebd3727a",
+   "asset-paper-B5W2K3RP.svg": "e8382aedeefd2c033ff1961ef58b43e23486eb146374510926379f419c98c96b",
+   "template.css": "1aa4d73b3583e3c13f47ef3523682e71b4fdb64cc1fbb55cd1c05022feffe17f",
+   "template.css.map": "ab4e0c6d6ea705029aff5e323468c5566f82a59947bc44d39908e2a12add7a24",
+   "template.js": "d242e47f2d02d3d12604f8ad90bd8342e2a56ee8cf33cc3c91f84c6a77bcbb8e",
+   "template.js.map": "d769e8fd5162e474f4928c52eaddcd54b784e526cc0618cab9937f1a9d461c78"
+  },
+  "urls": {
+   "assets/nested/unused.svg": "asset-extra-3.svg",
+   "assets/own.woff2": "asset-own-S527Q7ZV.woff2",
+   "assets/paper.svg": "asset-paper-B5W2K3RP.svg",
+   "assets/unused.svg": "asset-extra-2.svg"
+  },
+  "pictureScopes": {
+   "index.tsx": "462924cc0b7a044bc3dd959d72045c78a6cd8874a5377935a7ded6904e2e1ed2",
+   "parts/é.tsx": "f4b04b646e446d94056b92a44b9d9e013301f9229e0f43cb3224d940e203bb29"
+  },
+  "warnings": [
+   "The template has a package.json but no saved dependency bundle. Rebuild the dependencies with the rebuild_dependencies agent tool or Book → Template → Rebuild Template Dependencies."
+  ]
+ }
+}

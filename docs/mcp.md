@@ -50,12 +50,6 @@ The pane shows attached client names. Turning access off closes their app connec
 
 Access is remembered until you turn it off. Quitting ImageFlow closes the connection and removes the connection file; the next launch writes a new one with new credentials, and the existing client configuration reconnects. Agents reach only the books open at the time, and each reopened book gets a new book handle. While ImageFlow is not running, or access is off, calls fail with `CONNECTION_UNAVAILABLE`.
 
-For a development checkout, `node scripts/build-mcp.mjs` creates `.build/mcp-bridge.cjs`. Desktop staging bundles that bridge and includes this document. Packaging keeps it outside `app.asar`. A standalone invocation with any Node.js 22.20 or newer has the following form:
-
-```sh
-node /absolute/path/to/mcp-bridge.cjs --connection /absolute/path/to/mcp-connection.json
-```
-
 The connection file contains a local Unix socket address and a random access token. It has mode `0600`, and its socket lives in a private `0700` temporary directory. The connection currently supports macOS and Unix systems. The bridge uses the official MCP TypeScript SDK’s stdio transport. [SDK documentation](https://ts.sdk.modelcontextprotocol.io/v2/)
 
 ### Bridges and apps of different versions
@@ -621,13 +615,9 @@ ImageFlow ignores `.git` folders at any depth: commits do not change the book's 
 
 ## Verification
 
-`tests/mcp-contract.test.ts` requires a title, a short description and argument descriptions for every tool, an output schema for each, and a size budget for the advertised tool list. The service tests validate every successful result they produce against its tool's output schema. `tests/docs-topics.test.ts` fails when the generated `template-api.md` or the skill's references and examples differ from `docs/template-api/` and `docs/examples/` (run `npm run generate:docs`).
+`tests/mcp-contract.test.ts` requires a title, a short description and argument descriptions for every tool, an output schema for each, and a size budget for the advertised tool list. `tests/docs-topics.test.ts` fails when the generated `template-api.md` or the skill's references and examples differ from `docs/template-api/` and `docs/examples/` (run `npm run generate:docs`).
 
-`tests/mcp-connection.test.ts` exercises token rejection, private file/socket permissions, argument/path validation, request/response limits, cancellation, revocation, reconnection and SDK client tool discovery/image delivery, the error shape and codes of the bridge, the two former tool names, and bridges and apps of different versions. `scripts/smoke-mcp.mjs` exercises a real running ImageFlow instance with the official SDK client.
-
-`tests/library-tools.test.ts` checks the template library tools' save statuses, conflicts, `replaceHash` and listed fields against their output schemas.
-
-`tests/authoring-context.test.ts` checks saved/current template identity, library hash parity, generated-tooling exclusions, compile failures, unavailable inputs and concurrent edits. `scripts/smoke-mcp-context.mjs` uses the SDK client against the desktop app for empty-book inspection/check/missing-preview/first-insertion, explicit single-page images, inline text and element draft refusal/completion/revision conflict/shared Undo, identically titled books, editing an unfocused book, stale handles after close/reopen, closing during a pending mutation without blocking another book, and the 31,000-byte (about 8k tokens) context budget on a copy of the starter book. It requires `--visible` on an isolated desktop and runs in the full visible desktop suite and, with `--packaged --visible`, the packaged suite.
+`mac/Tests/AgentToolsTests` tests the tools themselves: every call that the golden cases record, with the answers of 1.0 to them, the connection and its token, the limits, the checks, the previews and the template library. `mac/Tests/AppTests/AgentsAppTests.swift` starts the helper as an agent does and works with an open book in the running app ([`mac/README.md`](https://github.com/wirhabenzeit/imageflow/blob/main/mac/README.md#agent-access)).
 
 See [the large-book benchmark](authoring-performance.md) for the reproducible 300-photo authoring workload, measured timings and hash-byte counts. The benchmark script generates its large fixture under `.build/`; originals are not committed to the repository.
 
@@ -657,5 +647,3 @@ A book has an import default, with per-source storage. the registered IDs and pl
 ## Independent facing pages
 
 Split-sheet edits, page-pair insertion, blank/swap actions, inspection and detail previews use the page addressing described in [Page layouts](template-api/page-layouts.md). Content commands require `page: "left" | "right"` for split sheets; whole-sheet duplicate, move and remove commands omit it. `rebuild_dependencies` also refreshes generated SDK types and book-local agent references from the installed app.
-
-`scripts/smoke-mcp-pages.mjs` checks page-pair insertion and page edits through the SDK client, unsaved drafts, visible page declarations, distinct left/right detail images, page-scoped element inspection, saves and shared Undo. It runs in the desktop suite.

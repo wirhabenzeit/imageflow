@@ -12,7 +12,6 @@ function capture(source: string) {
     import { validateReleaseSecrets, validateProvisioningProfile } from ${JSON.stringify(script('release-secrets'))};
     import { publishRelease } from ${JSON.stringify(script('release-publish'))};
     import { findRelease, publishDraft } from ${JSON.stringify(script('release-draft'))};
-    import { retryBookRefresh } from ${JSON.stringify(script('ui-actions'))};
     import { verifyReleaseBranch } from ${JSON.stringify(script('release-branch'))};
     import { withMacCredentials, runCredentialChild } from ${JSON.stringify(script('mac-credentials'))};
     const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -92,24 +91,6 @@ test('a tag that will be published is not signed without the provisioning profil
     { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v1.0.0' }, {}]) assert.equal(validateProvisioningProfile({ ...secrets, ...env }), false);
   // The six signing and notarization secrets are validated as before, with or without the profile.
   validateReleaseSecrets(secrets);
-`));
-
-test('transient source retries depend on codes and remain bounded when wording changes', () => check(`
-  let calls = 0, waits = 0;
-  const result = await retryBookRefresh(async () => {
-    calls++;
-    if (calls === 1) return { code: 'BOOK_BUSY', error: 'Completely different wording' };
-    if (calls === 2) return { value: { diagnostics: [{ code: 'source-changed' }] } };
-    return { value: { diagnostics: [{ code: 'source-unavailable' }] } };
-  }, async () => { waits++; }, { delay: 0 });
-  assert.equal(calls, 3); assert.equal(waits, 2);
-  assert.equal(result.value.diagnostics[0].code, 'source-unavailable');
-  calls = 0;
-  await retryBookRefresh(async () => { calls++; return { error: 'ImageFlow is finishing another operation in this book.' }; }, async () => {}, { delay: 0 });
-  assert.equal(calls, 1, 'Message text alone must never trigger retry');
-  calls = 0;
-  const busy = await retryBookRefresh(async () => { calls++; return { code: 'BOOK_BUSY', error: 'Busy' }; }, async () => {}, { attempts: 2, delay: 0 });
-  assert.equal(calls, 2); assert.equal(busy.code, 'BOOK_BUSY');
 `));
 
 test('release lookup errors, partial pagination and duplicate drafts never trigger creation', () => check(`

@@ -4,7 +4,7 @@
 
 Draft for issue #154. [GitHub issue](https://github.com/wirhabenzeit/imageflow/issues/154)
 
-The desktop draft implements template opt-in, saved cover artwork, a separate Cover editor, cover checks and PDF export, and MCP discovery, previews, edits, and synthetic checks. The Photobook starter offers the WhiteWall and Blurb formats. [Resolver](../../src/cover.ts) · [Desktop smoke](../../scripts/smoke-cover.mjs)
+The desktop draft implements template opt-in, saved cover artwork, a separate Cover editor, cover checks and PDF export, and MCP discovery, previews, edits, and synthetic checks. The Photobook starter offers the WhiteWall and Blurb formats. [Resolver](../../src/cover.ts) · [Desktop smoke](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/scripts/smoke-cover.mjs)
 
 Templates can opt in to an exterior cover with its own geometry and PDF. A book using a cover-enabled format gets **Content** and **Cover** views in the same window. Each has its own canvas, layout picker, Inspector, and saved artwork. One book package supplies the photos, fonts, document settings, and Undo history to both views. [Cover sizing research](../../spikes/cover-sizing/README.md)
 
