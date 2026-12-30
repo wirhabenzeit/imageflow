@@ -1,5 +1,5 @@
 // Signs or notarizes the release build with the credentials of a CI job, in a temporary keychain that is deleted
-// afterwards. The variables are those of Electron's release (scripts/mac-credentials.mjs).
+// afterwards. The variables are those of docs/signing.md (scripts/mac-credentials.mjs).
 //
 //   node mac/credentials.mjs sign        mac/sign.mjs, with the provisioning profile
 //   node mac/credentials.mjs notarize    mac/release.mjs, without the key of the updates: mac/sign-update.mjs needs that later, and alone

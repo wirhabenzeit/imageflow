@@ -190,7 +190,7 @@ test('the feed of the Electron app names its newest release, and that of the nat
 test('what the release jobs run before or without `npm ci` needs no package', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'if-release-scripts-'));
   try {
-    for (const path of ['scripts', 'src', 'desktop', 'package.json']) await cp(path, join(folder, path), { recursive: true });
+    for (const path of ['scripts', 'src', 'package.json']) await cp(path, join(folder, path), { recursive: true });
     await mkdir(join(folder, 'mac'));
     for (const file of ['update-key', 'appcast', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
     const files = [...['branch', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'scripts/version-changed.mjs', 'scripts/rerun-unacquired.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];

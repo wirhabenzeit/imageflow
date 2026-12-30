@@ -30,8 +30,6 @@ test('no npm package is loaded where the credentials of the native release are',
   for (const script of ['mac/sign-update.mjs', 'mac/update-key.mjs', 'mac/credentials.mjs', 'mac/sign.mjs', 'mac/release.mjs', 'mac/checks/release.mjs', 'scripts/release-branch.mjs', 'scripts/release-secrets.mjs']) assert.deepEqual((await reached(script)).packages, [], script);
   assert.ok((await reached('mac/sign-update.mjs')).files.includes('scripts/release-app.mjs'), 'the imports are followed');
   assert.ok((await reached('mac/release.mjs')).files.includes('mac/notarize.mjs'));
-  // The Electron app still has Apple notarize it with the package.
-  assert.ok((await reached('scripts/notarize-mac.mjs')).packages.includes('@electron/notarize'));
 });
 
 test('the file beside the ZIP is what the feed takes, with a signature that the app accepts', () => {

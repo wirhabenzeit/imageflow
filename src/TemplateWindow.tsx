@@ -1,8 +1,0 @@
-import type { DesktopApi } from './desktop';
-import { TemplateSettings } from './TemplateSettings';
-import { useLibrary } from './useLibrary';
-
-export function TemplateWindow({ api }: { api?: DesktopApi }) {
-  const library = useLibrary(api, { slowMs: 5000 });
-  return <main className="studio template-window" aria-label="Templates"><TemplateSettings api={api} library={library} /></main>;
-}

@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom';
 import type { ImportMode } from './source-locations';
 import { renderOrigin, renderTarget } from './desktop';
 import type { BookGeometry, EditOperation, Rect, TemplateInfo } from './desktop';
-import type { Edit } from './Inspector';
 import { isParameterValue, resolveParams } from './parameters';
 import type { ParameterValue } from './parameters';
 import { scopeSpread } from './project';
@@ -25,6 +24,7 @@ import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, editorOperations, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
 import type { FinishRef } from './editor-session';
+import type { Edit } from './editing';
 
 // Template components report values from an isolated frame. Apply each valid change through the app's save
 // queue, keeping the frame mounted while the book renders. Closing flushes any field still being typed.

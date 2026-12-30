@@ -1,8 +1,7 @@
 name: Full desktop suite
 
-# Runs nightly on main, so a breakage shows up within a day of the merge that caused it, without slowing down PRs.
-# It can also be started from Actions, for example on a release candidate or a risky branch. A schedule runs on the default branch only, so before a 1.1.x start it
-# on the maintenance branch (`gh workflow run desktop-full.yml --ref maintenance/1.1`).
+# The native tests that a pull request leaves out, nightly on main, so a breakage shows up within a day of the merge that caused it, without slowing down PRs.
+# It can also be started from Actions, for example on a release candidate or a risky branch.
 on:
   schedule:
     - cron: '30 2 * * *'
@@ -15,48 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# The unit tests are not in it: CI runs all of them for every change.
 jobs:
-  smokes:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ['1/2', '2/2']
-    env:
-      IMAGEFLOW_HIDE_WINDOW: '1'
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - name: Check Apple silicon runner
-        run: node -e "if (process.arch !== 'arm64') throw new Error('Desktop CI requires an arm64 runner')"
-      - name: Cache Electron downloads
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/electron-cache
-            ~/Library/Caches/electron
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
-      - run: npm ci
-      - name: Install PDF test tools
-        run: brew install poppler
-      - run: npm run build
-      - run: npm run test:desktop:suite -- --visible
-        env:
-          SMOKE_SHARD: ${{ matrix.shard }}
-
   native:
     # The native Mac app's Swift tests, with saves that wait for the disk as the app's do. The checks that drive the app
-    # itself need an unlocked Mac and stay local (`npm run test:mac`). Not in a run started on the maintenance branch of 1.1, which releases the Electron app alone.
-    if: github.ref_name != 'maintenance/1.1'
+    # itself need an unlocked Mac and stay local (`npm run test:mac`).
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

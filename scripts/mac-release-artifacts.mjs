@@ -4,10 +4,9 @@ import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMacDmg } from './mac-dmg.mjs';
-import { macArtifactPaths } from './mac-paths.mjs';
-import { run, verifyMacSigning, verifyMacVersion, verifyNotarization } from './verify-mac-signing.mjs';
+import { run, verifyMacVersion, verifyNotarization } from './verify-mac-signing.mjs';
 
-export async function prepareMacRelease({ root, version, arch, notarization, paths = macArtifactPaths(root, version, arch) }) {
+export async function prepareMacRelease({ root, notarization, paths }) {
   // Clear stale release names before a rebuild or notarization attempt can fail.
   await Promise.all(Object.values(paths).map((path) => rm(path, { force: true })));
   if (!notarization.keychainProfile) await access(notarization.appleApiKey, constants.R_OK);
@@ -15,8 +14,8 @@ export async function prepareMacRelease({ root, version, arch, notarization, pat
   return { ...paths, work: await mkdtemp(join(root, '.build/dmg-')) };
 }
 
-/** `notarize`: that of @electron/notarize for the Electron app, and mac/notarize.mjs for the native one, which has other `verify` and `paths` too (mac/release.mjs). */
-export async function notarizeMacRelease({ verify = verifyMacSigning, ...options }, build) {
+/** `notarize`, `verify` and `paths` are those of mac/release.mjs. */
+export async function notarizeMacRelease({ verify, ...options }, build) {
   const { identity, version, notarize, notarization } = options;
   const prepared = await prepareMacRelease(options);
   try {

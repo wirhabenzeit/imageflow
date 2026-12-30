@@ -1,12 +1,11 @@
 name: CI
 
-# On Linux alone, for every pull request and push. The Swift tests and the desktop smoke tests need a Mac: they are run on one before a pull request merges (`npm run test:pr`,
+# On Linux alone, for every pull request and push. The Swift tests need a Mac: they are run on one before a pull request merges (`npm run test:pr`,
 # docs/development/testing.md), and on a hosted Mac for a commit that changes the version (packaged.yml).
 
 on:
   push:
-    # The maintenance branch of 1.1 too: `check` is the status that its protection requires, as that of main does.
-    branches: [main, maintenance/1.1]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -19,7 +18,6 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The unit suite takes 7 to 9 minutes here depending on the runner, so a limit of 10 cancelled passing runs.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -52,5 +50,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TARGET_BRANCH: ${{ github.base_ref }}
         run: node scripts/local-status-notice.mjs

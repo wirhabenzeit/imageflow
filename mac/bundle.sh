@@ -62,15 +62,13 @@ type_checker() {
   # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateCompiler/AuthoringSDK.swift).
   for folder in @types/react csstype; do cp -R "node_modules/$folder/" "$types/${folder##*/}"; done
 }
-# The built editor app, in which the app runs templates (mac/Sources/OpenBook/TemplatePages.swift). A copy, so that the app has it wherever it is.
+# The render frames and the presentation (src/main.tsx), in which the app runs templates (mac/Sources/OpenBook/TemplatePages.swift). A copy, so that the app has it wherever it is.
 editor_app() {
   # $1 Contents folder
   rm -rf "$1/Resources/editor"
   if [[ ! -f dist/index.html ]]; then lacks "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)"; return; fi
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
-  # The editor of the Electron app, which nothing here opens.
-  rm -f "$1/Resources/editor/assets/"App-*
   # The page of the sheet that is edited, and what connects the presentation to the app (mac/Sources/BookPages/EditorPage.swift).
   cp mac/web/sheet-editor.generated.js "$1/Resources/editor/sheet-editor.js"
   cp mac/web/sheet-editor.generated.css "$1/Resources/editor/sheet-editor.css"

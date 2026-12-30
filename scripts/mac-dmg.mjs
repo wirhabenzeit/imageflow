@@ -4,7 +4,6 @@
 import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packagedMacApp } from './mac-paths.mjs';
 import { run } from './verify-mac-signing.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -26,7 +25,7 @@ export async function createMacDmg(app, image, work) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = resolve(process.argv[2] ?? packagedMacApp(root));
+  const app = resolve(process.argv[2] ?? join(root, '.build/mac/ImageFlow.app'));
   const image = resolve(process.argv[3] ?? join(root, 'out', 'ImageFlow-preview.dmg'));
   await mkdir(join(root, '.build'), { recursive: true });
   const work = await mkdtemp(join(root, '.build', 'dmg-'));

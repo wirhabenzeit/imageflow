@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// What a template declares and what follows from it, for every template of the repository and one that declares everything
+/// What a template declares and what follows from it, for every template of the repository and one that declares everything,
 /// as the TypeScript helpers of src/ have it.
 @MainActor final class TemplateTests: XCTestCase {
     private static let files = Result { try read() }

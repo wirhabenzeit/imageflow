@@ -38,36 +38,13 @@ test('a shipped package without a licence text stops the notices', async () => {
 });
 
 test('a package is recorded with its licence, source and every licence and notice file', async () => {
-  const { readPackage, packageDirectory } = await generator();
+  const { readPackage } = await generator();
   const info = { name: 'tiny-lib', version: '1.2.3', license: 'Apache-2.0', repository: { type: 'git', url: 'git+https://github.com/example/tiny-lib.git' } };
   await withPackage(info, { 'LICENSE.md': 'Apache text', NOTICE: 'tiny-lib authors', 'license-check.js': '' }, async (directory) => {
     const entry = await readPackage(directory);
     assert.deepEqual({ ...entry, texts: entry.texts.map(({ file }: { file: string }) => file) },
       { name: 'tiny-lib', version: '1.2.3', licence: 'Apache-2.0', source: 'https://github.com/example/tiny-lib', texts: ['LICENSE.md', 'NOTICE'] });
-    assert.equal(packageDirectory(join(directory, 'dist', 'index.js')), directory);
-    assert.equal(packageDirectory(join(directory, 'node_modules', '@scope', 'inner', 'index.js')), join(directory, 'node_modules', '@scope', 'inner'));
-    assert.equal(packageDirectory(resolve('src', 'main.tsx')), undefined);
   });
-});
-
-test('the notices are grouped by licence and sorted, with the libvips paragraph above the LGPL packages', async () => {
-  const { renderNotices } = await generator();
-  const entry = (name: string, licence: string) => ({ name, version: '1.0.0', licence, source: '', parts: ['main process'], texts: [{ file: 'LICENSE', text: name + ' text\r\n' }] });
-  const text = renderNotices({
-    entries: [entry('zeta', 'MIT'), entry('alpha', 'MIT'), entry('@img/sharp-libvips-test', 'LGPL-3.0-or-later')].sort((a, b) => a.name.localeCompare(b.name)),
-    libvips: { name: '@img/sharp-libvips-test', version: '1.0.0', vips: '8.0.0', library: 'node_modules/@img/sharp-libvips-test/lib/libvips-cpp.8.0.0.dylib', addon: 'node_modules/@img/sharp-test/lib/sharp-test.node' },
-  }, { electron: '1.2.3' });
-  const order = ['LICENSE.electron.txt', 'LGPL-3.0-or-later (1)', 'MIT (2): alpha 1.0.0, zeta 1.0.0', 'separate dynamic library',
-    'sharp-libvips/tree/v1.0.0', 'Licence: LGPL-3.0-or-later', 'alpha text', 'zeta text'];
-  // Paragraphs are wrapped, so compare with the line breaks taken out.
-  const flat = text.replace(/\s+/g, ' ');
-  let from = 0;
-  for (const part of order) {
-    const at = flat.indexOf(part, from);
-    assert.ok(at >= 0, 'expected ' + JSON.stringify(part) + ' after position ' + from);
-    from = at;
-  }
-  assert.ok(!text.includes('\r'));
 });
 
 test('the Photobook starter holds a licence file for every package inside its published bundles', async () => {
@@ -77,6 +54,9 @@ test('the Photobook starter holds a licence file for every package inside its pu
   const expected: Record<string, string> = starterLicences(JSON.parse(await readFile(join('scripts', 'notices', 'starter-vendor.json'), 'utf8')));
   const inside = [...new Set(Object.values(prebundled as Record<string, { packages: string[] }>).flatMap(({ packages }) => packages))];
   assert.deepEqual(Object.keys(expected).sort(), inside.map((name) => name.replace(/\//g, '__') + '.txt').sort());
+  for (const [name, { verified }] of Object.entries(prebundled as Record<string, { verified: string }>)) {
+    assert.equal(manifest.packages[name], verified, name + ': check the list of what is inside its published bundle (`prebundled`), then run node scripts/generate-notices.mjs --refresh-vendored');
+  }
   // A dependency rebuild writes only the bundled packages' own files; the others come from --starter-licences.
   for (const [file, text] of Object.entries(expected)) {
     assert.equal(await readFile(join(folder, file), 'utf8').catch(() => ''), text, file + ': run node scripts/generate-notices.mjs --starter-licences');
