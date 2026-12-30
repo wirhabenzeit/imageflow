@@ -20,6 +20,37 @@ final class SourceCommandTests: XCTestCase {
         XCTAssertNotNil(known["rotation"])
     }
 
+    /// A linked file has only a name in the book, which says its type as the path of one in the book does.
+    func testALinkedFileIsTakenByAParameterThatAcceptsItsType() throws {
+        let book = try Golden.edits(of: "lists").open()
+        XCTAssertNotNil(book.files.value.record?["linked"]?.record?["linked"])
+        func track(_ file: String) throws -> LiveEdit {
+            let item = JSON.record([("id", .string("a")), ("name", .string("A")), ("km", .number(0)), ("track", .string(file))])
+            return try book.applying(.list([operation("set_parameter", [("scope", .string("spread")), ("spread", .string("full")), ("key", .string("stops")), ("value", .list([item]))])]))
+        }
+        XCTAssertEqual(try track("linked").book.sheet("full")?.record.value(at: ["params", "stops"])?.list?.first?.record?["track"], .text("linked"))
+        XCTAssertThrowsError(try track("table")) { XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_PARAMETER_VALUE") }
+    }
+
+    /// The pages know a linked source by `path` and `linked: true` (`BookManifests.forPages`). That never gets into a book: an operation leaves only the name, and a name is no place to locate it at.
+    func testWhatThePagesAreToldOfALinkedSourceIsNotSaved() throws {
+        let book = try Golden.edits(of: "lists").open()
+        for kind in ["photo", "text", "file"] {
+            let entry = JSON.record([("kind", .string(kind)), ("id", .string("told")), ("path", .string("Day 1.gpx")), ("linked", .bool(true))])
+            let edited = try book.applying(.list([operation("add_sources", [("files", .list([entry]))])])).book
+            let documents = kind == "text" ? edited.texts : edited.files
+            let saved: Value? = kind == "photo" ? edited.photos["told"].map { Value.record($0) } : documents.value.record?["told"]
+            XCTAssertEqual(saved.map { String(decoding: JSONText.compact($0), as: UTF8.self) }, #"{"linked":{"name":"Day 1.gpx"}}"#, kind)
+            _ = try BookSchema.load(project: edited.projectFile(), photos: edited.photosFile())
+        }
+        let echoed = JSON.record([("kind", .string("file")), ("id", .string("linked")), ("path", .string("linked.gpx"))])
+        XCTAssertThrowsError(try book.applying(.list([operation("relocate_sources", [("sources", .list([echoed]))])])))
+        // A whole project as the pages have it is no book of this format.
+        let project = try XCTUnwrap(JSONParser.parse(book.projectFile()).object), files = try XCTUnwrap(project.object("files"))
+        files["linked"] = .record([("path", .string("linked.gpx")), ("linked", .bool(true))])
+        XCTAssertThrowsError(try BookSchema.load(project: JSONText.file(project), photos: book.photosFile())) { XCTAssertTrue($0.localizedDescription.contains("A linked source has no path."), $0.localizedDescription) }
+    }
+
     /// The photo table changes, takes out and restores entries without checking the others. That has to give what checking
     /// everything gives, for any two tables: photos that moved to another kind of source, came, went or have numbers as IDs.
     func testAPhotoTableChangesOnlyWhatDiffers() throws {
