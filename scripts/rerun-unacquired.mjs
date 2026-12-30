@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url';
 /** How often one run is restarted at most. Restarts by hand count too, as GitHub numbers the attempts of a run together. */
 export const maxRestarts = 4;
 const notAcquired = /^The job was not acquired by Runner\b/;
+/** Workflows whose `concurrency` is of one job and not of the whole run: there a newer run takes the place of an older one only once it has that job. */
+export const groupJobs = { '.github/workflows/packaged.yml': 'packaged' };
 const fine = new Set(['success', 'skipped', 'neutral']);
 
 /** Whether no runner took this job. `annotations` is the list of messages of the job: a job that was cancelled while it waited looks the same but for them. */
@@ -21,10 +23,13 @@ export function unacquired({ conclusion, runner_name: runner, steps, annotations
     && (annotations ?? []).some((message) => notAcquired.test(message));
 }
 
+const newerRuns = (run, others) => others.filter((one) => one.run_number > run.run_number && one.head_branch === run.head_branch && one.head_repository?.id === run.head_repository?.id);
+
 /**
  * Decides over a run that has ended. `run` is the run of the Actions API, `attempt` the attempt whose end started this, `jobs` that attempt's jobs, each with its `annotations`,
- * and `others` the runs of the same workflow for the same branch. Every job that did not succeed has to be one that no runner took. So a run with a failed test is left alone,
+ * and `others` the runs of the same workflow for the same branch, the newer ones with their `jobs` if the workflow is in `groupJobs`. Every job that did not succeed has to be one that no runner took. So a run with a failed test is left alone,
  * and so is one that a person or a newer run cancelled, or that ran out of time.
+ * With `wait` the answer is not known yet: a newer run has still to decide whether it takes the place of this one.
  */
 export function restartDecision({ run, attempt, jobs, others = [] }) {
   const no = (reason) => ({ restart: false, reason });
@@ -34,8 +39,12 @@ export function restartDecision({ run, attempt, jobs, others = [] }) {
   if (!bad.length) return no('no job failed');
   if (other) return no('"' + other.name + '" ended for another reason (' + other.conclusion + ')');
   // Its restart would take the place of the newer run in their `concurrency` group and cancel that one.
-  const newer = others.find((one) => one.run_number > run.run_number && one.head_branch === run.head_branch && one.head_repository?.id === run.head_repository?.id);
-  if (newer) return no('a newer run took its place (' + newer.html_url + ')');
+  const newer = newerRuns(run, others), group = groupJobs[run.path];
+  // GitHub lists a job once those it needs have ended. One that was skipped, or is missing when the run has ended, was never in the group.
+  const place = (one) => { const job = group && one.jobs?.find(({ name }) => name === group); return !group || !one.jobs || (job ? job.conclusion !== 'skipped' : one.status === 'completed' ? false : undefined); };
+  const taken = newer.find((one) => place(one) === true), open = newer.find((one) => place(one) === undefined);
+  if (taken) return no('a newer run took its place (' + taken.html_url + ')');
+  if (open) return { ...no('a newer run may take its place (' + open.html_url + ')'), wait: true };
   return { restart: true, reason: 'no runner took ' + bad.map(({ name }) => name).join(', ') };
 }
 
@@ -50,13 +59,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const decide = async () => {
     const run = await api('actions/runs/' + id);
     const others = (await api(`actions/workflows/${run.workflow_id}/runs?per_page=100&branch=${encodeURIComponent(run.head_branch ?? '')}`)).workflow_runs;
+    if (groupJobs[run.path]) for (const one of newerRuns(run, others)) one.jobs = await list(`actions/runs/${one.id}/jobs?per_page=100`, 'jobs');
     return restartDecision({ run, attempt, jobs, others });
   };
   let decision = await decide();
-  if (decision.restart && !dry) {
+  if ((decision.restart || decision.wait) && !dry) {
     // Longer each time: 2, 4, 6 and 8 minutes. Then it is asked again, as a newer run or a person may have come first.
     await sleep(attempt * 120_000);
     decision = await decide();
+    // The newer run compares the version in less than a minute, once it has a Linux runner.
+    for (let look = 0; decision.wait && look < 8; look++) { await sleep(30_000); decision = await decide(); }
   }
   console.log(`Run ${id}, attempt ${attempt}: ${decision.restart ? (dry ? 'would be restarted' : 'restarting its failed jobs') : 'left as it is'}, as ${decision.reason}.`);
   if (decision.restart && !dry) await gh('--method', 'POST', `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`);

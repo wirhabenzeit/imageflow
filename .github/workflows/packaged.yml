@@ -7,14 +7,13 @@ name: Packaged app
 on:
   push:
     branches: [main, maintenance/1.1]
-    paths: [package.json]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # package.json changes with every dependency too, so the version is compared before a Mac is asked for.
+  # Every push is compared here, on Linux, before a Mac is asked for. No `paths` filter: of a push with very many files GitHub looks only at the first ones, and would miss the version.
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5

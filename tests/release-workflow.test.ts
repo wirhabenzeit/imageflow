@@ -139,7 +139,7 @@ test('the packaged app and the checks run on both branches that release an app, 
 
 test('the packaged app takes a Mac by itself only when the version changed, and a newer build of a branch cancels the older', () => {
   const { on, concurrency, jobs: { version, packaged } } = workflows['packaged.yml'];
-  assert.deepEqual([Object.keys(on), on.push!.paths], [['push', 'workflow_dispatch'], ['package.json']]);
+  assert.deepEqual([Object.keys(on), Object.keys(on.push!)], [['push', 'workflow_dispatch'], ['branches']]);
   // The version before the push is only there with the history.
   assert.equal(version.steps![0].with?.['fetch-depth'], 0);
   const compare = version.steps!.find(({ run }) => run === 'node scripts/version-changed.mjs')!;

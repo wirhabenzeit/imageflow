@@ -6,10 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
 type Job = { name: string; conclusion: string | null; runner_name: string | null; steps: { conclusion: string | null }[]; annotations: string[] };
-type Run = { status: string; run_attempt: number; run_number: number; head_branch: string; head_repository: { id: number } | null; html_url: string };
+type Run = { status: string; run_attempt: number; run_number: number; head_branch: string; head_repository: { id: number } | null; html_url: string; path?: string; jobs?: { name: string; conclusion: string | null }[] };
 // Loaded as it is: bundled into this file, it would take itself for the script that was started.
-const { restartDecision, maxRestarts } = await import(pathToFileURL(resolve('scripts/rerun-unacquired.mjs')).href) as {
-  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string }; maxRestarts: number };
+const { restartDecision, maxRestarts, groupJobs } = await import(pathToFileURL(resolve('scripts/rerun-unacquired.mjs')).href) as {
+  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string; wait?: boolean }; maxRestarts: number; groupJobs: Record<string, string> };
 
 // The messages and the shapes are those of runs of this repository.
 const queue = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.';
@@ -57,6 +57,30 @@ test('a run whose branch has a newer one is not restarted, as that would cancel 
   const newer = { ...run, run_number: 11, html_url: 'https://example.invalid/11' };
   assert.match(decide([lost], {}, [newer, run]).reason, /a newer run took its place .*\/11/);
   assert.equal(decide([lost], {}, [{ ...newer, head_branch: 'other' }, { ...newer, head_repository: { id: 2 } }, { ...run, run_number: 9 }]).restart, true, 'another branch, a fork with the same one, an older run');
+});
+
+test('a lost build of a version is restarted although later pushes had runs that built nothing', () => {
+  const path = '.github/workflows/packaged.yml', version = { name: 'version', conclusion: 'success' };
+  const against = (jobs: Run['jobs'], status = 'completed') => decide([lost], { path }, [{ ...run, path, run_number: 11, status, jobs }]);
+  assert.equal(against([version, { name: 'packaged', conclusion: 'skipped' }]).restart, true, 'the version was the same');
+  assert.equal(against([{ name: 'version', conclusion: 'failure' }]).restart, true, 'it ended before its build');
+  // One that builds, or did, is in the group.
+  for (const conclusion of [null, 'success', 'failure', 'cancelled']) assert.match(against([version, { name: 'packaged', conclusion }], conclusion ? 'completed' : 'queued').reason, /took its place/);
+  // One that still compares the version is waited for.
+  assert.deepEqual([against([{ name: 'version', conclusion: null }], 'in_progress')].map(({ restart, wait }) => [restart, wait]), [[false, true]]);
+  // The newer run that counts may be behind one that does not.
+  assert.equal(decide([lost], { path }, [{ ...run, run_number: 12, jobs: [version, { name: 'packaged', conclusion: 'skipped' }] }, { ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: null }] }]).restart, false);
+  // Elsewhere the group is of the whole run, whatever its jobs were.
+  assert.equal(decide([lost], { path: '.github/workflows/ci.yml' }, [{ ...run, run_number: 11, jobs: [{ name: 'swift', conclusion: 'skipped' }] }]).restart, false);
+});
+
+test('the jobs with a concurrency group of their own are the ones that the script knows', async () => {
+  const found: Record<string, string> = {}, folder = '.github/workflows/', { on } = parse(await readFile(folder + 'rerun-unacquired.yml', 'utf8'));
+  for (const file of (await readdir(folder)).filter((name) => name.endsWith('.yml'))) {
+    const { name, jobs } = parse(await readFile(folder + file, 'utf8')) as { name: string; jobs: Record<string, { concurrency?: unknown }> };
+    if (on.workflow_run.workflows.includes(name)) for (const [job, { concurrency }] of Object.entries(jobs)) if (concurrency) found[folder + file] = job;
+  }
+  assert.deepEqual(groupJobs, found);
 });
 
 test('the workflow watches every workflow with a Mac, and runs nothing of the run it looks at', async () => {
