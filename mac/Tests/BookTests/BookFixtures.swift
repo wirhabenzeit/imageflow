@@ -210,6 +210,23 @@ class BookTestCase: XCTestCase {
         return url
     }
 
+    /// The lock of a book folder across both apps, as desktop/shared-lock.ts names it.
+    func lockFile(_ folder: URL, _ places: BookLocations? = nil) throws -> String {
+        let info = try BookFiles.info(folder.path, following: true)
+        return (places ?? locations).books.path + "/writers/\(info.st_ino)-\(nanoseconds(info.st_birthtimespec)).lock"
+    }
+
+    /// Whether the lock can be had right now, as the bridge asks: 75 is `lockf`'s answer for one that is taken.
+    func isFree(_ file: String) throws -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/lockf")
+        process.arguments = ["-k", "-s", "-t", "0", file, "/usr/bin/true"]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertTrue([0, 75].contains(process.terminationStatus), "lockf answered \(process.terminationStatus)")
+        return process.terminationStatus == 0
+    }
+
     /// A place for state besides that of the test: always on the startup disk.
     func states(_ name: String) -> URL { local.appendingPathComponent(name) }
 
@@ -297,6 +314,40 @@ class BookTestCase: XCTestCase {
             return await group.next()!
         }
         return try XCTUnwrap(found, "no such event", file: file, line: line)
+    }
+}
+
+/// The Electron bridge with a book open, as far as this app can tell: `/usr/bin/lockf` on the book's lock file, running `cat` on a pipe that closes when the app is gone
+/// (desktop/shared-lock.ts).
+final class Bridge: @unchecked Sendable {
+    let process = Process()
+    private let life = Pipe(), said = Pipe(), ended = DispatchSemaphore(value: 0)
+    /// Whether it has the lock: false when somebody else had it.
+    let holds: Bool
+
+    init(_ file: String) throws {
+        try FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/lockf")
+        process.arguments = ["-k", "-s", "-t", "0", file, "/bin/sh", "-c", "echo held; exec /bin/cat >/dev/null"]
+        (process.standardInput, process.standardOutput, process.standardError) = (life, said, FileHandle.nullDevice)
+        // Not `waitUntilExit`, which waits for ever on another thread than the one that started it.
+        process.terminationHandler = { [ended] _ in ended.signal() }
+        try process.run()
+        try said.fileHandleForWriting.close()
+        // Its word, or the end of its output when it was refused.
+        holds = !said.fileHandleForReading.availableData.isEmpty
+        if !holds { wait() }
+    }
+
+    private func wait() {
+        ended.wait()
+        ended.signal()
+    }
+
+    /// The book is closed there, or the app is gone, however it went: its end of the pipe closes.
+    func end() {
+        try? life.fileHandleForWriting.close()
+        wait()
     }
 }
 

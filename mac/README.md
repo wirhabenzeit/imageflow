@@ -1385,7 +1385,7 @@ change it. Because `project.json` may still have another id, whoever tells books
 A Mac may have the Electron app (1.1, the bridge) and this one, and a book is edited by one process. Both take **one lock of the
 kernel**, before anything else is done with a book that is opened for editing, and hold it until the book is closed (#821):
 
-- **The file** is `<books>/writers/<inode>-<birth time in ns>.lock`, empty and never removed. Here `FileLock.acrossApps` takes it with
+- **The file** is `<books>/writers/<inode>-<birth time in ns>.lock`, empty and never removed. Here `FolderLock` takes it with
   `flock` (`Sources/Book/BridgeLock.swift`), from `BookClaim.hold()`: the session calls that before it puts manifests back or
   finishes a pull, and `settle()` calls it for everyone else. The bridge has no `flock` and starts `/usr/bin/lockf` on the file, which
   runs `cat` on a pipe of the app; when the app is gone, however it went, the pipe closes and `lockf` ends (`desktop/shared-lock.ts`).
@@ -1410,10 +1410,12 @@ kernel**, before anything else is done with a book that is opened for editing, a
 - **A book moved to another disk** while open (`moved(to:)`) is another folder: its lock is taken before the old one is let go.
 - `<books>/<bookId>/writer.lock` stays what it was, the lock of the state, between sessions and syncs of this app. The bridge still
   looks for it too (`desktop/native-lock.ts`), for the native betas that took only that one.
-- **For now** this app also still asks whether Electron's own lock has a live owner (the table below). That goes once the bridge with
-  this lock has shipped (#803). `PullRun` and `ElectronPull` ask in three more places, outside the claim; what replaces the question
-  there has to hold this lock as well.
-- **Accepted:** a 1.0.x takes no such lock and knows nothing of this app. Once the probe is gone nothing keeps it out of a book that is
+- **What is finished in a book needs it.** `PullRun` and `ElectronPull` take the `FolderLock` as an argument and compare it with the folder,
+  so no pull is finished without it. Where a pull follows a folder that was moved to another disk, the lock of the folder it was is taken
+  as well: a bridge that had the book open then still has its record.
+- **It is the only thing asked** (#803). This app no longer looks for the owner of Electron's own lock, which answers on a socket. The oldest
+  bridge that is still expected beside this app has the lock of both: `1.1.0-beta.9`, and `1.1.0` in the stable channel.
+- **Accepted:** a 1.0.x and the betas of 1.1 up to `beta.8` take no such lock. Nothing keeps one out of a book that is
   open here, in either order, and both would save it. The bridge is the release that is meant to stay installed beside this app.
 
 `BookBridgeLockTests` has both orders, both at once and the end of the bridge, with `lockf` and `cat` standing in for it as it starts
@@ -1469,23 +1471,22 @@ names the folder and, if Electron's list of recent books has the id once, where 
 
 | `waiting` | |
 |---|---|
-| `bookNotSeen` | the state is here; a release before ADR 0010 may have left a lock or a journal inside the book |
+| `bookNotSeen` | the state is here; a release before ADR 0010 may have left a journal inside the book |
 | `interruptedSave`, `stagedPull` | Electron left a save or a pull unfinished. They are finished in the book, forward. Found again at each start, also for a book that was done: then Electron was used since |
 | `idInBook` | the book never synced, its record names no `bookId`, or the book that is there has another one |
 | `folderUnknown` | the key has a device number for a volume without a UUID, which says nothing when the disk is away |
 | `idInUse` | this Mac has state under the id or of the folder already, or another folder of Electron's may be the book with that id (below) |
-| `unreadable`, `failed` | nothing waits for the book: the record of the sync is damaged, or a step failed and the next start tries it again. Only these hold back `LegacyImport.isComplete` (#810) |
+| `unreadable`, `failed` | nothing waits for the book: the record of the sync is damaged, or a step failed and the next start tries it again. Only these are in `LegacyImport.leftOver` (#810) |
 
-**The lock of the Electron app** is still asked for by its socket (`ElectronState.isOpen`), since the bridge that takes the lock of #821 is not the oldest one yet, but only
-until a folder is done: after that a book that Electron has open is not refused by this. A pull that Electron staged is found whatever the record says, and asks always.
+**When it goes:** with 1.3.0 (ADR 0018). `LegacyImport.leftOver` stays, by which a later release sees what was never taken over.
 
 The first opening for editing of a book that was not imported at the start takes over as before, and notes it in the record. What is found under the key:
 
 | 1.0 | |
 |---|---|
 | `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed |
-| `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book**. The bridge (1.1) is kept out by [the lock both take](#one-writer-across-both-apps), and this question goes with #803 |
-| `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied, and continued in the same format (see [Agent access](#agent-access)) |
+| `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | not looked at. The bridge (1.1) is kept out by [the lock both take](#one-writer-across-both-apps), a 1.0 by nothing |
+| `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied once, and continued in the same format (see [Agent access](#agent-access)) |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`, from which the conversion takes the linked originals to `locations.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
@@ -1651,6 +1652,9 @@ since the lock and the journal would have the names of Electron's.
 3. `sync/pull-plan.json`. 4. The sign, which says that the folder is a mixture already (`startsMixed`). 5. Files, read-back, flush, facts, as steps 6 and 7 above. *A crash in these: plan and marker lead the next opening on.*
 6. Electron's `sync.json`, in one rename; its marker's digest into `pull-ended.json`; then the sign, the plan and `sync/staged/` go. *A crash after the rename: the pull has ended, and the next opening tidies up.*
 7. When the book is open, the digest is noted in its own state, and the folder of step 3 goes.
+
+`Tests/EditingTests/Fixtures/electron-pulls.json` has the states that 1.0's code left when it was stopped at its writes, and what it made of each when it opened the book. `ElectronPullTests` opens each, and compares;
+without `IMAGEFLOW_FULL_TESTS=1` one of three of the stops. The script that wrote them ran the code of `desktop/`, and is in the history (`a9efa416`).
 
 Giving up: files that a run had moved aside go back or are kept; if the book was taken over before, `abandoned` goes into the store's own `sync.json` *first*, and then into Electron's, each in one rename. *A crash between the two:* Electron's marker is still there and it is given up again.
 The other way round the store's `lastSynced` would make the mixture look like edits of that version. A book that was taken over before and whose pull is finished keeps the store's older `lastSynced`: a merge from there finds the same changes on both sides.
@@ -2517,6 +2521,7 @@ for the next save and are tried once more when the book closes. At most 1000 wai
 
 **Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
 exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.
+No release rewrites such a registration by itself: Settings → Agents shows it as added for another copy of ImageFlow, and **Update** writes the helper's path. The shim goes with 1.3.0 (ADR 0018).
 
 ```sh
 swift test --package-path mac --filter AgentLinkTests

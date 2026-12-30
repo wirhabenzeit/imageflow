@@ -15,9 +15,9 @@ import ImageFlowSyncSetup
 /// by its folder itself, which the key of the Electron app's state names and `home.json` records.
 ///
 /// **What waits for the book** stays in the record with the reason, and is settled by the store when the book is opened: a save or a pull that Electron left unfinished,
-/// which are finished there; a lock or a journal inside a book from before ADR 0010; and state of a book whose id only the book says.
+/// which are finished there; a journal inside a book from before ADR 0010; and state of a book whose id only the book says.
 ///
-/// To be removed from the app with the version that ADR 0018 names for it; the importer of late arrivals is then built from this module alone.
+/// **To be removed from the app with 1.3.0** (ADR 0018), with `ImageFlowLegacyImport` in mac/Info.plist. `leftOver` stays in the app; the importer of late arrivals is built from this module alone.
 public struct LegacyImport: Sendable {
     /// ImageFlow's folder in Application Support, where the Electron app has `persistence`, `source-access` and `source-cache`.
     let userData: URL

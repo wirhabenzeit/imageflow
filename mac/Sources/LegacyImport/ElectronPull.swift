@@ -57,14 +57,18 @@ struct ElectronPull {
 
     /// Gives the book folder, which was another one until it was moved to another disk, all that is known of it under `key`: the store's folder of the pull, its state of the book,
     /// and last Electron's record. Until that has its new name it leads back here, so each step may already be done.
-    static func follow(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations) throws {
+    ///
+    /// `held`: the lock of the folder as it is now. That of the folder it was is taken as well: a bridge that had the book open when it was moved still has its record.
+    static func follow(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations, holding held: FolderLock) throws {
+        try held.check(folder)
         try BookFiles.checkWritable(folder)
         let (old, new) = (try ElectronState(key: key, locations), try ElectronState(folder, locations))
         guard old.key != new.key, let record = old.state else { return }
         // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one: the new one says how the folder goes on, and then the sign is judged by the
         // files. The old one stays, and says nothing of a folder without the sign.
         guard new.state == nil else { return }
-        guard try !old.isOpenNow(folder) else { throw BookError.alreadyOpen }
+        let there = try home.folder.isSameFolder(held.folder) ? held : FolderLock(home.folder, locations)
+        defer { withExtendedLifetime(there) {} }
         let (from, to) = (place(key, locations), place(new.key, locations))
         if let work = try StateFolder(existing: from) {
             let lock = try FileLock.writer(work)
@@ -92,7 +96,8 @@ struct ElectronPull {
     // MARK: -
 
     /// Before the book is claimed. Without a pull of Electron's it only tidies up after one that has ended. `reader` nil: the marker stays, and the claim refuses the book.
-    static func resume(_ folder: String, _ locations: BookLocations, reader: (any StagedStateReader)?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws -> Result {
+    static func resume(_ folder: String, _ locations: BookLocations, holding held: FolderLock, reader: (any StagedStateReader)?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws -> Result {
+        try held.check(folder)
         let electron = try ElectronState(folder, locations), place = place(electron.key, locations)
         guard let record = electron.state, try record.sync()?.unfinished == true else {
             // Only a record that is there says that the pull has ended.
@@ -112,7 +117,6 @@ struct ElectronPull {
         }
         guard let reader else { return ([], []) }
         try BookFiles.checkWritable(folder)
-        guard try !electron.isOpenNow(folder) else { throw BookError.alreadyOpen }
         try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try BookFiles.makeFolder(place.path, mode: 0o700)
         guard let work = try StateFolder(existing: place) else { throw BookFiles.failure("Opening", place.path, ENOENT) }

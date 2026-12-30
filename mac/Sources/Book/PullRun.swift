@@ -576,32 +576,35 @@ package struct PullRun {
     /// Finishes the pull that a crash cut off in this folder, and refuses a folder that is still half of one version and half of another. Before the book is
     /// claimed (`BookClaim.settle`), which refuses a book with a marker: one that is still there then belongs to a book whose place is not certain.
     ///
+    /// `holding`: the lock of the folder that the bridge takes too. Nothing here is done without it, since the bridge finishes such things itself.
+    ///
     /// `here`: the user says that the book was moved to this folder, where that cannot be told (`Other.doubtful`).
     ///
     /// `reader` reads what the app before this one staged: with it a pull of that app's is ended here, too (`FormerApp.resumePull`).
     ///
     /// `notices` has what earlier runs kept, too: `KeptFiles.forget` once the user has them.
-    static func resume(_ folder: String, _ locations: BookLocations, here: Bool = false, reader: (any StagedStateReader)? = nil,
+    static func resume(_ folder: String, _ locations: BookLocations, holding held: FolderLock, here: Bool = false, reader: (any StagedStateReader)? = nil,
                        probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in }) throws -> (notices: [BookNotice], finished: Set<String>) {
+        try held.check(folder)
         let sign = try PullSign.read(folder), own = try BookClaim.existing(folder, locations)
         var result: (notices: [BookNotice], finished: Set<String>) = ([], []), elsewhere = Other.none
         if let (state, home) = own, try PullPlan.marker(in: state) != nil {
             // Another id came while the book was closed: whose the folder is, is for the claim to find out, unless the folder says that this pull is its own.
             let id = BookFormat.id(of: try BookDisk.manifest(BookPath.project, in: folder))
             if try id == nil || id == state.name || home.aliases.contains(id!) || sign != nil && sign?.marker == PullPlan.marker(in: state) {
-                result = try finish(folder, state, locations, probe)
+                result = try finish(folder, state, held, probe)
             }
         } else if let sign, try own.map({ try sign.isLeftOver(in: $0.0, folder) }) != true {
             elsewhere = try other(than: own?.0, by: sign, in: folder, locations, here: here)
             switch elsewhere {
-            case .begun(let state, let home): result = try finish(folder, state, locations, probe, moved: home)
+            case .begun(let state, let home): result = try finish(folder, state, held, probe, moved: home)
             // From here on it is as if it had always been in this folder.
-            case .begunBefore(let key, let home) where reader != nil: try locations.former?.followPull(folder, from: key, home, locations)
+            case .begunBefore(let key, let home) where reader != nil: try locations.former?.followPull(folder, from: key, home, locations, holding: held)
             default: break
             }
         }
         // Later than one of the store's own: the store opens no book whose pull in the app before this one is unfinished. And before the sign is judged, which may be of this one.
-        if let former = try locations.former?.resumePull(folder, locations, reader: reader, probe: probe) {
+        if let former = try locations.former?.resumePull(folder, locations, holding: held, reader: reader, probe: probe) {
             result = (result.notices + former.notices, result.finished.union(former.finished))
         }
         // Looked for again: the state may have become this folder's just now.
@@ -622,7 +625,7 @@ package struct PullRun {
         // The user will edit the book, and then it is neither version.
         case .whole:
             try BookFiles.checkWritable(folder)
-            // Not while another session, or 1.0, may be at it.
+            // Not while another session may be at it.
             let lock = try state.map(FileLock.writer)
             defer { withExtendedLifetime(lock) {} }
             try PullSign.remove(from: folder)
@@ -668,10 +671,10 @@ package struct PullRun {
     }
 
     /// `moved`: the state's home, if that is another folder than this one, which is it from now on.
-    private static func finish(_ folder: String, _ state: StateFolder, _ locations: BookLocations, _ probe: @escaping @Sendable (SaveStep) throws -> Void,
+    private static func finish(_ folder: String, _ state: StateFolder, _ held: FolderLock, _ probe: @escaping @Sendable (SaveStep) throws -> Void,
                                moved: BookHome? = nil) throws -> (notices: [BookNotice], finished: Set<String>) {
         try BookFiles.checkWritable(folder)
-        guard try locations.former?.book(at: folder, locations).isOpen(folder) != true else { throw BookError.alreadyOpen }
+        try held.check(folder)
         let lock = try FileLock.writer(state)
         defer { withExtendedLifetime(lock) {} }
         // Now that nobody else can be at it.

@@ -1,9 +1,8 @@
-import CryptoKit
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowLegacyImport
 
-/// What ImageFlow 1.0 left on this Mac, and 1.0 while it still runs.
+/// What ImageFlow 1.0 left on this Mac, and the bridge (1.1) while it still runs.
 final class BookElectronTests: BookTestCase {
     private let line = "{\"version\":1,\"checkpoint\":\"one\"}\n"
     private static let remote = "\"remoteId\":\"r\""
@@ -85,6 +84,20 @@ final class BookElectronTests: BookTestCase {
         try await visit(folder)
         XCTAssertTrue(try ElectronState(folder.path, locations).isTaken)
         XCTAssertTrue(try ElectronState(folder.path, locations).isSettled)
+    }
+
+    /// Nor does the history: with its file lost here, 1.0's old one is not shown in its place.
+    func testTheHistoryIsTakenOverOnlyOnce() async throws {
+        let folder = try makeBook()
+        try leaveState(folder, sync: Self.remote, Self.synced(Self.id))
+        let reader = try await open(folder, access: .readOnly), before = try await reader.savedHistory()
+        XCTAssertEqual(before.lines, Data(line.utf8), "not taken over yet")
+        await reader.close()
+        try await visit(folder)
+        try FileManager.default.removeItem(at: try stateFolder().appendingPathComponent("history/ledger.jsonl"))
+        let session = try await open(folder), after = try await session.savedHistory()
+        XCTAssertEqual(after.lines, Data())
+        await session.close()
     }
 
     /// Stopped anywhere, the next opening ends the same way: one state folder, complete.
@@ -269,87 +282,94 @@ final class BookElectronTests: BookTestCase {
         await assertThrows(.unfinishedSync) { try await self.open(folder, access: .readOnly) }
     }
 
-    // MARK: - 1.0 is running
+    // MARK: - The Electron app is running
 
-    /// Answers as `createLockOwner` (desktop/lock-owner.ts) does, once per connection, until it is stopped.
-    private final class Owner {
-        let folder: String, token = UUID().uuidString.lowercased()
-        private let listener: Int32
-        var endpoint: String { folder + "/s" }
-
-        init(answers: Bool = true) throws {
-            var template = Array("/private/tmp/if-owner-XXXXXX".utf8CString)
-            folder = String(cString: mkdtemp(&template))
-            listener = socket(AF_UNIX, SOCK_STREAM, 0)
-            var address = sockaddr_un()
-            address.sun_family = sa_family_t(AF_UNIX)
-            let path = Array((folder + "/s").utf8)
-            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
-            let bound = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-            }
-            guard bound == 0, Darwin.listen(listener, 8) == 0 else { throw Injected() }
-            guard answers else { return }
-            // Other names than the properties: Swift 6.3 reads `listener` further up as this later constant.
-            let (listening, secret) = (listener, token)
-            Thread.detachNewThread {
-                while true {
-                    let client = accept(listening, nil, nil)
-                    guard client >= 0 else { return }
-                    var buffer = [UInt8](repeating: 0, count: 128)
-                    let count = recv(client, &buffer, 128, 0)
-                    let proof = HMAC<SHA256>.authenticationCode(for: Data(buffer[..<max(count - 1, 0)]), using: SymmetricKey(data: Data(secret.utf8)))
-                    let answer = Array((proof.map { String(format: "%02x", $0) }.joined() + "\n").utf8)
-                    send(client, answer, answer.count, 0)
-                    Darwin.close(client)
-                }
-            }
-        }
-        /// As a killed process leaves it: the socket's file stays.
-        func kill() { shutdown(listener, SHUT_RDWR); Darwin.close(listener) }
-        deinit { try? FileManager.default.removeItem(atPath: folder) }
-    }
-
-    func testABookThatIsOpenIn1_0IsLeftAlone() async throws {
-        let folder = try makeBook()
-        let state = try electronFolder(folder)
-        let info = try BookFiles.info(folder.path)
-        let staging = folder.appendingPathComponent(BookPath.staging())
-        try write("being written", folder, staging.lastPathComponent)
-        func record(_ owner: Owner, inode: UInt64? = nil, token: String? = nil) -> String {
-            "{\"version\":2,\"pid\":1,\"token\":\"\(token ?? owner.token)\",\"endpoint\":\"\(owner.endpoint)\",\"directory\":{\"device\":\"\(info.st_dev)\",\"inode\":\"\(inode ?? info.st_ino)\"}}"
-        }
+    /// The record that an Electron app writes of itself is not asked any more, whoever it names: here a process that runs, in each place such a record can be.
+    /// What keeps the bridge out is the lock of the kernel, which it holds as well.
+    func testOnlyTheLockOfBothAppsSaysThatABookIsOpenThere() async throws {
+        let folder = try makeBook(), state = try electronFolder(folder)
         try FileManager.default.createDirectory(at: state.appendingPathComponent("writer-lock-acquire"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent(".imageflow"), withIntermediateDirectories: true)
-        let before = try contents(folder)
-        let live = try Owner(), silent = try Owner(answers: false), dead = try Owner()
-        dead.kill()
         for (place, name) in [(state, "writer.lock"), (state, "writer-lock-acquire/owner.json"), (folder, ".imageflow/writer.lock")] {
-            // The silent one is waited for, three quarters of a second: without the full run in one place.
-            for owner in isFullRun || name == "writer.lock" ? [live, silent] : [live] {
-                try write(record(owner), place, name)
-                await assertThrows(.alreadyOpen) { try await self.open(folder) }
-            }
-            try FileManager.default.removeItem(at: place.appendingPathComponent(name))
+            try write("{\"version\":1,\"pid\":\(getpid()),\"token\":\"t\"}", place, name)
         }
+        let before = try contents(folder), theirs = try contents(state), bridge = try Bridge(try lockFile(folder))
+        XCTAssertTrue(bridge.holds)
+        await assertThrows(.alreadyOpen) { try await self.open(folder) }
         XCTAssertEqual(try contents(folder), before)
         XCTAssertEqual(try names(), [])
-        // Looking at it does no harm.
-        try write(record(live), state, "writer.lock")
-        try await open(folder, access: .readOnly).close()
+        bridge.end()
+        let session = try await open(folder)
+        XCTAssertFalse(try Bridge(try lockFile(folder)).holds)
+        await session.close()
+        XCTAssertEqual(try contents(state), theirs)
+    }
 
-        // The version before named only the process: this one, and one whose number was given out again.
-        try write("{\"version\":1,\"pid\":\(getpid()),\"token\":\"\(live.token)\"}", state, "writer.lock")
+    /// Reads nothing of a pull, and says when it is asked to.
+    private struct Reader: StagedStateReader {
+        struct Hopeless: Error {}
+        let asked: @Sendable () -> Void
+        func state(_ bytes: Data, digest: String) throws -> any StagedState { asked(); throw Hopeless() }
+        func check(project: Data, photos: Data) throws {}
+        func ownedFiles(_ project: Data) throws -> [String] { [] }
+        func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String { throw Hopeless() }
+    }
+    /// A pull that Electron marked and did not finish, whose staged state is there.
+    private func leavePull(_ folder: URL) throws -> URL {
+        let digest = BookFiles.digest(Data("state".utf8))
+        let state = try leaveState(folder, sync: Self.remote, Self.synced(Self.id),
+                                   "\"pull\":{\"targetCommit\":\"\(BookFiles.newName())\",\"stateDigest\":\"\(digest)\",\"bookStateRevision\":\"\(digest)\",\"templateChanged\":false}")
+        try write("state", state, "sync/staged/" + digest)
+        return state
+    }
+
+    /// While the bridge may be at a pull of its own, it is not ended here; and while it is ended here, the bridge does not get the book.
+    func testAStagedPullIsEndedOnlyWithTheLockOfBothApps() async throws {
+        let folder = try makeBook(), state = try leavePull(folder), file = try lockFile(folder), locations = self.locations
+        let before = (try contents(folder), try contents(state)), asked = Box(0)
+        let bridge = try Bridge(file)
+        XCTAssertTrue(bridge.holds)
+        XCTAssertThrowsError(try FolderLock(FolderIdentity(folder.path), locations)) { XCTAssertEqual($0 as? BookError, .alreadyOpen) }
         await assertThrows(.alreadyOpen) { try await self.open(folder) }
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -40 * 86400)], ofItemAtPath: state.path + "/writer.lock")
-        try await open(folder).close()
-        for stale in [record(dead), record(live, inode: 1), record(live, token: UUID().uuidString), "damaged",
-                      "{\"version\":1,\"pid\":2147483647,\"token\":\"\(live.token)\"}"] {
-            try write(stale, state, "writer.lock")
-            try await open(folder).close()
-        }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
-        live.kill()
-        silent.kill()
+        // Nor with the lock of another folder.
+        let other = try makeBook("Other.imageflow"), wrong = try FolderLock(FolderIdentity(other.path), locations), reader = Reader { asked.value += 1 }
+        XCTAssertThrowsError(try ElectronPull.resume(folder.path, locations, holding: wrong, reader: reader) { _ in }) { XCTAssertEqual($0 as? BookError, .busy) }
+        XCTAssertThrowsError(try PullRun.resume(folder.path, locations, holding: wrong, reader: reader)) { XCTAssertEqual($0 as? BookError, .busy) }
+        XCTAssertEqual(asked.value, 0)
+        XCTAssertEqual(try contents(folder), before.0)
+        XCTAssertEqual(try contents(state), before.1)
+        bridge.end()
+
+        let refused = Box(0)
+        let held = try FolderLock(FolderIdentity(folder.path), locations)
+        // The staged state cannot be read, so the pull is given up, as Electron does.
+        _ = try PullRun.resume(folder.path, locations, holding: held, reader: Reader { if (try? Bridge(file).holds) == false { refused.value += 1 } })
+        XCTAssertEqual(refused.value, 1)
+        XCTAssertNil(try ElectronState(folder.path, locations).sync()?.unfinished == true ? "unfinished" : nil)
+        withExtendedLifetime(held) {}
+    }
+
+    /// The folder was moved to another disk. A bridge that had it open then still writes to the record under the old key, which is not taken from it.
+    func testTheRecordOfAMovedFolderIsNotTakenFromTheBridge() async throws {
+        let old = try makeBook(), state = try leavePull(old), key = try FolderIdentity.electronKey(of: old.path), file = try lockFile(old)
+        let home = BookHome(path: old.path, folder: try FolderIdentity(old.path)), folder = try copy(old, "Moved.imageflow")
+        try FileManager.default.removeItem(at: old)
+        let held = try FolderLock(FolderIdentity(folder.path), locations), before = try contents(state), bridge = try Bridge(file)
+        XCTAssertTrue(bridge.holds)
+        XCTAssertThrowsError(try ElectronPull.follow(folder.path, from: key, home, locations, holding: held)) { XCTAssertEqual($0 as? BookError, .alreadyOpen) }
+        XCTAssertEqual(try contents(state), before)
+        bridge.end()
+        let wrong = try FolderLock(home.folder, locations)
+        XCTAssertThrowsError(try ElectronPull.follow(folder.path, from: key, home, locations, holding: wrong)) { XCTAssertEqual($0 as? BookError, .busy) }
+        XCTAssertEqual(try contents(state), before)
+    }
+    /// And without the bridge it goes to the new key.
+    func testTheRecordOfAMovedFolderFollowsIt() async throws {
+        let old = try makeBook(), state = try leavePull(old), key = try FolderIdentity.electronKey(of: old.path), before = try contents(state)
+        let home = BookHome(path: old.path, folder: try FolderIdentity(old.path)), folder = try copy(old, "Moved.imageflow")
+        try FileManager.default.removeItem(at: old)
+        try ElectronPull.follow(folder.path, from: key, home, locations, holding: FolderLock(FolderIdentity(folder.path), locations))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertEqual(try contents(try electronFolder(folder)), before)
     }
 }

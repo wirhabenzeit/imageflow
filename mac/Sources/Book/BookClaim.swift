@@ -23,7 +23,7 @@ package struct BookClaim: Sendable {
         let state: StateFolder
         let lock: FileLock
         /// The lock of the folder that the Electron bridge takes too (BridgeLock.swift).
-        let acrossApps: FileLock
+        let acrossApps: FolderLock
         let home: BookHome
         let disk: BookDisk
         let notices: [BookNotice]
@@ -73,39 +73,26 @@ package struct BookClaim: Sendable {
     /// Everything here can be interrupted and repeated: a new state folder is built beside its place and renamed into it
     /// when complete, and nothing refers to it before that.
     mutating func settle() throws -> Result {
-        try hold()
-        let result = try claim()
-        // The older app looks for this lock only after taking its own, and so does this one: whichever came second in
-        // a race sees the other. Read anew, since its state folder may be minutes or moments old.
-        guard try locations.former?.book(at: folder, locations).isOpen(folder) != true else { throw BookError.alreadyOpen }
+        let held = try hold(), result = try claim()
         // The folder as it was after the book had been read.
-        try checkHolds(result.home.folder)
+        try held.check(result.home.folder)
         return result
     }
 
     /// Takes the lock of the folder that the Electron bridge takes too, if this claim has not yet. Before anything of the
     /// book is finished or put back, since the bridge may be at just that; so the session calls it ahead of the claim.
-    mutating func hold() throws {
-        if acrossApps == nil {
-            let identity = try FolderIdentity(folder)
-            (acrossApps, held) = (try FileLock.acrossApps(identity, locations), identity)
-        }
-        try checkHolds(try FolderIdentity(folder))
+    @discardableResult
+    mutating func hold() throws -> FolderLock {
+        let lock = try acrossApps ?? FolderLock(FolderIdentity(folder), locations)
+        acrossApps = lock
+        try lock.check(folder)
+        return lock
     }
-    private var acrossApps: FileLock?
-    /// The folder that `acrossApps` is of.
-    private var held: FolderIdentity?
-
-    /// Refuses a folder that another program, which does not coordinate, has put in the place of the one whose lock is held: the other app could have
-    /// that one open. Nothing is wrong with it, so the next try takes its own lock.
-    func checkHolds(_ identity: FolderIdentity) throws {
-        guard held?.isSameFolder(identity) == true else { throw BookError.busy }
-    }
+    private var acrossApps: FolderLock?
 
     private mutating func claim() throws -> Result {
         try BookFiles.checkWritable(folder)
         let former = try locations.former?.book(at: folder, locations)
-        guard try former?.isOpen(folder) != true else { throw BookError.alreadyOpen }
         formerBook = former
         let turn = try Self.turn(locations)
         defer { withExtendedLifetime(turn) {} }

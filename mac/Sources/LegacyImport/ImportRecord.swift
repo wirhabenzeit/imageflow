@@ -14,7 +14,7 @@ struct ImportRecord: Sendable {
 
     /// Why an item is not done. All but the last two wait for the book, and are settled when it is opened.
     enum Waiting: String, Codable, Sendable, CaseIterable {
-        /// Its state is here. The book itself has not been looked at since: a release from before ADR 0010 may have left a lock or the journal of a save inside it.
+        /// Its state is here. The book itself has not been looked at since: a release from before ADR 0010 may have left the journal of a save inside it.
         case bookNotSeen
         /// The Electron app left a save unfinished, which is finished in the book.
         case interruptedSave
