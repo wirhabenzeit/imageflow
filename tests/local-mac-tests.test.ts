@@ -11,7 +11,8 @@ type Needed = { swift: boolean; desktop: boolean; unread?: string };
 type State = { head: string; clean: boolean };
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href);
-const { suites, chosenSuites, statusRefusal, repositoryOf, countTests, statusOf, postStatus, outdatedPackage } = await load('local-mac-tests');
+const { chosenSuites, statusRefusal, repositoryOf, countTests, statusOf, postStatus, outdatedPackage, runSuite, isPullRequestHead } = await load('local-mac-tests');
+const { suites } = await load('mac-suites');
 const { notices } = await load('local-status-notice') as { notices(needed: Needed, statuses?: { context: string; state: string }[]): string[] };
 const { neededSuites } = await load('ci-changes') as { neededSuites(given: { git(...args: string[]): string; base: string; head?: string; target?: string; read?(file: string): string }): Needed };
 
@@ -58,6 +59,7 @@ test('a status is posted only for a commit that is what was tested, and that the
   const state = (over: Partial<State> = {}): State => ({ head: 'a', clean: true, ...over }), good = { before: state(), after: state(), pushed: true, repository: 'owner/name' };
   assert.equal(statusRefusal(good), undefined);
   assert.match(statusRefusal({ ...good, noStatus: true }), /--no-status/);
+  assert.match(statusRefusal({ ...good, interrupted: true }), /interrupted/);
   assert.match(statusRefusal({ ...good, before: state({ clean: false }) }), /uncommitted/);
   assert.match(statusRefusal({ ...good, after: state({ clean: false }) }), /files changed/);
   assert.match(statusRefusal({ ...good, after: state({ head: 'b' }) }), /another commit/);
@@ -97,14 +99,47 @@ test('packages that are not those of the lock file are named', () => {
   assert.equal(installed({}), 'node_modules/a');
 });
 
-test('the suites are those of the hosted jobs, step by step', async () => {
-  const { jobs } = parse(await readFile('.github/workflows/packaged.yml', 'utf8')) as { jobs: Record<string, { env?: object; steps: { run?: string }[] }> };
-  // What only a new machine needs, or says about itself.
-  const apart = /^(?:npm ci\b|brew install|node -e|swift --version)/;
-  for (const [name, { steps }] of Object.entries(suites) as [string, { steps: string[] }][]) assert.deepEqual(steps, jobs[name].steps.flatMap(({ run }) => run && !apart.test(run) ? [run] : []), name);
-  const own = Object.keys(suites.desktop.env).filter((name) => name !== 'SMOKE_RETRIES');
-  assert.deepEqual(own, Object.keys(jobs.desktop.env!).filter((name) => !name.startsWith('HOMEBREW')));
-  assert.equal(JSON.parse(await readFile('package.json', 'utf8')).scripts['test:pr'], 'node scripts/local-mac-tests.mjs');
+test('a suite stops at the first step that fails, and an interrupted one has no result', async () => {
+  const [first, second] = suites.swift.steps, asked: string[] = [], said = "Test Suite 'A.xctest' passed at x.\n\t Executed 3 tests, with 0 failures\n";
+  let stopped = false;
+  const go = (run: (step: string) => object) => runSuite('swift', { run: async (step: string) => { asked.push(step); return { said, ...run(step) }; }, interrupted: () => stopped, now: () => 0 });
+  assert.deepEqual(await go((step) => ({ passed: step === first })), { suite: 'swift', passed: false, tests: 6, timedOut: false, failedStep: second, seconds: 0 });
+  assert.deepEqual(asked, [first, second]);
+  assert.deepEqual(await go(() => ({ passed: true })), { suite: 'swift', passed: true, tests: 3 * suites.swift.steps.length, seconds: 0 });
+  // Ctrl-C stops the step, which then looks like one that failed. An earlier success on the commit must not be overwritten by that.
+  assert.equal(await go(() => { stopped = true; return { passed: false }; }), undefined);
+});
+
+test('the time of a suite is for all its steps, and a suite that takes longer failed', async () => {
+  const minute = 60_000, times: number[] = [];
+  let clock = 0;
+  const result = await runSuite('swift', { interrupted: () => false, now: () => clock, run: async (_step: string, _env: object, time: number) => {
+    times.push(time / minute);
+    const timedOut = times.length === 2;
+    clock += timedOut ? time : 30 * minute;
+    return { passed: !timedOut, said: '', timedOut };
+  } });
+  assert.deepEqual(times, [45, 15]);
+  assert.deepEqual([result.passed, result.timedOut, result.seconds], [false, true, 45 * 60]);
+  assert.deepEqual([statusOf('swift', { ...result, macOS: '27.3', swift: '6.4.4' }).state, statusOf('swift', { ...result, macOS: '27.3', swift: '6.4.4' }).description], ['failure', 'Timed out: no tests counted, 45 min, macOS 27.3, Swift 6.4.4']);
+  assert.deepEqual([suites.swift.minutes, suites.desktop.minutes], [45, 20]);
+});
+
+test('the status says how far the branch is behind its base', () => {
+  const said = (behind: number) => statusOf('desktop', { passed: true, tests: 12, macOS: '27.3', swift: '6.4.4', seconds: 180, behind, base: 'main' }).description;
+  assert.deepEqual([said(0), said(1), said(3)], ['', ', tested 1 commit behind main', ', tested 3 commits behind main'].map((end) => 'Passed: 12 smoke scripts, 3 min, macOS 27.3, Swift 6.4.4' + end));
+});
+
+test('the last commit of a pull request may get a status, also from a fork', () => {
+  const [head, other] = ['a'.repeat(40), 'b'.repeat(40)], listed = `${other}\trefs/pull/1/head\n${head}\trefs/pull/22/head\n`;
+  assert.equal(isPullRequestHead(listed, head), true);
+  assert.equal(isPullRequestHead(listed, 'c'.repeat(40)), false);
+  assert.equal(isPullRequestHead('', head), false);
+  assert.equal(isPullRequestHead(`${head}\trefs/pull/22/merge\n`, head), false);
+});
+
+test('the script of the suites refuses a name that it does not have', () => {
+  for (const names of [[], ['toString'], ['swift', 'desktop']]) assert.equal(spawnSync(process.execPath, ['scripts/mac-suites.mjs', ...names]).status, 2, names.join());
 });
 
 test('a pull request without a green local status gets a warning for each suite that it needs', () => {

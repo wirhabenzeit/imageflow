@@ -1,20 +1,14 @@
 name: Packaged app
 
-# Builds the Mac app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app from
-# 1.2 on) and tests it as packaged. By itself only for a push that changes that version, on a branch that releases an app: main, and the maintenance branch of 1.1, which this
-# file has to be on as well. Hosted Macs are scarce, and it takes one for about twenty-five minutes. Start it from Actions for any other commit, for example after a change to
-# the build or the packaging. Beside it run the Swift tests and the desktop smoke tests, which have no other hosted run but the nightly one: `npm run test:pr` runs them
-# on a developer's Mac for each pull request (docs/development/testing.md). This is where the older Swift of the hosted Macs sees the code before a release. No release waits for it: the Release workflow runs the same checks on what it builds, before anything is signed.
+# The early warning before a release is tagged: one hosted Mac builds the app that the version in package.json is (scripts/release-app.mjs: Electron below 1.2, the native app
+# from 1.2 on), tests it as packaged, and runs the suite of its code (scripts/mac-suites.mjs): the Swift tests for the native app, the desktop smoke tests for the Electron app.
+# By itself only for a push that changes that version, on a branch that releases an app: main, and the maintenance branch of 1.1, which this file has to be on as well. Start it
+# from Actions for any other commit. No release waits for it: the Release workflow runs all of these steps again on the tagged commit, before anything is signed, and that is
+# the gate. Pull requests are tested on a developer's Mac (`npm run test:pr`, docs/development/testing.md).
 on:
   push:
     branches: [main, maintenance/1.1]
   workflow_dispatch:
-    inputs:
-      jobs:
-        description: Which jobs to run, each on a Mac of its own
-        type: choice
-        options: [packaged, swift, desktop, all]
-        default: packaged
 
 permissions:
   contents: read
@@ -26,7 +20,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.version.outputs.build }}
-      app: ${{ steps.app.outputs.app }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -45,19 +38,17 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
         run: node scripts/version-changed.mjs
-      - name: Tell the app by the version
-        id: app
-        run: node scripts/release-app.mjs
 
   packaged:
     needs: version
-    if: needs.version.outputs.build == 'true' && (github.event_name == 'push' || contains(fromJSON('["all", "packaged"]'), inputs.jobs))
+    if: needs.version.outputs.build == 'true'
     # Of this job, not of the workflow: a newer run for the same branch cancels an older build, but only once it builds too. One that ends with the comparison above takes nothing away.
     concurrency:
       group: packaged-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-latest
-    timeout-minutes: 60
+    # The native app takes the longest: about 25 minutes, and the Swift tests, which without a cached build take 20 more.
+    timeout-minutes: 90
     env:
       IMAGEFLOW_HIDE_WINDOW: '1'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -103,52 +94,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-agent-helper-
-      - run: npm ci
-      - name: Install PDF test tools
-        if: steps.app.outputs.app == 'electron'
-        run: brew install poppler
-      - name: Build the Electron app without release credentials and test it
-        if: steps.app.outputs.app == 'electron'
-        run: npm run test:packaged
-      - name: Build the native app
-        if: steps.app.outputs.app == 'native'
-        run: |
-          swift --version && xcrun --show-sdk-version
-          npm run build
-          bash mac/build.sh
-      # It builds the release build too, with a throwaway key for updates, and signs both ad hoc.
-      - name: Test the native release build
-        if: steps.app.outputs.app == 'native'
-        run: node mac/checks/release.mjs
-      - name: Test an update of the native app
-        if: steps.app.outputs.app == 'native'
-        run: node mac/checks/upgrade.mjs
-
-  swift:
-    needs: version
-    if: needs.version.outputs.build == 'true' && needs.version.outputs.app == 'native' && (github.event_name == 'push' || contains(fromJSON('["all", "swift"]'), inputs.jobs))
-    concurrency:
-      group: swift-${{ github.ref }}
-      cancel-in-progress: true
-    # The native Mac app's Swift libraries (book store, pictures and the rest of `mac/Package.swift`). They need no
-    # built app and no window, so only the package is built. The template compiler's tests compare its bundles with
-    # the document service's, which takes Node and the installed packages (esbuild); without them those tests are
-    # skipped. The complete native checks stay in the nightly suite (desktop-full.yml), and scripts/local-mac-tests.mjs does the
-    # same as this job on a developer's Mac. Not for a version of the Electron app, whose branch builds no native one.
-    runs-on: macos-latest
-    # The last step compiles the app, which the package does not. About 12 minutes with a cached build for the tests. Without one the tests alone took over 12, and a run that is cancelled leaves
-    # no cache for the next, so the limit has room for a whole build of both.
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - run: npm ci --ignore-scripts
       - name: Cache the Swift build
+        if: steps.app.outputs.app == 'native'
         uses: actions/cache@v5
         with:
           path: |
@@ -159,73 +106,26 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
             ${{ runner.os }}-${{ runner.arch }}-swift-
-      # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
-      - run: swift --version && xcrun --show-sdk-version
-      - run: swift test --package-path mac
-      # The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
-      - run: swift test --package-path mac/AgentHelper
-      # What mac/bundle.sh downloads and verifies, unpacked. The version is in that file, and it gets another one itself if these are not of it.
-      - name: Cache CEF and Sparkle
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/cef
-            .build/sparkle
-          key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-sdks-
-      - name: Cache the build of the app
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/xcode
-            .build/mac-agent-helper
-          key: ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-app-build-${{ hashFiles('mac/ImageFlow.xcodeproj/project.pbxproj', 'mac/Config/**', 'mac/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
-            ${{ runner.os }}-${{ runner.arch }}-app-build-
-      # The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
-      - run: npm run build
-      # The package has four files of the app itself (mac/Package.swift): its windows and the editor are compiled by this alone, with the compiler and the
-      # optimizer that a release is built with.
-      - name: Compile the app
-        run: bash mac/build.sh
-      # The in-app tests sit behind `#if canImport(ImageFlow)` and are skipped by `swift test`, so they are compiled here.
-      - name: Compile the in-app tests
-        run: xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
-
-  desktop:
-    needs: version
-    if: needs.version.outputs.build == 'true' && (github.event_name == 'push' || contains(fromJSON('["all", "desktop"]'), inputs.jobs))
-    concurrency:
-      group: desktop-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: macos-latest
-    # The focused smoke suite takes around 10–13 minutes on a hosted Mac since smoke-proof joined it (its stalled-picture
-    # case alone waits a minute); leave room for automatic retries so a passing run isn't cancelled.
-    timeout-minutes: 20
-    env:
-      IMAGEFLOW_HIDE_WINDOW: '1'
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - name: Check Apple silicon runner
-        run: node -e "if (process.arch !== 'arm64') throw new Error('Desktop CI requires an arm64 runner')"
-      - name: Cache Electron downloads
-        uses: actions/cache@v5
-        with:
-          path: |
-            .build/electron-cache
-            ~/Library/Caches/electron
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
       - run: npm ci
       - name: Install PDF test tools
+        if: steps.app.outputs.app == 'electron'
         run: brew install poppler
-      - run: npm run test:desktop:smoke -- --visible
+      - name: Build the Electron app without release credentials and test it
+        if: steps.app.outputs.app == 'electron'
+        run: npm run test:packaged
+      - name: Run the desktop smoke tests
+        if: steps.app.outputs.app == 'electron'
+        run: node scripts/mac-suites.mjs desktop
+      # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
+      - name: Run the Swift tests and build the native app
+        if: steps.app.outputs.app == 'native'
+        run: |
+          swift --version && xcrun --show-sdk-version
+          node scripts/mac-suites.mjs swift
+      # It builds the release build too, with a throwaway key for updates, and signs both ad hoc.
+      - name: Test the native release build
+        if: steps.app.outputs.app == 'native'
+        run: node mac/checks/release.mjs
+      - name: Test an update of the native app
+        if: steps.app.outputs.app == 'native'
+        run: node mac/checks/upgrade.mjs

@@ -5,33 +5,24 @@
 //   npm run test:pr -- --base REF     the branch to compare with: that of the open pull request, or else main
 //   npm run test:pr -- --no-status    posts nothing
 //
-// Each suite that ran posts a commit status, `local/swift` or `local/desktop`, if the commit is what was tested: nothing uncommitted, before and after, and pushed. The steps are
-// those of the jobs `swift` and `desktop` in .github/workflows/packaged.yml (tests/local-mac-tests.test.ts compares them), but for `npm ci`: the installed packages are compared instead.
+// Each suite that ran posts a commit status, `local/swift` or `local/desktop`, if the commit is what was tested: nothing uncommitted, before and after, and pushed, or the head of a
+// pull request from a fork. The steps are in scripts/mac-suites.mjs, and hosted Macs run the same. It does not run `npm ci`, but compares the installed packages with the lock file.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { neededSuites } from './ci-changes.mjs';
+import { suites } from './mac-suites.mjs';
 
-export const suites = {
-  swift: { env: {}, steps: [
-    'swift test --package-path mac',
-    'swift test --package-path mac/AgentHelper',
-    'npm run build',
-    'bash mac/build.sh',
-    "xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO -quiet build-for-testing",
-  ] },
-  // A script that fails is run once more, as on the hosted Macs (scripts/run-smokes.mjs).
-  desktop: { env: { IMAGEFLOW_HIDE_WINDOW: '1', SMOKE_RETRIES: '1' }, steps: ['npm run test:desktop:smoke -- --visible'] },
-};
 export const contextOf = (suite) => 'local/' + suite;
 
 /** The names of the suites to run: those that are asked for, or else those that the change needs. */
 export const chosenSuites = ({ all, swift, desktop }, needed) => Object.keys(suites).filter((name) => all || swift || desktop ? all || { swift, desktop }[name] : needed()[name]);
 
 /** Why no status may be posted, or undefined. `before` and `after` are `{ head, clean }` of the checkout around the tests, `pushed` whether the remote has the commit. */
-export function statusRefusal({ noStatus, before, after, pushed, repository }) {
+export function statusRefusal({ interrupted, noStatus, before, after, pushed, repository }) {
+  if (interrupted) return 'the run was interrupted';
   if (noStatus) return '--no-status was given';
   if (!before.clean) return 'there were uncommitted changes, so what was tested is no commit';
   if (after.head !== before.head) return 'another commit was checked out while the tests ran';
@@ -51,11 +42,29 @@ export function countTests(output) {
 }
 
 /** The status of a suite: nothing of the Mac but its versions, as everybody can read it. */
-export function statusOf(suite, { passed, tests, failedStep, macOS, swift, seconds }) {
+export function statusOf(suite, { passed, tests, failedStep, timedOut, macOS, swift, seconds, behind, base }) {
   const what = suite === 'swift' ? 'tests' : 'smoke scripts', count = tests ? `${tests} ${what}` : `no ${what} counted`;
   return { state: passed ? 'success' : 'failure', context: contextOf(suite),
-    description: `${passed ? 'Passed' : 'Failed at ' + failedStep.split(' ').slice(0, 3).join(' ')}: ${count}, ${Math.max(1, Math.round(seconds / 60))} min, macOS ${macOS}, Swift ${swift}`.slice(0, 140) };
+    description: `${passed ? 'Passed' : timedOut ? 'Timed out' : 'Failed at ' + failedStep.split(' ').slice(0, 3).join(' ')}: ${count}, ${Math.max(1, Math.round(seconds / 60))} min, macOS ${macOS}, Swift ${swift}${behind ? `, tested ${behind} commit${behind === 1 ? '' : 's'} behind ${base}` : ''}`.slice(0, 140) };
 }
+
+/**
+ * Runs the steps of a suite, and stops at the first that fails or when its time is up. `run(command, env, milliseconds)` runs one and says `{ passed, said, timedOut }`.
+ * Returns undefined if `interrupted()`: a step that was stopped by hand failed for no reason of its own, and nothing may be said about it.
+ */
+export async function runSuite(name, { run, interrupted, now = Date.now }) {
+  const { steps, env, minutes } = suites[name], began = now(), result = { suite: name, passed: true, tests: 0 };
+  for (const step of steps) {
+    const { passed, said, timedOut = false } = await run(step, env, began + minutes * 60_000 - now());
+    if (interrupted()) return undefined;
+    result.tests += countTests(said);
+    if (!passed) { Object.assign(result, { passed, timedOut, failedStep: step }); break; }
+  }
+  return { ...result, seconds: (now() - began) / 1000 };
+}
+
+/** `git ls-remote origin 'refs/pull/*\/head'` has a pull request with this last commit: also one from a fork, whose branch is not on origin. */
+export const isPullRequestHead = (listed, sha) => listed.split('\n').some((line) => line.startsWith(sha + '\t') && /^refs\/pull\/\d+\/head$/.test(line.slice(sha.length + 1)));
 
 /** `gh` gets the arguments of a command of the GitHub CLI. */
 export const postStatus = (gh, repository, sha, status) => gh(['api', '--method', 'POST', '--silent', `repos/${repository}/statuses/${sha}`,
@@ -77,15 +86,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const locked = () => attempt(() => execFileSync('plutil', ['-extract', 'IOConsoleLocked', 'raw', '-'], { input: output('ioreg', ['-n', 'Root', '-d1', '-a']), encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim()) === 'true';
 
   if (process.platform !== 'darwin' || process.arch !== 'arm64') stop('These tests need a Mac with Apple silicon.');
+  const target = values.base ?? (attempt(() => gh(['pr', 'view', '--json', 'baseRefName', '--jq', '.baseRefName']).trim()) || 'main');
+  // Into origin/<branch> itself, which a clone of a single branch would not update otherwise.
+  if (attempt(() => git('fetch', '--quiet', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`)) === undefined) console.log('Could not fetch ' + target + ' from origin: comparing with what is here.');
+  const base = attempt(() => git('rev-parse', '--verify', '--quiet', 'origin/' + target).trim()) ?? target;
   const chosen = chosenSuites(values, () => {
-    const target = values.base ?? (attempt(() => gh(['pr', 'view', '--json', 'baseRefName', '--jq', '.baseRefName']).trim()) || 'main');
-    if (attempt(() => git('fetch', '--quiet', 'origin', target)) === undefined) console.log('Could not fetch ' + target + ' from origin: comparing with what is here.');
-    const needed = neededSuites({ git, base: attempt(() => git('rev-parse', '--verify', '--quiet', 'origin/' + target).trim()) ?? target, target, read: (file) => readFileSync(root + file, 'utf8') });
+    const needed = neededSuites({ git, base, target, read: (file) => readFileSync(root + file, 'utf8') });
     console.log(needed.unread ? 'Could not tell what changed (' + needed.unread.trim() + '), so both suites count as needed.' : `${needed.files} changed file(s) against ${target}.`);
     return needed;
   });
   if (!chosen.length) { console.log('The change needs neither the Swift tests nor the desktop smoke tests. --swift, --desktop or --all run them all the same.'); process.exit(0); }
   console.log('To run: ' + chosen.join(', ') + '.');
+  const behind = Number(attempt(() => git('rev-list', '--count', 'HEAD..' + base)) ?? 0);
+  if (behind) console.log(`Warning: this branch is ${behind} commit(s) behind ${target}, and is tested without them. What is merged is both together: rebase or merge ${target} first if they may touch each other.`);
   const packages = attempt(() => outdatedPackage(JSON.parse(readFileSync(root + 'package-lock.json', 'utf8')), JSON.parse(readFileSync(root + 'node_modules/.package-lock.json', 'utf8'))) ?? '');
   if (packages !== '') stop('The installed packages are not those of package-lock.json' + (packages ? ' (' + packages + ')' : '') + '. Run npm ci first.');
   if (chosen.includes('desktop')) {
@@ -95,12 +108,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // The lock of everything that starts the app on this Mac (mac/checks/run.mjs has it too). The Swift tests start none, so only the smoke tests take it.
   const lock = '/tmp/imageflow-checks.lock';
-  let held = false, child, ended;
+  let held = false, interrupted = false, child, ended;
   const release = () => { if (held) { held = false; rmdirSync(lock); } };
   process.on('exit', release);
+  /** Ends a command and all that it started. The smoke runner ends the app, which is in a process group of its own, when it is told to. */
+  async function end({ pid, stdout, stderr }, over) {
+    const kill = (signal) => { try { process.kill(-pid, signal); } catch { /* it has ended */ } };
+    kill('SIGTERM');
+    await Promise.race([over, sleep(5000)]);
+    kill('SIGKILL');
+    // Whatever is left would hold them open, and the command would never count as ended.
+    stdout.destroy();
+    stderr.destroy();
+  }
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, async () => {
-    // The smoke runner ends the app that it started, which is in a process group of its own.
-    if (child) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* it has ended */ } await Promise.race([ended, sleep(5000)]); try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it has ended */ } }
+    interrupted = true;
+    if (child) await end(child, ended);
     process.exit(130);
   });
   async function take() {
@@ -116,15 +139,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   spawn('caffeinate', ['-du', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}).unref();
 
   /** Runs a command of a suite, shows what it prints and returns it. */
-  async function run(command, env) {
+  async function run(command, env, time) {
     console.log('\n$ ' + command);
     let said = '';
     child = spawn('bash', ['-c', command], { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) from.setEncoding('utf8').on('data', (text) => { said += text; to.write(text); });
     ended = new Promise((done) => child.once('close', done));
+    let timedOut = false;
+    const own = child, over = ended, late = setTimeout(() => { timedOut = true; console.error('\nThe time of this suite is up: ' + command); void end(own, over); }, Math.max(1000, time));
     const code = await ended;
+    clearTimeout(late);
     child = undefined;
-    return { passed: code === 0, said };
+    return { passed: code === 0 && !timedOut, said, timedOut };
   }
 
   const before = checkout(), macOS = output('sw_vers', ['-productVersion']).trim(), swift = /Swift version ([\d.]+)/.exec(output('swift', ['--version']))?.[1] ?? 'unknown', results = [];
@@ -133,20 +159,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await take();
       if (locked()) { console.error('The screen was locked meanwhile: the desktop smoke tests did not run.'); process.exitCode = 1; release(); continue; }
     }
-    const began = Date.now(), result = { suite, passed: true, tests: 0, macOS, swift };
-    for (const step of suites[suite].steps) {
-      const { passed, said } = await run(step, suites[suite].env);
-      result.tests += countTests(said);
-      if (!passed) { Object.assign(result, { passed, failedStep: step }); break; }
-    }
+    const result = await runSuite(suite, { run, interrupted: () => interrupted });
     release();
-    results.push({ ...result, seconds: (Date.now() - began) / 1000 });
+    if (!result) break;
+    results.push({ ...result, macOS, swift, behind, base: target });
   }
 
   console.log('');
   const url = attempt(() => git('remote', 'get-url', 'origin')) ?? '', repository = repositoryOf(url);
-  const refusal = statusRefusal({ noStatus: values['no-status'], before, after: checkout(), repository, pushed: !!attempt(() => git('branch', '--remotes', '--contains', before.head, '--list', 'origin/*').trim()) });
-  for (const result of results) {
+  const refusal = statusRefusal({ interrupted, noStatus: values['no-status'], before, after: checkout(), repository,
+    pushed: !!attempt(() => git('branch', '--remotes', '--contains', before.head, '--list', 'origin/*').trim()) || !!attempt(() => isPullRequestHead(git('ls-remote', 'origin', 'refs/pull/*/head'), before.head)) });
+  for (const result of interrupted ? [] : results) {
     const status = statusOf(result.suite, result);
     console.log(status.context + ' ' + status.state + '. ' + status.description);
     if (!result.passed) process.exitCode = 1;

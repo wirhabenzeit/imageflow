@@ -5,11 +5,11 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
-type Job = { name: string; conclusion: string | null; runner_name: string | null; steps: { conclusion: string | null }[]; annotations: string[] };
+type Job = { id?: number; name: string; conclusion: string | null; runner_name: string | null; steps: { conclusion: string | null }[]; annotations: string[] };
 type Run = { status: string; run_attempt: number; run_number: number; head_branch: string; head_repository: { id: number } | null; html_url: string; path?: string; jobs?: { name: string; conclusion: string | null }[] };
 // Loaded as it is: bundled into this file, it would take itself for the script that was started.
 const { restartDecision, maxRestarts, groupJobs } = await import(pathToFileURL(resolve('scripts/rerun-unacquired.mjs')).href) as {
-  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string; wait?: boolean }; maxRestarts: number; groupJobs: Record<string, string[]> };
+  restartDecision(given: { run: Run; attempt: number; jobs: Job[]; others?: Run[] }): { restart: boolean; reason: string; wait?: boolean; job?: number }; maxRestarts: number; groupJobs: Record<string, string[]> };
 
 // The messages and the shapes are those of runs of this repository.
 const queue = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.';
@@ -35,14 +35,19 @@ test('a run that a person or a newer run cancelled stays as it is, also while it
   assert.equal(decide([{ ...lost, annotations: [] }]).restart, false, 'cancelled without a reason');
 });
 
-test('a run with a real failure stays as it is, also if another of its jobs got no runner', () => {
+test('a job that really failed is not repeated, and a lost one of the same run starts alone', () => {
   assert.equal(decide([failed]).restart, false);
-  assert.match(decide([lost, failed]).reason, /"desktop" ended for another reason \(failure\)/);
+  assert.match(decide([failed, passed]).reason, /"desktop" ended for another reason \(failure\)/);
+  const late: Job = { ...failed, conclusion: 'cancelled', steps: [{ conclusion: 'cancelled' }], annotations: ['The job has exceeded the maximum execution time of 20m0s'] };
+  for (const other of [failed, late]) assert.deepEqual(decide([other, { ...lost, id: 7 }, { ...lost, id: 8 }]), { restart: true, reason: 'no runner took swift, swift', job: 7 });
+  // Without a failure all lost jobs start at once.
+  assert.equal(decide([{ ...lost, id: 7 }, { ...lost, id: 8 }]).job, undefined);
+  // A job that ended for no known reason may have been stopped by somebody.
+  assert.equal(decide([lost, { ...late, annotations: [] }]).restart, false);
   assert.equal(decide([{ ...lost, steps: [{ conclusion: 'failure' }] }]).restart, false);
   // A job that ran out of time, whatever its annotations say.
   assert.equal(decide([{ ...failed, conclusion: 'cancelled', steps: [{ conclusion: 'cancelled' }], annotations: ['The job has exceeded the maximum execution time of 20m0s', ...lost.annotations] }]).restart, false);
   assert.equal(decide([passed, skipped]).restart, false);
-  assert.equal(decide([lost, { ...failed, conclusion: 'timed_out', steps: [] }]).restart, false);
 });
 
 test('a run is restarted a few times at most, and once for each end', () => {
@@ -70,9 +75,6 @@ test('a lost build of a version is restarted although later pushes had runs that
   assert.deepEqual([against([{ name: 'version', conclusion: null }], 'in_progress')].map(({ restart, wait }) => [restart, wait]), [[false, true]]);
   // The newer run that counts may be behind one that does not.
   assert.equal(decide([gone], { path }, [{ ...run, run_number: 12, jobs: [version, { name: 'packaged', conclusion: 'skipped' }] }, { ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: null }] }]).restart, false);
-  // One that was started by hand for another job only takes nothing away.
-  assert.equal(against([version, { name: 'packaged', conclusion: 'skipped' }, { name: 'swift', conclusion: null }], 'in_progress').restart, true);
-  assert.equal(decide([gone, lost], { path }, [{ ...run, run_number: 11, jobs: [{ name: 'packaged', conclusion: 'skipped' }, { name: 'swift', conclusion: null }] }]).restart, false);
   // Elsewhere the group is of the whole run, whatever its jobs were.
   assert.equal(decide([lost], { path: '.github/workflows/ci.yml' }, [{ ...run, run_number: 11, jobs: [{ name: 'swift', conclusion: 'skipped' }] }]).restart, false);
 });

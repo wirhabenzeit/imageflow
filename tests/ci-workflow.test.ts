@@ -69,7 +69,7 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
 });
 
 test('a pull request needs the Swift tests exactly when the Swift package, or what decides and runs them, changed', () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/ci-changes.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
   assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
@@ -104,15 +104,9 @@ test('hosted Macs test a version commit, or what is started by hand, and nothing
     assert.ok(!on.push || on.push.tags || file === 'packaged.yml', file);
   }
   const { on, jobs } = parse(await readFile(folder + 'packaged.yml', 'utf8'));
-  assert.deepEqual([on.workflow_dispatch.inputs.jobs.options, on.workflow_dispatch.inputs.jobs.default], [['packaged', 'swift', 'desktop', 'all'], 'packaged']);
-  assert.deepEqual(Object.keys(jobs), ['version', 'packaged', 'swift', 'desktop']);
-  // One job on Linux decides for all three.
-  for (const name of ['packaged', 'swift', 'desktop']) {
-    const { needs, if: condition, concurrency } = jobs[name], native = name === 'swift' ? " && needs.version.outputs.app == 'native'" : '';
-    assert.equal(needs, 'version');
-    assert.equal(condition, `needs.version.outputs.build == 'true'${native} && (github.event_name == 'push' || contains(fromJSON('["all", "${name}"]'), inputs.jobs))`);
-    assert.deepEqual(concurrency, { group: name + '-${{ github.ref }}', 'cancel-in-progress': true });
-  }
+  assert.deepEqual(Object.keys(on), ['push', 'workflow_dispatch']);
+  // One Mac for a version commit.
+  assert.deepEqual(Object.entries(jobs).map(([name, job]) => [name, (job as { 'runs-on': string })['runs-on']]), [['version', 'ubuntu-latest'], ['packaged', 'macos-latest']]);
 });
 
 test('the packaged app is built for a push that changes the version, and when that cannot be told', async () => {

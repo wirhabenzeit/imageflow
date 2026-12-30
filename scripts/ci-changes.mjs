@@ -44,10 +44,10 @@ export function onlyMacScriptsDiffer(before, after) {
 // The native app's Swift package (`swift test --package-path mac`): its libraries hold a user's book, so every change
 // to them is tested before it merges. Outside `mac/` its tests read the Electron app's template bundling and the
 // installed esbuild, which the Swift template compiler must match. The same suite tests the helper that agents start
-// (`mac/AgentHelper`, a package of its own that builds on this one). scripts/local-mac-tests.mjs runs it and this file decides it.
+// (`mac/AgentHelper`, a package of its own that builds on this one). scripts/mac-suites.mjs has its steps and this file decides it.
 // It also compiles the app (mac/build.sh), so what that reads counts as well.
 const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key)\.mjs|Info\.plist)$/, /^mac\/(?:Config|entitlements|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,
-  /^scripts\/(?:ci-changes|local-mac-tests)\.mjs$/];
+  /^scripts\/(?:ci-changes|local-mac-tests|mac-suites)\.mjs$/];
 
 export function swiftRelevant(files) {
   return files.length === 0 || files.some((file) => swiftFiles.some((pattern) => pattern.test(file)));
