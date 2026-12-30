@@ -40,7 +40,12 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
         func height(_ label: CGFloat, isCompact: Bool = false) -> CGFloat { LayoutGrid(choices: choices, isCompact: isCompact, labelHeight: label).tiles(width: 236)[0].frame.height }
         XCTAssertEqual(height(30) - height(13), 17)
         XCTAssertEqual(height(30, isCompact: true), height(13, isCompact: true), "a rail has no labels")
-        XCTAssertGreaterThanOrEqual(LayoutGrid.labelHeight, size(Text("Agy").font(.caption)).height)
+        // The picker takes the line as it is drawn on this Mac: 13 points, and 15 or 17 where a language of the reader has tall letters (`-AppleLanguages "(en, th)"`).
+        let line = size(Text("Agy").font(.caption)).height, picker = LayoutPickerModel()
+        picker.apply(LayoutsState(spreadId: "coast", page: nil, current: "a", previewKey: "k", batchRenderURL: "render", choices: choices), images: nil)
+        var shown: CGFloat = 0
+        _ = show(LayoutPickerView(model: picker).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }, width: 236, height: 300)
+        XCTAssertEqual(shown, LayoutGrid(choices: choices, isCompact: false, labelHeight: line).tiles(width: 236)[0].frame.maxY)
     }
 
     func testThePartsOfACardAreInItAndApart() {
