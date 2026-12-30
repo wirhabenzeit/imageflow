@@ -73,7 +73,7 @@ An update that is ready is also installed when the user quits, as in the Electro
 
 ### The import comes before an update
 
-This release takes over what the Electron app left on the Mac (`mac/Sources/LegacyImport`), and a later one will not. So `AppUpdater` holds updates back:
+This release takes over what the Electron app left on the Mac (`mac/Sources/LegacyImport`), and from 1.3.0 on none will ([ADR 0018](../decisions/0018-native-app-swift-session.md#what-was-there-for-the-electron-app-and-when-it-goes)). So `AppUpdater` holds updates back:
 
 - **While the import runs**, nothing is looked for. Settings says so.
 - **If something failed that could be done now**, only a release that still has the import is taken. Another one is named, with the reason. `ImageFlowLegacyImport` in `mac/Info.plist` says whether a release has it, and `mac/sign-update.mjs` writes that into the appcast (`imageflow:legacyImport`), so a repair or a security fix still arrives. Each start tries again what failed. A record of the Electron app that cannot be read is not tried again and holds nothing back, and an import of the books that has not ended after ten minutes counts as failed until it ends, so the look for updates is never held for good. Where a step fails at every start, the notice names imageflow.uk for the download. **Remove the key in the commit that removes the call of the import (`atLaunch`), and not before**; `tests/handover-pin.test.ts` holds the two together.
@@ -297,7 +297,7 @@ Once the native app is final, point the download button of the website at `updat
 
 Still open:
 
-- [ ] **Fixtures of an interrupted save and an interrupted pull** (#803): one folder for each write that matters, of each step of `applyStagedPull` (`desktop/sync-pull.ts`) and of the save journal, with what a correct recovery leaves. Written once by a generator on the maintenance branch, which has the code that leaves such folders, and committed to `main` below `mac/Tests/BookTests/Fixtures/`, where the tests of `mac/Sources/Book/ElectronPull.swift` and of the saving read them.
+- [ ] **Fixtures of an interrupted save and an interrupted pull** (#803): one folder for each write that matters, of each step of `applyStagedPull` (`desktop/sync-pull.ts`) and of the save journal, with what a correct recovery leaves. Written once by a generator on the maintenance branch, which has the code that leaves such folders, and committed to `main` below `mac/Tests/BookTests/Fixtures/`, where the tests of `mac/Sources/LegacyImport/ElectronPull.swift` and of the saving read them.
 - [ ] **A rehearsal of the real upgrade** (#810): 1.1 → the pinned release → the newest native release, on both channels. `mac/checks/handover.mjs --channel stable|beta` does it with a bridge built from the maintenance branch and native apps of the checkout; the published ones cannot stand in, as they have the real ID and key. It needs a Developer ID, so it is a step for the owner, and not one of `mac/checks/run.mjs`.
 - [ ] **The web viewer reads what the native app wrote** (#805): books and sync data, with commit headers of version 3, as fixtures written by the native app and read by `tests/viewer-*.test.ts`.
 
@@ -317,7 +317,7 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`, which does not open the native app. `1.1.0-beta.9`, which [does](#what-squirrel-does-not-do), and `1.1.0` are to follow.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
-   - **One writer per book**, whichever app opens it first: from `1.1.0` on the bridge holds a lock of the kernel while it has a book open for editing, and the native app takes the same one (`desktop/shared-lock.ts`, `mac/Sources/Book/BridgeLock.swift`; `mac/README.md`, *One writer across both apps*). The bridge that has it must be released before the native app stops asking for Electron's own lock (#803).
+   - **One writer per book**, whichever app opens it first: from `1.1.0-beta.9` on the bridge holds a lock of the kernel while it has a book open for editing, and the native app takes the same one (`desktop/shared-lock.ts`, `mac/Sources/Book/BridgeLock.swift`; `mac/README.md`, *One writer across both apps*). It asks for nothing else since #803: `1.1.0-beta.9` and `1.1.0` have that lock, and no older bridge hands over.
    - A copy older than the bridge (1.0.x, and the betas of 1.1 before this lock) takes no such lock and knows nothing of the native app. It can open a book that is open there, and both would then save it. That is accepted.
    - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 

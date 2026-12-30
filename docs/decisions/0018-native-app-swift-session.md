@@ -33,6 +33,17 @@ The Node service stays selectable while the Swift session is built, behind a lau
 
 This is done: since #702 the Swift session was the default and the service was behind a flag, and #726 removed it with the flag.
 
+## What was there for the Electron app, and when it goes
+
+Decided with #803. The native app takes over what the Electron app left on a Mac once, at its start, by one module, `mac/Sources/LegacyImport`, and what needs a book when that book is next opened. Every 1.2.x after `1.2.0-beta.1` has it.
+
+| What | Goes with | Condition |
+| --- | --- | --- |
+| The question whether Electron's own lock has a live owner | 1.2.0 | done: the oldest bridge expected beside the native app, `1.1.0-beta.9` and `1.1.0`, holds the lock of the kernel that the native app takes (#821). An older Electron app is not kept out, which is accepted |
+| `LegacyImport`, its call at the start, and the caches that `PictureLibraries+App.swift` takes along | **1.3.0** | an importer of its own, built from the same module, is there for late arrivals. `LegacyImport.leftOver` stays in the app |
+| Finishing a pull that Electron staged forward (`ElectronPull`) | with `LegacyImport` | giving it up instead needs the fault-injection tests of #803 first |
+| The start as `ELECTRON_RUN_AS_NODE=1 … mcp-bridge.cjs` (`HelperLaunch`) | **1.3.0** | the 1.2.x write the new configuration when the user presses **Update** in Settings → Agents. None does so by itself, so an agent whose entry was not updated by then has to be added again |
+
 ## Before switching over
 
 1. **Durability.** The session tracks which revision is visible and which is safely on disk. Tested: a failed save, closing with writes pending, recovery after a crash, and an outside edit racing a background save. A late save completion never marks newer edits as saved.
