@@ -33,6 +33,22 @@ final class BookCheckAppTests: AppTestCase {
         XCTAssertEqual(check.state.positionText, "")
     }
 
+    /// Every page of a book is drawn with the names of its texts. One that is linked has no path in the book (docs/decisions/0019-book-format-8-source-locations.md).
+    func testABookWithALinkedTextInABoxIsDrawnAndChecked() async throws {
+        let folder = try starterBook(), (document, book) = try await open(folder), original = self.folder.appendingPathComponent("Vault note.md")
+        try Data("We left early.\n".utf8).write(to: original)
+        _ = try await document.editing.locate("markdown:notebook", at: original.path)
+        try await save(document)
+        XCTAssertNotNil(((try project(of: folder)["texts"] as? [String: Any])?["notebook"] as? [String: Any])?["linked"])
+        try menus(book.bookWindow).choose("Book", "Check Book")
+        try await wait(for: "the report", within: 90) { book.jobs.report != nil && !book.jobs.checking }
+        XCTAssertEqual(book.jobs.report?.state, "ready", book.jobs.findings.map(\.message).joined(separator: "\n"))
+        XCTAssertFalse(book.jobs.findings.contains { $0.code == "text-source-missing" })
+        let at = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "notebook"))
+        book.goToSheet(at)
+        try await wait(for: "its sheet") { book.sidebar.state?.ids[book.requested] == "notebook" && book.expectedEditorFrame(for: at) == book.editorContainer?.frame }
+    }
+
     func testTheBadgeOpensAndClosesThePanel() async throws {
         let (document, book) = try await open(starterBook()), check = book.check
         book.goToSheet(2)

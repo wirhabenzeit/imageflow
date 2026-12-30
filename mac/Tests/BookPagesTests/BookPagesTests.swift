@@ -146,6 +146,34 @@ final class BookPagesTests: XCTestCase {
         return words(a) == words(b) ? [] : ["\(path): \(words(a)) instead of \(words(b))"]
     }
 
+    /// The pages read a linked source by `path` and `linked: true` (src/source-locations.ts), whichever format the book has: without a path, one linked text in a box kept the whole book from being drawn.
+    func testThePagesAreToldOfLinkedSourcesAsTheyReadThem() throws {
+        // The fixture is what the Electron app told them. Only where the originals are is not told any more.
+        let whole = try open(), told = try XCTUnwrap(JSONParser.parse(whole.book.data).object), known = try XCTUnwrap(JSONParser.parse(whole.book.summary).object)
+        let expected = ["/files/fl-away/path: \"data.csv\" instead of \"/elsewhere/data.csv\"", "/schemaVersion: 8 instead of 4"]
+        XCTAssertEqual(differences(told["project"], golden.object("data")?["project"]), expected)
+        XCTAssertEqual(differences(known["project"], golden.object("summary")?["project"]), expected)
+        XCTAssertEqual(differences(known["photoIndex"], golden.object("summary")?["photoIndex"]), ["/ph-elsewhere/path: \"a.jpg\" instead of \"/imageflow-unlocated/ph-elsewhere/a.jpg\""])
+
+        // The same book before and after the conversion, with a text in another dialect, and one whose name nobody knows.
+        var content = whole.content
+        let project = try XCTUnwrap(JSONParser.parse(Array(content.book.documents["project.json"]!)).object), texts = try XCTUnwrap(project.object("texts"))
+        texts["tx-vault"] = .object(JObject([("path", .string("/vault/Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))]))
+        let legacy = JSONText.file(project), photos = Array(content.book.documents["photos.json"]!), converted = try XCTUnwrap(LegacyConversion.files(project: legacy, photos: photos))
+        let unnamed = try XCTUnwrap(JSONParser.parse(converted.project).object)
+        unnamed.object("texts")!["tx-unnamed"] = .object(JObject([("linked", .object(JObject()))]))
+        func shown(_ project: [UInt8], _ photos: [UInt8]) throws -> JObject {
+            var documents = content.book.documents
+            (documents["project.json"], documents["photos.json"]) = (Data(project), Data(photos))
+            content.book = BookSnapshot(revision: content.book.revision, folder: content.book.folder, documents: documents, resources: content.book.resources)
+            return try XCTUnwrap(JSONParser.parse(PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).object?.object("project"))
+        }
+        let before = try shown(legacy, photos), after = try shown(converted.project, converted.photos)
+        XCTAssertEqual(differences(.object(before), .object(after)), [])
+        XCTAssertEqual(differences(after.object("texts")?["tx-vault"], .object(JObject([("path", .string("Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))]))), [])
+        XCTAssertEqual(try shown(JSONText.file(unnamed), converted.photos).object("texts")?.object("tx-unnamed")?.string("path"), "tx-unnamed")
+    }
+
     func testPrintTakesOriginalsAndMarksTheOthers() throws {
         let file = folder.appendingPathComponent("original.jpg")
         try jpeg(600, 400).write(to: file)
