@@ -6,15 +6,16 @@ import ImageFlowBookRules
 extension SyncEngine {
     /// Makes the book the version of `tip`; false when it is another one by now, and this has to be decided again. This Mac's version is that one, or the one last synced, or lies beside the book as a copy.
     func pull(_ tip: CommitHeader, _ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Bool {
-        let (blob, revision) = try await snapshot(tip)
+        let (blob, named) = try await snapshot(tip)
         let changedHere = changedHere(local, synced, blob, photos: blob.photos)
         // A book that is converted, here or on the remote, stays so whatever version comes.
         let book = isConverted || !local.state.isLegacy ? blob.book.converted() : blob.book
+        // Of a book made by hand the converted state is another than the one that the commit names, and is no edit all the same.
+        let revision = blob.book.isLegacy && !book.isLegacy ? try book.revision() : named
         var version = StagedVersion(try SyncedSnapshot(book), basedOn: local.revision,
                                     record: SyncedRecord(tip, revision: revision, facts: blob.facts, local: local, before: synced, photos: blob.photos, ahead: changedHere))
         try addFacts(blob.facts, photos: blob.photos, local, changedHere.originals, to: &version)
         version.previousCommit = synced?.commitId
-        if blob.book.isLegacy, !book.isLegacy { version.stateRevision = try book.revision() }
         try await stage(blob.content, [:], local)
         // Before the version is in place: whoever shows the book asks for its template then, and an iPad cannot compile it.
         await syncTemplateBundle(blob.content, local, staging: try await session.stagingFolder())

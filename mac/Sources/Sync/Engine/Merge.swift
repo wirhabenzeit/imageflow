@@ -299,7 +299,7 @@ extension SyncEngine {
             if synced == nil, let revision = try await session.syncRecord().abandoned?.bookStateRevision, local.isNamed(by: revision) { return true }
         }
         // Of an attempt before, which another edit or the network ended.
-        if let copy = copies[local.revision], try await isCopy(copy, of: local.revision, local) {
+        if let copy = copies[local.revision], try await isCopy(copy, of: [local.revision], local) {
             if !outcome.conflictCopies.contains(copy) { outcome.conflictCopies.append(copy) }
             return true
         }
@@ -312,12 +312,21 @@ extension SyncEngine {
         if copied == local.revision { return true }
         // The book was edited before it was copied. If not, the next copy would be no better.
         let now = try await session.savedBook(ownedFiles: LocalBook.ownedFiles)
-        if try LocalBook.state(now).revision == local.revision { throw SyncEngineError.copyDiffers(copy) }
-        return false
+        guard try LocalBook.state(now).revision == local.revision else { return false }
+        copies[copied] = nil
+        throw await refused(copy, &outcome)
+    }
+    /// A copy that was just made and does not hold what it is to hold: the next attempt makes another, so it goes again.
+    private func refused(_ copy: URL, _ outcome: inout SyncOutcome) async -> SyncEngineError {
+        outcome.conflictCopies.removeAll { $0 == copy }
+        try? await session.removeCopy(copy)
+        return .copyDiffers(copy)
     }
     /// Makes sure that a version of the remote lies beside the book as a book of its own, with all that is known of it here and there: it is about to be none of the latest.
     private func keepCopy(of tip: CommitHeader, _ blob: StateBlob, _ local: LocalBook, _ outcome: inout SyncOutcome) async throws {
         let revision = try blob.revision(for: tip), files = FileManager.default
+        // Beside a book that is converted it is written so, too. What the conversion of a book made by hand says otherwise is a state of its own.
+        let names = blob.book.isLegacy ? [revision, try blob.book.converted().revision()] : [revision]
         // Nobody asks for them again: the copy does not sync, and this version is none of the latest soon.
         try await keepPreviews(local, blob)
         /// The originals that have not arrived yet from the Mac that has them. The copy shows their previews.
@@ -325,7 +334,7 @@ extension SyncEngine {
             let missing = blob.originals.keys.filter { id in PushedFacts.place(of: blob.photos.object(id)).map { !files.fileExists(atPath: copy.appendingPathComponent($0).path) } ?? false }
             if !missing.isEmpty { outcome.missingInCopies[copy] = missing.sorted() }
         }
-        if let copy = copies[revision], try await isCopy(copy, of: revision, local) {
+        if let copy = copies[revision], try await isCopy(copy, of: names, local) {
             tellWhatIsMissing(in: copy)
             if !outcome.conflictCopies.contains(copy) { outcome.conflictCopies.append(copy) }
             return
@@ -360,14 +369,15 @@ extension SyncEngine {
         let copy = copyPlace(beside: local.saved.folder)
         try await session.makeBook(of: folder, at: copy)
         outcome.conflictCopies.append(copy)
-        guard try await isCopy(copy, of: revision, local) else { throw SyncEngineError.copyDiffers(copy) }
+        guard try await isCopy(copy, of: names, local) else { throw await refused(copy, &outcome) }
         copies[revision] = copy
         tellWhatIsMissing(in: copy)
     }
-    /// Whether the book at `copy` is the state with this revision, whatever format it was written in.
-    private func isCopy(_ copy: URL, of revision: String, _ local: LocalBook) async throws -> Bool {
+    /// Whether the book at `copy` is the state with one of these revisions, whatever format it was written in.
+    private func isCopy(_ copy: URL, of revisions: [String], _ local: LocalBook) async throws -> Bool {
         guard FileManager.default.fileExists(atPath: copy.path), let book = try? await SavedBook.ofCopy(copy, as: local.id, ownedFiles: LocalBook.ownedFiles) else { return false }
-        return (try? LocalBook.state(book))?.isNamed(by: revision) ?? false
+        guard let state = try? LocalBook.state(book) else { return false }
+        return revisions.contains(where: state.isNamed)
     }
     /// Whether two versions of the remote are one state, each by whatever version of the format it has.
     private func isSame(_ one: StateBlob, _ other: StateBlob) throws -> Bool {

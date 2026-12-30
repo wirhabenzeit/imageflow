@@ -113,7 +113,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
         case .neverAtRest: return "The book changed during sync. Sync again."
         case .refused(.cannotHold(let paths)): return "The synced version has files that this Mac cannot hold (\(paths.joined(separator: ", "))). The book was not changed."
         case .refused: return "The synced version could not be put in place. The book was not changed."
-        case .copyDiffers(let copy): return "The copy “\(copy.lastPathComponent)” does not hold the same as the book. The book was not changed."
+        case .copyDiffers(let copy): return "The copy “\(copy.lastPathComponent)” did not hold the same as the version it was made of, and was removed. The book was not changed."
         case .templateMissing: return "The book’s template folder is missing or empty. Put it back, and sync again. Nothing was sent."
         case .halfUpdated: return "The last sync of this book could not be finished, so it may be only partly updated. Switch back to the storage it last synced with, and sync it there first."
         case .heldBack: return "A version from another Mac waits until you have finished what is open in this book."

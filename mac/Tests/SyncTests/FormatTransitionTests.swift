@@ -335,41 +335,63 @@ final class FormatTransitionTests: EngineTestCase {
         XCTAssertEqual([try format(one), try format(other), try format(third)], [8, 8, 8])
         try await assertSame(one, other, third)
     }
-    /// Two merges of one fork, each decided its own way, are joined again: their base is made of versions of both kinds.
+    /// Two merges of one fork, decided alike or each its own way, are joined again: their base is made of versions of both kinds.
     func testAMergeOfMergesAcrossTheConversion() async throws {
-        let (one, other) = try await legacyPair()
-        try await convert(one, title: "Mine")
-        try await convert(other, title: "Theirs")
-        try await fork(one, other)
-        let first = try diverged(await one.engine.sync()), second = try diverged(await other.engine.sync()), otherEngine = other.engine!
-        let (mine, theirs) = try await together(one, { try await one.engine.resolve(first.id, choices: MergeChoices(defaultSide: .local)) }, { try await otherEngine.resolve(second.id, choices: MergeChoices(defaultSide: .remote)) })
-        for outcome in [mine, theirs] { if case .diverged(let divergence) = outcome.result { try await inSync(one.engine.resolve(divergence.id, choices: MergeChoices(defaultSide: .remote))) } }
-        for mac in [one, other, one] { _ = try await mac.engine.sync() }
-        try await assertSame(one, other)
-        let formats = try await Set(commits().dropFirst().map(\.bookFormat))
-        XCTAssertEqual(formats, [8])
+        for isAlike in [true, false] {
+            try await begin()
+            let (one, other) = try await legacyPair()
+            try await convert(one, title: "Mine")
+            try await one.caption("segla", "Of one")
+            try await convert(other, title: "Theirs")
+            try await other.write("texts/arrival.md", "Of the other.\n")
+            try await fork(one, other)
+            let first = try diverged(await one.engine.sync()), second = try diverged(await other.engine.sync()), otherEngine = other.engine!
+            let (mine, theirs) = try await together(one, { try await one.engine.resolve(first.id, choices: MergeChoices(defaultSide: .local)) }, { try await otherEngine.resolve(second.id, choices: MergeChoices(defaultSide: isAlike ? .remote : .local)) })
+            try inSync(theirs)
+            // Of two decisions the user is asked for the one that counts.
+            if isAlike { try inSync(mine) } else { try await inSync(one.engine.resolve(diverged(mine).id, choices: MergeChoices(defaultSide: .remote))) }
+            for mac in [other, one] { try await inSync(mac.engine.sync()) }
+            for mac in [one, other] {
+                XCTAssertEqual([try mac.title(), try mac.caption("segla"), try mac.text("texts/arrival.md")], [isAlike ? "Mine" : "Theirs", "Of one", "Of the other.\n"], "\(mac.name), \(isAlike)")
+                XCTAssertEqual(try copies(mac), [])
+            }
+            try await assertSame(one, other)
+            let formats = try await Set(commits().dropFirst().map(\.bookFormat))
+            XCTAssertEqual(formats, [8])
+        }
     }
 
     // MARK: Older versions, the library, and a crash
 
-    /// "An old version is restored after conversion": a version 2 one, by the file it was. The places stay, and it goes up in version 3.
-    func testAVersion2SnapshotIsRestoredInAConvertedBook() async throws {
-        let (one, other) = try await legacyPair(), old = try await commits()[0], title = try one.title()
-        try await convert(one, title: "Converted")
-        try await inSync(one.engine.sync())
-        clock.wait(60)
-        let bytes = try await XCTUnwrapped(store.get("books/\(Self.bookID)/content/" + old.stateDigest)), blob = try StateBlob.read(Array(bytes), digest: old.stateDigest), saved = try await one.session.savedBook(ownedFiles: LocalBook.ownedFiles)
-        let made = try SyncedSnapshot(blob.book).manifests(project: saved.project, photos: saved.photos)
-        for (name, bytes) in [("project.json", made.project), ("photos.json", made.photos)] { try bytes.write(to: one.folder.appendingPathComponent(name)) }
-        await one.session.checkOutside()
-        let sent = try await inSync(one.engine.sync()), commits = try await commits(), known = await one.session.sourceLocations.path(of: far)
-        XCTAssertEqual(sent.pushed.count, 1)
-        XCTAssertEqual(commits.map(\.bookFormat), [nil, 8, 8])
-        XCTAssertEqual(try format(one), 8)
-        XCTAssertEqual(try one.title(), title)
-        XCTAssertEqual(known, place)
-        try await inSync(other.engine.sync())
-        try await assertSame(one, other)
+    /// "An old version is restored after conversion". The app has no command for that: whoever does it puts the manifests of the version into the folder, and the app takes them as any change on the disk, by
+    /// itself or with Use Version on Disk. The places stay, and it goes up in version 3.
+    func testTheManifestsOfAVersion2SnapshotArePutBackIntoAConvertedBook() async throws {
+        for isAsked in [false, true] {
+            try await begin()
+            let (one, other) = try await legacyPair(), old = try await commits()[0], title = try one.title()
+            try await convert(one, title: "Converted")
+            try await inSync(one.engine.sync())
+            clock.wait(60)
+            let bytes = try await XCTUnwrapped(store.get("books/\(Self.bookID)/content/" + old.stateDigest)), blob = try StateBlob.read(Array(bytes), digest: old.stateDigest), saved = try await one.session.savedBook(ownedFiles: LocalBook.ownedFiles)
+            let made = try SyncedSnapshot(blob.book).manifests(project: saved.project, photos: saved.photos)
+            for (name, bytes) in [("project.json", made.project), ("photos.json", made.photos)] { try bytes.write(to: one.folder.appendingPathComponent(name)) }
+            if isAsked { try await one.title("Not saved yet") }
+            await one.session.checkOutside()
+            let change = await one.session.current.outsideChange
+            XCTAssertEqual(change != nil, isAsked)
+            if let change {
+                _ = try await one.session.resolve(change.id, keeping: .outside)
+                try await one.session.save()
+            }
+            let sent = try await inSync(one.engine.sync()), commits = try await commits(), known = await one.session.sourceLocations.path(of: far)
+            XCTAssertEqual(sent.pushed.count, 1)
+            XCTAssertEqual(commits.map(\.bookFormat), [nil, 8, 8])
+            XCTAssertEqual(try format(one), 8)
+            XCTAssertEqual(try one.title(), title)
+            XCTAssertEqual(known, place)
+            try await inSync(other.engine.sync())
+            try await assertSame(one, other)
+        }
     }
 
     /// A book of the library comes in the format of its latest version: getting it converts nothing.
@@ -434,6 +456,238 @@ final class FormatTransitionTests: EngineTestCase {
             XCTAssertEqual(count, 2, "\(step)")
             try await assertSame(one, other)
         }
+    }
+
+    // MARK: Versions of both kinds that no merge joins
+
+    /// How a book of formats 1 to 7 may say something that its conversion says otherwise. All but the first were made by hand, or by a program: the state of such a book has another revision by the rule of
+    /// version 2 once it is converted.
+    private enum Form: CaseIterable {
+        case plain, absolute, saysNotLinked, requires
+        func change(_ project: JObject, _ photos: JObject) {
+            switch self {
+            case .plain: break
+            case .absolute: photos["byHand"] = .object(JObject([("path", .string("/Users/one/Pictures/by-hand.jpg")), ("caption", .string(""))]))
+            case .saysNotLinked: photos["byHand"] = .object(JObject([("path", .string("photos/by-hand.jpg")), ("linked", .bool(false)), ("caption", .string(""))]))
+            case .requires: project["requires"] = .array(JArray([.string("something")]))
+            }
+        }
+    }
+    /// A Mac that has converted the book and given it another template, one with ImageFlow 1.1 that has changed it at the same time, and one that has the book as both began. The remote has both versions.
+    /// `relinked`: the file to which the one with ImageFlow 1.1 has linked the text.
+    private func unjoinable(_ form: Form, relinked: String? = nil) async throws -> (one: Mac, old: Mac, other: Mac) {
+        let one = try await first(converts: true) { [place] project, photos in
+            project.object("texts")?["far"] = .object(JObject([("path", .string(place)), ("linked", .bool(true))]))
+            form.change(project, photos)
+        }
+        try await inSync(one.engine.start())
+        let old = try await second("Old", of: one, converts: false), other = try await second("Laptop", of: one, converts: true)
+        clock.wait(60)
+        let grant = Data(#"{"\#(far)": {"path": "\#(place)"}}"#.utf8)
+        for mac in [one, other] { try await mac.session.withState { try BookFiles.replace($0.path + "/" + BookClaim.approvals, with: grant) } }
+        try await convert(one)
+        try await one.edit(#"{"project": {"template.id": "another"}}"#)
+        if let relinked { try await changeOutside(old) { $0.object("texts")?["far"] = .object(JObject([("path", .string(relinked)), ("linked", .bool(true))])) } }
+        try await old.title("Of ImageFlow 1.1")
+        try await old.write("texts/arrival.md", "Of ImageFlow 1.1.\n")
+        try await fork(one, old)
+        clock.wait(60)
+        return (one, old, other)
+    }
+    /// The version of the divergence that has this format.
+    private func version(_ format: Int?, _ divergence: SyncDivergence, line: UInt = #line) async throws -> String {
+        guard case .notMergeable = divergence.reason else { throw XCTestError(.failureWhileWaiting, userInfo: [NSLocalizedDescriptionKey: "line \(line): \(divergence.reason)"]) }
+        let tip = try await tips().first { $0.bookFormat == format }
+        return try XCTUnwrap(tip, line: line).commitID
+    }
+    /// What this Mac knows of the places of a book beside the one it syncs.
+    private func places(_ folder: URL, on mac: Mac) async throws -> SourceLocations {
+        let session = try await BookSession.open(folder, locations: mac.locations, rules: mac.rules, saving: .onRequest), known = await session.sourceLocations
+        await session.abandon()
+        return known
+    }
+
+    /// The version of ImageFlow 1.1 is kept beside a book in the newest format, as a book in that format, also where the conversion changes what the version says.
+    func testAVersion2TipIsKeptBesideAConvertedBook() async throws {
+        for form in Form.allCases {
+            try await begin()
+            let (one, _, other) = try await unjoinable(form), divergence = try diverged(await one.engine.sync()), own = try await version(8, divergence)
+            let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: own)), copy = try XCTUnwrap(kept.conflictCopies.first)
+            XCTAssertEqual(try copies(one).map(\.lastPathComponent), [copy.lastPathComponent], "\(form)")
+            XCTAssertEqual(try one.title(in: copy), "Of ImageFlow 1.1")
+            XCTAssertEqual(try String(contentsOf: copy.appendingPathComponent("texts/arrival.md"), encoding: .utf8), "Of ImageFlow 1.1.\n")
+            XCTAssertEqual(try one.json("project.json", in: copy)["schemaVersion"] as? Int, 8)
+            XCTAssertEqual((try one.json("project.json")["template"] as? NSDictionary)?["id"] as? String, "another")
+            let versions = try await versions()
+            XCTAssertEqual(versions.sorted(), [2, 2, 3, 3], "\(form)")
+            try await inSync(other.engine.sync())
+            try await assertSame(one, other)
+        }
+    }
+    /// The user goes on with the version of ImageFlow 1.1: it becomes one of version 3, as the line has one, and what was given up is beside the book.
+    func testKeepBothGoesOnWithAVersion2Tip() async throws {
+        for form in Form.allCases {
+            for isLegacy in [false, true] {
+                try await begin()
+                let (one, _, other) = try await unjoinable(form), mac = isLegacy ? other : one, divergence = try diverged(await mac.engine.sync()), theirs = try await version(nil, divergence)
+                let kept = try await inSync(mac.engine.keepBoth(divergence.id, goingOnWith: theirs)), copy = try XCTUnwrap(kept.conflictCopies.first)
+                XCTAssertEqual(try copies(mac).count, 1, "\(form), \(isLegacy)")
+                XCTAssertEqual((try mac.json("project.json", in: copy)["template"] as? NSDictionary)?["id"] as? String, "another")
+                XCTAssertEqual([try mac.title(), try mac.text("texts/arrival.md")], ["Of ImageFlow 1.1", "Of ImageFlow 1.1.\n"])
+                XCTAssertEqual(try format(mac), 8)
+                let known = try await [mac.session.sourceLocations.path(of: far), places(copy, on: mac).path(of: far)]
+                XCTAssertEqual(known, [place, place], "\(form), \(isLegacy)")
+                let versions = try await versions(), tips = try await tips()
+                XCTAssertEqual(versions.sorted(), [2, 2, 3, 3], "\(form), \(isLegacy)")
+                XCTAssertEqual(tips.map(\.parents.count), [2])
+                for mac in [one, other] { try await inSync(mac.engine.sync()) }
+                try await assertSame(one, other)
+            }
+        }
+    }
+    /// A copy that does not hold what it is to hold does not stay, whichever version it is of, and nothing is given up for it.
+    func testACopyThatIsNotTheVersionIsTakenAway() async throws {
+        for isOwn in [false, true] {
+            try await begin()
+            let (one, _, _) = try await unjoinable(.absolute), divergence = try diverged(await one.engine.sync()), chosen = try await version(isOwn ? nil : 8, divergence)
+            let before = try manifests(one.folder), there = try await remote(), states = try FileManager.default.contentsOfDirectory(atPath: one.locations.books.path).sorted()
+            // Something else writes into it as it is made.
+            let isSpoiled = Locked(false)
+            try await BookFiles.$flushed.withValue({ path in
+                let parts = path.components(separatedBy: "/")
+                guard let made = parts.firstIndex(where: { $0.hasPrefix(BookCopy.prefix) }), !isSpoiled.value else { return }
+                let text = URL(fileURLWithPath: parts[...made].joined(separator: "/") + "/texts/arrival.md")
+                guard FileManager.default.fileExists(atPath: text.path), (try? Data("Something else.\n".utf8).write(to: text)) != nil else { return }
+                isSpoiled.change { $0 = true }
+            }) {
+                do {
+                    let outcome = try await one.engine.keepBoth(divergence.id, goingOnWith: chosen)
+                    XCTFail("\(outcome.result)")
+                } catch SyncEngineError.copyDiffers {}
+            }
+            XCTAssertTrue(isSpoiled.value)
+            let now = try await remote()
+            XCTAssertEqual(try copies(one), [])
+            XCTAssertEqual(try manifests(one.folder), before)
+            XCTAssertEqual(now, there)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: one.locations.books.path).sorted(), states)
+            // The next attempt is a good one.
+            let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: chosen))
+            XCTAssertEqual(try copies(one).map(\.lastPathComponent), kept.conflictCopies.map(\.lastPathComponent))
+            XCTAssertEqual(kept.conflictCopies.count, 1)
+        }
+    }
+    /// A copy of a version of another Mac knows where the linked files are that this Mac knows of, and that the version still has: those of the same key and name. Nothing else is approved.
+    func testAKeptVersionKnowsThePlacesOfThisMac() async throws {
+        for isRelinked in [false, true] {
+            try await begin()
+            let (one, _, _) = try await unjoinable(.plain, relinked: isRelinked ? "/Users/old/Notes/another.md" : nil), divergence = try diverged(await one.engine.sync()), own = try await version(8, divergence)
+            let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: own)), known = try await places(XCTUnwrap(kept.conflictCopies.first), on: one)
+            XCTAssertEqual(known.entries.mapValues(\.place.path), isRelinked ? [:] : [far: place])
+            XCTAssertEqual(known.folders, [])
+        }
+    }
+
+    /// A pull that takes a version 2 commit into a legacy book on a line that was converted, cut off at each step, with and without the staged files: it goes on with them, or gets them again.
+    func testCutOffAtEachStepAsAVersion2CommitIsConverted() async throws {
+        let steps = Locked<[SaveStep]>([])
+        func made(_ form: Form, _ probe: @escaping @Sendable (SaveStep) throws -> Void) async throws -> (Mac, Mac, SyncDivergence, String) {
+            try await begin()
+            let (one, _, other) = try await unjoinable(form), divergence = try diverged(await other.engine.sync()), theirs = try await version(nil, divergence)
+            await other.session.setProbe(probe)
+            return (one, other, divergence, theirs)
+        }
+        let whole = try await made(.plain) { step in steps.change { $0.append(step) } }
+        try await inSync(whole.1.engine.keepBoth(whole.2.id, goingOnWith: whole.3))
+        let all = steps.value.reduce(into: [SaveStep]()) { if !$0.contains($1) { $0.append($1) } }
+        XCTAssertTrue(all.contains(.pullPrepared) && all.contains(.pullMarked) && all.contains(.pullRecorded), "\(all)")
+        for form in [Form.plain, .absolute] {
+            for step in all {
+                for isLost in [false, true] {
+                    let name = "\(form), \(step), \(isLost)", isCut = Locked(false)
+                    let (one, other, divergence, theirs) = try await made(form) { if $0 == step { isCut.change { $0 = true } }; if isCut.value { throw Cut() } }
+                    let before = try manifests(other.folder)
+                    _ = try? await other.engine.keepBoth(divergence.id, goingOnWith: theirs)
+                    XCTAssertTrue(isCut.value, name)
+                    let staging = try await other.session.withState { $0.url.appendingPathComponent(PullPlan.stagedName, isDirectory: true) }
+                    await other.session.abandon()
+                    if isLost { for file in (try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? [] { try FileManager.default.removeItem(at: file) } }
+                    do { try await other.open() } catch {
+                        XCTAssertTrue(isLost, name)
+                        XCTAssertEqual(SyncRepair.after(error).first, .fetchLostFiles, "\(name): \(error)")
+                        let isWhole = try await SyncEngine.fetchLostFiles(of: other.folder, locations: other.locations, from: SyncRemote(store))
+                        XCTAssertTrue(isWhole, name)
+                        guard isWhole else { continue }
+                        try await other.open()
+                    }
+                    if try format(other) != 8 { XCTAssertEqual(try manifests(other.folder), before, name) } else { XCTAssertEqual(try other.title(), "Of ImageFlow 1.1", name) }
+                    // What was decided goes on, or is asked for again.
+                    if case .diverged(let again) = try await other.engine.sync().result { try await inSync(other.engine.keepBoth(again.id, goingOnWith: theirs)) }
+                    XCTAssertEqual([try other.title(), try other.text("texts/arrival.md")], ["Of ImageFlow 1.1", "Of ImageFlow 1.1.\n"], name)
+                    let known = await other.session.sourceLocations.path(of: far)
+                    XCTAssertEqual(known, place, name)
+                    try await inSync(one.engine.sync())
+                    try await assertSame(one, other)
+                }
+            }
+        }
+    }
+
+    // MARK: Places that were taken before a conversion that did not happen
+
+    private func relink(_ mac: Mac, _ path: String, isApproved: Bool = true) async throws {
+        try await changeOutside(mac) { $0.object("texts")?["far"] = .object(JObject([("path", .string(path)), ("linked", .bool(true))])) }
+        guard isApproved else { return }
+        let grant = Data(#"{"markdown:far": {"path": "\#(path)"}}"#.utf8)
+        try await mac.session.withState { try BookFiles.replace($0.path + "/" + BookClaim.approvals, with: grant) }
+    }
+    /// The conversion, by a version of another Mac or by the user, ends after the places were written and before the book is touched. Then the source is linked to another file in ImageFlow 1.1, which knows
+    /// nothing of `locations.json`: the conversion that does happen takes that one.
+    func testASourceThatWasLinkedAnewSinceAConversionThatDidNotHappen() async throws {
+        let moved = "/Users/one/Notes/new/other.md"
+        for isPull in [true, false] {
+            for isApproved in [true, false] {
+                try await begin()
+                let name = "\(isPull), \(isApproved)", (one, other) = try await legacyPair()
+                try await convert(one, title: "Converted")
+                try await inSync(one.engine.sync())
+                clock.wait(60)
+                let isCut = Locked(false)
+                await other.session.setProbe { if $0 == (isPull ? .pullSigned : .staged("locations")) { isCut.change { $0 = true } }; if isCut.value { throw Cut() } }
+                if isPull { _ = try? await other.engine.sync() } else { _ = try? await other.session.convert(.convert) }
+                XCTAssertTrue(isCut.value, name)
+                try await other.open()
+                XCTAssertEqual(try format(other), 3, name)
+                let early = await other.session.sourceLocations.path(of: far)
+                XCTAssertEqual(early, place, name)
+
+                try await relink(other, moved, isApproved: isApproved)
+                try await other.open()
+                // Until then, too, the book reads the file that it says.
+                let read = await other.session.sourceLocations.allowed(far, at: moved)?.place.path
+                XCTAssertEqual(read, isApproved ? moved : nil, name)
+                try await other.session.convert(.convert)
+                let known = await other.session.sourceLocations
+                XCTAssertEqual(known.path(of: far), isApproved ? moved : nil, name)
+                XCTAssertEqual(known.unapproved, isApproved ? [:] : [far: moved], name)
+                try await other.open()
+                let still = await other.session.sourceLocations.path(of: far)
+                XCTAssertEqual(still, isApproved ? moved : nil, name)
+            }
+        }
+    }
+    /// What the user chose with Locate in this app counts for more than what the book said before.
+    func testALocatedSourceKeepsItsPlaceThroughTheConversion() async throws {
+        let (_, other) = try await legacyPair(), file = work.appendingPathComponent("far.md")
+        try Data("a text".utf8).write(to: file)
+        await other.session.setProbe { if $0 == .staged("locations") { throw Cut() } }
+        _ = try? await other.session.convert(.convert)
+        try await other.open()
+        try await other.session.approve([SourceGrant(key: far, path: file.path)])
+        try await relink(other, "/Users/one/Notes/new/other.md")
+        try await other.session.convert(.convert)
+        let known = await other.session.sourceLocations.path(of: far)
+        XCTAssertEqual(known, file.path)
     }
 
     /// "The bridge meets a version 3 remote", as far as this repository has its reader: the schemas of version 2 refuse the commit and its snapshot as those of a newer version, by the rule of ImageFlow 1.1.
