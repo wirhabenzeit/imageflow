@@ -150,9 +150,7 @@ final class BookJobs {
     private func mayExport(_ errors: [PrintPlan.Finding]) async -> Bool {
         phase = .reviewing
         progress = nil
-        let list: String
-        do { list = try ExportReport.exportErrors(JSONEncoder().encode(errors)) } catch { list = errors.map(\.message).joined(separator: "\n") }
-        return await question.ask(ExportQuestionState(problems: list, isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.bookWindow)
+        return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.bookWindow)
     }
 
     /// The whole export, up to the saved PDF.
@@ -213,9 +211,8 @@ final class BookJobs {
             book.refreshChrome()
             try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
             await saved(found)
-            let words = try? ExportReport.exportFound(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), isProof: kind == .proof)
             lastOutcome = "saved:" + place.path
-            finish(notice + (words ?? Self.counts(found.errors.count, found.warnings.count)))
+            finish(notice + ExportReport.exportFound(found, isProof: kind == .proof))
         } catch {
             if cancelRequested || error is CancellationError || Task.isCancelled { return finish("Export cancelled.") }
             finish("Export failed: \(error.localizedDescription)", alert: error.localizedDescription)
@@ -225,16 +222,12 @@ final class BookJobs {
     /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
     /// types, which stay as the last check had them; where that was of another book, a check follows.
     private func printed(_ found: PrintedBook.Finished, of state: String, _ book: Data, _ editing: BookEditing) async {
-        guard let all = try? await ExportReport.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), book: book),
-              let issues = try? SwiftPages.findings(in: all.diagnostics), let rows = try? JSONDecoder().decode([BookCheckRow].self, from: all.panel) else { return }
+        guard let all = try? await ExportReport.exportCheck(found, book: book) else { return }
+        let issues = all.findings
         let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state) : nil
         let kept = (before?.report.issues ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
         let report = CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" })
-        checks.printed(BookReport(report: report, rows: rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
-    }
-
-    private static func counts(_ errors: Int, _ warnings: Int) -> String {
-        [(errors, "error"), (warnings, "warning")].map { count, name in count > 0 ? " \(count) \(name)\(count == 1 ? "" : "s")." : "" }.joined()
+        checks.printed(BookReport(report: report, rows: all.rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
     }
 
     private func finish(_ notice: String, alert message: String? = nil) {

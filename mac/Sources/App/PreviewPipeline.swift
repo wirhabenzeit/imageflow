@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageFlowAppSupport
+import ImageFlowBookPages
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
@@ -136,23 +137,20 @@ final class PreviewPipeline {
     }
 
     /// Keeps a capture for the next launch, under the new content revision. Fire-and-forget on purpose: the
-    /// summary POST, the 2400-pixel resize and the disk write run on a background task of their own, off the
+    /// reading of the book, the 2400-pixel resize and the disk write run on a background task of their own, off the
     /// main actor, so they never block the sheet handoff that goes on without it.
     func storeInCache(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String) {
         let cache = previewCache
-        guard let summary = summary(of: previewURL) else { return }
+        guard let drawn = book(of: previewURL) else { return }
         Task.detached(priority: .utility) {
-            guard let identity = await cache.identity(summary),
-                  let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
+            let identity = cache.identity(of: drawn)
+            guard let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
             cache.store(canonical, places: places, index: index, spread: RenderURL.spread(previewURL), identity: identity)
         }
     }
 
-    /// Reads what is known of the book that a preview is of; nil when nobody has it.
-    private func summary(of previewURL: String) -> (@Sendable () async throws -> [String: Any])? {
-        guard let drawn = RenderURL.revision(previewURL).flatMap(book.editing.pages.server.book) else { return nil }
-        return { try JSONSerialization.jsonObject(with: drawn.summary) as? [String: Any] ?? [:] }
-    }
+    /// The book that a preview is of; nil when nobody has it.
+    private func book(of previewURL: String) -> PageBook? { RenderURL.revision(previewURL).flatMap(book.editing.pages.server.book) }
 
     // MARK: - Preview passes
 
@@ -200,10 +198,9 @@ final class PreviewPipeline {
             throw EditorError("The book has no previews.")
         }
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil, changes: changes)
-        let cache = previewCache, summary = summary(of: urls[first])
+        let cache = previewCache, drawn = book(of: urls[first])
         let identity = Task.detached(priority: refreshing == nil ? .userInitiated : .utility) { () -> PreviewCache.Identity? in
-            guard let summary else { return nil }
-            return await cache.identity(summary)
+            drawn.map(cache.identity)
         }
         if let refreshing {
             pass.completed = Set(urls.indices).subtracting(refreshing)

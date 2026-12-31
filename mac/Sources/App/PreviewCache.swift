@@ -1,13 +1,14 @@
 import AppKit
 import CryptoKit
 import ImageFlowBookCore
+import ImageFlowBookPages
 import ImageFlowMacViews
 import ImageFlowPageChannel
 import ImageFlowUI
 
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
-/// Each file is keyed by everything that can change its pixels: the book's content (from its
-/// summary, without IDs and history), the template hash, the engine, the build, the spread and
+/// Each file is keyed by everything that can change its pixels: the book's content
+/// (`PageBook.contentDigest`), the template hash, the engine, the build, the spread and
 /// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
 struct PreviewCache: Sendable {
     /// The tests in the app draw smaller ones (ImageFlowApp.xctestplan): most of their time goes into the previews.
@@ -37,25 +38,10 @@ struct PreviewCache: Sendable {
         root.appendingPathComponent(identity.bookKey, isDirectory: true)
     }
 
-    /// Derives the cache identity from the summary of the book, or nil if there is none. Not for the main thread.
-    func identity(_ read: () async throws -> [String: Any]) async -> Identity? {
-        do {
-            let summary = try await read()
-            let project = summary["project"] as? [String: Any] ?? [:]
-            let template = project["template"] as? [String: Any] ?? [:]
-            let book: [String: Any] = [
-                "title": project["title"] as? String ?? "",
-                "templateId": template["id"] as? String ?? "",
-                "templateVersion": template["version"] as? String ?? "",
-                "folder": summary["folder"] as? String ?? "",
-            ]
-            return Identity(bookKey: Self.hash(try JSONSerialization.data(withJSONObject: book, options: [.sortedKeys])),
-                            contentKey: Self.hash(try Self.stableContent(summary)),
-                            templateHash: summary["templateHash"] as? String)
-        } catch {
-            fputs("Preview cache unavailable: \(error.localizedDescription)\n", stderr)
-            return nil
-        }
+    /// The cache identity of a book. Not for the main thread.
+    func identity(of book: PageBook) -> Identity {
+        let names: [String: Any] = ["title": book.title, "templateId": book.templateID, "templateVersion": book.templateVersion, "folder": book.folderName]
+        return Identity(bookKey: Self.hash((try? JSONSerialization.data(withJSONObject: names, options: [.sortedKeys])) ?? Data()), contentKey: book.contentDigest, templateHash: book.template.hash)
     }
 
     func url(index: Int, spread: String?, identity: Identity) -> URL {
@@ -202,27 +188,5 @@ struct PreviewCache: Sendable {
 
     private static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Everything in the summary that can change rendered pixels.
-    private static func stableContent(_ summary: [String: Any]) throws -> Data {
-        var stable = summary
-        for key in ["id", "handle", "history", "viewKey", "photos", "folder", "photoRevisions", "followed", "looks"] {
-            stable.removeValue(forKey: key)
-        }
-        // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the
-        // user trusted the book are not the ones to show after.
-        stable["network"] = ((summary["network"] as? [String]) ?? []).sorted()
-        if let sources = stable["sources"] as? [String: Any] {
-            var normalized: [String: Any] = [:]
-            for (key, raw) in sources {
-                guard let status = raw as? [String: Any] else { continue }
-                normalized[key] = status.filter {
-                    ["key", "kind", "id", "name", "path", "linked", "state", "digest", "problem"].contains($0.key)
-                }
-            }
-            stable["sources"] = normalized
-        }
-        return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
     }
 }

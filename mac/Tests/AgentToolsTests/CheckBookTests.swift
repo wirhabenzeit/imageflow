@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowBookPages
 import ImageFlowTemplateCompiler
 import XCTest
 
@@ -312,24 +313,23 @@ final class CheckBookTests: AgentToolsTestCase {
         func missing(_ source: String, _ spread: String, _ problem: String, _ more: String = "") -> String {
             #"{"message":"m","code":"source-unavailable","source":"\#(source)","spread":"\#(spread)","problem":"\#(problem)","where":"Pages 2–3"\#(more)}"#
         }
-        let errors = Data(("[" + [missing("a", "one", "Lightroom Classic is not running."), missing("a", "two", "Lightroom Classic is not running."), missing("b", "two", "Lightroom Classic is not running."),
-                                   missing("c", "two", "The file is gone."), #"{"message":"Text overflows.","code":"text-overflow","where":"Pages 2–3"}"#].joined(separator: ",") + "]").utf8)
-        let list = try ExportReport.exportErrors(errors)
+        func findings(_ all: String...) throws -> [PrintPlan.Finding] { try JSONDecoder().decode([PrintPlan.Finding].self, from: Data(("[" + all.joined(separator: ",") + "]").utf8)) }
+        let errors = try findings(missing("a", "one", "Lightroom Classic is not running."), missing("a", "two", "Lightroom Classic is not running."), missing("b", "two", "Lightroom Classic is not running."),
+                                   missing("c", "two", "The file is gone."), #"{"message":"Text overflows.","code":"text-overflow","where":"Pages 2–3"}"#)
+        let list = ExportReport.exportErrors(errors)
         XCTAssertEqual(list.split(separator: "\n").map(String.init), ["Lightroom Classic is not running: 2 photos on 2 spreads will print from cached previews.",
                                                                       "The file is gone: 1 photo on 1 spread will print from cached previews.", "Pages 2–3 · Text overflows."])
-        let away = Data(("[" + missing("a", "one", "Lightroom Classic is not running.", #","away":"catalog""#) + "]").utf8), boxes = Data("[\(Self.empty),\(Self.empty)]".utf8)
-        let printed = try ExportReport.exportFound(errors: away, warnings: boxes, isProof: false), proof = try ExportReport.exportFound(errors: away, warnings: Data("[]".utf8), isProof: true)
+        let away = try findings(missing("a", "one", "Lightroom Classic is not running.", #","away":"catalog""#)), boxes = try findings(Self.empty, Self.empty)
+        let printed = ExportReport.exportFound(.init(warnings: boxes, errors: away), isProof: false), proof = ExportReport.exportFound(.init(warnings: [], errors: away), isProof: true)
         XCTAssertEqual(printed, " 2 warnings in Book check. 1 photo prints from a preview, on a marked page.")
         XCTAssertEqual(proof, " 1 photo prints from a preview, on a marked page.")
         // The empty boxes are one finding with its places, and the original that is elsewhere is no error.
         let book = Data(#"{"project":{"spreads":[],"files":{},"texts":{}},"photos":{}}"#.utf8)
-        let made = try await ExportReport.exportCheck(errors: away, warnings: boxes, book: book)
-        let check = try JSONSerialization.jsonObject(with: made.diagnostics) as? [[String: Any]]
+        let made = try await ExportReport.exportCheck(.init(warnings: boxes, errors: away), book: book)
         // The same findings as the rows of the app's panel.
-        let rows = try JSONSerialization.jsonObject(with: made.panel) as? [[String: Any]]
-        XCTAssertEqual(rows?.compactMap { ($0["items"] as? [Any])?.count }.reduce(0, +), 3)
-        XCTAssertEqual(check?.compactMap { $0["severity"] as? String }.contains("error"), false)
-        XCTAssertEqual((check?.first { $0["code"] as? String == "photo-box-empty" }?["occurrences"] as? [Any])?.count, 2)
-        XCTAssertEqual(check?.count, 2)
+        XCTAssertEqual(made.rows.map(\.items.count).reduce(0, +), 3)
+        XCTAssertFalse(made.findings.contains { $0.severity == "error" })
+        XCTAssertEqual(made.findings.first { $0.code == "photo-box-empty" }?.occurrences?.count, 2)
+        XCTAssertEqual(made.findings.count, 2)
     }
 }

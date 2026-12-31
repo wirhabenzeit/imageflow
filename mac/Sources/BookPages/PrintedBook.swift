@@ -7,19 +7,12 @@ public struct PrintPlan: Decodable, Sendable {
     public struct Box: Decodable, Sendable { let x: Double, y: Double, width: Double, height: Double }
     public struct Page: Decodable, Sendable { let `where`: String, trim: Box, unavailable: Bool }
     /// A finding of the book, with all that the page says of it (`Issue` of src/desktop.ts): the words of the export are made from it (`ExportReport`).
-    public struct Finding: Codable, Equatable, Sendable {
-        public enum Detail: Codable, Equatable, Sendable {
+    public struct Finding: Decodable, Equatable, Sendable {
+        public enum Detail: Decodable, Equatable, Sendable {
             case text(String), number(Double)
             public init(from decoder: Decoder) throws {
                 let value = try decoder.singleValueContainer()
                 if let number = try? value.decode(Double.self) { self = .number(number) } else { self = .text(try value.decode(String.self)) }
-            }
-            public func encode(to encoder: Encoder) throws {
-                var value = encoder.singleValueContainer()
-                switch self {
-                case .text(let text): try value.encode(text)
-                case .number(let number): try value.encode(number)
-                }
             }
         }
         public let message: String, code: String?

@@ -1,11 +1,10 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowPageChannel
 
 /// Book check's rows (src/issue-groups.ts): one for each problem of the book, with every place it occurs at.
 struct CheckRow {
-    /// `info` is only good to know: it is listed last and counted nowhere.
-    enum Level: String { case error, warning, info }
-    let key: String, level: Level, text: CheckText
+    let key: String, level: BookCheckRow.Level, text: CheckText
     var items: [Issue]
     var note: AwayNote?
 
@@ -13,7 +12,7 @@ struct CheckRow {
     static func all(_ errors: [Issue], _ warnings: [Issue]) -> [CheckRow] {
         let found = AwayNote.take(from: errors, warnings)
         var rows: [CheckRow] = [], places: [ExactString: Int] = [:]
-        for (level, issues) in [(Level.error, found.errors), (.warning, found.warnings)] {
+        for (level, issues) in [(BookCheckRow.Level.error, found.errors), (.warning, found.warnings)] {
             for issue in issues {
                 let (key, text) = CheckText.of(issue), id = level.rawValue + " " + key
                 if let place = places[ExactString(id)] { rows[place].items.append(issue) } else {
@@ -168,28 +167,23 @@ struct CheckPanel {
     /// What was drawn (`RenderProject`): its project, photos and sources.
     let book: Record
 
-    func rows(_ errors: [Issue], _ warnings: [Issue]) -> [Value] {
+    func rows(_ errors: [Issue], _ warnings: [Issue]) -> [BookCheckRow] {
         let rows = CheckRow.all(errors, warnings)
         return zip(rows, CheckRow.keys(of: rows)).map { row, keys in
             let messages = row.messages(readable)
             let items = zip(row.items, keys).map { issue, key in item(issue, key, row.place(of: issue, messages, readable)) }
-            return .record(Record(["key": .string(row.key), "level": .string(row.level.rawValue), "title": .string(row.text.title), "detail": row.text.detail.map(Value.string),
-                                   "fix": row.text.fix.map(Value.string), "messages": .list(messages.map(Value.string)), "away": row.note.map { .string($0.reason.rawValue) },
-                                   "scoped": row.note.map { scoped($0, row.items) }, "items": .list(items)]))
+            return BookCheckRow(key: row.key, level: row.level, title: row.text.title, detail: row.text.detail, fix: row.text.fix, messages: messages, away: row.note?.reason.rawValue,
+                                scoped: row.note.map { scoped($0, row.items) }, items: items)
         }
     }
     /// The title of a row about originals that are elsewhere, when only those of one spread, or of the cover, are listed.
-    private func scoped(_ note: AwayNote, _ items: [Issue]) -> Value {
-        .record(AgentFailure.record(items.compactMap(\.sheet).unique.map { sheet in (sheet, .string(AwayNote(note.reason, items.filter { $0.sheet == sheet }).text)) }))
+    private func scoped(_ note: AwayNote, _ items: [Issue]) -> [String: String] {
+        Dictionary(items.compactMap(\.sheet).unique.map { sheet in (sheet.text, AwayNote(note.reason, items.filter { $0.sheet == sheet }).text) }) { one, _ in one }
     }
-    private func item(_ issue: Issue, _ key: String, _ text: String?) -> Value {
-        let source = source(of: issue), path = issue.fields.truthy("path").map(Value.written), hasPath = path != nil
-        let file = path.map { " (" + [$0, issue["line"].map(Value.written)].compactMap { $0 }.joined(separator: ":") + ")" } ?? ""
-        return .record(Record(["key": .string(key), "spread": issue.fields.truthy("spread"), "cover": issue.fields.truthy("cover"), "page": issue.fields.truthy("page"), "box": issue.fields.truthy("box"),
-                               "element": issue.fields.truthy("element"),
-                               "source": source.map { .record(Record(["kind": .string($0.kind), "id": issue["source"], "name": .string($0.name)])) },
-                               "text": text.flatMap { $0.isEmpty ? nil : .string($0) }, "path": path.map(Value.string), "line": hasPath ? issue["line"] : nil, "column": hasPath ? issue["column"] : nil,
-                               "copy": .string(issue.text + file)]))
+    private func item(_ issue: Issue, _ key: String, _ text: String?) -> BookCheckRow.Item {
+        func said(_ key: ExactString) -> String? { issue.fields.truthy(key)?.text?.text }
+        return BookCheckRow.Item(key: key, spread: said("spread"), cover: issue.isOnCover ? true : nil, page: said("page"), box: said("box"), element: said("element"),
+                                 source: source(of: issue).map { .init(kind: $0.kind, id: issue.source?.text ?? "", name: $0.name) }, text: text.flatMap { $0.isEmpty ? nil : $0 }, copy: issue.text)
     }
 
     // MARK: Names

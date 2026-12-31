@@ -1,4 +1,4 @@
-import ImageFlowOpenBook
+@testable import ImageFlowOpenBook
 import ImageFlowPageChannel
 import XCTest
 
@@ -11,11 +11,11 @@ final class BookReportTests: XCTestCase {
     }
 
     func testFindingsFromThePageKeepWhatTheyAre() throws {
-        let diagnostics = """
-            [ { "code": "overflow", "severity": "error", "message": "The photo is larger than its box." },
-              { "severity": "warning", "message": "A text was cut.", "details": { "networkPending": "tiles.openstreetmap.org" } } ]
+        let answer = """
+            { "state": "ready", "panel": [], "diagnostics": [ { "code": "overflow", "severity": "error", "message": "The photo is larger than its box." },
+              { "severity": "warning", "message": "A text was cut.", "details": { "networkPending": "tiles.openstreetmap.org" } } ] }
             """
-        let found = try SwiftPages.findings(in: Data(diagnostics.utf8))
+        let found = try XCTUnwrap(JSONDecoder().decode(SwiftPages.Drawn.self, from: Data(answer.utf8)).report.issues)
         XCTAssertEqual(found.count, 2)
         XCTAssertEqual(found[0].code, "overflow")
         XCTAssertEqual(found[0].needsPermission, nil)
