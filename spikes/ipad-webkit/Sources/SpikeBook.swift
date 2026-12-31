@@ -44,6 +44,7 @@ final class SpikeBook {
     @ObservationIgnored var times: [String: Double] = [:]
     @ObservationIgnored private var latest: FollowerBook?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var observing: ObservationToken?
     @ObservationIgnored private var delivered = 0
 
     /// Where hidden pages are opened, and what shows the live page in place of `EditorView`: for the comparison with CEF (engines/).
@@ -76,11 +77,14 @@ final class SpikeBook {
         try FileManager.default.copyItem(at: bundled.appendingPathComponent("books/" + name), to: folder)
         let declarations = TemplatePages(hiddenPages()), rules = SwiftBookRules(template: declarations)
         // The rules ask for the declarations while the session is made, and get them once `begin` names the session.
-        let session = try await BookSession.open(folder, locations: BookLocations(books: support.appendingPathComponent("books")), rules: rules)
+        // The book is a copy in the spike's own folder, which no other program changes: the spike has nothing to report. An app would listen, and call `checkOutside()`.
+        let session = try await BookSession.open(folder, locations: BookLocations(books: support.appendingPathComponent("books")), rules: rules, outsideChanges: .reportedByHost)
         let book = SpikeBook(name, session, rules, declarations, hiddenPages(), facts: await DocumentPictures.facts(in: folder))
         func note(_ step: String) { book.times[step] = Date().timeIntervalSince(begun) * 1000 }
         note("session")
-        book.drawings.onProblem = { [weak book] in book?.events.append("problem " + $0) }
+        var observer = DrawingObserver()
+        observer.onProblem = { [weak book] in book?.events.append("problem " + $0) }
+        book.observing = book.drawings.observe(observer)
         try await book.drawings.open()
         note("drawable")
         book.sheets = try await book.queue.sheets().list.rows.map(\.id.text)
