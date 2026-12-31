@@ -1,4 +1,3 @@
-import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { visibleControls } from './controls';
 import type { TextSource } from './BoxContent';
@@ -198,7 +197,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Clicking outside applies typed values and closes.
   useEffect(() => {
     function outside(event: PointerEvent) {
-      if (paused.current || adjustsInspector(event.target) || panel.current?.contains(event.target as Node)) return;
+      if (paused.current || panel.current?.contains(event.target as Node)) return;
       latest.current(close);
     }
     document.addEventListener('pointerdown', outside, true);
@@ -338,7 +337,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     </div>
     {docked && blocked && <p role="status">{blocked}</p>}
     <fieldset disabled={!!blocked}>
-      {source && drawMenu(source.menu, source.choose)}
+      {source && drawMenu(source.menu)}
       {children}
       {render(shown)}
     </fieldset>

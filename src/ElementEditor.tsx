@@ -1,4 +1,3 @@
-import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -175,7 +174,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   latestClose.current = requestClose;
   useEffect(() => {
     const outside = (event: MouseEvent) => {
-      if (replaying.current || adjustsInspector(event.target) || inspector.current?.contains(event.target as Node) || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
+      if (replaying.current || inspector.current?.contains(event.target as Node) || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
       // A click on the element while its inline editor is still loading belongs to that editor: it must neither close
       // it nor, through the page, open it again from the start.
       if (loadingBox.current?.contains(event.target as Node)) {

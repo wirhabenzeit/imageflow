@@ -1,4 +1,3 @@
-import { adjustsInspector } from './panels';
 import { composingKey } from './editor-keys';
 import { CropBar } from './CropBar';
 import type { CropBarContent } from './CropBar';
@@ -241,7 +240,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
   // Pressing anywhere outside the photo and its toolbar deselects it; what was pressed then handles the click.
   const outside = useEffectEvent((event: PointerEvent) => {
     const target = event.target as Node;
-    if (settling || adjustsInspector(target) || window_.current?.contains(target) || controls(target)) return;
+    if (settling || window_.current?.contains(target) || controls(target)) return;
     finish();
   });
   useEffect(() => {

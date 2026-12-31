@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState }
 import { BookFrame } from './BookFrame';
 import { withDefaultCover } from './default-cover';
 import { isRenderOrigin, renderTarget } from './desktop';
-import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
+import type { BookGeometry, PresentationHost, ProjectSummary, TemplateInfo } from './desktop';
 import { hasFacingPages } from './format';
 import { presentationPage, presentationUnits, presentsCover } from './presentation-model';
 import type { PresentationUnit } from './presentation-model';
@@ -10,7 +10,9 @@ import { coverInstance } from './project';
 import { usePresentationZoom } from './usePresentationZoom';
 import type { CoverResolution } from './cover';
 
-export function Presentation({ summary, start, close, onLoadingDone, onViewChange, overviewTop = 0 }: {
+export function Presentation({ host: app, summary, start, close, onLoadingDone, onViewChange, overviewTop = 0 }: {
+  // The app around the page; none in the web viewer.
+  host?: Pick<PresentationHost, 'onCommand' | 'setPresentationSpread'>;
   summary: ProjectSummary; start: string; close: (spread: string) => void;
   // An outer opening screen can stay until the first render succeeds or fails, instead of exposing "Preparing…" meanwhile.
   onLoadingDone?: () => void;
@@ -89,10 +91,10 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
     lastZoomKey.current = { key, via, at: now };
     zoomKey(key);
   };
-  useEffect(() => window.imageflow?.onCommand((command) => {
+  useEffect(() => app?.onCommand((command) => {
     if (command === 'zoom-in') zoomOnce('+', 'menu'); else if (command === 'zoom-out') zoomOnce('-', 'menu');
-    else if (command === 'zoom-actual' || command === 'zoom-fit') zoomOnce('0', 'menu');
-  }), []);
+    else if (command === 'zoom-fit') zoomOnce('0', 'menu');
+  }), [app]);
   const focusPresentation = useEffectEvent(() => {
     const node = host.current;
     if (!covered && node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
@@ -104,7 +106,7 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
     window.addEventListener('focus', focusPresentation);
     return () => window.removeEventListener('focus', focusPresentation);
   }, []);
-  useEffect(() => { if (unit) void window.imageflow?.setPresentationSpread(unit.spread); }, [unit?.spread]);
+  useEffect(() => { if (unit) void app?.setPresentationSpread(unit.spread); }, [app, unit?.spread]);
   useEffect(() => { const timer = setTimeout(() => setActive(false), 2000); return () => clearTimeout(timer); }, [activity]);
   const key = useEffectEvent((event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>) => {
     if (event.metaKey || event.ctrlKey) return;
