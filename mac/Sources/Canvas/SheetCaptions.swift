@@ -18,20 +18,33 @@ public struct SheetCaption: Equatable {
     }
 }
 
+/// The measures of a caption, in points on screen whatever the zoom: none of them is rounded in the canvas's own points, which
+/// zoomed in are many on screen, or the caption would jump up and down while the zoom moves.
+struct CaptionMetrics: Equatable {
+    var size: CGFloat, gap: CGFloat, opacity: CGFloat
+    var height: CGFloat { size * 1.3 }
+
+    /// Zoomed out the caption shrinks with the room between two sheets. It fades before it is too small to read, and is gone.
+    init(magnification: CGFloat) {
+        size = min(11, 15 * magnification)
+        gap = min(7, 7 * magnification)
+        opacity = min(max((size - 7) / 2, 0), 1)
+    }
+}
+
 extension SheetDocumentView {
-    /// The same size on screen while zoomed in; smaller with the sheets once they are, within the room there is.
-    private var captionSize: CGFloat { min(11 / max(enclosingScrollView?.magnification ?? 1, 0.01), 18) }
+    private var captionZoom: CGFloat { max(enclosingScrollView?.magnification ?? 1, 0.01) }
 
     /// Where the caption of a sheet at `frame` goes.
     func captionFrame(above frame: CGRect) -> CGRect {
-        let height = (captionSize * 1.3).rounded(.up)
-        return CGRect(x: frame.minX, y: frame.minY - 7 - height, width: frame.width, height: height)
+        let zoom = captionZoom, metrics = CaptionMetrics(magnification: zoom), height = metrics.height / zoom
+        return CGRect(x: frame.minX, y: frame.minY - metrics.gap / zoom - height, width: frame.width, height: height)
     }
 
     func drawCaptions(_ dirtyRect: NSRect) {
         let count = min(captions.count, sheetFrames.count)
-        guard count > 0 else { return }
-        let size = captionSize
+        let zoom = captionZoom, metrics = CaptionMetrics(magnification: zoom), size = metrics.size
+        guard count > 0, metrics.opacity > 0, let context = NSGraphicsContext.current?.cgContext else { return }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         let regularAttrs: [NSAttributedString.Key: Any] = [
@@ -44,7 +57,13 @@ extension SheetDocumentView {
             let box = captionFrame(above: displayFrame(index))
             guard box.intersects(dirtyRect) else { continue }
             let caption = captions[index], selected = index == selection
-            var area = box
+            // In points on screen, from the caption's corner: text is set in whole points, which are the same at every zoom then.
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.translateBy(x: box.minX, y: box.minY)
+            context.scaleBy(x: 1 / zoom, y: 1 / zoom)
+            context.setAlpha(metrics.opacity)
+            var area = CGRect(x: 0, y: 0, width: box.width * zoom, height: metrics.height)
             if let mark = caption.mark {
                 let diameter = size * 0.62
                 (mark == .error ? NSColor.systemRed : .systemOrange).setFill()

@@ -17,6 +17,8 @@ public final class PageOutlineView: NSView {
     var outline: PageOutline? { didSet { if oldValue != outline { needsDisplay = true } } }
     /// Whether something on the page is outlined, which is then what the panels are about.
     var isBehind = false { didSet { if oldValue != isBehind { needsDisplay = true } } }
+    /// The canvas's points to one on screen, once zoomed in: the outline stays as thick, and as close to the page.
+    var unit: CGFloat = 1 { didSet { if oldValue != unit { needsDisplay = true } } }
     public override var isFlipped: Bool { true }
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -27,29 +29,32 @@ public final class PageOutlineView: NSView {
         let page = half(outline.side), accent = NSColor.controlAccentColor.withAlphaComponent(isBehind ? Self.behind : 1)
         guard outline.isSplit else {
             // One layout has the whole spread, whose outline the canvas draws: the page is marked inside it.
-            let path = NSBezierPath(rect: page.insetBy(dx: 1, dy: 1))
-            path.lineWidth = 2
+            let path = NSBezierPath(rect: page.insetBy(dx: unit, dy: unit))
+            path.lineWidth = 2 * unit
             accent.setStroke()
             path.stroke()
             return
         }
-        let facing = NSBezierPath(roundedRect: half(outline.side.opposite).insetBy(dx: -4, dy: -4), xRadius: 8, yRadius: 8)
-        facing.setLineDash([4, 3], count: 2, phase: 0)
+        let facing = NSBezierPath(roundedRect: half(outline.side.opposite).insetBy(dx: -4 * unit, dy: -4 * unit), xRadius: 8 * unit, yRadius: 8 * unit)
+        facing.lineWidth = unit
+        facing.setLineDash([4 * unit, 3 * unit], count: 2, phase: 0)
         accent.withAlphaComponent(isBehind ? Self.behind / 2 : 0.5).setStroke()
         // Only up to the page that is selected.
         NSGraphicsContext.saveGraphicsState()
-        (outline.side == .left ? NSRect(x: sheet.midX + 6, y: bounds.minY, width: bounds.maxX, height: bounds.height) : NSRect(x: bounds.minX, y: bounds.minY, width: sheet.midX - 6 - bounds.minX, height: bounds.height)).clip()
+        (outline.side == .left ? NSRect(x: sheet.midX + 6 * unit, y: bounds.minY, width: bounds.maxX, height: bounds.height) : NSRect(x: bounds.minX, y: bounds.minY, width: sheet.midX - 6 * unit - bounds.minX, height: bounds.height)).clip()
         facing.stroke()
         NSGraphicsContext.restoreGraphicsState()
-        let path = NSBezierPath(roundedRect: page.insetBy(dx: -4, dy: -4), xRadius: 8, yRadius: 8)
-        path.lineWidth = 3
+        let path = NSBezierPath(roundedRect: page.insetBy(dx: -4 * unit, dy: -4 * unit), xRadius: 8 * unit, yRadius: 8 * unit)
+        path.lineWidth = 3 * unit
         accent.setStroke()
         path.stroke()
     }
 }
 
 extension SheetDocumentView {
-    /// After the sheets were laid out, selected or moved, and once a live editor came.
+    var outlineUnit: CGFloat { 1 / max(1, enclosingScrollView?.magnification ?? 1) }
+
+    /// After the sheets were laid out, selected, moved or zoomed, and once a live editor came.
     public func showPageOutline() {
         guard let pageOutline, sheetFrames.indices.contains(selection), sheetFrames[selection].width > 0, !isAnimatingReorder else {
             pageOutlineView?.isHidden = true
@@ -60,6 +65,7 @@ extension SheetDocumentView {
         view.isHidden = false
         view.outline = pageOutline
         view.isBehind = isEditingBox
+        view.unit = outlineUnit
         let frame = sheetFrames[selection].insetBy(dx: -PageOutlineView.outset, dy: -PageOutlineView.outset)
         if view.frame != frame {
             view.frame = frame

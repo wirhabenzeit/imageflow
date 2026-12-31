@@ -92,6 +92,7 @@ extension SheetDocumentView {
     public func placeGuides() {
         let magnification = enclosingScrollView?.magnification ?? 1
         showEdited()
+        pageOutlineView?.unit = outlineUnit
         var wanted: [Int: [SheetGuide]] = [:]
         if showsGuides, !sheetFrames.isEmpty, !isAnimatingReorder {
             let near = visibleRect.insetBy(dx: 0, dy: -visibleRect.height / 2)
