@@ -101,10 +101,6 @@ extension SidebarSheetLayouts {
     public static let none = SidebarSheetLayouts(current: nil, choices: [])
 }
 
-extension SidebarBookInfo {
-    var coverIsSheet: Bool { cover == "laid-out" }
-}
-
 extension SidebarState {
     /// The book has no sheet but, perhaps, its cover.
     public var isWithoutSpreads: Bool { ids.allSatisfy { $0 == ".cover" } }

@@ -11,7 +11,6 @@ public struct StatusBarContentView: View {
 
     public let chrome: BookChromeState
     @Environment(\.platformCapabilities) private var platform
-    private let spaceName = "imageflow.statusBar"
 
     public init(chrome: BookChromeState) { self.chrome = chrome }
 
@@ -29,7 +28,6 @@ public struct StatusBarContentView: View {
         }
         .frame(height: Self.barHeight)
         .background(statusBackground)
-        .coordinateSpace(name: spaceName)
     }
 
     private var statusBackground: Color {
@@ -64,7 +62,6 @@ public struct StatusBarContentView: View {
                     }
                 }
             }
-            .measure(in: spaceName) { chrome.statusGeometry.assetsToggle = $0 }
             .padding(.trailing, 4)
 
             Divider()
@@ -76,7 +73,6 @@ public struct StatusBarContentView: View {
                     .controlSize(.small)
                     .scaleEffect(0.75)
                     .frame(width: 16, height: 16)
-                    .measure(in: spaceName) { chrome.statusGeometry.spinner = $0 }
             }
 
             if let task = chrome.activeTask {
@@ -107,7 +103,6 @@ public struct StatusBarContentView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(chrome.problem ?? "")
-                .measure(in: spaceName) { chrome.statusGeometry.statusField = $0 }
 
             if chrome.activeTask?.canCancel == true {
                 Button { chrome.onCancelTask() } label: {
@@ -139,7 +134,6 @@ public struct StatusBarContentView: View {
                 .buttonStyle(.plain)
                 .disabled(!badge.hasReport)
                 .help(badge.tooltip)
-                .measure(in: spaceName) { chrome.statusGeometry.badge = $0 }
             }
 
             if chrome.isClosedToEditing {
@@ -234,11 +228,5 @@ public struct StatusBarContentView: View {
         if badge.errorCount > 0 { return .red }
         if badge.warningCount > 0 || badge.isErrorState { return .orange }
         return .secondary
-    }
-}
-
-private extension View {
-    func measure(in coordinateSpace: String, action: @escaping (CGRect) -> Void) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(coordinateSpace)) } action: { action($0) }
     }
 }

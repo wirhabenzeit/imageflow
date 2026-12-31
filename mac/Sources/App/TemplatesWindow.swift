@@ -8,9 +8,6 @@ import UniformTypeIdentifiers
 /// Templates (src/TemplateSettings.tsx): the library that new books are made from.
 @MainActor
 final class TemplatesWindow: NSWindowController {
-    /// Checks choose the file of an export without the panel.
-    static var place: URL? { get { AppPorts.presetPlaces[.exportTemplate] } set { AppPorts.presetPlaces[.exportTemplate] = newValue } }
-
     let state = TemplatesState()
     private let templates: AppTemplates, sync: AppSync
 

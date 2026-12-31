@@ -100,16 +100,6 @@ public final class ThumbnailSidebar: NSHostingView<SidebarView> {
 
     // MARK: - For checks
 
-    /// Where the picture of the first sheet is in the window.
-    public var firstTile: NSRect { list.art(of: 0).map { convert(rect($0), to: nil) } ?? .zero }
-    /// The picture of a sheet in global top-left screen points, scrolled into view first.
-    public func artworkScreenRect(row: Int) -> [Double]? {
-        list.reveal(row)
-        layoutSubtreeIfNeeded()
-        guard let window, let art = list.art(of: row) else { return nil }
-        let place = window.convertToScreen(convert(rect(art), to: nil)), height = NSScreen.screens.first?.frame.height ?? 0
-        return [place.minX, height - place.maxY, place.width, place.height].map(Double.init)
-    }
     /// A key, as the window sends it to the list. ⌘A is the Edit menu's.
     public func press(code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags) {
         focusList()

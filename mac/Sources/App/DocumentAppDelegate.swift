@@ -172,11 +172,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     /// The Finder's Print. There is no printing yet, and AppKit would open the book to print it by itself.
     func application(_ application: NSApplication, printFiles files: [String], withSettings settings: [NSPrintInfo.AttributeKey: Any],
                      showPrintPanels: Bool) -> NSApplication.PrintReply {
-        Self.printRequests += 1
         return .printingCancelled
     }
-    /// For checks.
-    private(set) static var printRequests = 0
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
     /// A click on the Dock's icon, or the app is opened once more.

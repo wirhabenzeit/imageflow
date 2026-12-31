@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import ImageFlowSyncSetup
 import Observation
@@ -46,15 +45,6 @@ public final class BookChromeState {
         public var tooltip: String {
             isChecking ? "Checking the book…" : "Book check: click to see the findings"
         }
-    }
-
-    /// Measured geometry of key status-bar elements in the status bar's own top-left SwiftUI coordinate space.
-    public struct StatusBarGeometry: Equatable, Sendable {
-        public var assetsToggle: CGRect = .zero
-        public var statusField: CGRect = .zero
-        public var spinner: CGRect = .zero
-        public var badge: CGRect = .zero
-        public init() {}
     }
 
     // MARK: - Status bar state
@@ -108,29 +98,10 @@ public final class BookChromeState {
     public var canExportProof = false
     public var canPresent = false
 
-    // MARK: - Measured layout (for Mac test hooks & popover anchoring)
-
-    @ObservationIgnored public var statusGeometry = StatusBarGeometry()
-
     // MARK: - Actions
 
-    @ObservationIgnored public var onToggleSidebar: () -> Void = {}
-    @ObservationIgnored public var onChooseSidebarMode: (PanelMode) -> Void = { _ in }
-    @ObservationIgnored public var onToggleInspector: () -> Void = {}
-    @ObservationIgnored public var onChooseInspectorMode: (PanelMode) -> Void = { _ in }
     @ObservationIgnored public var onToggleAssets: () -> Void = {}
     @ObservationIgnored public var onChooseAssetsMode: (PanelMode) -> Void = { _ in }
-    @ObservationIgnored public var onUndo: () -> Void = {}
-    @ObservationIgnored public var onRedo: () -> Void = {}
-    @ObservationIgnored public var onZoomOut: () -> Void = {}
-    @ObservationIgnored public var onZoomFit: () -> Void = {}
-    @ObservationIgnored public var onZoomIn: () -> Void = {}
-    @ObservationIgnored public var onExportClick: () -> Void = {}
-    @ObservationIgnored public var onExportContent: () -> Void = {}
-    @ObservationIgnored public var onExportCover: () -> Void = {}
-    @ObservationIgnored public var onExportProof: () -> Void = {}
-    @ObservationIgnored public var onPresent: () -> Void = {}
-    @ObservationIgnored public var onToggleFocusMode: () -> Void = {}
     @ObservationIgnored public var onCancelTask: () -> Void = {}
     @ObservationIgnored public var onShowFindings: () -> Void = {}
     @ObservationIgnored public var onShowAgents: () -> Void = {}

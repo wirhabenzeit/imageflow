@@ -262,16 +262,6 @@ public final class AssetHeaderState {
     public var tabTitles: [String] { tabs.map(\.label) }
     public var chipTitles: [String] { chips.map { $0.label + "  ×" } }
 
-    public var barButtonTitles: [String] {
-        var result: [String] = []
-        if showsTitles {
-            result.append("Filter")
-            if showsNewText { result.append("New Text") }
-            result.append("Import…")
-        }
-        return result
-    }
-
     func tabLabel(_ name: String, kind: AssetKind, includeCounts: Bool) -> String {
         guard includeCounts else { return name }
         let narrowed = list.filter(of: kind).isActive || !list.searchText.isEmpty, total = list.totalCount(of: kind)

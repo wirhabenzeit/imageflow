@@ -56,9 +56,9 @@ struct AppPorts {
 // MARK: - The app's own
 
 extension AppPorts {
-    /// The panels, alerts and programs of the Mac. In a check nobody answers a panel, and nothing is opened: `presetPlaces` answers, and `handed` has what would have been.
+    /// The panels, alerts and programs of the Mac. In a check nobody answers a panel, and nothing is opened: `handed` has what would have been.
     static let live = AppPorts(chooseFolder: { asked, window, answer in
-        if BookJobs.automated { return answer(presetPlaces[asked.purpose].map { [$0] }) }
+        if BookJobs.automated { return answer(nil) }
         let panel = NSOpenPanel()
         if let title = asked.title { panel.title = title }
         (panel.message, panel.prompt) = (asked.message, asked.prompt)
@@ -66,7 +66,7 @@ extension AppPorts {
         if !asked.types.isEmpty { panel.allowedContentTypes = asked.types }
         panel.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answer(response == .OK ? panel.urls : nil) } }
     }, chooseSavePlace: { asked, window, answer in
-        if BookJobs.automated { return answer(presetPlaces[asked.purpose]) }
+        if BookJobs.automated { return answer(nil) }
         let panel = NSSavePanel()
         (panel.title, panel.prompt, panel.nameFieldStringValue) = (asked.title, asked.prompt, asked.name)
         if !asked.types.isEmpty { panel.allowedContentTypes = asked.types }
@@ -83,9 +83,7 @@ extension AppPorts {
         alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answer(response) } }
     })
 
-    /// The checks of mac/checks answer panels with these: `WelcomeWindow.place` and its like set them (DocumentTestControl.swift).
-    static var presetPlaces: [Purpose: URL] = [:]
-    /// For those checks: what was handed to other programs, or would have been.
+    /// For checks: what was handed to other programs, or would have been.
     private(set) static var handed: [String] = []
     static func note(_ what: String) { handed.append(what) }
 }
