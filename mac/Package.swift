@@ -17,8 +17,8 @@ let package = Package(
         // What a future iPad app would share, to build for the iOS simulator as a whole. This is the list of the portable modules, and the only one:
         // mac/check-ios.mjs reads it and builds the scheme of this name. Nothing of the Electron app is in it: the Mac adds that (mac/Sources/App/DocumentLaunch+Legacy.swift).
         .library(name: "ImageFlowPortable", targets: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowBookRules", "ImageFlowBookDocument",
-            "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
-            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary", "ImageFlowWebPages"]),
+            "ImageFlowEditing", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
+            "ImageFlowSyncSetup", "ImageFlowSyncConnection", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary", "ImageFlowWebPages"]),
     ],
     targets: [
         .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookDocument", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
