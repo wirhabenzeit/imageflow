@@ -11,7 +11,7 @@ import type { PublishedRelease } from '../src/update-feed';
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { appOfTag, appOfVersion, releaseAssets, maintenanceBranch, branchOfApp, appOfBranch, compareVersions } = await load('scripts/release-app.mjs');
-const { requireReleaseFiles, previousTag, publishDraft } = await load('scripts/release-draft.mjs');
+const { requireReleaseFiles, previousTag, publishDraft, notesFile } = await load('scripts/release-draft.mjs');
 const { releaseBranch, requireVersionOfBranch } = await load('scripts/release-branch.mjs');
 const { publishRelease } = await load('scripts/release-publish.mjs');
 const { generateUpdateFeeds } = await load('scripts/generate-update-feeds.mjs');
@@ -88,14 +88,17 @@ test('the notes of a release start at the release before it of the same app', as
   assert.equal(await previousTag('v1.1.1', pages), 'v1.1.0');
   await assert.rejects(previousTag('v1.1.1', async (path: string) => path.endsWith('page=1') ? pages(path) : { status: 503 }), /Release listing failed with HTTP 503\. No release was created/);
   // What `gh release create` is told.
-  const created = async (tag: string) => {
+  const created = async (tag: string, notes?: string) => {
     let args: string[] = [];
-    await publishDraft({ tag, prerelease: false, files: ['one.zip'] }, async (path: string) => path.includes('/tags/') ? { status: 404 } : listed(published.filter(([name]) => name !== tag))(path),
+    await publishDraft({ tag, prerelease: false, files: ['one.zip'], notes }, async (path: string) => path.includes('/tags/') ? { status: 404 } : listed(published.filter(([name]) => name !== tag))(path),
       async (_: string, given: string[]) => { if (given[1] === 'create') args = given; return { stdout: JSON.stringify({ isDraft: true, url: 'draft', assets: [{ name: 'one.zip' }] }) }; });
     return args.join(' ');
   };
   assert.match(await created('v1.1.1'), /--generate-notes --notes-start-tag v1\.1\.0 --title/);
-  assert.match(await created('v1.2.0-beta.1'), /--generate-notes --title/);
+  assert.match(await created('v1.2.0-beta.1'), /--verify-tag --generate-notes --title/);
+  // Notes written by hand come above the generated ones.
+  assert.equal(notesFile('v1.2.0'), 'docs/release-notes/1.2.0.md');
+  assert.match(await created('v1.2.0', notesFile('v1.2.0')), /--verify-tag --notes-file docs\/release-notes\/1\.2\.0\.md --generate-notes /);
 });
 
 test('a draft gets exactly the files of its app', () => {

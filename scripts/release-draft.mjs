@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { run } from './verify-mac-signing.mjs';
@@ -47,14 +48,17 @@ export async function previousTag(tag, request) {
   return earlier.sort((a, b) => compareVersions(b.slice(1), a.slice(1)))[0];
 }
 
-export async function publishDraft({ tag, prerelease, files }, request, execute = run) {
+/** What is written by hand for the people who update, above the list of pull requests that GitHub makes: that list alone is what the updater shows otherwise. */
+export const notesFile = (tag) => 'docs/release-notes/' + tag.slice(1) + '.md';
+
+export async function publishDraft({ tag, prerelease, files, notes }, request, execute = run) {
   const existing = await findRelease(tag, request);
   if (existing) {
     assert.equal(existing.draft, true, 'Refusing to modify a published release.');
     await execute('gh', ['release', 'upload', tag, ...files, '--clobber']);
   } else {
     const previous = await previousTag(tag, request);
-    await execute('gh', ['release', 'create', tag, ...files, '--draft', '--verify-tag', '--generate-notes', ...(previous ? ['--notes-start-tag', previous] : []), '--title', 'ImageFlow ' + tag, ...(prerelease ? ['--prerelease'] : [])]);
+    await execute('gh', ['release', 'create', tag, ...files, '--draft', '--verify-tag', ...(notes ? ['--notes-file', notes] : []), '--generate-notes', ...(previous ? ['--notes-start-tag', previous] : []), '--title', 'ImageFlow ' + tag, ...(prerelease ? ['--prerelease'] : [])]);
   }
   const { stdout } = await execute('gh', ['release', 'view', tag, '--json', 'isDraft,url,assets']);
   const release = JSON.parse(stdout);
@@ -71,7 +75,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   assert.match(repo ?? '', /^[\w.-]+\/[\w.-]+$/, 'GH_REPO must identify the release repository.');
   assert.ok(process.env.GH_TOKEN, 'GH_TOKEN is required for authenticated draft lookup.');
   const base = process.env.GITHUB_API_URL || 'https://api.github.com';
-  const url = await publishDraft({ ...info, files }, async (path) => {
+  const notes = notesFile(info.tag);
+  const url = await publishDraft({ ...info, files, notes: existsSync(notes) ? notes : undefined }, async (path) => {
     const response = await fetch(base + '/repos/' + repo + path, {
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + process.env.GH_TOKEN }, redirect: 'error',
     });
