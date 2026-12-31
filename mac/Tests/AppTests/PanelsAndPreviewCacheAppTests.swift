@@ -60,7 +60,7 @@ class DrawnBookTestCase: AppTestCase {
     func isLive(_ book: BookWindowController) -> Bool { book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
     /// Every sheet has a picture of the book as it is now, and nothing is being drawn.
     func isDrawn(_ book: BookWindowController) -> Bool {
-        book.previewTask == nil && book.changesToShow.isEmpty && book.workspace.dirtyIDs.isEmpty && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable)
+        book.previewTask == nil && !book.previews.hasChangesToDraw && book.workspace.dirtyIDs.isEmpty && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable)
     }
     func drawn(_ book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await wait(for: "the live sheet and all previews", within: 120, file: file, line: line) { isLive(book) && isDrawn(book) }

@@ -77,17 +77,12 @@ final class StatusBarView: NSView {
     var syncTitle: String { chrome.syncWords?.label ?? "" }
     @objc func clickSync() { chrome.onClickSync() }
 
-    /// The work the spinner stands for: an editor being opened or closed, a preview pass, or a layout batch.
-    static func workInProgress(_ book: BookWindowController) -> Bool {
-        book.pending != nil || book.previewTask != nil || book.renderingLayoutKey != nil
-    }
-
     /// Reads the book into `BookChromeState`: the spinner while work runs, the export's task, the check badge,
     /// the selected spread's position, and sync wording.
     func refreshState(from book: BookWindowController) {
         let jobs = book.jobs
         let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
-        let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
+        let busy = book.isDrawing || (jobs.exporting && task == nil)
 
         if chrome.isBusy != busy { chrome.isBusy = busy }
         let activeTask = task.map {
@@ -122,7 +117,7 @@ final class StatusBarView: NSView {
         DockProgress.show(dock + " originals", moving.map { ($0.done, $0.total) })
         if chrome.syncWords != book.sync?.words { chrome.syncWords = book.sync?.words }
         let sheets = book.canvas.document.sheets.count
-        let spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+        let spreadPosition = sheets > 0 ? "Spread \(min(book.editorBridge.requested, sheets - 1) + 1) of \(sheets)" : ""
         if chrome.spreadPosition != spreadPosition { chrome.spreadPosition = spreadPosition }
     }
 

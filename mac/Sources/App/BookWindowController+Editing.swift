@@ -20,8 +20,8 @@ extension BookWindowController {
         book.willEdit = { [weak self] operations in
             guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
             self.hasSelectedSinceEdit = false
-            guard let spread = self.selectedSpread else { return }
-            if operations?.contains(where: { $0.isAbout(ExactString(spread)) }) ?? self.pageHasEditor { self.revealSelection() }
+            guard let spread = self.editorBridge.selectedSpread else { return }
+            if operations?.contains(where: { $0.isAbout(ExactString(spread)) }) ?? self.editorBridge.pageHasEditor { self.revealSelection() }
         }
         book.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
         book.releaseTexts = { [weak self] in self?.textEditors.release() }
@@ -38,8 +38,8 @@ extension BookWindowController {
         }
         book.onNotice = { [weak self] in self?.report($0) }
         book.askConversion = { [weak self] book in
-            while let self, !self.bookWindow.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !self.coordinator.isClosing else { return nil }
+            while let self, !self.bookWindow.isVisible, !self.editorBridge.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, !self.editorBridge.coordinator.isClosing else { return nil }
             return await self.conversionQuestion.ask(book, called: (self.document as? BookDocument)?.shownTitle ?? self.bookWindow.title, in: self.bookWindow)
         }
         book.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
@@ -53,7 +53,7 @@ extension BookWindowController {
 
         panels.onDrawing = { [weak self] in self?.show($0) }
         panels.onNews = { [weak self] news in
-            guard let self, !self.coordinator.isClosing else { return }
+            guard let self, !self.editorBridge.coordinator.isClosing else { return }
             if news == .template || news == .names { self.refreshSheets() }
             if news == .template || news == .tiles && self.inspector.needsLayoutsForTiles { self.refreshLayouts() }
             if news == .template || news == .marks { self.refreshInspector() }
@@ -64,8 +64,8 @@ extension BookWindowController {
         var sites = SitesObserver()
         sites.ask = { [weak self] sites in
             // The template can be read before the window is there.
-            while let self, !self.bookWindow.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !self.coordinator.isClosing else { return false }
+            while let self, !self.bookWindow.isVisible, !self.editorBridge.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, !self.editorBridge.coordinator.isClosing else { return false }
             return await self.trustQuestion.ask(sites, in: self.bookWindow)
         }
         sites.onNotice = { [weak self] in self?.report($0) }
@@ -73,12 +73,12 @@ extension BookWindowController {
         pictures.onProgress = { [weak self] in self?.jobs.previewProgress(done: $0?.done, total: $0?.total) }
         var drawings = DrawingObserver()
         drawings.onProblem = { [weak self] message in
-            guard let self, !self.coordinator.isClosing else { return }
+            guard let self, !self.editorBridge.coordinator.isClosing else { return }
             self.report(message)
             QuietChecks.beep()
         }
         drawings.onMended = { [weak self] message in
-            guard let self, !self.coordinator.isClosing, self.statusText == message else { return }
+            guard let self, !self.editorBridge.coordinator.isClosing, self.statusText == message else { return }
             self.report("Loaded the book as it changed on disk.")
         }
         otherObservations = [editing.sites.observe(sites), editing.drawings.observe(drawings)] + [editing.pictures?.observe(pictures)].compactMap { $0 }
@@ -86,7 +86,7 @@ extension BookWindowController {
         // What was being written into an original outside the book when the app ended.
         Task { [weak self, editing] in
             for recovery in await editing.recoverLinkedTexts() {
-                guard let self, !self.coordinator.isClosing else { return }
+                guard let self, !self.editorBridge.coordinator.isClosing else { return }
                 if case .changed = recovery { self.alertSheet("A text was not saved", detail: recovery.words) } else { self.report(recovery.words) }
             }
         }
@@ -133,10 +133,10 @@ extension BookWindowController {
     /// `always`: also asks a page that has told of nothing: it may have a moment ago.
     func settlePage(always: Bool = false) async -> String? {
         var isAsked = false
-        while let page, page.isConnected, pageHasEditor || pageHasEdits || always && !isAsked {
+        while let page = editorBridge.page, page.isConnected, editorBridge.pageHasEditor || editorBridge.pageHasEdits || always && !isAsked {
             isAsked = true
             await withCheckedContinuation { continuation in page.afterActions { continuation.resume() } }
-            let hasWork = pageHasEditor || pageHasEdits
+            let hasWork = editorBridge.pageHasEditor || editorBridge.pageHasEdits
             do {
                 // A page that hangs, or never gets its book, is not to keep a window open that has nothing to lose.
                 _ = try await page.request(PageAsksFinishEditing(), timeout: .seconds(hasWork ? 30 : 3), mustGo: true)
@@ -175,10 +175,9 @@ extension BookWindowController {
     /// The previews of these sheets are out of date (nil: all). They are drawn again once whoever draws them has the book, by its number.
     private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
         jobs.bookOutdated()
-        changesToShow.append((number, sheets))
-        workspace.markDirty(sheets)
+        previews.bookChanged(number, sheets)
         refreshChrome()
-        guard !coordinator.isClosing else { return }
+        guard !editorBridge.coordinator.isClosing else { return }
         lastChange = number
         // What is said of the selected sheet stays as it is after an edit of another one.
         let scope = workspace.refreshScope(for: sheets, concernsSources: concernsSources)
@@ -200,7 +199,7 @@ extension BookWindowController {
     }
     private func show(_ sheets: ShownSheets) {
         // Before the window has the book, and after it had a later one.
-        guard !coordinator.isClosing, let before = workspace.sheets, sheets.number >= workspace.shownSheets?.number ?? 0 else { return }
+        guard !editorBridge.coordinator.isClosing, let before = workspace.sheets, sheets.number >= workspace.shownSheets?.number ?? 0 else { return }
         let page = workspace.requestedPage
         jobs.note(revision: nil, info: sheets.info)
         showSheetWidth()
@@ -208,16 +207,16 @@ extension BookWindowController {
         if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number, for: observation), !hasSelectedSinceEdit { sheetToSelect = id }
         if sheets.state != before {
             // The pass that draws the first preview has the sheets there were.
-            if isOther, canvas.document.sheets.isEmpty || ids.isEmpty { previewTask?.cancel() }
+            if isOther, canvas.document.sheets.isEmpty || ids.isEmpty { previews.previewTask?.cancel() }
             arrange(sheets, dirty: [], placeholder: isOther ? placeholderSize(of: sheets.info) : nil, animated: true)
         } else { workspace.show(sheets) }
-        showPageOutline()
+        editorBridge.showPageOutline()
         findPreviews()
-        if let drawing = panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { refreshPreviewsSoon() }
+        if let drawing = panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { previews.drawOutdatedSoon() }
         // A sheet that has a layout for each page now, or one for both, is another place too.
         followPage()
         if isOther || workspace.requestedPage != page { refreshSheetPanels() }
-        advance()
+        editorBridge.advance()
         if let id = sheetToSelect, let index = ids.firstIndex(of: id) {
             sheetToSelect = nil
             // This is no choice of the user's: the next of several edits may select another sheet.
@@ -238,31 +237,29 @@ extension BookWindowController {
 
     /// The book has been drawn, with everything up to the changes the drawing knows of.
     func show(_ drawing: ShownDrawing) {
-        guard !coordinator.isClosing, let ids = workspace.sheets?.ids else { return }
+        guard !editorBridge.coordinator.isClosing, let ids = workspace.sheets?.ids else { return }
         if BookJobs.automated { changesHeard.append(drawing.redraw.map { $0.sorted() as Any } ?? "all") }
-        var dirty = drawing.redraw
-        for change in changesToShow where change.number <= drawing.number { dirty = change.sheets.flatMap { dirty?.union($0) } }
-        changesToShow.removeAll { $0.number <= drawing.number }
+        let dirty = previews.bookDrawn(drawing.number, redraw: drawing.redraw)
         // Of a book whose sheets are not listed yet some may be new. Those that are gone go when they are.
         let isListed = drawing.number <= workspace.shownSheets?.number ?? 0
         workspace.markDirty(dirty.map { isListed ? $0.intersection(ids) : $0 })
         findPreviews()
         jobs.note(revision: drawing.id, info: nil, isEdit: drawing.followsEdit)
-        coordinator.bookLoaded()
+        editorBridge.coordinator.bookLoaded()
         if canvas.document.sheets.isEmpty {
             // The pass that draws the first preview is not begun again: pictures that come a moment after the book opened leave it mostly as it was.
-            if previewTask != nil { changedBeforeShown = true } else if !ids.isEmpty { drawFirstPreviews() }
-        } else if drawing.followsEdit { refreshPreviewsSoon() } else { drawOutdatedPreviews() }
+            if previews.previewTask != nil { previews.changedBeforeShown = true } else if !ids.isEmpty { drawFirstPreviews() }
+        } else if drawing.followsEdit { previews.drawOutdatedSoon() } else { previews.drawOutdated() }
         // An edit has had its panels read when it was heard of. With another template or other sites everything is.
         if !drawing.followsEdit || workspace.refreshScope(for: drawing.redraw, concernsSources: false).inspector { refreshSheetPanels() }
         if !drawing.followsEdit { refreshBookSettings() }
-        advance()
+        editorBridge.advance()
     }
     /// Which of the sheets on show the newest drawing has, and where. The others keep the preview or the placeholder they have.
     func findPreviews() {
         workspace.show(previews: panels.drawing?.previews ?? [:], of: panels.drawing?.id)
         let urls = workspace.previewURLs
-        coordinator.undrawn = Set(urls.indices.filter { urls[$0].isEmpty })
+        editorBridge.coordinator.undrawn = Set(urls.indices.filter { urls[$0].isEmpty })
     }
 
     /// The book is drawn for the first time in this window.
@@ -279,27 +276,13 @@ extension BookWindowController {
     }
     /// The first preview gives the canvas its sheets. A book that has just got a sheet more waits for the drawing with that one.
     func drawFirstPreviews() {
-        if !coordinator.undrawn.isEmpty, let sheets = workspace.shownSheets {
+        if !editorBridge.coordinator.undrawn.isEmpty, let sheets = workspace.shownSheets {
             arrange(sheets, dirty: nil, placeholder: placeholderSize(of: sheets.info))
-            return select(requested)
+            return editorBridge.select(editorBridge.requested)
         }
-        beginPreviewPass(workspace.previewURLs, first: requested)
+        previews.beginPreviewPass(workspace.previewURLs, first: editorBridge.requested)
     }
 
-    /// Draws the sheets that are out of date once edits pause: a slider makes many.
-    func refreshPreviewsSoon() {
-        previewsDue?.cancel()
-        let due = DispatchWorkItem { [weak self] in self?.drawOutdatedPreviews() }
-        previewsDue = due
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: due)
-    }
-    /// Draws the sheets that are out of date or have no preview, from the book as it is now.
-    func drawOutdatedPreviews() {
-        let previews = workspace.sheetIDs.map(workspace.preview(of:)), shown = canvas.document.sheets
-        guard !coordinator.isClosing, previews.count == shown.count else { return }
-        let dirty = Set(previews.indices.filter { !previews[$0].url.isEmpty && (previews[$0].isDirty || !shown[$0].isReadable) })
-        if !dirty.isEmpty { beginPreviewPass(previews.map(\.url), first: min(requested, previews.count - 1), refreshing: dirty) }
-    }
     private func refreshAssetsSoon() {
         // One that waits already takes this in. Put off each time, it would never come while pictures arrive.
         guard assetsDue == nil else { return }
@@ -334,7 +317,7 @@ extension BookWindowController {
     }
     /// Reads the settings of the whole book, whatever sheet is selected, and in a book without any.
     func refreshBookSettings() {
-        guard !coordinator.isClosing else { return }
+        guard !editorBridge.coordinator.isClosing else { return }
         let panels = self.panels, reading = workspace.read(.bookSettings)
         Task { [weak self] in
             guard let answer = try? await panels.bookSettings(), let self, self.workspace.takes(reading) else { return }
@@ -347,7 +330,7 @@ extension BookWindowController {
         refreshInspector()
     }
     /// The workspace knows which page of the sheet is selected. If it is another one than before, the panels are to be read for it.
-    func followPage() { workspace.request(page: selectedPage) }
+    func followPage() { workspace.request(page: editorBridge.selectedPage) }
     /// The Inspector is about something else on the same sheet: answers that were on their way are not taken any more, so what they were asked for is read again.
     func readUnsettledPanels() {
         if !workspace.isSettled(.layouts) { refreshLayouts() }
@@ -374,7 +357,7 @@ extension BookWindowController {
         (isReadingAssets, assetsOutdated) = (true, false)
         Task { [weak self] in
             let state = await source.state()
-            guard let self, !self.coordinator.isClosing else { return }
+            guard let self, !self.editorBridge.coordinator.isClosing else { return }
             self.isReadingAssets = false
             if let state, state != self.assets { self.apply(assets: state) }
             if self.assetsOutdated { self.refreshAssetsSoon() }
@@ -471,7 +454,7 @@ extension BookWindowController {
             default:
                 guard let direction = SpreadDirection(command) else { return refuseUnsupported() }
                 // The canvas goes along with the sheet on show. Left behind, it would show whatever now stands there.
-                if let ids = workspace.sheets?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }
+                if let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) { sheetToSelect = ids[editorBridge.requested] }
                 if await editing.edit([.moveSpreads(spreads, to: direction)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
                 sheetToSelect = nil
             }

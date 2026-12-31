@@ -17,6 +17,25 @@ struct JobProgress: Equatable {
     var cancel: Bool? = nil
 }
 
+/// What `BookJobs` asks of its window.
+@MainActor
+protocol JobsHost: AnyObject {
+    /// The user has something open on the page, or is typing or dragging there.
+    var isEditingInPage: Bool { get }
+    /// The editor opens or leaves a sheet, or pictures are drawn: a check that nobody asked for waits for that.
+    var isDrawing: Bool { get }
+    /// The book is open, and is not being closed.
+    var isBookOpen: Bool { get }
+    /// Enters what is being typed. Otherwise says why not, which the user has been told.
+    func settleForJob(isAskedFor: Bool) async -> String?
+    /// No version of another Mac comes into the book while it is printed.
+    func holdSyncBack() async
+    func showCheck(scope: String?)
+    func report(_ message: String)
+    func chromeChanged()
+    func refreshChrome()
+}
+
 // MARK: - The jobs
 
 /// The window's two background jobs, both run beside the editor, by `SwiftPages+Jobs`: the print export
@@ -24,23 +43,26 @@ struct JobProgress: Equatable {
 /// the status bar's badge.
 @MainActor
 final class BookJobs {
-    private unowned let book: BookWindowController
+    private unowned let host: any JobsHost
+    private let workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow
     /// UI checks never open panels or alerts that would wait for a person.
     static let automated = CheckMode.isOn
 
-    init(book: BookWindowController) { self.book = book }
+    init(host: any JobsHost, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
+        (self.host, self.workspace, self.editing, self.bookWindow) = (host, workspace, editing, bookWindow)
+    }
 
-    private(set) var info: BookInfo? { didSet { book.chromeChanged() } }
+    private(set) var info: BookInfo? { didSet { host.chromeChanged() } }
 
     // MARK: Export
 
     enum ExportPhase { case idle, rendering, reviewing, saving }
-    private(set) var phase: ExportPhase = .idle { didSet { book.chromeChanged() } }
-    private(set) var progress: JobProgress? { didSet { book.chromeChanged() } }
+    private(set) var phase: ExportPhase = .idle { didSet { host.chromeChanged() } }
+    private(set) var progress: JobProgress? { didSet { host.chromeChanged() } }
     /// The previews of photos without a file (Apple Photos, Lightroom) that are being fetched; nil once none are. The status bar shows it while no export or check shows its own.
-    private(set) var previewsLoading: JobProgress? { didSet { book.chromeChanged() } }
+    private(set) var previewsLoading: JobProgress? { didSet { host.chromeChanged() } }
     /// The files that are being copied into the book.
-    var importing: JobProgress? { didSet { book.chromeChanged() } }
+    var importing: JobProgress? { didSet { host.chromeChanged() } }
     private var destination: URL?
     private var cancelRequested = false
     private var exportTask: Task<Void, Never>?
@@ -50,9 +72,9 @@ final class BookJobs {
 
     /// An export may start: the book is open and no other export runs. The cover PDF needs a cover.
     func canExport(cover: Bool) -> Bool {
-        guard !exporting, book.coordinator.ready, !book.coordinator.isClosing,
+        guard !exporting, host.isBookOpen,
               info != nil else { return false }
-        return cover ? info?.hasCover == true : book.workspace.sheets?.isWithoutSpreads != true
+        return cover ? info?.hasCover == true : workspace.sheets?.isWithoutSpreads != true
     }
 
     /// Asks where to save a design proof and how (or uses `preset`, which a check passes), and makes it.
@@ -64,7 +86,7 @@ final class BookJobs {
         let panel = savePanel("Export Proof", " - Proof"), accessory = NSHostingView(rootView: ProofOptionsView(state: options))
         accessory.setFrameSize(accessory.fittingSize)
         panel.accessoryView = accessory
-        panel.beginSheetModal(for: book.bookWindow) { [weak self] response in
+        panel.beginSheetModal(for: bookWindow) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.begin(proof: options, url: url) }
         }
@@ -90,8 +112,8 @@ final class BookJobs {
         guard canExport(cover: false) else { return }
         proofChoices = options.choices
         start(url, "Laying out proof…")
-        exportTask = Task { [weak self, editing = book.editing] in await self?.proof(editing, options, to: url) }
-        book.refreshChrome()
+        exportTask = Task { [weak self, editing] in await self?.proof(editing, options, to: url) }
+        host.refreshChrome()
     }
     private func start(_ url: URL, _ stage: String) {
         destination = url
@@ -106,7 +128,7 @@ final class BookJobs {
         guard canExport(cover: cover) else { QuietChecks.beep(); return }
         if let preset { begin(cover: cover, url: preset); return }
         let panel = savePanel(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "")
-        panel.beginSheetModal(for: book.bookWindow) { [weak self] response in
+        panel.beginSheetModal(for: bookWindow) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.begin(cover: cover, url: url) }
         }
@@ -115,8 +137,8 @@ final class BookJobs {
     private func begin(cover: Bool, url: URL) {
         guard canExport(cover: cover) else { return }
         start(url, cover ? "Rendering cover…" : "Preparing export…")
-        exportTask = Task { [weak self, editing = book.editing] in await self?.export(editing, cover: cover, to: url) }
-        book.refreshChrome()
+        exportTask = Task { [weak self, editing] in await self?.export(editing, cover: cover, to: url) }
+        host.refreshChrome()
     }
 
     /// Stops a running render.
@@ -125,7 +147,7 @@ final class BookJobs {
         cancelRequested = true
         progress = JobProgress(text: "Cancelling…")
         exportTask?.cancel()
-        book.refreshChrome()
+        host.refreshChrome()
     }
 
     /// The template may not reach its sites any more. The pages of an export or a check that runs could go on doing so: both end (docs/decisions/0006).
@@ -136,7 +158,7 @@ final class BookJobs {
         }
         let again = checks.withdrawn()
         stopUselessCheck()
-        book.editing.pages.endJobs()
+        editing.pages.endJobs()
         if again { runCheck() }
     }
     private var isWithdrawn = false
@@ -150,7 +172,7 @@ final class BookJobs {
     private func mayExport(_ errors: [PrintPlan.Finding]) async -> Bool {
         phase = .reviewing
         progress = nil
-        return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.bookWindow)
+        return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)
     }
 
     /// The whole export, up to the saved PDF.
@@ -194,11 +216,11 @@ final class BookJobs {
                                                                                                      saved: (PrintedBook.Finished) async -> Void)) async {
         defer {
             exportTask = nil
-            book.refreshChrome()
+            host.refreshChrome()
         }
         do {
-            await book.sync?.holdBack()
-            if let problem = await book.settleForJob() { return finish("Export failed: \(problem)", alert: problem) }
+            await host.holdSyncBack()
+            if let problem = await host.settleForJob(isAskedFor: true) { return finish("Export failed: \(problem)", alert: problem) }
             let (copy, draw, saved) = try await prepared()
             defer { copy.end() }
             let (pdf, found) = try await draw()
@@ -208,7 +230,7 @@ final class BookJobs {
             try Task.checkCancellation()
             phase = .saving
             progress = JobProgress(text: "Saving PDF…")
-            book.refreshChrome()
+            host.refreshChrome()
             try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
             await saved(found)
             lastOutcome = "saved:" + place.path
@@ -239,19 +261,19 @@ final class BookJobs {
         progress = nil
         destination = nil
         cancelRequested = false
-        book.report(notice)
+        host.report(notice)
         if let message, !Self.automated {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The PDF could not be exported"
             alert.informativeText = message
-            alert.beginSheetModal(for: book.bookWindow)
+            alert.beginSheetModal(for: bookWindow)
         }
     }
 
     // MARK: Check
 
-    private var checks = CheckOrder<String, BookReport>() { didSet { book.chromeChanged() } }
+    private var checks = CheckOrder<String, BookReport>() { didSet { host.chromeChanged() } }
     /// The last finished report; nil until the first check ends.
     var report: CheckReport? { checks.report?.report }
     var rows: [BookCheckRow] { checks.report?.rows ?? [] }
@@ -303,39 +325,38 @@ final class BookJobs {
         // Asked first: whatever sets `checks` has the bars read again, which comes back here.
         let now = ProcessInfo.processInfo.systemUptime
         if isHeldBack { return }
-        guard checks.isDue(at: now), book.coordinator.ready, !book.coordinator.isClosing,
-              !StatusBarView.workInProgress(book), let run = checks.beginDue(at: now) else { return }
+        guard checks.isDue(at: now), host.isBookOpen,
+              !host.isDrawing, let run = checks.beginDue(at: now) else { return }
         // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
-        Task { [book] in await check(run); withExtendedLifetime(book) {} }
+        Task { [host] in await check(run); withExtendedLifetime(host) {} }
     }
 
     /// A check first ends what is being typed. One that nobody asked for waits until the user is done, and ends nothing in the page.
-    private var isHeldBack: Bool { book.isEditingInPage }
+    private var isHeldBack: Bool { host.isEditingInPage }
 
     /// The check the user asks for.
     func runCheck() {
         guard let run = checks.beginByHand() else { return }
         stopUselessCheck()
         // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
-        Task { [book] in await check(run); withExtendedLifetime(book) {} }
+        Task { [host] in await check(run); withExtendedLifetime(host) {} }
     }
 
     /// Check Book, and Check This Spread with its sheet's ID: the panel shows, and says how far the check is.
     func checkByHand(scope: String? = nil) {
         runCheck()
-        book.check.show(scope: scope)
+        host.showCheck(scope: scope)
     }
 
     private func check(_ run: CheckRun) async {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
-        let editing = book.editing
         if let report = await editing.drawings.templateReport() { return checkEnded(run, BookReport(report)) }
         guard checks.isRunning(run) else { return }
         // The user has begun to edit since.
         if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
         // An edit of the page that comes after this makes the next check due.
-        if await book.settleForJob(isAskedFor: run.byHand) != nil { return checkEnded(run, nil) }
+        if await host.settleForJob(isAskedFor: run.byHand) != nil { return checkEnded(run, nil) }
         // What was still being typed is in the book now.
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
@@ -348,7 +369,7 @@ final class BookJobs {
         checkRequest = (run, { task.cancel() })
         checkEnded(run, await task.value)
     }
-    private func checkedState() async -> String? { await book.editing.drawings.checkedState() }
+    private func checkedState() async -> String? { await editing.drawings.checkedState() }
 
     /// `report`: nil if the check could not be made.
     private func checkEnded(_ run: CheckRun, _ report: BookReport?) {
@@ -357,7 +378,7 @@ final class BookJobs {
         checkRequest = nil
         if let report { checks.finished(run, report, isLasting: report.report.isLasting) } else { checks.gaveUp(run) }
         if checks.isAskedAgain { runCheck() }
-        book.refreshChrome()
+        host.refreshChrome()
     }
 
     /// Ends a check whose report nobody waits for any more.
@@ -373,7 +394,7 @@ final class BookJobs {
         if exporting, phase == .rendering, !cancelRequested {
             progress = JobProgress(text: next.text, done: next.done, total: next.total, cancel: true)
         }
-        book.refreshChrome()
+        host.refreshChrome()
     }
 
     func previewProgress(done: Int?, total: Int?) {
@@ -382,7 +403,7 @@ final class BookJobs {
         } else {
             previewsLoading = nil
         }
-        book.refreshChrome()
+        host.refreshChrome()
     }
 
     /// The window is closed.

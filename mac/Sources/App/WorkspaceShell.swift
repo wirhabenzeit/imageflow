@@ -577,7 +577,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     @objc func zoomActualSize() {
         if book.zoomsPresentation(.zoomFit) { return }
         book.canvas.zoomToActualSize()
-        book.placeBrowser()
+        book.editorBridge.placeBrowser()
         refreshState()
     }
 
@@ -601,7 +601,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         let clip = book.canvas.contentView
         let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
         book.canvas.magnify(by: factor - 1, atWindowPoint: centre)
-        book.placeBrowser()
+        book.editorBridge.placeBrowser()
         refreshState()
     }
 

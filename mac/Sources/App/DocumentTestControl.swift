@@ -110,7 +110,7 @@ final class DocumentTestControl {
         case "editing":
             guard let book = try document(command).book else { throw EditorError("No window") }
             let editing = book.editing
-            return ["isCurrent": book.changesToShow.isEmpty, "dirty": book.workspace.dirtyIDs.sorted(), "undo": editing.undoLabel ?? NSNull()]
+            return ["isCurrent": !book.previews.hasChangesToDraw, "dirty": book.workspace.dirtyIDs.sorted(), "undo": editing.undoLabel ?? NSNull()]
         case "menus":
             return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }]
         case "menu":
@@ -141,13 +141,13 @@ final class DocumentTestControl {
             if command["op"] as? String == "select", let sheet = command["sheet"] as? Int, let id = book.workspace.sheet(at: sheet) { sidebar.model.onSelect?(id) }
             book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             let document = book.canvas.document
-            let ready = book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
-            let hasFrame = book.browser?.layer?.contents != nil
-            return ["ready": ready && hasFrame, "ids": state.ids, "selection": book.requested,
+            let ready = book.editorBridge.pending == nil && book.editorBridge.active == book.editorBridge.requested && book.editorBridge.browser?.alphaValue == 1
+            let hasFrame = book.editorBridge.browser?.layer?.contents != nil
+            return ["ready": ready && hasFrame, "ids": state.ids, "selection": book.editorBridge.requested,
                     "revision": book.workspace.currentRevision ?? "",
-                    "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
-                    "aligned": document.sheetFrames.indices.contains(book.requested)
-                        && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested))]
+                    "rendered": book.previews.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
+                    "aligned": document.sheetFrames.indices.contains(book.editorBridge.requested)
+                        && Self.matches(book.editorBridge.editorContainer?.frame, book.editorBridge.expectedEditorFrame(for: book.editorBridge.requested))]
         case "inspector":
             let form = book.inspector.sections.parameters
             switch command["op"] as? String {
@@ -190,11 +190,11 @@ final class DocumentTestControl {
         case "hiddenPages":
             return await book.editing.pages.host.record()
         case "eval":
-            guard let browser = book.browser else { return ["error": "no editor"] }
+            guard let browser = book.editorBridge.browser else { return ["error": "no editor"] }
             do { return ["result": try await book.engine.evaluate(browser, command["script"] as? String ?? "") ?? NSNull()] }
             catch { return ["error": error.localizedDescription] }
         case "surface":
-            guard let view = book.browser else { return ["error": "no editor"] }
+            guard let view = book.editorBridge.browser else { return ["error": "no editor"] }
             let x = (command["x"] as? Double ?? 0.5) * view.bounds.width
             let y = (command["y"] as? Double ?? 0.5) * view.bounds.height
             let center = view.convert(NSPoint(x: x, y: y), to: nil)
@@ -262,7 +262,7 @@ final class DocumentTestControl {
         for document in controller.books {
             let window = document.book?.bookWindow
             documents.append([
-                "book": document.name, "page": document.book?.browser != nil,
+                "book": document.name, "page": document.book?.editorBridge.browser != nil,
                 "sheets": (window?.sheets ?? []).map { sheet -> [String: Any] in
                     if let trust = sheet.sheetState(BookTrustState.self) {
                         return ["texts": trust.texts, "buttons": trust.buttonTitles]

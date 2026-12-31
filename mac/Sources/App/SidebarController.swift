@@ -137,7 +137,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func sync() {
         guard let state = book.workspace.sheets, state.ids.count == book.canvas.document.sheets.count else { return }
         model.groupActions = { [weak self] ids in self?.book.workspace.shownSheets?.state.selections.actions(for: ids) ?? .init() }
-        model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
+        model.update(items: book.canvas.document.sheets, state: state, selection: book.editorBridge.requested)
         // The list may have selected new copies together.
         book.workspace.select(sheets.selection)
     }
@@ -145,7 +145,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func navigate(_ index: Int, animated: Bool = false) {
         guard book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
         book.inspector?.asset.hide()
-        book.select(index)
+        book.editorBridge.select(index)
         book.canvas.focusSheetForEditing(index, animated: animated)
         list.focusList()
     }

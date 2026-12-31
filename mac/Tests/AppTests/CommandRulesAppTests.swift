@@ -270,7 +270,7 @@ final class CommandRulesAppTests: AppTestCase {
             press("undo", book)
             try await wait(for: "Undo of " + how) { try !document.hasUnsavedEdits && page() == before }
             XCTAssertFalse(document.editing.canUndo, how + " is one step of Undo")
-            try await wait(for: "the page after " + how) { book.editorShowsSheet && book.pending == nil && book.changesToShow.isEmpty }
+            try await wait(for: "the page after " + how) { book.editorShowsSheet && book.pending == nil && !book.previews.hasChangesToDraw }
             return after
         }
         try await select("details", book)

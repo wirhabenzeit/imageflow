@@ -811,7 +811,7 @@ private extension AgentsAppTests {
         book.goToSheet(try XCTUnwrap(ids.firstIndex(of: spread)))
         try await wait(for: spread + " in the panels and the page", within: 60) {
             // With previews of an earlier test the page is the last to have the sheet: a click before that is for the one before.
-            guard book.inspector.sections.parameters.state.spreadId == spread, !StatusBarView.workInProgress(book), book.pending == nil, book.active == book.requested,
+            guard book.inspector.sections.parameters.state.spreadId == spread, !book.isDrawing, book.pending == nil, book.active == book.requested,
                   let page = book.browser, page.alphaValue == 1, page.layer?.contents != nil, book.previewTask == nil, book.canvas.document.sheets.allSatisfy(\.isReadable) else { return false }
             return try await evaluate(book, "document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.spread ?? ''") == spread
         }
@@ -837,7 +837,7 @@ private extension AgentsAppTests {
     func isShown(_ book: BookWindowController) async throws {
         try await wait(for: "the window shows the book as it is", within: 60) {
             let number = await book.editing.session.current.number
-            return book.changesToShow.isEmpty && book.editing.pageTook?.number == number
+            return !book.previews.hasChangesToDraw && book.editing.pageTook?.number == number
         }
     }
     func draws(_ book: BookWindowController, _ spread: String, _ heading: String, line: UInt = #line) async throws {

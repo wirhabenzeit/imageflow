@@ -83,7 +83,7 @@ extension BookWindowController: CanvasDropTarget {
     func canvasDropped(_ drag: CanvasDrag, at point: NSPoint) -> Bool {
         defer { canvasDragLeft() }
         guard acceptsEdits else { return false }
-        let before = requested
+        let before = editorBridge.requested
         switch drag {
         case .files(let files):
             importDropped(files, mode: DroppedFiles.mode(assets), onto: dropPlace(point, for: files.kinds).flatMap { $0.place == nil ? nil : $0 })
@@ -106,12 +106,12 @@ extension BookWindowController: CanvasDropTarget {
     /// The asset menu's Place on Current Spread: into the empty boxes of the selected sheet, or of its selected page, and what is left over into a photo set with
     /// room (`LiveBook.plan(dropping:)`), as one edit. Worked out on the book as it is when the edit has its turn.
     func placeAssets(kind: AssetKind, ids: [String]) {
-        guard acceptsEdits, let spread = selectedSpread, !ids.isEmpty else {
+        guard acceptsEdits, let spread = editorBridge.selectedSpread, !ids.isEmpty else {
             QuietChecks.beep()
             return
         }
         revealSelection()
-        let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }, destination = PlacementDestination(spread: spread, half: selectedPage ?? .left), editing = editing
+        let sources = ids.map { DroppedSource(ExactString($0), isPhoto: kind == .photo) }, destination = PlacementDestination(spread: spread, half: editorBridge.selectedPage ?? .left), editing = editing
         begin { [weak self] in
             do {
                 guard let planned = try await editing.planPlacement(of: sources, at: destination), await editing.commit(planned) else { return }
@@ -132,14 +132,14 @@ extension BookWindowController: CanvasDropTarget {
         }
     }
     private func show(_ place: DropPlace, unlessLeft before: Int) {
-        guard requested == before, let sheet = workspace.sheets?.ids.firstIndex(of: place.spread), sheet != before else { return }
-        select(sheet)
+        guard editorBridge.requested == before, let sheet = workspace.sheets?.ids.firstIndex(of: place.spread), sheet != before else { return }
+        editorBridge.select(sheet)
     }
 
     /// Files from another app: imported and, if they were dropped on a box, placed there, in one step of Undo. They are copied off the main thread.
     func importDropped(_ dropped: DroppedFiles, mode: ImportMode, onto place: DropPlace? = nil) {
         guard acceptsEdits else { return QuietChecks.beep() }
-        let paths = dropped.files.map(\.path), before = requested, promised = dropped.receive()
+        let paths = dropped.files.map(\.path), before = editorBridge.requested, promised = dropped.receive()
         // Read before anything else is dragged.
         let photos = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
         report(promised == nil ? "Importing files…" : "Receiving files…")
@@ -172,7 +172,7 @@ extension BookWindowController: CanvasDropTarget {
     /// The sheet under a point of the window, and what of it takes a source of one of these kinds.
     private func dropPlace(_ point: NSPoint, for kinds: Set<String>) -> DropPlace? {
         guard let (sheet, at) = sheetPlace(point), let ids = workspace.sheets?.ids, ids.indices.contains(sheet), canvas.document.sheets.indices.contains(sheet) else { return nil }
-        let id = ids[sheet], live = editorShowsSheet && active == sheet ? livePlaces[id] : nil
+        let id = ids[sheet], live = editorBridge.editorShowsSheet && editorBridge.active == sheet ? editorBridge.livePlaces[id] : nil
         let place = (live ?? dropSession?.places(of: canvas.document.sheets[sheet]))?.place(at: at, for: kinds)
         return DropPlace(sheet: sheet, spread: id, half: at.x < 0.5 ? .left : .right, place: place)
     }

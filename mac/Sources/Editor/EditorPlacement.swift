@@ -11,7 +11,8 @@ enum EditorPresentation {
 }
 #endif
 
-extension BookWindowController {
+/// The editor's view lies over its sheet on the canvas.
+extension EditorBridge {
     func prepareEditor(_ view: NSView, container: NSView, rect: CGRect) {
         if container.superview == nil { canvas.document.addSubview(container) }
         if container.frame != rect { container.frame = rect }

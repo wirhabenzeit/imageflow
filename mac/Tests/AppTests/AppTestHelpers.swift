@@ -5,6 +5,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest
 
@@ -269,5 +270,44 @@ extension BookWindowController {
     private func sheet(at index: Int) -> String { workspace.sheet(at: index) ?? "none" }
     func choose(_ index: Int) { sidebar.model.onSelect?(sheet(at: index)) }
     func ask(_ command: SpreadCommand, _ index: Int) { sidebar.model.onCommand?(command, workspace.sheets?.ids.isEmpty == true ? [] : [sheet(at: index)]) }
+}
+
+/// What the tests ask of the live editor and of the previews, whose owners the window has.
+extension BookWindowController {
+    var active: Int? { editorBridge.active }
+    var pending: Int? { editorBridge.pending }
+    var requested: Int { editorBridge.requested }
+    var browser: NSView? { editorBridge.browser }
+    var editorContainer: EditorContainerView? { editorBridge.editorContainer }
+    var editorShowsSheet: Bool { editorBridge.editorShowsSheet }
+    var page: PageChannel? { editorBridge.page }
+    var pageMenu: PageMenu { editorBridge.pageMenu }
+    var pageEditing: PageEditing? { editorBridge.pageEditing }
+    var pageTyping: Bool { editorBridge.pageTyping }
+    var pageHasEdits: Bool { editorBridge.pageHasEdits }
+    var pageUnconfirmed: String? { editorBridge.pageUnconfirmed }
+    var pageHasEditor: Bool { editorBridge.pageHasEditor }
+    var pageNote: String { editorBridge.pageNote }
+    var editBarState: EditBarState { editorBridge.editBarState }
+    var livePlaces: [String: SheetPlaces] { editorBridge.livePlaces }
+    var filesAsked: AppAsksChooseFiles? {
+        get { editorBridge.filesAsked }
+        set { editorBridge.filesAsked = newValue }
+    }
+    var selectedPage: PageSide? { editorBridge.selectedPage }
+    var selectedSpread: String? { editorBridge.selectedSpread }
+    var previewTask: Task<Void, Never>? { previews.previewTask }
+    var previewPass: PreviewPass? { previews.previewPass }
+    var renderingLayoutKey: String? { previews.renderingLayoutKey }
+
+    func select(_ index: Int) { editorBridge.select(index) }
+    func select(_ index: Int, side: PageSide?) { editorBridge.select(index, side: side) }
+    func select(_ index: Int, at point: CGPoint) { editorBridge.select(index, at: point) }
+    func choosePage(_ side: PageSide) { editorBridge.choosePage(side) }
+    func setEditorVisible(_ view: NSView, _ visible: Bool) { editorBridge.setEditorVisible(view, visible) }
+    func expectedEditorFrame(for index: Int) -> NSRect { editorBridge.expectedEditorFrame(for: index) }
+    func performEditBarAction(_ command: EditBarCommand) { editorBridge.performEditBarAction(command) }
+    func previewFile(_ index: Int) -> URL { previews.previewFile(index) }
+    func beginPreviewPass(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) { previews.beginPreviewPass(urls, first: first, refreshing: refreshing) }
 }
 #endif

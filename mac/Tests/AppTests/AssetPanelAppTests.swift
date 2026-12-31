@@ -713,7 +713,7 @@ private extension AssetPanelAppTests {
         await book.editing.whenDone()
         try await wait(for: "the book saved and shown", line: line) {
             let isSaved = await !book.editing.session.current.hasUnsavedEdits
-            return isSaved && book.changesToShow.isEmpty
+            return isSaved && !book.previews.hasChangesToDraw
         }
     }
     func listed(_ id: String, _ kind: AssetKind, _ book: BookWindowController, line: UInt = #line) async throws {

@@ -28,7 +28,7 @@ final class TextEditors {
                 let text = BookText(id, in: editing)
                 if try await self?.mayOpen(text, editing) == true {
                     let (place, contents) = (try await text.place(), try await text.read())
-                    if let self, !book.coordinator.isClosing { show(text, place, contents) }
+                    if let self, !book.editorBridge.coordinator.isClosing { show(text, place, contents) }
                 }
             } catch { book.alertSheet("This text cannot be edited", detail: error.localizedDescription) }
             self?.opening.remove(id)

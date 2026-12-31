@@ -92,7 +92,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.editBar.settings.photo = sections.photo
         sections.contents.onRemove = { [weak self] photo, set in self?.remove(photo, from: set) }
         sections.parameters.onReset = { [weak self] in self?.reset($0) }
-        sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction(.caption) }
+        sections.photo.onOpenCaption = { [weak book] in book?.editorBridge.performEditBarAction(.caption) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
@@ -154,11 +154,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         layoutsPreviewKey = hasBatch ? state.previewKey : nil
         let cached = LayoutPreviewCache.shared.cached(for: state.previewKey)
         layoutPicker.apply(state, images: cached)
-        if cached != nil { book.tileClock?.finish(cached: true) }
+        if cached != nil { book.previews.tileClock?.finish(cached: true) }
         refreshContents()
         tilesAreDue = false
-        if hasBatch, cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.renderingLayoutKey, let sheet = book.workspace.index(of: state.spreadId) {
-            if needsTiles { book.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
+        if hasBatch, cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.previews.renderingLayoutKey, let sheet = book.workspace.index(of: state.spreadId) {
+            if needsTiles { book.previews.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
         }
     }
     /// Whether anything in view comes from the batch: the tiles. Drawing it takes some tenths of a second of work, after every edit.
@@ -178,11 +178,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         if !needsTiles {
             // Remember to redraw on reopen if a batch (initial tiles or the second map pass) was in flight
             // or the current key is uncached/owed before cancelling and closing the renderer.
-            if book.renderingLayoutKey != nil || isCurrentLayoutDue {
+            if book.previews.renderingLayoutKey != nil || isCurrentLayoutDue {
                 tilesAreDue = true
             }
             // Release the hidden layout renderer process while layouts are hidden or collapsed.
-            book.closeLayoutPreviewRenderer()
+            book.previews.closeLayoutPreviewRenderer()
             return
         }
         guard tilesAreDue || isCurrentLayoutDue else { return }
@@ -289,7 +289,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// click on the box itself would. The page (`selectOwner` of mac/web/sheet/lifecycle.ts) finds it among what
     /// the live frame has drawn, and opens the crop, text or element editor for it.
     func selectContent(_ item: InspectorContentItem) {
-        guard let page = book.pageToCommand() else { return }
+        guard let page = book.editorBridge.pageToCommand() else { return }
         let owner = switch item.kind {
         case .content(let kind): PageAsksSelectOwner(type: kind.rawValue, id: item.id, page: item.page?.rawValue)
         case .marked(let edits, let occurrence): PageAsksSelectOwner(type: "field", id: item.id, edits: edits, occurrence: occurrence, page: item.page?.rawValue)
@@ -303,7 +303,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (`openEditor` of mac/web/sheet/lifecycle.ts).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
-        guard let page = book.pageToCommand() else {
+        guard let page = book.editorBridge.pageToCommand() else {
             QuietChecks.beep()
             return
         }

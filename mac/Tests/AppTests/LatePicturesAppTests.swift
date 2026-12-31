@@ -166,7 +166,7 @@ private extension LatePicturesAppTests {
         form.onChangeParameter?(field.target, .text(.init(shade)), form.basis)
         try await wait(for: "the edit in the book") {
             let isSaved = await !book.editing.session.current.hasUnsavedEdits
-            return isSaved && book.editing.undoLabel != nil && book.changesToShow.isEmpty
+            return isSaved && book.editing.undoLabel != nil && !book.previews.hasChangesToDraw
         }
     }
 

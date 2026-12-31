@@ -23,9 +23,9 @@ final class WindowForAgents: AgentWindow {
     private func state(of book: BookWindowController, _ document: BookDocument) -> WindowState? {
         // First: the user's edits on their way were chosen in the book as it is, also those of an editor that is still open.
         // One whose answer did not reach the page is among them: whether the book has it is not known. The page goes on asking.
-        if let change = book.pageUnconfirmed { return .busy("confirming the change “" + change + "”") }
-        if book.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
-        if let open = book.pageEditing {
+        if let change = book.editorBridge.pageUnconfirmed { return .busy("confirming the change “" + change + "”") }
+        if book.editorBridge.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
+        if let open = book.editorBridge.pageEditing {
             guard let label = open.label else { return .busy("a drag") }
             return .editing(OpenEditor(label: label, spread: open.spread, page: open.page, field: open.field))
         }

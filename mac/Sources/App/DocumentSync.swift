@@ -437,7 +437,7 @@ extension BookWindowController {
     /// The user has begun something that is not in the book yet: a text that is open, an editor or a drag in the page, a drag in a list, or an export, which reads the
     /// folder as it goes.
     var isUserAtWork: Bool {
-        pageTyping || pageEditing != nil || pageHasEdits || isDraggingInList || jobs.exporting
+        editorBridge.pageTyping || editorBridge.pageEditing != nil || editorBridge.pageHasEdits || isDraggingInList || jobs.exporting
     }
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.
@@ -449,15 +449,15 @@ extension BookWindowController {
     /// The one that was drawn last, which may be of the book before its last edits: for a list, where that is better than none.
     func latestCover() async -> Data? {
         guard canvas.document.sheets.first?.isReadable == true else { return nil }
-        return await cover(previewFile(0))
+        return await cover(previews.previewFile(0))
     }
     private func cover(_ file: URL) async -> Data? {
         let isSpread = workspace.sheets?.ids.first == ".cover" || (workspace.sheets?.rows.first?.pages).map { !$0.contains("–") } ?? false
         return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {
-        guard changesToShow.isEmpty, let first = workspace.sheets?.ids.first, !workspace.preview(of: first).isDirty, canvas.document.sheets.first?.isReadable == true else { return nil }
-        if let pass = previewPass, !pass.completed.contains(0) || pass.incomplete.contains(0) { return nil }
-        return previewFile(0)
+        guard !previews.hasChangesToDraw, let first = workspace.sheets?.ids.first, !workspace.preview(of: first).isDirty, canvas.document.sheets.first?.isReadable == true else { return nil }
+        if let pass = previews.previewPass, !pass.completed.contains(0) || pass.incomplete.contains(0) { return nil }
+        return previews.previewFile(0)
     }
 }

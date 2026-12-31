@@ -210,7 +210,7 @@ final class SyncAppTests: AppTestCase {
         let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow), sync = try XCTUnwrap(document.sync)
         let old = try XCTUnwrap(headings(folder)["coast"]), field = NSTextField(string: ""), book = try XCTUnwrap(document.book)
         // A changed book is checked after some seconds, which first enters what a field has.
-        try await wait(for: "the book is checked", within: 60) { book.jobs.report != nil && !book.jobs.checking && !StatusBarView.workInProgress(book) }
+        try await wait(for: "the book is checked", within: 60) { book.jobs.report != nil && !book.jobs.checking && !book.isDrawing }
         window.contentView?.addSubview(field)
         window.makeFirstResponder(field)
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView)

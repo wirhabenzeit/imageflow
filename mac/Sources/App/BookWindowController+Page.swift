@@ -7,83 +7,35 @@ import ImageFlowPageChannel
 import ImageFlowUI
 import SwiftUI
 
-/// What the window, its panels and the sync ask of the editor and its page, which `EditorBridge` has; and what a page leaves to its window: the arrow keys and its notices.
+/// What a page leaves to its window: the arrow keys, its notices, and what `EditorBridge` and `PreviewPipeline` have done with the panels.
 extension BookWindowController {
-    var coordinator: DocumentCoordinator {
-        get { editorBridge.coordinator }
-        set { editorBridge.coordinator = newValue }
-    }
-    var active: Int? { editorBridge.active }
-    var pending: Int? { editorBridge.pending }
-    var requested: Int {
-        get { editorBridge.requested }
-        set { editorBridge.requested = newValue }
-    }
-
-    var browser: NSView? { editorBridge.browser }
-    var editorContainer: EditorContainerView? { editorBridge.editorContainer }
-    var swappedLiveSheet: SwappedSheetView? {
-        get { editorBridge.swappedLiveSheet }
-        set { editorBridge.swappedLiveSheet = newValue }
-    }
-    var editorShowsSheet: Bool { editorBridge.editorShowsSheet }
-
-    var page: PageChannel? { editorBridge.page }
-    var pageMenu: PageMenu { editorBridge.pageMenu }
-    var pageEditing: PageEditing? { editorBridge.pageEditing }
-    var pageTyping: Bool { editorBridge.pageTyping }
-    var pageHasEdits: Bool { editorBridge.pageHasEdits }
-    var pageUnconfirmed: String? { editorBridge.pageUnconfirmed }
-    var pageHasEditor: Bool { editorBridge.pageHasEditor }
-    var pageNote: String { editorBridge.pageNote }
-    var isEditingInPage: Bool { editorBridge.isEditingInPage }
-    var editBarState: EditBarState { editorBridge.editBarState }
-    var editBarAppliedAt: Date { editorBridge.editBarAppliedAt }
-    var livePlaces: [String: SheetPlaces] { editorBridge.livePlaces }
-    var carried: DraggedContent? { editorBridge.carried }
-    var filesAsked: AppAsksChooseFiles? {
-        get { editorBridge.filesAsked }
-        set { editorBridge.filesAsked = newValue }
-    }
-
-    var selectedPage: PageSide? { editorBridge.selectedPage }
-    var selectedSpread: String? { editorBridge.selectedSpread }
-    var selectedSide: PageSide? { editorBridge.selectedSide }
-
-    func select(_ index: Int) { editorBridge.select(index) }
-    func select(_ index: Int, side: PageSide?) { editorBridge.select(index, side: side) }
-    func select(_ index: Int, at point: CGPoint) { editorBridge.select(index, at: point) }
-    func choosePage(_ side: PageSide) { editorBridge.choosePage(side) }
-    func showPageOutline() { editorBridge.showPageOutline() }
-    func advance() { editorBridge.advance() }
-    func pageToCommand() -> PageChannel? { editorBridge.pageToCommand() }
-    func performEditBarAction(_ command: EditBarCommand) { editorBridge.performEditBarAction(command) }
-    func endDragOfPage() { editorBridge.endDragOfPage() }
+    /// Whether the window takes an edit: the book is open, and not for reading only.
+    var acceptsEdits: Bool { editorBridge.acceptsEdits }
 
     // MARK: Arrow keys
 
     /// Left and right go from page to page, up and down from sheet to sheet, as in the Electron app.
     @discardableResult
     func step(_ key: String) -> Bool {
-        guard !coordinator.isClosing, let count = workspace.sheets?.ids.count else { return false }
+        guard !editorBridge.coordinator.isClosing, let count = workspace.sheets?.ids.count else { return false }
         sidebar.sheets.selectCurrentOnly()
         let pages = workspace.shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
         let next: PageSteps.Place?
         switch key {
-        case "left", "right": next = pages.page(from: .init(sheet: requested, side: selectedPage ?? selectedSide), forward: key == "right")
+        case "left", "right": next = pages.page(from: .init(sheet: editorBridge.requested, side: editorBridge.selectedPage ?? editorBridge.selectedSide), forward: key == "right")
         case "up", "down":
             // In a grid, the sheet above or below in the same column.
-            let columns = canvas.document.columns, to = requested + (key == "down" ? columns : -columns)
-            next = columns == 1 ? pages.sheet(from: requested, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
+            let columns = canvas.document.columns, to = editorBridge.requested + (key == "down" ? columns : -columns)
+            next = columns == 1 ? pages.sheet(from: editorBridge.requested, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
         default: return false
         }
         // The keys go from the selection, which may have been scrolled away.
-        if next == nil || next?.sheet == requested { revealSelection() }
+        if next == nil || next?.sheet == editorBridge.requested { revealSelection() }
         guard let next, canvas.document.sheetFrames.indices.contains(next.sheet), !canvas.document.hiddenSheets.contains(next.sheet) else { return false }
-        let isOther = next.sheet != requested
-        select(next.sheet, side: next.side)
-        if isOther, requested == next.sheet { canvas.focusSheetForEditing(next.sheet, animated: true) }
-        return requested == next.sheet
+        let isOther = next.sheet != editorBridge.requested
+        editorBridge.select(next.sheet, side: next.side)
+        if isOther, editorBridge.requested == next.sheet { canvas.focusSheetForEditing(next.sheet, animated: true) }
+        return editorBridge.requested == next.sheet
     }
     func step(_ key: NSEvent.SpecialKey) {
         let names: [NSEvent.SpecialKey: String] = [.upArrow: "up", .downArrow: "down", .leftArrow: "left", .rightArrow: "right"]
@@ -147,20 +99,18 @@ extension BookWindowController {
 }
 
 extension BookWindowController: EditorHost {
-    var hasPendingSheetChanges: Bool { !changesToShow.isEmpty }
     var sidebarHasFocus: Bool { sidebar.hasFocus }
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
-    func resetDraftsSeeded() { draftsSeeded = nil }
 
     func editorCoordinatorDidChange() {
-        workspace.follow(requested: requested, active: active)
+        workspace.follow(requested: editorBridge.requested, active: editorBridge.active)
         followPage()
         chromeChanged()
         previews.windowChanged()
     }
     func editorSelectionDidMove(to index: Int, changed: Bool) {
         if changed {
-            tileClock = TileClock(sheet: index)
+            previews.tileClock = TileClock(sheet: index)
             // An edit that is still on its way goes without the selection: the user has chosen another sheet since.
             (sheetToSelect, hasSelectedSinceEdit) = (nil, true)
         }
@@ -182,7 +132,6 @@ extension BookWindowController: EditorHost {
         inspector?.updateEditBarState(state)
     }
     func editorPageEditingEnded() { jobs.checkIfQuiet() }
-    func editorAbandonLayoutPreviews() { previews.abandonLayoutPreviewBatch() }
     /// The selection went back to the live sheet, which the editor could not leave.
     func editorSyncSidebar() {
         sidebar.sync()
@@ -191,14 +140,6 @@ extension BookWindowController: EditorHost {
     func editorRevealSelection(animated: Bool) { _ = revealSelection(animated: animated) }
     func reportStatus(_ message: String) { report(message) }
     func showNotice(_ text: String, isError: Bool) { show(notice: text, isError: isError) }
-
-    func installLiveCapture(_ live: SheetPreview, places: SheetPlaces?, at index: Int) async throws {
-        try await previews.install(live, places: places, at: index)
-    }
-    func cacheLiveCapture(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String) {
-        previews.storeInCache(png, places: places, index: index, previewURL: previewURL)
-    }
-    func drawOwedPictures(at index: Int) { previews.drawOwedPictures(index) }
 
     func decoratePageMenu(_ ask: AppAsksShowMenu) -> AppAsksShowMenu { check.added(to: ask) }
     func handleCheckMenuChoice(_ choice: String?) -> Bool { check.takes(choice) }
@@ -247,6 +188,25 @@ extension BookWindowController: EditorHost {
         report("Importing files…")
         assetOperations.changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: ask.spread, half: ask.page.flatMap(PageSide.init) ?? .left, place: place)).words }
     }
+}
+
+extension BookWindowController: JobsHost {
+    var isEditingInPage: Bool { editorBridge.isEditingInPage }
+    var isDrawing: Bool { editorBridge.pending != nil || previews.previewTask != nil || previews.renderingLayoutKey != nil }
+    var isBookOpen: Bool { editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
+    func holdSyncBack() async { await sync?.holdBack() }
+    func showCheck(scope: String?) { check.show(scope: scope) }
+}
+
+extension BookWindowController: CanvasHost {
+    var isTypingOnPage: Bool { editorBridge.pageTyping }
+}
+
+extension BookWindowController: PreviewHost {
+    func previewsChanged() { sidebar.sync() }
+    func isNearInSidebar(_ index: Int) -> Bool { sidebar.sheets.isNear(index) }
+    func show(tiles: [String: CGImage], for key: String) { inspector.layoutPicker.applyImages(tiles, for: key) }
+    func previewWorkChanged() { chromeChanged() }
 }
 
 /// A SwiftUI view over others: it takes the clicks on what it shows, and none beside it.

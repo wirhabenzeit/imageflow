@@ -132,8 +132,8 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let ids = workspace.sheets?.ids, ids.indices.contains(requested) else { return QuietChecks.beep() }
-        present(from: ids[requested])
+        guard let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) else { return QuietChecks.beep() }
+        present(from: ids[editorBridge.requested])
     }
     @objc func presentFromBeginning() {
         guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
@@ -145,8 +145,8 @@ extension BookWindowController {
 
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
-        workspace.sheets?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
-            && !pageHasEditor && bookWindow.attachedSheet == nil
+        workspace.sheets?.ids.isEmpty == false && editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing
+            && !editorBridge.pageHasEditor && bookWindow.attachedSheet == nil
     }
 
     /// Shows the book from this sheet on. False if it cannot now.
@@ -167,9 +167,9 @@ extension BookWindowController {
     /// The window is as it was, on the sheet that was shown last.
     private func presentationEnded(_ sheet: String, _ problem: String?) {
         bookPresentation = nil
-        guard !coordinator.isClosing, bookWindow.isVisible else { return }
+        guard !editorBridge.coordinator.isClosing, bookWindow.isVisible else { return }
         if let problem { report(problem) }
-        if let index = workspace.sheets?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
+        if let index = workspace.sheets?.ids.firstIndex(of: sheet), index != editorBridge.requested { goToSheet(index) }
         bookWindow.makeKeyAndOrderFront(nil)
         _ = bookWindow.makeFirstResponder(canvas.document)
     }

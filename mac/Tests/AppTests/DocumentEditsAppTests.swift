@@ -141,7 +141,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try await edit("text size", document) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis) }
         XCTAssertEqual((try project(of: folder)["params"] as? [String: Any])?["textSize"] as? Double, 12)
         assertSame(try project(of: folder)["spreads"], aligned["spreads"], "No spread is another")
-        try await wait(for: "every sheet is drawn again", within: 60) { book.changesToShow.isEmpty && book.workspace.dirtyIDs.isEmpty }
+        try await wait(for: "every sheet is drawn again", within: 60) { !book.previews.hasChangesToDraw && book.workspace.dirtyIDs.isEmpty }
         try await assertPageHasTheBook(book, folder)
         try await edit("undo of the text size", document) { document.undo() }
         assertSame(try project(of: folder), aligned, "Undo of the text size alone")
