@@ -9,9 +9,6 @@ import UniformTypeIdentifiers
 /// New Book (src/StarterPicker.tsx): a window with the templates, then the panel that asks for the name and the place. The book is written whole and opened as any other.
 @MainActor
 final class NewBookWindow: NSWindowController, NSWindowDelegate {
-    /// Checks choose the place without the panel.
-    static var place: URL? { get { AppPorts.presetPlaces[.newBook] } set { AppPorts.presetPlaces[.newBook] = newValue } }
-
     let state = NewBookState()
     private let templates: AppTemplates, books: BookDocumentController
 

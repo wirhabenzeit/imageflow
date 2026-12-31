@@ -10,9 +10,6 @@ import UniformTypeIdentifiers
 /// Welcome (src/StartWindow.tsx): what the app starts with when no book is asked for.
 @MainActor
 final class WelcomeWindow: NSWindowController, NSWindowDelegate {
-    /// Checks choose where a book is without the panel.
-    static var place: URL? { get { AppPorts.presetPlaces[.locateBook] } set { AppPorts.presetPlaces[.locateBook] = newValue } }
-
     let state = WelcomeState()
     private let recents: RecentBooks, synced: SyncedBooks, books: BookDocumentController
     /// Where those are that were looked for.

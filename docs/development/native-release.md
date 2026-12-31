@@ -116,13 +116,13 @@ The website is published without the key. So each release brings its appcasts si
 |---|---|---|
 | `{stable,beta}/<platform>/RELEASES.json` | the newest Electron release of the channel | Every Electron app. Must never name a native release |
 | `releases/<version>/<platform>/update.json` | one Electron release | the same apps, and Squirrel. Has to equal the entry in `RELEASES.json` |
-| `downloads.json` | the disk images of the Electron app | the download button of the website |
+| `downloads.json` | the disk images of the Electron app | the link of the website for macOS 13 and 14 |
 | `native/{stable,beta}/darwin-arm64/HANDOVER.json` | the [pinned](#the-pinned-release) release, or `null` | the bridge (Electron 1.1) on Apple silicon with macOS 15 or later |
 | `native/{stable,beta}/darwin-arm64/RELEASES.json` | the same, byte for byte | `1.2.0-beta.1` alone. It knows no signed appcast |
 | `native/releases/<pinned>/darwin-arm64/update.json` | the pinned release | the bridge and Squirrel, and `1.2.0-beta.1`. Has to equal the entry in the two files above |
 | `native/releases/<pinned>/darwin-arm64/appcast.xml` | the pinned release, not signed | `1.2.0-beta.1`, whose Sparkle takes it only if it says what `update.json` says |
 | `native/{stable,beta}/darwin-arm64/appcast.xml` | the newest native release of the channel, signed | every native app after `1.2.0-beta.1`. Not there until the first such release |
-| `native/downloads.json` | the disk images of the newest native releases | nobody yet; the website once the native app is final |
+| `native/downloads.json` | the disk images of the newest native releases | the download button of the website |
 
 `tests/handover-pin.test.ts` reads these files with the rules of the apps that are in the field, before and after later releases.
 
@@ -278,7 +278,7 @@ For the final bridge, for a repair of it, and for macOS 13 and 14, which stay on
 
 A tag of this version on a commit of `main` that the branch does not have is refused in the first step of the run, which names the branch it belongs on. Nothing was built or signed by then ([Test tags and retries](../releasing.md#test-tags-and-retries)).
 
-Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
+The download button of the website (`site/.vitepress/theme/Download.vue`) offers the native app, by `updates/native/downloads.json`. The link below it, for macOS 13 and 14, is the newest 1.1, by `updates/downloads.json`, so a repair release appears there by itself.
 
 ### The Electron app is gone from `main`
 

@@ -12,7 +12,7 @@ protocol BookCommand: SendableMetatype {
     func run(in run: inout CommandRun) throws
 }
 
-/// The commands there are, in four groups that can grow side by side (mac/CORE-COMMANDS.md). A new one is added to the
+/// The commands there are, in four groups that can grow side by side. A new one is added to the
 /// list of its group, in the file the list is in.
 let bookCommands: [any BookCommand.Type] = spreadCommands + valueCommands + boxCommands + sourceCommands
 

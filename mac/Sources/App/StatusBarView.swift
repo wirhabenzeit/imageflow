@@ -5,7 +5,7 @@ import ImageFlowUI
 import SwiftUI
 
 /// Hosts the cross-platform SwiftUI `StatusBarContentView` inside the macOS book window, bridging
-/// `BookChromeState` updates, AppKit responder actions, the Book check's badge and `TestControl` geometry hooks.
+/// `BookChromeState` updates, AppKit responder actions and the Book check's badge.
 @MainActor
 final class StatusBarView: NSView {
     /// The bar's height.
@@ -69,36 +69,11 @@ final class StatusBarView: NSView {
     func report(_ message: String) { chrome.report(message) }
 
     /// The editing hint, only while nothing is selected.
-    static let selectionHint = BookChromeState.selectionHint
     func setSelectionHint(_ visible: Bool) { chrome.setSelectionHint(visible) }
 
-    /// Converts a top-left SwiftUI rect measured inside `StatusBarContentView` into this non-flipped `NSView`'s coordinates.
-    private func localRect(from swiftUI: CGRect) -> NSRect {
-        guard swiftUI.width > 0 || swiftUI.height > 0 else { return .zero }
-        return NSRect(x: swiftUI.minX, y: max(0, bounds.height - swiftUI.maxY), width: swiftUI.width, height: swiftUI.height)
-    }
-
-    /// The asset panel's toggle, for the test control.
-    var assetsToggleState: [String: Any] {
-        let local = localRect(from: chrome.statusGeometry.assetsToggle)
-        let place = convert(local, to: nil)
-        let visible = !isHiddenOrHasHiddenAncestor && local.width > 0
-        return ["tip": chrome.assetsTooltip, "visible": visible,
-                "rect": [place.minX, place.minY, place.width, place.height].map(Double.init),
-                "menu": PanelMode.allCases.map(\.title)]
-    }
-    func clickAssetsToggle() { chrome.onToggleAssets() }
     /// The spread position the bar shows, for the test control.
     var positionText: String { chrome.spreadPosition }
-    /// The badge's text, for the test control.
-    var badgeText: String { chrome.checkBadge?.text ?? "" }
-    /// Where the bar's pieces sit, for the test control.
-    var fieldRect: NSRect { localRect(from: chrome.statusGeometry.statusField) }
-    var spinnerRect: NSRect { chrome.showsSpinner ? localRect(from: chrome.statusGeometry.spinner) : .zero }
-    var badgeRect: NSRect { chrome.checkBadge == nil ? .zero : convert(localRect(from: chrome.statusGeometry.badge), to: nil) }
-    var taskVisible: Bool { chrome.activeTask != nil }
-    var cancelVisible: Bool { chrome.activeTask?.canCancel == true }
-    var shownSync: SyncWords? { chrome.syncWords }
+    /// The words of the sync status, for the tests.
     var syncTitle: String { chrome.syncWords?.label ?? "" }
     @objc func clickSync() { chrome.onClickSync() }
 

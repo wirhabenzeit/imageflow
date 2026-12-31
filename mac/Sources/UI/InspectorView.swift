@@ -27,9 +27,6 @@ public final class InspectorSections {
     public var showsContents: Bool { !contents.items.isEmpty && showsSheet }
     public var showsParameters: Bool { !isCompact && showsSheet && !parameters.isEmpty }
     public func shows(_ kept: KeptContents) -> Bool { !isCompact && showsSheet && !kept.rows.isEmpty }
-    /// What the sections need together, for the checks.
-    @ObservationIgnored public var height: CGFloat = 0
-
     /// Where the Inspector is scrolled to.
     var position = ScrollPosition()
     /// What the scroll view says of itself, for the checks. Followed only where `followsScroll` was set before the view was made.
@@ -67,7 +64,6 @@ public struct InspectorView: View {
                     if sections.showsParameters { section(sections.parameters.fold) { ParameterSectionView(model: sections.parameters) } }
                 }
             }
-            .measured { sections.height = $0 }
             .padding(.bottom, 8)
         }
         .scrollPosition($sections.position)

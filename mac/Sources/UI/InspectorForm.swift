@@ -29,7 +29,6 @@ public struct InspectorContentItem: Identifiable, Equatable, Sendable {
     }
 
     public var isSet: Bool { kind == "photoSet" }
-    public var isElement: Bool { kind == "element" }
     public var isText: Bool { kind == "text" }
 
     public init(_ content: InspectorModel.Content, page: String?) {

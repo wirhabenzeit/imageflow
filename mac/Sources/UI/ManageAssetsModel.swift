@@ -88,7 +88,6 @@ public final class ManageAssetsModel {
         }
         return order.isEmpty ? some : some.sorted(using: order)
     }
-    public var isNarrowed: Bool { kind != nil || needsAttentionOnly || placement != .all || !search.isEmpty }
     public func showAll() { (kind, needsAttentionOnly, placement, search) = (nil, false, .all, "") }
     /// The chosen ones that are in view, in its order: nothing is done to what the user does not see.
     public var chosen: [AssetItem] { shown.filter { selection.contains($0.id) } }

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBook
 import ImageFlowUI
 import ImageFlowUpdates
 import Sparkle
@@ -131,11 +132,12 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
         let release = ArchiveCheck.Release(version: item.displayVersionString, build: item.versionString, minimumSystemVersion: item.minimumSystemVersion ?? "", size: item.contentLength, edSignature: signature)
         let check = ArchiveCheck(release, publicKey: key, bundleID: id, team: team), folder = look.folder
         let copies = check.copies(from: caches.appendingPathComponent(id + "/org.sparkle-project.Sparkle/PersistentDownloads", isDirectory: true), to: folder)
+        // It waits for ditto and reads the whole archive: not on a thread of Swift's tasks.
         verification = (folder, Task.detached(priority: .userInitiated) {
             #if !IMAGEFLOW_RELEASE
             await UpdateFixture.current?.holdVerification()
             #endif
-            try check.verify(copies, in: folder)
+            try await offMain { try check.verify(copies, in: folder) }
         })
         owner?.downloading(nil)
     }

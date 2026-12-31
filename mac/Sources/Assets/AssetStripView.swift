@@ -364,11 +364,6 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         return texts
     }
 
-    /// What each visible photo tile shows of its picture ("loaded", "loading" or "failed"), by asset ID, for checks.
-    public var tileThumbnailStates: [String: String] {
-        tiles.inSight.reduce(into: [:]) { states, tile in if case .photo(let model) = tile.content { states[tile.id.id] = model.loadState.rawValue } }
-    }
-
     private func chose() {
         reloadQuickLookIfOpen()
         onChoose?()
@@ -378,21 +373,6 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     public func select(ids: [String], chooses: Bool = false) {
         tiles.select(Set(ids))
         if chooses { chose() }
-    }
-
-    /// Where a menu opens, in the strip's coordinates: the Filter or View button, or the first selected
-    /// tile; for checks that photograph the menus.
-    public func menuAnchor(_ which: String) -> NSRect? {
-        switch which {
-        case "filter":
-            let rect = stripRect(fromBar: headerState.geometry.filter)
-            return rect == .zero ? nil : rect
-        case "view":
-            let rect = stripRect(fromBar: headerState.geometry.view)
-            return rect == .zero ? nil : rect
-        default:
-            return tiles.shown.first { tiles.selection.contains($0.id.id) }.map { stripRect(ofTile: $0.place) }
-        }
     }
 
     /// The pencil's edit handler for one text (C-7).
@@ -451,21 +431,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         return true
     }
 
-    // MARK: - Drag source
-
-    /// For checks: what is dragged when this tile is pressed and moved, with the selection as it is.
-    public func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
-        guard model.activeTab == kind, tiles.shows(id) else { return [] }
-        return tiles.dragged(with: .init(kind, id)).map { AssetDragItem($0).pasteboardItem }
-    }
-
     // MARK: - The menus of the header
-
-    /// What the open popover shows, for pictures.
-    public var filterPopoverContent: NSView? {
-        guard headerState.showsFilter else { return nil }
-        return window?.childWindows?.first { $0.className.contains("Popover") }?.contentView
-    }
 
     /// The View menu items for `TestControl` and `menuShot`, built directly from `headerState.viewMenuSections()`
     /// so checks exercise the exact same item list and action dispatch as `AssetHeaderContentView`.

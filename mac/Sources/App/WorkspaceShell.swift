@@ -335,7 +335,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     func attach(to window: NSWindow) {
         isAttaching = true
         defer { isAttaching = false }
-        wireChromeActions()
         let preservedSize = window.contentRect(forFrameRect: window.frame).size
         window.toolbarStyle = .unifiedCompact
         window.contentViewController = outerSplit
@@ -362,35 +361,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         refreshState()
     }
 
-    private func wireChromeActions() {
-        let chrome = book.chrome
-        chrome.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
-        chrome.onChooseSidebarMode = { [weak self] mode in self?.sidebar.set(mode, animated: true) }
-        chrome.onToggleInspector = { [weak self] in self?.toggleInspector() }
-        chrome.onChooseInspectorMode = { [weak self] mode in self?.inspector.set(mode, animated: true) }
-        chrome.onUndo = { [weak self] in self?.undoEdit() }
-        chrome.onRedo = { [weak self] in self?.redoEdit() }
-        chrome.onZoomOut = { [weak self] in self?.zoomOut() }
-        chrome.onZoomFit = { [weak book] in book?.resetZoomToFit() }
-        chrome.onZoomIn = { [weak self] in self?.zoomIn() }
-        chrome.onExportClick = { [weak self] in self?.exportClicked() }
-        chrome.onExportContent = { [weak self] in self?.exportContent() }
-        chrome.onExportCover = { [weak self] in self?.exportCover() }
-        chrome.onExportProof = { [weak self] in self?.exportProof() }
-        chrome.onPresent = { [weak book] in book?.togglePresentation() }
-        chrome.onToggleFocusMode = { [weak self] in self?.toggleFocusMode() }
-    }
-
-    // MARK: - Split-view access & resize handling
-
-    var sidebarSplit: NSSplitView? { outerSplit.splitView }
-    var inspectorSplit: NSSplitView? { innerSplit.splitView }
-
-    /// Full height of the sidebar column under the titlebar, for `panels.mjs`.
-    var sidebarColumnHeight: CGFloat {
-        guard sidebar.mode != .hidden else { return 0 }
-        return outerSplit.splitView.arrangedSubviews.first?.frame.height ?? sidebarContent.frame.height
-    }
+    // MARK: - Resize handling
 
     @objc private func windowWillStartLiveResize(_ notification: Notification) {
         isResizingWindow = true
@@ -722,81 +693,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         toolbar.removeItem(at: button)
         toolbar.insertItem(withItemIdentifier: ToolbarID.sidebar, at: separator)
     }
-
-    #if !IMAGEFLOW_RELEASE
-    // MARK: - Test control hooks
-
-    private var openMenu: NSMenu?
-
-    var testState: [[String: Any]] {
-        let chrome = book.chrome
-        let toolbarItems = toolbar.items
-        func isVisible(_ id: String) -> Bool {
-            toolbarItems.first(where: { $0.itemIdentifier.rawValue == "imageflow." + id })?.isVisible ?? true
-        }
-        func entry(_ id: String, label: String, enabled: Bool, tip: String, extra: [String: Any] = [:]) -> [String: Any] {
-            var value: [String: Any] = ["id": id, "label": label, "enabled": enabled, "visible": isVisible(id), "tip": tip]
-            for (key, any) in extra { value[key] = any }
-            return value
-        }
-        return [
-            entry("sidebar", label: "Sidebar", enabled: true, tip: chrome.sidebarTooltip),
-            entry("undo", label: "Undo", enabled: chrome.canUndo, tip: chrome.undoTooltip),
-            entry("redo", label: "Redo", enabled: chrome.canRedo, tip: chrome.redoTooltip),
-            entry("zoom", label: "Zoom", enabled: true, tip: "Zoom the book", extra: [
-                "value": chrome.zoomLabel,
-                "fitted": chrome.isZoomFitted,
-                "approximate": chrome.zoomApproximate,
-                "tip1": chrome.zoomTooltip,
-                "outEnabled": chrome.canZoomOut,
-                "inEnabled": chrome.canZoomIn,
-                "fitEnabled": true,
-                "overflow": zoomToolbarItem?.menuFormRepresentation?.submenu?.items.map(\.title) ?? [],
-            ]),
-            entry("presentation", label: "Presentation", enabled: chrome.canPresent, tip: chrome.presentationTooltip),
-            entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
-                "exporting": chrome.isExporting,
-                "arrow": true,
-                "buttonEnabled": chrome.canExport,
-            ]),
-            entry("focus", label: "Focus Mode", enabled: true, tip: chrome.focusTooltip, extra: ["on": chrome.isFocusMode]),
-            entry("inspector", label: "Inspector", enabled: true, tip: chrome.inspectorTooltip),
-        ]
-    }
-
-    var zoomRect: NSRect {
-        guard zoomControl.window != nil else { return .zero }
-        return zoomControl.convert(zoomControl.bounds, to: nil)
-    }
-
-    func menuTitles(_ id: String) -> [String]? {
-        guard let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem else { return nil }
-        return item.menu.items.map(\.title)
-    }
-
-    func popUpMenu(_ id: String) -> NSRect? {
-        guard let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem,
-              let anchor = item.view ?? book.bookWindow.contentView else { return nil }
-        let menu = item.menu
-        openMenu = menu
-        let rect = anchor.convert(anchor.bounds, to: nil)
-        let closer = Timer(timeInterval: 3.5, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismissMenu() }
-        }
-        RunLoop.main.add(closer, forMode: .common)
-        DispatchQueue.main.async { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor) }
-        return rect
-    }
-
-    func dismissMenu() {
-        openMenu?.cancelTracking()
-        openMenu = nil
-    }
-
-    private func toolbarItem(id: String) -> NSToolbarItem? {
-        toolbar.items.first { $0.itemIdentifier.rawValue == id }
-    }
-    #endif
 }
 
 // MARK: - Split-view & toolbar helpers

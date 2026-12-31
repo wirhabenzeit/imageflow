@@ -21,9 +21,6 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var plugin: PictureWatch?, photos: PhotosSubscription?
     private static let lastPane = "SettingsPane"
-    /// Checks choose the folder without the panel.
-    static var folder: URL? { get { AppPorts.presetPlaces[.syncFolder] } set { AppPorts.presetPlaces[.syncFolder] = newValue } }
-
     init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?) {
         state = AppSettingsState(updates: updates)
         (self.access, self.sync, self.userData, self.pictures) = (access, sync, userData, pictures)

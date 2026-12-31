@@ -18,7 +18,7 @@ import { suites } from './mac-suites.mjs';
 export const contextOf = (suite) => 'local/' + suite;
 
 /** The names of the suites to run: those that are asked for, or else those that the change needs. */
-export const chosenSuites = ({ swift }, needed) => Object.keys(suites).filter((name) => swift || needed()[name]);
+export const chosenSuites = ({ swift }, needed) => Object.keys(suites).filter((name) => !suites[name].nightly && (swift || needed()[name]));
 
 /** Why no status may be posted, or undefined. `before` and `after` are `{ head, clean }` of the checkout around the tests, `pushed` whether the remote has the commit. */
 export function statusRefusal({ interrupted, noStatus, before, after, pushed, repository }) {

@@ -38,7 +38,7 @@ A plan that has been carried out, a superseded proposal or a dated measurement b
 
 Decision records in `docs/decisions/` are not historical pages. Their text records the decision as it was made: a later change is a dated *Since then* note under the paragraph it concerns, and a later record that changes an earlier one is named under the earlier one's status (*Amended by*, *Superseded in part by*). The status line starts with `proposed`, `accepted` (decided, and for a decision that is a rule rather than a feature, in force) or `implemented`, or `accepted; phases 1–2 implemented` for a record built in part, followed by the date of the decision.
 
-Working notes do not go into `docs/`: follow-ups to a test session, review findings, anything that names a person's book or files. They go into `notes/` at the top of the repository, which is neither built into the site nor copied into the app (`mac/bundle.sh` takes only the skills that are generated from `docs/template-api/` and `docs/examples/`). Raw measurements stay in `docs/benchmarks/` and `docs/performance/`, which the site excludes; a site page that links to them links to GitHub. Experiments are in `spikes/`, with the code that replaced each listed in its [README](../../spikes/README.md).
+Working notes do not go into `docs/`: follow-ups to a test session, review findings, anything that names a person's book or files. They go into `notes/` at the top of the repository, which is neither built into the site nor copied into the app (`mac/bundle.sh` takes only the skills that are generated from `docs/template-api/` and `docs/examples/`). Experiments are in `spikes/`, with the code that replaced each listed in its [README](../../spikes/README.md).
 
 ## Branding
 

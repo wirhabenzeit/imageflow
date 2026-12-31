@@ -104,9 +104,6 @@ final class SyncedBooks {
 
     // MARK: Doing
 
-    /// Checks choose the place of a download without the panel.
-    static var place: URL? { get { AppPorts.presetPlaces[.downloadBook] } set { AppPorts.presetPlaces[.downloadBook] = newValue } }
-
     func perform(_ action: SyncedBookRow.Action, on row: SyncedBookRow, _ window: NSWindow) {
         Task {
             do { try await self.perform(action, row, window) } catch is CancellationError {} catch { _ = await AppPorts.answer(to: NSAlert(error: error), on: window) }

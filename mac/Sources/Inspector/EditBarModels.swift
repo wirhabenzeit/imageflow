@@ -99,13 +99,6 @@ public struct EditBarState: Decodable, Equatable, Sendable {
     /// No editor is open: the bar is hidden.
     public static let none = EditBarState()
 
-    /// Whether the two show the same bar, whatever their versions.
-    public func sameBar(as other: EditBarState) -> Bool {
-        var copy = other
-        copy.version = version
-        return self == copy
-    }
-
     public var uiSnapshot: EditBarSnapshot {
         let mappedKind: EditBarKind = switch kind {
         case .none: .none
