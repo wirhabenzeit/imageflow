@@ -193,9 +193,9 @@ actor Gate {
     }
     @discardableResult
     private func wait(_ call: RulesCall<Void>, _ what: @autoclosure () -> String) async -> Bool {
-        let limit = DispatchWorkItem { call.end(.failure(BookError.rulesSilent)) }
+        let limit = DispatchWorkItem { call.end(.failure(NoAnswer())) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: limit)
         defer { limit.cancel() }
-        do { try await call.answer(); return true } catch BookError.rulesSilent { XCTFail(what()); return false } catch { return false }
+        do { try await call.answer(); return true } catch is NoAnswer { XCTFail(what()); return false } catch { return false }
     }
 }

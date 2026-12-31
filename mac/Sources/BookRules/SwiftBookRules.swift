@@ -22,8 +22,6 @@ public actor SwiftBookRules: BookRules {
     /// **The book opens without them**, also when its template is broken, since showing a book takes none. An edit needs them. It waits for a source that is being
     /// asked, at most `patience` seconds, and is then refused as `late`; the source goes on, so a later edit finds its answer. After a source
     /// failed, an edit asks it once more, and is refused with its error if it fails again. `use(template:)` ends all that at any time.
-    ///
-    /// `patience` has to be shorter than `rulesPatience` of `BookSession.open`, or the edit ends with the general words for rules that do not answer.
     public init(template source: any TemplateDeclarationsSource, patience: TimeInterval = 20) {
         (declared, self.source, self.patience, random) = (nil, source, patience, .system)
     }
@@ -105,7 +103,7 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
-    // The session gives a call up after a while, or when its caller does, and cancels it (`RulesCall`). A call that waited for the actor meanwhile ends before it does anything, and a batch between
+    // The session gives a call up when its caller does or the book closes, and cancels it (`RulesCall`). A call that waited for the actor meanwhile ends before it does anything, and a batch between
     // two of its operations. Nothing is left of either.
 
     public nonisolated var stagedStates: (any StagedStateReader)? { StagedSnapshots() }

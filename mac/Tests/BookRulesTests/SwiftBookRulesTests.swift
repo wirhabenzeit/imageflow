@@ -125,9 +125,9 @@ final class SwiftBookRulesTests: XCTestCase {
     }
 
     /// New spreads are named in the reply, for the page to select. They and another format go back and come again.
-    /// The session gives up while the rules are in the middle of a batch: they stop before the next operation, nothing of the batch is in the book, and whoever comes next has them.
+    /// The caller gives up while the rules are in the middle of a batch: they stop before the next operation, nothing of the batch is in the book, and whoever comes next has them.
     func testAnEditThatIsGivenUpEndsBetweenItsOperationsAndLeavesNothing() async throws {
-        let begun = RulesCall<Void>(), goOn = DispatchSemaphore(value: 0), isUp = RulesCall<Void>(), drawn = Counter(), limits = Counter()
+        let begun = RulesCall<Void>(), goOn = DispatchSemaphore(value: 0), drawn = Counter()
         // Each new spread draws an id. The first is held there, and with it the actor.
         let rules = SwiftBookRules(template: try writeBook(), random: RandomBytes { count in
             if drawn.next() == 1 {
@@ -136,21 +136,15 @@ final class SwiftBookRulesTests: XCTestCase {
             }
             return (0..<count).map { _ in .random(in: 0...255) }
         })
-        var saving = BookSaving.onRequest
-        // The first limit is that of opening the book, the second that of the batch.
-        saving.rulesTimer = { seconds in
-            let isOfBatch = limits.next() == 2
-            return { if isOfBatch { try await isUp.answer() } else { try await Task.sleep(for: .seconds(seconds)) } }
-        }
-        let session = try await open(rules, saving: saving), start = await session.current.snapshot
+        let session = try await open(rules, saving: .onRequest), start = await session.current.snapshot
         let insert = #"{"op":"insert_spread","definition":"panorama","after":"every"}"#
         func edit(_ operations: String...) -> Task<BookCommit, Error> {
             Task { try await session.apply(BookEdit(.operations(Self.operations(operations.joined(separator: ",")))), basedOn: start.revision) }
         }
         let batch = edit(insert, insert, insert)
         try await begun.answer()
-        isUp.end(.success(()))
-        do { _ = try await batch.value; XCTFail("committed") } catch { XCTAssertEqual(error as? BookError, .rulesSilent) }
+        batch.cancel()
+        do { _ = try await batch.value; XCTFail("committed") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         // Both wait for the actor. One is given up there, and does nothing when its turn comes.
         let unwanted = Task { try await rules.apply(BookEdit(.operations(Self.operations(insert))), to: start, context: RulesContext()) }
         let next = edit(count)

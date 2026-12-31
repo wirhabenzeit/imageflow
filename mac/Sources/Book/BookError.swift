@@ -50,8 +50,6 @@ public enum BookError: Error, Equatable {
     case mayReturn(URL)
     /// There is no question to answer, or not any more.
     case nothingToAnswer
-    /// The document rules did not answer in time, or the call was given up because the book closes.
-    case rulesSilent
     /// The save failed half-way and could not be taken back. The next save looks at what is on disk and goes on from there.
     case saveInterrupted(String)
     /// There is no room for a save. The book on disk is the one before.
@@ -103,7 +101,6 @@ extension BookError: LocalizedError {
         case .stillThere(let url): return "The book is still at \(url.path)."
         case .mayReturn(let url): return "The book was at \(url.path), and may still be there when its disk is connected."
         case .nothingToAnswer: return "This was already decided."
-        case .rulesSilent: return "ImageFlow could not work out this change in time. The book was not changed."
         case .diskFull: return "There is not enough space on the disk to save the book. Your changes are still here."
         case .saveFailed(let reason): return "The book could not be saved. Your changes are still here. " + reason
         case .stillSaving: return "The book is still being saved. Its disk may be slow or not answering."
@@ -149,7 +146,6 @@ extension BookError {
         case .saveFailed, .saveInterrupted: return "ImageFlow tries again by itself. If it goes on, save a copy on another disk."
         case .stillEditing, .stillSaving: return "Wait a little and try again. If you close without saving, your last changes may be lost."
         case .busy: return "Close the book in the other program, or wait until it is done."
-        case .rulesSilent: return "Try again. If it goes on, save the book and open it again."
         case .changedOutside: return "Look at the book as it is now, and try again."
         case .staleRevision, .invalidChange, .nothingToAnswer, .closed: return nil
         }

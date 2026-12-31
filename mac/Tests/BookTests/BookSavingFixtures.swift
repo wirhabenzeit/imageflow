@@ -3,7 +3,7 @@ import XCTest
 
 /// Waits for `call`, which a test that is right ends soon; one that is wrong fails instead of hanging.
 private func patiently<Value: Sendable>(_ call: RulesCall<Value>, _ what: @autoclosure () -> String, _ file: StaticString, _ line: UInt) async throws -> Value {
-    let limit = Task { try await Task.sleep(nanoseconds: 60_000_000_000); call.end(.failure(BookError.rulesSilent)) }
+    let limit = Task { try await Task.sleep(nanoseconds: 60_000_000_000); call.end(.failure(NoAnswer())) }
     defer { limit.cancel() }
     do { return try await call.answer() } catch {
         XCTFail(what(), file: file, line: line)
@@ -23,12 +23,6 @@ final class ManualClock: @unchecked Sendable {
     func timed(_ saving: BookSaving) -> BookSaving {
         var saving = saving
         saving.timer = { [self] in timer($0) }
-        return saving
-    }
-    /// The time that the rules may take, too.
-    var savingAndRules: BookSaving {
-        var saving = timed(.onRequest)
-        saving.rulesTimer = saving.timer
         return saving
     }
 

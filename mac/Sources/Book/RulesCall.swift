@@ -1,7 +1,7 @@
 import Foundation
 
-/// One question to something that may hang or be gone: the document rules, or the disk (`BookSession.save(within:)`). Whoever
-/// asks gets an answer or an error in time; an answer that comes later is ignored. No task group: that would wait for the question, too.
+/// One question that whoever asks may give up: to the document rules, when the caller is cancelled or the book closes, or to the disk, which may hang (`BookSession.save(within:)`). An answer that comes
+/// later is ignored. No task group: that would wait for the question, too.
 final class RulesCall<Answer: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var result: Result<Answer, Error>?
@@ -28,19 +28,12 @@ final class RulesCall<Answer: Sendable>: @unchecked Sendable {
         if let given { continuation.resume(with: given) }
     }
 
-    /// Ends with `rulesSilent` after `patience` seconds, and at once when the asking task is cancelled. `timer` is only given by tests.
-    func run(within patience: TimeInterval, timer: BookSaving.Timer = BookSaving.clock, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+    /// Ends at once when the asking task is cancelled, and cancels the question.
+    func run(_ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
         let task = Task.detached {
             do { self.end(.success(try await question())) } catch { self.end(.failure(error)) }
         }
-        let limit = Task.detached { [end = timer(patience)] in
-            try await end()
-            self.end(.failure(BookError.rulesSilent))
-        }
-        defer {
-            limit.cancel()
-            task.cancel()
-        }
+        defer { task.cancel() }
         return try await answer()
     }
 
@@ -51,8 +44,17 @@ final class RulesCall<Answer: Sendable>: @unchecked Sendable {
         } onCancel: { end(.failure(CancellationError())) }
     }
 
-    static func answer(within patience: TimeInterval, timer: BookSaving.Timer = BookSaving.clock,
-                       _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
-        try await RulesCall().run(within: patience, timer: timer, question)
+    /// The same, and throws `NoAnswer` after `patience` seconds.
+    static func answer(within patience: TimeInterval, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+        let call = RulesCall()
+        let limit = Task.detached {
+            try await Task.sleep(for: .seconds(patience))
+            call.end(.failure(NoAnswer()))
+        }
+        defer { limit.cancel() }
+        return try await call.run(question)
     }
 }
+
+/// Nothing came in time.
+struct NoAnswer: Error {}

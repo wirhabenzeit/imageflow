@@ -1369,8 +1369,8 @@ The questions of `session.question` are about which book a folder is; none was n
   made again after 2 s. A rename that was made although the system says it was interrupted is not made twice. A flush is never replaced by a weaker one for this.
 - Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
 
-The rules may run in an engine that hangs. A call that has not answered after 30 s (`rulesPatience`) is given up, at once when its
-task is cancelled or the book closes. Until then `save()` waits behind it, as it includes that edit. A save of the session's own does not,
+A call of the rules is given up at once when its task is cancelled or the book closes. It has no time limit: the rules compute in the app's process, and the one thing they wait for, a page that says what
+the template declares, has [a limit of its own](#the-document-core). `save()` waits behind a call, as it includes that edit. A save of the session's own does not,
 unless a change from outside is being taken in.
 
 ### State of this Mac
@@ -1783,13 +1783,12 @@ in JavaScript to learn what it declares.
 
 **A book whose template does not load opens all the same**, as in today's app: opening checks the two files, which takes no template, and waits for none. Until there
 are declarations, edits are refused as `TEMPLATE_UNAVAILABLE`, with the error of the source if that is a `LocalizedError`. Each such edit asks the source again. When the template
-was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book need not be opened again. Three limits play a part:
+was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book need not be opened again. Two limits play a part:
 
 | | |
 | --- | --- |
 | `limitSeconds` of `TemplatePages`, 30 s | how long a template may take to load. Then its page is closed, and that is said as an error of the template. |
 | `patience` of `SwiftBookRules(template:patience:)`, 20 s | how long an edit waits for a source that is being asked. Then it is refused with "ImageFlow is still reading the template of this book"; the source goes on, and a later edit has its answer |
-| `rulesPatience` of `BookSession.open`, 30 s | how long the rules may take for an edit, that wait included. It has to be longer than `patience` |
 
 **The first edit writes the book's id.** A `project.json` without a `bookId`, or with the one of another book, gets this one with the first edit, also with an edit that else changes only
 `photos.json` (the title of a photo). `project.json` is then written as the app writes it, so one that was formatted by hand is formatted anew.

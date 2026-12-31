@@ -113,7 +113,6 @@ public actor BookSession {
     let rules: any BookRules
     let access: BookAccess
     public nonisolated var isReadOnly: Bool { access == .readOnly }
-    private let rulesPatience: TimeInterval
     private let saving: BookSaving
     /// What opening the book did or found that the user may want to know.
     public nonisolated let openNotices: [BookNotice]
@@ -259,16 +258,16 @@ public actor BookSession {
     /// folder has the book's state from then on. Tell them before that the folder at the old place, if it comes back, is a copy that is not finished, and does
     /// not open by itself. Without such a pull it does nothing.
     ///
-    /// `rulesPatience` is how long a call of the rules may take before it is given up. `saving` is when edits are saved.
+    /// `saving` is when edits are saved.
     ///
     /// `outsideChanges`: who tells the session that another program changed the folder.
     public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, outsideChanges: OutsideChanges, access: BookAccess = .edit, finishingSyncHere: Bool = false,
-                            rulesPatience: TimeInterval = 30, saving: BookSaving = BookSaving()) async throws -> BookSession {
+                            saving: BookSaving = BookSaving()) async throws -> BookSession {
         let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere, rules.stagedStates) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
-        try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
-        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, rulesPatience, saving)
+        try await rules.validate(snapshot)
+        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, saving)
         if access == .edit {
             LiveSessions.shared.add(session)
             // `openNotices` has them.
@@ -358,13 +357,13 @@ public actor BookSession {
     }
 
     private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ outsideChanges: OutsideChanges, _ access: BookAccess, _ locations: BookLocations,
-                 _ rulesPatience: TimeInterval, _ saving: BookSaving) {
+                 _ saving: BookSaving) {
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         acrossApps = opened.acrossApps
         (openNotices, approvals, identity, self.locations, self.outsideChanges) = (opened.notices, opened.allowed.approvals, opened.identity, locations, outsideChanges)
         sourceLocations = Self.sourceLocations(opened.allowed, of: snapshot.documents)
         (question, bookID) = (opened.home?.question, opened.bookID)
-        (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
+        (self.snapshot, self.rules, self.access) = (snapshot, rules, access)
         (self.opened, self.saving, durable) = (snapshot.documents, saving, snapshot.revision)
         shown = BookDurability(current: snapshot.revision, durable: snapshot.revision, writing: nil, pending: [], hasUnsavedEdits: false, problem: nil)
         (durabilityReport, folderModified) = (Listeners([shown]), opened.disk.modified)
@@ -1976,9 +1975,6 @@ public actor BookSession {
             try await ask(forEdit: false) { try await rules.validate(book) }
             validated = book.held
             return nil
-        } catch BookError.rulesSilent {
-            // Says nothing about the book.
-            throw BookError.rulesSilent
         } catch BookError.closed {
             throw BookError.closed
         } catch {
@@ -2332,7 +2328,7 @@ public actor BookSession {
         let (id, call) = (UUID(), RulesCall<Answer>())
         calls[id] = (forEdit, { call.end(.failure($0)) })
         defer { calls[id] = nil }
-        let answer = try await call.run(within: rulesPatience, timer: saving.rulesTimer, question)
+        let answer = try await call.run(question)
         guard !closed else { throw BookError.closed }
         return answer
     }
