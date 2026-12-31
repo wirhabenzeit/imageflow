@@ -111,6 +111,20 @@ final class AgentSyncTests: ScheduleTestCase {
         XCTAssertEqual(decided.action, .merged)
     }
 
+    /// A header with a placeholder has a conflict for each field, and the ID of the whole text is none of them: an agent that gives it is told, and no side wins.
+    func testAChoiceForNoConflictIsRefused() async throws {
+        let path = "texts/arrival.md", whole = "text-content:content/" + path
+        func text(_ created: String, _ title: String) -> String { "---\ncreated: \(created)\ntitle: \(title)\n---\nOne.\n" }
+        try await diverge(mine: { try await $0.write(path, text("{{date}}", "Mine")) }, theirs: { try await $0.write(path, text("2026-01-01", "Theirs")) })
+        let shown = try await resolve(dryRun: true)
+        XCTAssertEqual(shown.conflicts.map(\.id), [whole + "/created", whole + "/title"])
+        await assertRefused("INVALID_TOOL_ARGUMENTS") { try await self.resolve(.remote, [whole: .local]) }
+        XCTAssertEqual(try app.mac.text(path), text("{{date}}", "Mine"))
+        let merged = try await resolve(.remote, [whole + "/title": .local])
+        XCTAssertEqual(merged.action, .merged)
+        XCTAssertEqual(try app.mac.text(path), text("2026-01-01", "Mine"))
+    }
+
     func testADecisionIsRefusedOnceTheConflictIsAnother() async throws {
         try await diverge()
         let shown = try await resolve(dryRun: true)

@@ -43,7 +43,7 @@ public struct OpenEditor: Equatable, Sendable {
     }
 }
 
-/// What a batch changes, as far as an open editor is concerned: `agentFootprint` of src/agent-footprint.ts. Whatever is not known to stay on its sheet is the whole book.
+/// What a batch changes, as far as an open editor is concerned. Whatever is not known to stay on its sheet is the whole book.
 enum EditFootprint: Equatable {
     struct Sheet: Equatable { let spread: String, page: String? }
     case book

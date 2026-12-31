@@ -192,6 +192,31 @@ class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(try other.caption("shore"), "Only theirs")
     }
 
+    /// Each field of a header is in question by itself, also beside a placeholder, which TypeScript merged by line and asked about as one. A choice for the whole text is none for its fields: it is
+    /// asked again, and neither side wins unseen.
+    func testAChoiceForAWholeTextDecidesNoFieldOfIt() async throws {
+        let (one, other) = try await pair(), path = "texts/arrival.md"
+        func text(_ created: String, _ title: String) -> String { "---\ncreated: \(created)\ntitle: \(title)\n---\nOne.\n" }
+        try await one.write(path, text("{{date}}", "Mine"))
+        try await other.write(path, text("2026-01-01", "Theirs"))
+        try await inSync(other.engine.sync())
+        let divergence = try diverged(await one.engine.sync()), whole = "text-content:content/" + path
+        XCTAssertEqual(divergence.conflicts.map(\.id).filter { $0.hasPrefix(whole) }, [whole + "/created", whole + "/title"])
+        for side in [MergeSide.local, .remote] {
+            var sides = Dictionary(uniqueKeysWithValues: divergence.conflicts.map { (ExactString($0.id), side) })
+            sides[ExactString(whole + "/created")] = nil
+            sides[ExactString(whole + "/title")] = nil
+            sides[ExactString(whole)] = side
+            let open = try diverged(await one.engine.resolve(divergence.id, choices: MergeChoices(byID: sides)))
+            XCTAssertEqual(open.id, divergence.id)
+            XCTAssertEqual(try one.text(path), text("{{date}}", "Mine"))
+        }
+        var sides = Dictionary(uniqueKeysWithValues: divergence.conflicts.map { (ExactString($0.id), MergeSide.remote) })
+        sides[ExactString(whole + "/created")] = .local
+        try await inSync(one.engine.resolve(divergence.id, choices: MergeChoices(byID: sides)))
+        XCTAssertEqual(try one.text(path), text("{{date}}", "Theirs"))
+    }
+
     /// The user chose between versions that are not the latest any more.
     func testChoicesForWhatChangedSinceAreNotUsed() async throws {
         let (one, other) = try await pair()

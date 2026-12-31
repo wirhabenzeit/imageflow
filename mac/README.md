@@ -1832,7 +1832,9 @@ between fields, the header is written anew as before; of a field in braces that 
 
 - *A change that YAML reads the same is a change* (#626): a comment, another spelling, a placeholder that was repaired by hand. TypeScript lets the other side's header win without a word. If both changed one field and only one of them its value, that one counts. If one Mac removed the
   front matter and the other only added a comment, that is a conflict here.
-- *An unquoted `{{placeholder}}`* does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next to each other are different ones.
+- *A key that is a collection*, such as `[a]: 1` or what YAML makes of an unquoted `{{placeholder}}`, does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next
+  to each other are different ones. So Swift has a conflict for each field, whose ID ends in the field (`text-content:content/texts/intro.md/title`), where TypeScript has one for the text (`text-content:content/texts/intro.md`). That ID names here only what overlaps in the body, or a
+  header that cannot be merged by field: a choice under it decides nothing about a field. Swift gives its own IDs to whoever chooses, `resolve_sync_conflicts` refuses any other, and the sync engine asks again rather than let a side win.
 - *A header that ends its file with a lone carriage return* is closed properly when the other side adds a body.
 
 **The files keep this Mac's order.** A snapshot has every record sorted by its keys, and Electron writes them so. Swift puts what a version or a merge brings into the order that the files here have, new entries last (`PortableManifests.ordered`), so "Import Order" stays, and no

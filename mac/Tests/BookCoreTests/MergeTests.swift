@@ -40,6 +40,8 @@ final class MergeTests: XCTestCase {
 
 }
 
+/// Replays recorded merges. A run holds what the merge is to answer. Where Swift deliberately has something else than TypeScript had (mac/README.md, "Known differences from TypeScript"), the run
+/// has `why`, and under `typeScript` the files, conflicts and summary of the old rules.
 final class MergeReplay {
     private let bases: [String: LineBase], content: JObject
     private(set) var runs = 0, conflicts = 0
@@ -65,6 +67,10 @@ final class MergeReplay {
         let choices = run.object("choices")
         return MergeChoices(defaultSide: choices?.string("defaultSide").flatMap(MergeSide.init),
                             byID: Dictionary(uniqueKeysWithValues: (choices?.object("byId")?.entries ?? []).compactMap { id, side in side.string.flatMap(MergeSide.init).map { (ExactString(id), $0) } }))
+    }
+
+    func merge(_ item: JObject, _ choices: MergeChoices = MergeChoices()) throws -> MergedBook {
+        try mergeBooks(base: version(item, "base"), local: version(item, "local"), remote: version(item, "remote"), texts: texts(item), choices: choices)
     }
 
     func problem(_ item: JSON) throws -> String? {
@@ -102,17 +108,13 @@ final class MergeReplay {
             }
         }
         let expectedFiles = (run.array("content")?.items ?? []).map { texts($0) }
-        // One with a placeholder is merged by field, where TypeScript has to do it by line. `FrontMatterMergeTests` and the merges of texts have what comes of that.
-        let isByField = texts(item).values.contains { text in [text.base ?? "", text.local, text.remote].contains { !Markdown($0).collectionKeys.isEmpty } }
-        // A front matter that both changed keeps its lines (KnownDifferenceTests).
-        let isSame = files.count == expectedFiles.count && zip(files, expectedFiles).allSatisfy { $0 == $1 || $0.count == 3 && $0.dropLast() == $1.dropLast() && $0[1] == "merged" && (isByField || sayTheSame($0[2].text, $1[2].text)) }
+        // A front matter that both changed keeps its lines (KnownDifferenceTests), so where the answer is still that of TypeScript, it has to say the same. One with a collection as a key is
+        // compared as it is written: what such a key holds is not seen in what the header says.
+        let isWritten = run.has("typeScript") || texts(item).values.contains { text in [text.base ?? "", text.local, text.remote].contains { !Markdown($0).collectionKeys.isEmpty } }
+        let isSame = files.count == expectedFiles.count && zip(files, expectedFiles).allSatisfy { $0 == $1 || !isWritten && $0.count == 3 && $0.dropLast() == $1.dropLast() && $0[1] == "merged" && sayTheSame($0[2].text, $1[2].text) }
         if !isSame { return "the content is \(files)" }
 
-        var expected = run.array("conflicts")?.items.compactMap(\.array?.items) ?? [], found = merged.conflicts
-        if isByField {
-            expected.removeAll { $0[0].string == MergeConflict.Kind.textContent.rawValue }
-            found.removeAll { $0.kind == .textContent }
-        }
+        let expected = run.array("conflicts")?.items.compactMap(\.array?.items) ?? [], found = merged.conflicts
         if found.count != expected.count { return "\(found.count) conflicts, not \(expected.count)" }
         conflicts += expected.count
         for (conflict, expected) in zip(found, expected) {
@@ -120,9 +122,12 @@ final class MergeReplay {
                                     .string(conflict.location), .string(conflict.label), .string(conflict.localSummary), .string(conflict.remoteSummary)])
             if !JSON.equal(made, .list(expected)) { return "the conflict \(shown(made)), not \(shown(.list(expected)))" }
         }
-        if isByField { return nil }
         let line = summary(of: merged.conflicts)
-        return sameBytes(line, run.string("summary") ?? "") ? nil : "the summary is \(line)"
+        if !sameBytes(line, run.string("summary") ?? "") { return "the summary is \(line)" }
+        // The old answer stays beside a deliberately different one, with the reason, and only for as long as they differ.
+        guard let old = run.object("typeScript") else { return run.has("why") ? "a reason without the old answer" : nil }
+        if (run.string("why") ?? "").isEmpty { return "no reason for another answer than TypeScript has" }
+        return ["content", "conflicts", "summary"].allSatisfy({ JSON.equal(run[$0], old[$0]) }) ? "the answer is that of TypeScript again" : nil
     }
     /// The file with what the spreads have set aside in one order: when both sides added to it, TypeScript has the other side's first (KnownDifferenceTests).
     private func withoutOrder(_ project: [UInt8]) throws -> [UInt8] {

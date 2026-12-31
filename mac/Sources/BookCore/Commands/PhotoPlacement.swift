@@ -1,10 +1,10 @@
-// How a box shows its photo: `setPlacement` and `reorient` of src/spread.ts, which change the box in place.
+// How a box shows its photo: its crop for each layout and how it is turned. Both change the box in place.
 
 /// The part of a photo a box shows: its centre, and how far it is zoomed in from filling the box.
 struct PhotoPlacement {
     let centerX: Double, centerY: Double, zoom: Double
 
-    /// `setPlacement`: saves the crop for one layout. Its centre becomes the focus that layouts without a crop go by. A centred
+    /// `setPlacement` of src/spread.ts: saves the crop for one layout. Its centre becomes the focus that layouts without a crop go by. A centred
     /// fill is what a box shows without either, so it is not saved.
     func save(in box: JObject, for layout: String) {
         let crops = box.object("crops")?.shallowCopy() ?? JObject()
@@ -30,7 +30,7 @@ struct PhotoOrientation: Equatable {
         isMirrored = box["mirror"]?.bool == true
     }
 
-    /// `reorient`: turns the photo of a box step by step until it stands this way. The focus and all crops keep the same
+    /// Turns the photo of a box step by step until it stands this way. The focus and all crops keep the same
     /// part of the picture in view.
     func apply(to box: JObject) {
         var current = PhotoOrientation(of: box)

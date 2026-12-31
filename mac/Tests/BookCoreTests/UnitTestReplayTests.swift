@@ -10,10 +10,17 @@ final class UnitTestReplayTests: XCTestCase {
             .map { Self.folder + kind + "/" + $0.dropLast(5) }
     }
 
+    /// How many cases each file has, so that none goes missing unseen.
+    private func counts(_ names: [String]) throws -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: try names.map { (String($0.split(separator: "/").last ?? ""), try Golden.named($0).items("cases").count) })
+    }
+
     /// Each batch on a book of its own, then Undo and Redo of it: the bytes, the messages, and for a refusal its code, its words and the operation, with the book untouched.
     func testEdits() throws {
         let names = try names("edits")
-        XCTAssertEqual(names.count, 9)
+        XCTAssertEqual(try counts(names), ["inspector-model": 45, "kept-commands": 28, "list-parameters": 22, "page-rendering": 1, "panel-model": 44, "photo-set-commands": 51,
+                                           "project-commands": 132, "single-pages": 6, "strict-ends": 9])
+        XCTAssertEqual(try counts(names).values.reduce(0, +), 338)
         for name in names {
             let golden = try Golden.named(name)
             let replays = try golden.items("books").enumerated().map { index, book in
@@ -26,7 +33,9 @@ final class UnitTestReplayTests: XCTestCase {
     /// Each merge with the choices of its test: the files, the conflicts in every word, and which side has won.
     func testMerges() throws {
         let names = try names("merges")
-        XCTAssertGreaterThanOrEqual(names.count, 4)
+        XCTAssertEqual(try counts(names), ["photo-set-sync": 17, "sync-merge": 26, "sync-revision-1": 20, "sync-revision-2": 20, "sync-revision-3": 20, "sync-revision-4": 20, "sync-revision-5": 20,
+                                           "text-dialect": 1])
+        XCTAssertEqual(try counts(names).values.reduce(0, +), 144)
         for name in names {
             let golden = try Golden.named(name)
             golden.replay("merged books", golden.items("cases"), run: try MergeReplay(golden).problem)
@@ -51,8 +60,83 @@ final class UnitTestReplayTests: XCTestCase {
         XCTAssertEqual(checked, 200)
     }
 
-    private func rules(_ topic: String, _ check: (JObject) throws -> String?) throws {
+    private var placeholderMerges: [JObject] {
+        get throws { try Golden.named(Self.folder + "merges/sync-merge").cases.filter { ($0.string("name") ?? "").hasPrefix("the choice in a conflict over a placeholder is asked for once, and applied") } }
+    }
+
+    /// The merges over a placeholder have an answer of their own here, and the replay takes no other: not the other winner, not another text, and not what TypeScript answered.
+    func testTheReplayTakesNoOtherAnswer() throws {
+        let replay = try MergeReplay(Golden.named(Self.folder + "merges/sync-merge")), merges = try placeholderMerges
+        XCTAssertEqual(merges.count, 3)
+        var runs = 0
+        for merge in merges {
+            for index in try XCTUnwrap(merge.array("runs")).items.indices {
+                /// What the replay says of this run alone, changed.
+                func problem(_ change: (JObject) throws -> Void) throws -> String? {
+                    let merge = merge.clone(), run = try XCTUnwrap(merge.array("runs")?.items[index].object)
+                    try change(run)
+                    merge["runs"] = .list([.object(run)])
+                    return try replay.problem(.object(merge))
+                }
+                func conflict(_ run: JObject, _ at: Int) throws -> JArray { try XCTUnwrap(run.array("conflicts")?.items[at].array) }
+                func assertRefused(_ words: String, line: UInt = #line, _ change: (JObject) throws -> Void) throws {
+                    let said = try problem(change)
+                    XCTAssertTrue(said?.contains(words) == true, "\(merge.string("name") ?? ""), run \(index + 1): \(said ?? "nothing")", line: line)
+                }
+                XCTAssertNil(try problem { _ in })
+                for at in 0..<2 {
+                    try assertRefused("the conflict") { run in
+                        let conflict = try conflict(run, at)
+                        conflict.items[2] = .string(conflict.items[2].string == "local" ? "remote" : "local")
+                    }
+                    // Its path, ID, place, label and the two values.
+                    try assertRefused("the conflict") { try conflict($0, at).items[1] = .list([.string("content"), .string("texts/intro.md")]) }
+                    for word in 3..<8 { try assertRefused("the conflict") { try conflict($0, at).items[word] = .string("something else") } }
+                    try assertRefused("2 conflicts, not 1") { $0.array("conflicts")?.items.remove(at: at) }
+                }
+                let texts = try XCTUnwrap(merge.object("texts")?.object("texts/intro.md")), made = try XCTUnwrap(merge.array("runs")?.items[index].object?.array("content")?.items[0].array?.items[2].string)
+                for text in [texts.string("local"), texts.string("remote"), texts.string("base"), made + " ", made.replacingOccurrences(of: "Body.", with: "body."),
+                             made.replacingOccurrences(of: "{{date}}", with: "{{now}}")].compactMap(\.self) where text != made {
+                    try assertRefused("the content") { try XCTUnwrap($0.array("content")?.items[0].array).items[2] = .string(text) }
+                }
+                try assertRefused("the summary") { $0["summary"] = .string("texts/intro.md (overlapping edits)") }
+                if let old = try XCTUnwrap(merge.array("runs")?.items[index].object).object("typeScript") {
+                    XCTAssertNotNil(try problem { run in for (key, value) in old.entries { run[key] = value } })
+                    try assertRefused("no reason") { $0["why"] = nil }
+                }
+                runs += 1
+            }
+        }
+        XCTAssertEqual(runs, 5)
+    }
+
+    /// What those three merges were about: a choice under the ID that the merge gave is applied, and brings up no other conflict. Here each field has an ID, so all four ways to choose are tried,
+    /// against either default. The ID of the whole text is the one of a conflict in the lines of the body, and decides nothing about a field.
+    func testAChoiceForEachFieldBesideAPlaceholderIsAppliedAndAskedForOnce() throws {
+        let replay = try MergeReplay(Golden.named(Self.folder + "merges/sync-merge")), merge = try XCTUnwrap(placeholderMerges.first)
+        func text(_ merged: MergedBook) throws -> String {
+            guard case .merged(let text)? = merged.content["texts/intro.md"] else { throw MergeRefused("no merged text") }
+            return text
+        }
+        let ids = try replay.merge(merge).conflicts.map(\.id), whole = "text-content:content/texts/intro.md"
+        XCTAssertEqual(ids, [whole + "/created", whole + "/title"])
+        for preferred in [MergeSide.local, .remote] {
+            for created in [MergeSide.local, .remote] {
+                for title in [MergeSide.local, .remote] {
+                    let merged = try replay.merge(merge, MergeChoices(defaultSide: preferred, byID: [ExactString(ids[0]): created, ExactString(ids[1]): title]))
+                    XCTAssertEqual(merged.conflicts.map(\.id), ids)
+                    XCTAssertEqual(merged.conflicts.map(\.winner), [created, title])
+                    XCTAssertEqual(try text(merged), "---\ncreated: \(created == .local ? "{{date}}" : "2026-01-01")\ntitle: \(title == .local ? "B" : "C")\n---\nBody.\n")
+                }
+            }
+            let merged = try replay.merge(merge, MergeChoices(defaultSide: preferred, byID: [ExactString(whole): preferred == .local ? .remote : .local]))
+            XCTAssertEqual(merged.conflicts.map(\.winner), [preferred, preferred])
+        }
+    }
+
+    private func rules(_ topic: String, count: Int, _ check: (JObject) throws -> String?) throws {
         let golden = try Golden.named(Self.folder + topic)
+        XCTAssertEqual(golden.items("cases").count, count, topic)
         golden.replay(topic, golden.items("cases")) { item in
             let item = try XCTUnwrap(item.object)
             return try check(item).map { "\(item.string("test") ?? ""): \($0)" }
@@ -63,31 +147,37 @@ final class UnitTestReplayTests: XCTestCase {
 
     /// Where Swift deliberately has something else (mac/README.md, "Known differences from TypeScript"), the case has `why`, and under `typeScript` what the old rules made of it.
     func testTexts() throws {
-        try rules("texts") { item in
+        try rules("texts", count: 76) { item in
             let choice = item.string("choose").flatMap(MergeSide.init)
             let merged = mergeMarkdown(item.string("base") ?? "", item.string("local") ?? "", item.string("remote") ?? "", prefer: try side(item), choose: { choice ?? $1 })
             if !sameBytes(merged.text, item.string("text") ?? "") { return "the text is \(shown(.string(merged.text))), not \(shown(item["text"] ?? .null))" }
-            let expected = (item.array("conflicts")?.items ?? []).compactMap(\.object).map { [$0.string("field") ?? "", $0.string("winner") ?? ""] }
-            let made = merged.conflicts.map { [$0.field ?? "", $0.winner.rawValue] }
-            return made == expected ? nil : "the conflicts are \(made), not \(expected)"
+            // The field, both values and the winner; what a conflict does not have is left out. `§Infinity` and `§NaN` are the values of `.inf` and `.nan`, for which JSON has no form.
+            let made: JSON = .list(merged.conflicts.map { conflict in
+                let parts: [(String, JSON?)] = [("field", conflict.field.map { .string($0) }), ("local", conflict.local.map(plain)), ("remote", conflict.remote.map(plain)), ("winner", .string(conflict.winner.rawValue))]
+                return .record(parts.compactMap { key, value in value.map { (key, $0) } })
+            })
+            if !JSON.equal(made, item["conflicts"]) { return "the conflicts are \(shown(made)), not \(shown(item["conflicts"] ?? .null))" }
+            guard let old = item.object("typeScript") else { return item.has("why") ? "a reason without the old answer" : nil }
+            if (item.string("why") ?? "").isEmpty { return "no reason for another answer than TypeScript has" }
+            return JSON.equal(item["text"], old["text"]) && JSON.equal(item["conflicts"], old["conflicts"]) ? "the answer is that of TypeScript again" : nil
         }
     }
     func testLines() throws {
-        try rules("lines") { item in
+        try rules("lines", count: 1) { item in
             func bytes(_ key: String) -> ArraySlice<UInt8> { Array((item.string(key) ?? "").utf8)[...] }
             let merged = mergeTextLines(bytes("base"), bytes("local"), bytes("remote"), prefer: try side(item))
             return merged.text[...] == bytes("text") && merged.conflicted == item["conflicted"]?.bool ? nil : "\(String(decoding: merged.text, as: UTF8.self)), \(merged.conflicted)"
         }
     }
     func testSequences() throws {
-        try rules("sequences") { item in
+        try rules("sequences", count: 2) { item in
             let kept = strings(item, "kept")
             let merged = mergeIDSequence(strings(item, "base"), strings(item, "local"), strings(item, "remote"), prefer: try side(item), kept: kept.contains)
             return merged.ids == strings(item, "ids") && merged.movedConflicts == strings(item, "movedConflicts") && merged.conflicted == item["conflicted"]?.bool ? nil : "\(merged)"
         }
     }
     func testAncestors() throws {
-        try rules("ancestors") { item in
+        try rules("ancestors", count: 8) { item in
             func id(_ key: String) -> ExactString { ExactString(item.string(key) ?? "") }
             let history = CommitHistory((item.array("commits")?.items ?? []).compactMap(\.object).map { commit in
                 Commit(id: ExactString(commit.string("commitId") ?? ""), parents: strings(commit, "parents").map(ExactString.init), createdAt: commit.string("createdAt") ?? "")
@@ -98,7 +188,7 @@ final class UnitTestReplayTests: XCTestCase {
         }
     }
     func testSummaries() throws {
-        try rules("summaries") { item in
+        try rules("summaries", count: 1) { item in
             let conflicts = try (item.array("conflicts")?.items ?? []).map { conflict -> MergeConflict in
                 let parts = try XCTUnwrap(conflict.array).items
                 func text(_ index: Int) -> String { parts[index].string ?? "" }
