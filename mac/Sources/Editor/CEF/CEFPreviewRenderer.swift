@@ -68,7 +68,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             if Self.grow(view, toFitWidth: view.viewport.width, height: clip.height * density) { try await Task.sleep(for: .milliseconds(25)) }
             return try await view.capture(clip, scale: density, timeout: .seconds(30))
         }
-        guard preview.pictures != .drawing else { return nil }
+        guard preview.pictures == .drawn else { return nil }
         return try await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithData(preview.png as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {

@@ -467,6 +467,25 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try await wait(for: "the previews do again") { document.details.isEmpty }
     }
 
+    /// As a map is without the network: the preview may be from a time when it could be drawn, and stays.
+    func testASheetWhosePicturesFailIsNotLaidOverItsPreview() async throws {
+        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
+        try (String(contentsOf: template, encoding: .utf8) + """
+
+            if (typeof window !== 'undefined') {
+              Object.defineProperty(window, 'imageflowSheetPictures', { get: () => ({ drawing: () => false, settle: async () => 1 }), set() {} });
+            }
+
+            """).write(to: template, atomically: true, encoding: .utf8)
+        let book = try await settledBook(folder)
+        let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
+        let preview = try await renderer.sheet(url: book.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
+        XCTAssertEqual(preview.pictures, .failed)
+        let detail = try await renderer.detail(url: book.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
+        XCTAssertNil(detail)
+        await renderer.close()
+    }
+
     /// Twice the print size is far more than 4 times the fit in a small window, and only a small part of the sheet is in view.
     func testTheLiveSheetIsPaintedAtTheLargestZoomOfASmallWindow() async throws {
         let book = try await settledBook()
