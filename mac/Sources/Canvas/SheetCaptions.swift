@@ -24,11 +24,12 @@ struct CaptionMetrics: Equatable {
     var size: CGFloat, gap: CGFloat, opacity: CGFloat
     var height: CGFloat { size * 1.3 }
 
-    /// Zoomed out the caption shrinks with the room between two sheets. It fades before it is too small to read, and is gone.
+    /// Zoomed out the caption shrinks with the room between two sheets, of which it keeps to the lower half: above the middle it
+    /// would seem to belong to the sheet before. It fades before it is too small to read, and is gone.
     init(magnification: CGFloat) {
-        size = min(11, 15 * magnification)
+        size = min(11, 12 * magnification)
         gap = min(7, 7 * magnification)
-        opacity = min(max((size - 7) / 2, 0), 1)
+        opacity = min(max((size - 8) / 1.5, 0), 1)
     }
 }
 
