@@ -28,7 +28,7 @@ to the React app in `src/` (reference implementation). Native idioms may differ 
    selects on canvas). In the single column, page previews keep the column width but at their real (half-height)
    shape relative to spreads.
 
-## C. Asset strip (`mac/Sources/Assets/*`)
+## C. Asset strip (`mac/Sources/MacViews/Assets/*`)
 1. Tiles (expanded and compact): no card; the photo fills the tile edge to edge with rounded corners and the
    selection ring. No text under photos. Use-count badge ("3×") top right. Page list moves to the tooltip and the
    context menu's Show Placements.

@@ -30,11 +30,7 @@ let package = Package(
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),
         .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
-        .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources",
-            exclude: ["AgentLink", "AgentTools", "Agents", "App", "AppSupport", "Book", "BookCore", "BookDocument", "BookPages", "BookRules", "BookTemplate", "Editing",
-                "Editor", "Library", "Locations", "OpenBook", "Photos", "Pictures", "Protocol", "Sync", "SyncConnection", "SyncSchedule", "SyncSetup", "TemplateCompiler",
-                "ThumbnailExtension", "UI", "Updates"],
-            sources: ["Canvas", "Sidebar", "Assets", "Inspector"]),
+        .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources/MacViews"),
         .target(name: "ImageFlowAppSupport", path: "Sources/AppSupport"),
         // Where files outside a book are, and the access to them.
         .target(name: "ImageFlowLocations", path: "Sources/Locations"),
