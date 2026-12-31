@@ -298,6 +298,29 @@ final class CanvasAndZoomAppTests: AppTestCase {
         XCTAssertEqual(book.editorContainer?.frame, frame)
     }
 
+    /// The page says that a sheet is open before Chromium has painted it so: its last frame then is of a white page, for a moment. A page that takes long to paint makes that moment long.
+    func testTheEditorIsShownOnlyOnceItIsPaintedAsItIsNow() async throws {
+        let book = try await settledBook(), browser = try XCTUnwrap(book.browser)
+        _ = try await painted(book)
+        for (color, hex) in [("rgb(200, 30, 60)", "c81e3c"), ("rgb(20, 90, 200)", "145ac8"), ("rgb(30, 160, 70)", "1ea046")] {
+            book.setEditorVisible(browser, false)
+            IFSurfaceWatch(browser, 600, 200)
+            _ = try await book.evaluate("""
+                (() => {
+                  const cover = document.getElementById('cover') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cover' }));
+                  cover.style.cssText = 'position:fixed;inset:0;z-index:99999;background:\(color)';
+                  requestAnimationFrame(() => { const end = performance.now() + 150; while (performance.now() < end); });
+                  return true;
+                })()
+                """, as: Bool.self)
+            book.setEditorVisible(browser, true)
+            try await wait(for: "a frame", within: 5) { try !book.surface().paint.colors.isEmpty }
+            _ = try await painted(book)
+            let colors = try book.surface().paint.colors.map { String($0.split(separator: " ")[8]) }
+            XCTAssertEqual(colors.filter { $0 != hex }, [], "Every frame shown is of the page as it is now")
+        }
+    }
+
     /// The sheet's frame is made slow at every new scale or size, as a full page of a real book is: that is when a frame of the wrong scale has time to show.
     func testTheLiveSheetIsSharpAtEveryZoomAndNeverOfAnotherScale() async throws {
         let book = try await settledBook(slowToScale()), canvas = book.canvas, browser = try XCTUnwrap(book.browser), scale = 2.0
