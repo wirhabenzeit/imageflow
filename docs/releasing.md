@@ -14,13 +14,15 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
    npm version 1.2.0 --no-git-tag-version
    ```
 
+   It also writes `mac/Config/Version.xcconfig`, the version as Xcode reads it.
+
    Then record the built-in templates this version ships, so books made from them stay trusted for their network sites after a later update changes them:
 
    ```sh
    node scripts/released-templates.mjs
    ```
 
-   Commit `package.json`, `package-lock.json` and `sample/released-templates.json`, open a PR, and merge after checks pass. The release workflow stops before approval when a built-in template's hash is missing from that list. To withdraw trust from a released built-in, for example because a site it uses changed owner, remove its hash in a later release. **ImageFlow → About ImageFlow** shows this version.
+   Commit `package.json`, `package-lock.json`, `mac/Config/Version.xcconfig` and `sample/released-templates.json`, open a PR, and merge after checks pass. The release workflow stops before approval when a built-in template's hash is missing from that list. To withdraw trust from a released built-in, for example because a site it uses changed owner, remove its hash in a later release. **ImageFlow → About ImageFlow** shows this version.
 
    The third-party notices need no step: every build writes `Acknowledgements.txt` from what it ships and stops when a shipped package has no licence text (`mac/acknowledgements.mjs`). After changing the Photobook starter's packages, run `node scripts/generate-notices.mjs --refresh-vendored`, which also writes the licence files of the packages inside MapLibre's published bundles back into the starter's `template/vendor/LICENSES/`; a dependency rebuild of the starter leaves them out, and `node scripts/generate-notices.mjs --starter-licences` alone restores them.
 

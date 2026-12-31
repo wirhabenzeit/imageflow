@@ -18,6 +18,7 @@ lacks() {
   if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then exit 1; fi
 }
 generated() {
+  node scripts/generate-version.mjs --check
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
@@ -129,7 +130,9 @@ agent_helper() {
 # Chromium runs its processes in five apps of its own, all with one program, which the project builds (the target ImageFlowCEFHelper).
 helpers() {
   # $1 Contents folder, $2 scratch folder, $3 the program as Xcode built it, which stays as it is for the next build
-  local frameworks="$1/Frameworks" suffix helper sub
+  local frameworks="$1/Frameworks" suffix helper sub minimum
+  # That of the app, which Xcode wrote from MACOSX_DEPLOYMENT_TARGET.
+  minimum="$(plutil -extract LSMinimumSystemVersion raw "$1/Info.plist")"
   cp -f "$3" "$2/helper"
   # As mac/build.sh does with the app's program: its dSYM has what points at the files of this build. Debug has no dSYM, and a debugger needs it there.
   if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then strip -S "$2/helper"; fi
@@ -147,7 +150,7 @@ helpers() {
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>$helper</string>
 <key>CFBundleName</key><string>$helper</string>
-<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>LSMinimumSystemVersion</key><string>$minimum</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>

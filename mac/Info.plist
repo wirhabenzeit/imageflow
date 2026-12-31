@@ -11,7 +11,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>CFBundlePackageType</key>
@@ -48,76 +48,6 @@
 	     update that says so. It goes together with that module; tests/handover-pin.test.ts holds them together. -->
 	<key>ImageFlowLegacyImport</key>
 	<true/>
-	<!-- Books are documents of the app. The type is the Electron app's. A development build only
-	     imports the type and ranks behind its owner: else a build of a checkout could be what a book opens in from the Finder. A release build gets
-	     the types, the ID, the icons and the versions of mac/identity.mjs in place of these. -->
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>ImageFlow Book</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>ch.wirhabenzeit.imageflow.book</string>
-			</array>
-			<key>LSTypeIsPackage</key>
-			<true/>
-			<key>NSDocumentClass</key>
-			<string>BookDocument</string>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>ImageFlow Template</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>ch.wirhabenzeit.imageflow.template</string>
-			</array>
-		</dict>
-	</array>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>ch.wirhabenzeit.imageflow.book</string>
-			<key>UTTypeDescription</key>
-			<string>ImageFlow Book</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>com.apple.package</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>imageflow</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>ch.wirhabenzeit.imageflow.template</string>
-			<key>UTTypeDescription</key>
-			<string>ImageFlow Template</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>imageflow-template</string>
-				</array>
-			</dict>
-		</dict>
-	</array>
+	<!-- Which documents the app has is not said here: a development build and a release differ in it, and mac/identity.mjs writes it from scripts/mac-identity.mjs. -->
 </dict>
 </plist>
