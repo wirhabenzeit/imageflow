@@ -1,10 +1,10 @@
 # Spikes
 
-Experiments that answered a question before the feature was built. Each folder's README records what was measured and when. None of this code is shipped, built or tested with the app, and none of it is maintained: the production code named below superseded it.
+Experiments that answered a question before the feature was built. Each folder's README records what was measured and when. None of this code is shipped, built or tested with the app, and none of it is maintained: the production code named below superseded it. Of `ipad-webkit` the code is removed and the measurements are kept.
 
 | Spike | Question | Superseded by |
 | --- | --- | --- |
-| [`electron`](electron/README.md) | Can templates render as HTML/CSS in Electron and export a print PDF from it? | The app itself (`desktop/`, `src/`); [ADR 0001](../docs/decisions/0001-rendering.md) |
+| [`electron`](electron/README.md) | Can templates render as HTML/CSS in Electron and export a print PDF from it? | The app itself, which was Electron's ([`desktop/`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1/desktop)) and is Swift's ([`mac/`](../mac/README.md)), with `src/`; [ADR 0001](../docs/decisions/0001-rendering.md) |
 | [`pdf-format`](pdf-format/README.md) | Which page boxes, bleed, fonts and colour does Chromium's PDF need for a printer? | [`desktop/export.ts`](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/desktop/export.ts) |
 | [`text-flow`](text-flow/README.md) | Can one Markdown source flow through a chain of boxes of different sizes? | The flow engine, [`src/text-flow.js`](../src/text-flow.js) |
 | [`cover-sizing`](cover-sizing/README.md) | How do printers size a cover and its spine? | [`src/cover.ts`](../src/cover.ts) and the starter's print presets ([`sample/starter/template/print-presets.ts`](../sample/starter/template/print-presets.ts)); its measurements are test fixtures in [`tests/fixtures/cover-sizing`](../tests/fixtures/cover-sizing) |

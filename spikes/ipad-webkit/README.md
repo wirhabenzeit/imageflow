@@ -1,5 +1,7 @@
 # The editor page in a WKWebView on iPadOS
 
+**The code of this spike is not here any more** (removed after `8b1e2df7`, where all of it can be read). Only [`engines/Sources/join.swift`](engines/Sources/join.swift) is kept, which the measurements of [`webkit-print`](../webkit-print/README.md) describe. The file names and commands below are those of the removed code.
+
 **Question.** Can an iPad app show and edit a book with the pages the Mac app has, in WebKit instead of the embedded Chromium: the app's own schemes, the page channel, touch and the keyboard, and sheets that look the same?
 
 **Answer (29 December 2026): yes, with the page as it is and a short list of changes.** Nothing needs a second page, a server or private API. The list is under [What the iPad app has to do](#what-the-ipad-app-has-to-do).
@@ -8,7 +10,7 @@ Measured in the iPad Simulator (iOS 27.0, Apple silicon) against Chrome 159; the
 
 ## What was built
 
-`Sources/` is an iPad app on the package's `ImageFlowPortable` product: the real `BookSession`, rules, edit queue, pictures, `SwiftPages` and `PageChannel`, and templates that were compiled on the Mac (it has no compiler). New is only the engine, [`WebKitEngine.swift`](Sources/WebKitEngine.swift), about 300 lines. An HTTP server on the loopback lets the scripts here ask it.
+`Sources/` is an iPad app on the package's `ImageFlowPortable` product: the real `BookSession`, rules, edit queue, pictures, `SwiftPages` and `PageChannel`, and templates that were compiled on the Mac (it has no compiler). New is only the engine, `WebKitEngine.swift`, about 300 lines. An HTTP server on the loopback lets the scripts here ask it.
 
 ## Schemes and network
 
@@ -43,7 +45,7 @@ Real touches and the on-screen keyboard, through the device tool.
 | Drag in the crop | Works, one edit | |
 | Drag a photo to another box | Works; no `pointercancel` | |
 | Undo, Done, the native edit bar | Work | |
-| **Pinch in the crop** | **Nothing.** The page waits for ctrl-wheel, and takes either finger's moves for a drag | `gesturechange` told as ctrl-wheel, and no drag while two fingers are down: 1.60 for a pinch of 1.6 ([`pinch.mjs`](pinch.mjs)) |
+| **Pinch in the crop** | **Nothing.** The page waits for ctrl-wheel, and takes either finger's moves for a drag | `gesturechange` told as ctrl-wheel, and no drag while two fingers are down: 1.60 for a pinch of 1.6 (`pinch.mjs`) |
 | **Tap a text** | **The editor opens with no caret and no keyboard**; another tap is needed. Its frame loads after the tap has ended | One `callAsyncJavaScript` that focuses the field in its frame, which counts as the user's (`focusText`) |
 | Keyboard after Done | Stays | `endEditing` (`endText`) |
 | **Long press** | **No menu**: iPadOS sends no `contextmenu`, and it counts as a tap | A native long press that dispatches one: the page's own menu, 14 entries, and no tap (`held`) |
@@ -75,7 +77,7 @@ CSS a template may use that Chrome 159 has and this WebKit does not: `initial-le
 
 ## Against CEF on the Mac
 
-The same book session, pages and preview renderer in one small Mac app ([`engines/`](engines)), over the app's own `CEFEngine` or over `WebKitEngine.swift`. Apple M4 Pro, 48 GB; Chromium 158, the Mac's WebKit. Medians of three runs in alternating order; 18 sheets of `starter`, 13 of `calendar`; a live sheet of 1000 × 505 points at scale 2, previews 2000 pixels wide. Memory is the physical footprint of the app and every process it is responsible for.
+The same book session, pages and preview renderer in one small Mac app (`engines/`), over the app's own `CEFEngine` or over `WebKitEngine.swift`. Apple M4 Pro, 48 GB; Chromium 158, the Mac's WebKit. Medians of three runs in alternating order; 18 sheets of `starter`, 13 of `calendar`; a live sheet of 1000 × 505 points at scale 2, previews 2000 pixels wide. Memory is the physical footprint of the app and every process it is responsible for.
 
 | | starter: CEF | WebKit | calendar: CEF | WebKit |
 | --- | --- | --- | --- | --- |
@@ -117,7 +119,7 @@ Measured again with the Mac app's own WebKit pages (`mac/Sources/WebPages`; `GAP
 | Preview, after the first | 179 | **159** | 261 | 209 | 215 | 361 |
 
 - **Another live sheet is all waiting, in both engines**: four animation frames, which are 67 ms at 60 a second. WebKit gives a frame of another origin only 30 a second until the user has done something in it (`ThrottlingReason::NonInteractedCrossOriginFrame` in its source): 133 ms. (Why the frames above came 45 ms apart and not 33 was not looked for.) The frame that draws a sheet takes no clicks, so it stays held back. A script that the app runs in a frame counts as the user's doing, with public API: `WebEditorPage` runs an empty one in each frame as it gets a document (`lively`). The spike's own pages do not, which is the column beside. WebKit does not promise this; without it the frame is only slower.
-  **What the frame gains by it** ([`activation.swift`](activation.swift), a frame with `sandbox="allow-scripts"`, built with the SDK of macOS 27.3): `navigator.userActivation.hasBeenActive`, and nothing else. It is not active once the script has ended, and a new window, the file panel, moving the top page, full screen and sharing are refused as before. An app built with an older SDK may leave the frame active for some seconds; that was not tried.
+  **What the frame gains by it** (`activation.swift`, a frame with `sandbox="allow-scripts"`, built with the SDK of macOS 27.3): `navigator.userActivation.hasBeenActive`, and nothing else. It is not active once the script has ended, and a new window, the file panel, moving the top page, full screen and sharing are refused as before. An app built with an older SDK may leave the frame active for some seconds; that was not tried.
 
   ```sh
   mkdir -p out && swiftc -swift-version 5 activation.swift -o out/activation && out/activation plain && out/activation lift
