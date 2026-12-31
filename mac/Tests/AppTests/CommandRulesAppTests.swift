@@ -1,4 +1,5 @@
 #if canImport(ImageFlow)
+import ImageFlowPictures
 import AppKit
 @testable import ImageFlow
 import ImageFlowBook
@@ -198,10 +199,10 @@ final class CommandRulesAppTests: AppTestCase {
     func testLocateIsForAPhotoThatCannotBeHadAndNotForOneThatLoads() async throws {
         let (_, book) = try await open(starterBook()), strip = book.assetStrip
         let shown = try XCTUnwrap(book.assets)
-        func become(_ state: String, isPending: Bool) {
+        func become(_ state: PictureReport.State) {
             var photos = shown.photos
-            guard let index = photos.firstIndex(where: { $0.id == "hiker" }) else { return XCTFail("No such photo") }
-            (photos[index].sourceState, photos[index].sourcePending, photos[index].repairs) = (state, isPending ? true : nil, ["locate", "locate-folder"])
+            guard let index = photos.firstIndex(where: { $0.source == "hiker" }) else { return XCTFail("No such photo") }
+            (photos[index].state, photos[index].repairs) = (state, [.locate, .locateFolder])
             book.apply(assets: AssetState(photos: photos, texts: shown.texts, files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         }
         func repairs() -> [String] { (strip.contextMenu()?.items.map(\.title) ?? []).filter { ["Locate…", "Locate Folder…", "Retry"].contains($0) } }
@@ -214,17 +215,17 @@ final class CommandRulesAppTests: AppTestCase {
         strip.model.setTab(.photo)
         strip.select(ids: ["hiker"])
 
-        become("unreadable", isPending: true)
+        become(.pending)
         XCTAssertEqual(strip.selectedIDs, ["hiker"])
         XCTAssertEqual(repairs(), [], "It is loading")
         XCTAssertEqual(menuRepairs(), [false, false, false], "Menu bar Assets repair items stay disabled while loading")
-        become("unreadable", isPending: false)
+        become(.unreadable)
         XCTAssertEqual(repairs(), ["Locate…", "Locate Folder…"])
         XCTAssertEqual(menuRepairs(), [true, true, true], "Menu bar Assets repair items enable on failure")
         let locate = try XCTUnwrap(strip.contextMenu()?.items.first { $0.title == "Locate…" } as? AssetMenuItem)
         locate.fire()
         XCTAssertEqual(located, ["hiker"])
-        become("available", isPending: false)
+        become(.available)
         XCTAssertEqual(repairs(), [], "It is back")
         XCTAssertEqual(menuRepairs(), [false, false, false], "Menu bar Assets repair items disable after recovery")
         locate.fire()
@@ -232,18 +233,18 @@ final class CommandRulesAppTests: AppTestCase {
 
         // When a photo and a text share the same ID, menu validation and execution must use (kind, id) rather than colliding.
         var photos = shown.photos
-        guard let index = photos.firstIndex(where: { $0.id == "hiker" }) else { return XCTFail("No such photo") }
-        (photos[index].sourceState, photos[index].sourcePending, photos[index].repairs) = ("unreadable", nil, ["locate", "locate-folder"])
-        let sameIDText = TextAsset(id: "hiker", title: "Same ID text", fileName: "hiker.md", excerpt: "", words: 0, originalPath: nil, usage: "", unused: true, provider: "linked", sourceState: "available", sourceProblem: nil, repairs: ["locate", "locate-folder"])
+        guard let index = photos.firstIndex(where: { $0.source == "hiker" }) else { return XCTFail("No such photo") }
+        (photos[index].state, photos[index].repairs) = (.unreadable, [.locate, .locateFolder])
+        let sameIDText = AssetItem(.text(.init(excerpt: "", words: 0)), source: "hiker", name: "Same ID text", fileName: "hiker.md", provider: .linked, state: .available, repairs: [.locate, .locateFolder])
         book.apply(assets: AssetState(photos: photos, texts: shown.texts + [sameIDText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         strip.model.setTab(.photo)
         strip.select(ids: ["hiker"])
         XCTAssertEqual(menuRepairs(), [true, true, true], "Shared ID on another asset kind must not disable Locate… for the selected photo")
 
         // Flip: photo is available, text with the same ID is unreadable; selecting the text on the Texts tab enables Locate….
-        photos[index].sourceState = "available"
+        photos[index].state = .available
         var brokenText = sameIDText
-        brokenText.sourceState = "missing"
+        brokenText.state = .missing
         book.apply(assets: AssetState(photos: photos, texts: shown.texts + [brokenText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         strip.model.setTab(.text)
         strip.select(ids: ["hiker"])

@@ -332,7 +332,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         assetStrip.onManage = { [weak self] in self?.manageAssets() }
         assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
-        assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map { Self.key($0.kind, $0.id) }) }
+        assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map(\.text)) }
         assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }

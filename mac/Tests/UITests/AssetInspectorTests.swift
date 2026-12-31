@@ -1,11 +1,13 @@
+import ImageFlowBookCore
+import ImageFlowPictures
 import XCTest
 @testable import ImageFlowUI
 
 /// What the Inspector says of an asset, and how the words of a photo are edited.
 @MainActor
 final class AssetInspectorTests: XCTestCase {
-    private func item(_ kind: AssetKind = .photo, _ id: String = "a", _ provider: String = "lightroom", _ state: String = "available") -> AssetItem {
-        var item = AssetItem(kind: kind, source: id, name: id, fileName: id, provider: provider)
+    private func item(_ kind: AssetKind = .photo, _ id: String = "a", _ provider: SourceProvider = .lightroom, _ state: PictureReport.State = .available) -> AssetItem {
+        var item = AssetItem(kind == .photo ? .photo(.init()) : kind == .text ? .text(.init()) : .file, source: id, name: id, fileName: id, provider: provider)
         item.state = state
         return item
     }

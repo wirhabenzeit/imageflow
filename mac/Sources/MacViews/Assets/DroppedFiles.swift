@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 import ImageFlowPictures
 import ImageFlowUI
 import UniformTypeIdentifiers
@@ -44,14 +45,14 @@ public struct DroppedFiles {
     }
 
     /// What a drop does: the book's own way, and the other one while Option is held (ADR 0011).
-    @MainActor public static func mode(_ state: AssetState?, optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String {
-        let policy = state?.importPolicy ?? "copy"
-        return optionHeld ? (policy == "link" ? "copy" : "link") : policy
+    @MainActor public static func mode(_ state: AssetState?, optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> ImportMode {
+        let own = state?.importMode ?? .copy
+        return optionHeld ? (own == .link ? .copy : .link) : own
     }
     /// The badge at the pointer: a plus for a copy, the arrow of an alias for a link, where the source of the drag allows it.
-    public func operation(_ allowed: NSDragOperation, mode: String) -> NSDragOperation {
+    public func operation(_ allowed: NSDragOperation, mode: ImportMode) -> NSDragOperation {
         // What is only promised has no original to link to.
-        let wanted: NSDragOperation = mode == "link" && promises.isEmpty ? .link : .copy
+        let wanted: NSDragOperation = mode == .link && promises.isEmpty ? .link : .copy
         return allowed.contains(wanted) ? wanted : allowed.intersection([.copy, .link, .generic])
     }
 
@@ -104,7 +105,7 @@ final class DropReader<Read> {
 public final class FileDropView: NSView {
     public var assets: () -> AssetState? = { nil }
     public var takesFiles: () -> Bool = { false }
-    public var onDrop: ((DroppedFiles, String) -> Void)? { didSet { registerForDraggedTypes(onDrop == nil ? [] : DroppedFiles.types) } }
+    public var onDrop: ((DroppedFiles, ImportMode) -> Void)? { didSet { registerForDraggedTypes(onDrop == nil ? [] : DroppedFiles.types) } }
     private let reader = DropReader<DroppedFiles>()
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

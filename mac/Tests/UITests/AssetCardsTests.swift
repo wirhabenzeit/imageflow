@@ -1,18 +1,16 @@
+import ImageFlowBookCore
+import ImageFlowPictures
 import CoreGraphics
 @testable import ImageFlowUI
 import XCTest
 
 @MainActor
 final class AssetCardsTests: XCTestCase {
-    private func text(_ title: String = "Towards Kegety", excerpt: String = "We left early", words: Int = 620, usage: String = "Pages 6–7", unused: Bool = false, state: String? = nil, problem: String? = nil) -> TextAsset {
-        var text = TextAsset(id: "a", title: title, fileName: "a.md", excerpt: excerpt, words: words, originalPath: nil, usage: usage, unused: unused)
-        (text.provider, text.sourceState, text.sourceProblem) = ("linked", state, problem)
-        return text
+    private func text(_ title: String = "Towards Kegety", excerpt: String = "We left early", words: Int = 620, usage: String = "Pages 6–7", unused: Bool = false, state: PictureReport.State? = nil, problem: String? = nil) -> AssetItem {
+        AssetItem(.text(.init(excerpt: excerpt, words: words)), source: "a", name: title, fileName: "a.md", provider: .linked, state: state, problem: problem, usage: usage, isUnused: unused)
     }
-    private func file(_ id: String = "route.gpx", path: String? = "/books/maps/route.gpx", usage: String = "Page 3", state: String? = nil) -> FileAsset {
-        var file = FileAsset(id: id, fileName: id, originalPath: path, usage: usage, unused: usage.isEmpty)
-        (file.provider, file.sourceState) = ("linked", state)
-        return file
+    private func file(_ id: String = "route.gpx", path: String? = "/books/maps/route.gpx", usage: String = "Page 3", state: PictureReport.State? = nil) -> AssetItem {
+        AssetItem(.file, source: id, name: id, fileName: id, provider: .linked, state: state, usage: usage, isUnused: usage.isEmpty, path: path)
     }
 
     func testWhatATextSays() {
@@ -33,12 +31,12 @@ final class AssetCardsTests: XCTestCase {
     }
 
     func testATextThatIsNotHere() {
-        let gone = AssetTextWords(text(excerpt: "", words: 0, state: "missing", problem: "No file at that place"), showSourceBadge: false)
+        let gone = AssetTextWords(text(excerpt: "", words: 0, state: .missing, problem: "No file at that place"), showSourceBadge: false)
         XCTAssertEqual([gone.excerpt, gone.state, gone.line], ["Missing file", "Missing", "Pages 6–7"], "it has no words to count")
         XCTAssertEqual(gone.tone, .absent)
         XCTAssertTrue(gone.help.hasSuffix("No file at that place"))
         // The book kept a copy of this one.
-        let kept = AssetTextWords(text(state: "offline"), showSourceBadge: false)
+        let kept = AssetTextWords(text(state: .offline), showSourceBadge: false)
         XCTAssertEqual([kept.excerpt, kept.state, kept.line], ["We left early", "Offline", "620 words · Pages 6–7"])
     }
 
@@ -46,7 +44,7 @@ final class AssetCardsTests: XCTestCase {
         let words = AssetFileWords(file(), showSourceBadge: true)
         XCTAssertEqual([words.title, words.line, words.label], ["route.gpx", "Page 3 · in maps", "route.gpx, Page 3"])
         XCTAssertFalse(words.isAbsent)
-        let lost = AssetFileWords(file(path: nil, usage: "", state: "missing"), showSourceBadge: false)
+        let lost = AssetFileWords(file(path: nil, usage: "", state: .missing), showSourceBadge: false)
         XCTAssertEqual([lost.line, lost.state, lost.label], ["Not used", "Missing", "route.gpx, Not used, Missing"])
         XCTAssertTrue(lost.isAbsent)
     }
@@ -68,7 +66,7 @@ final class AssetCardsTests: XCTestCase {
     func testTheIconIsAskedForOnceForEachFile() {
         let card = AssetFileCardModel(thumbnails: AssetThumbnailCache())
         var asked: [String] = []
-        let icon = { (file: FileAsset) -> CGImage? in asked.append(file.id); return nil }
+        let icon = { (file: AssetItem) -> CGImage? in asked.append(file.source); return nil }
         card.show(file(), isSelected: false, showSourceBadge: false, icon: icon)
         card.show(file(usage: "Page 4"), isSelected: true, showSourceBadge: true, icon: icon)
         XCTAssertEqual(asked, ["route.gpx"])

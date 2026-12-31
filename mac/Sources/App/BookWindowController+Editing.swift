@@ -363,7 +363,7 @@ extension BookWindowController {
         panel.resolvesAliases = true
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: String($0.dropFirst())) }
         guard await panel.beginSheetModal(for: bookWindow) == .OK, let url = panel.url else { return nil }
-        do { return try await editing.importFile(url.path, mode: assets?.importPolicy ?? "copy") } catch {
+        do { return try await editing.importFile(url.path, mode: assets?.importMode ?? .copy) } catch {
             refuse(error.localizedDescription)
             return nil
         }

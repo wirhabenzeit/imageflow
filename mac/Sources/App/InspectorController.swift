@@ -70,7 +70,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // box itself would (`selectOwner` of src/page-protocol.ts).
         sections.contents.onSelect = { [weak self] item in self?.selectContent(item) }
         sections.contents.thumbnailPath = { [weak book] photo in
-            book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
+            book?.assets?[AssetKey(.photo, photo)]?.thumbnailPath
         }
         // A family axis switches the layout through the very path a picker tile does.
         sections.parameters.onChooseLayout = { [weak self] definition in self?.performFamilyChoice(definition) }
@@ -82,11 +82,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.photo.photoChoices = { [weak book] in
             guard let book, let photos = book.assets?.photos else { return [] }
             return photos.map { photo in
-                PhotoChoice(id: photo.id, title: photo.title, isEnabled: (photo.sourceState ?? "available") == "available")
+                PhotoChoice(id: photo.source, title: photo.name, isEnabled: photo.isAvailable)
             }
         }
         sections.photo.thumbnailPath = { [weak book] photo in
-            book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
+            book?.assets?[AssetKey(.photo, photo)]?.thumbnailPath
         }
         sections.photo.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
         book.editBar.settings.photo = sections.photo
@@ -422,7 +422,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             }
         case .replacePhoto(let photo, let selection):
             let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page)
-            let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
+            let label = (book.assets?[AssetKey(.photo, photo)]?.name ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
             book.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.
                 if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }

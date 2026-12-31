@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageFlowBookCore
 import Observation
 import SwiftUI
 
@@ -9,7 +10,7 @@ public final class AssetFilterState {
     public var kind: AssetKind { list.activeTab }
     public var filter: AssetFilter { list.activeFilter }
     // As they were when it was opened: a button does not go away because it was clicked.
-    public private(set) var sources: [String] = []
+    public private(set) var sources: [SourceProvider] = []
     public private(set) var showsRating = false
     public private(set) var showsFlag = false
     public private(set) var showsColors = false
@@ -257,7 +258,7 @@ public struct AssetFilterContentView: View {
         }
     }
 
-    private func sourceBadge(_ provider: String) -> some View {
+    private func sourceBadge(_ provider: SourceProvider) -> some View {
         let source = AssetSource(provider: provider)
         return AssetSourceMark(source: source, icon: state.sourceIcon?(source)).frame(width: 14, height: 14)
     }

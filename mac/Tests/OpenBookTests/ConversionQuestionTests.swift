@@ -57,7 +57,7 @@ final class ConversionQuestionTests: OpenBookTestCase {
         let editing = try await open(), window = Window(editing, .convert), seen = await revision(editing)
         window.waits = true
         let renamed = retitle("One"), one = Task { await editing.edit(renamed, basedOn: seen, ifStale: .apply) }
-        let two = Task { await editing.edit([.importMode("link")], basedOn: seen, ifStale: .apply) }
+        let two = Task { await editing.edit([.importMode(.link)], basedOn: seen, ifStale: .apply) }
         for _ in 0..<500 where window.asked.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         // Nothing of the queue waits for the user.
         let saved = try await editing.queue.saveNow(within: 5).revision

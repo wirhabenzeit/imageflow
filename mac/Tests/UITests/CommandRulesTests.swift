@@ -1,14 +1,15 @@
 import XCTest
 import ImageFlowBookCore
+import ImageFlowPictures
 @testable import ImageFlowUI
 
 /// Which commands an asset and a spread have, whatever menu, key or action asks.
 final class CommandRulesTests: XCTestCase {
     private let editable = AssetCommandContext(acceptsEdits: true, canPlace: true), readOnly = AssetCommandContext(acceptsEdits: false, canPlace: true)
-    private static let files = ["locate", "locate-folder"], repairs: [AssetCommand] = [.locate, .locateFolder, .retry, .launchLightroom, .allowPhotos]
+    private static let files: [AssetRepair] = [.locate, .locateFolder], repairs: [AssetCommand] = [.locate, .locateFolder, .retry, .launchLightroom, .allowPhotos]
 
-    private func photo(_ state: String?, isPending: Bool = false, provider: String = "linked", repairs: [String] = files) -> AssetSubject {
-        AssetSubject(kind: .photo, id: "shore", provider: provider, state: state, isPending: isPending, repairs: repairs, hasFile: state == "available")
+    private func photo(_ state: PictureReport.State?, provider: SourceProvider = .linked, repairs: [AssetRepair] = files) -> AssetSubject {
+        AssetSubject(kind: .photo, id: "shore", provider: provider, state: state, repairs: repairs, hasFile: state == .available)
     }
     private func offered(_ commands: [AssetCommand], _ chosen: [AssetSubject], _ context: AssetCommandContext? = nil) -> [AssetCommand] {
         commands.filter { AssetCommandRules.offer($0, for: chosen, in: context ?? editable) != nil }
@@ -20,89 +21,67 @@ final class CommandRulesTests: XCTestCase {
     // MARK: Assets
 
     func testAPhotoIsRepairedOnlyOnceItCannotBeHad() {
-        XCTAssertEqual(offered(Self.repairs, [photo("unreadable", isPending: true)]), [], "it is still loading")
-        XCTAssertEqual(offered(Self.repairs, [photo("unreadable")]), [.locate, .locateFolder], "it could not be read")
-        XCTAssertEqual(offered(Self.repairs, [photo("available")]), [], "it is back")
+        XCTAssertEqual(offered(Self.repairs, [photo(.pending)]), [], "it is still loading")
+        XCTAssertEqual(offered(Self.repairs, [photo(.unreadable)]), [.locate, .locateFolder], "it could not be read")
+        XCTAssertEqual(offered(Self.repairs, [photo(.available)]), [], "it is back")
         XCTAssertEqual(offered(Self.repairs, [photo(nil)]), [], "nothing is known yet")
         // Each provider has a way of its own, and Retry is for one that has none.
-        XCTAssertEqual(offered(Self.repairs, [photo("offline", provider: "lightroom", repairs: ["launch"])]), [.retry, .launchLightroom])
-        XCTAssertEqual(offered(Self.repairs, [photo("offline", isPending: true, provider: "lightroom", repairs: ["launch"])]), [])
-        XCTAssertEqual(offered(Self.repairs, [photo("denied", provider: "photos", repairs: ["allow"])]), [.retry, .allowPhotos])
-        XCTAssertEqual(offered(Self.repairs, [photo("missing", provider: "photos", repairs: [])]), [.retry])
+        XCTAssertEqual(offered(Self.repairs, [photo(.offline, provider: .lightroom, repairs: [.launch])]), [.retry, .launchLightroom])
+        XCTAssertEqual(offered(Self.repairs, [photo(.pending, provider: .lightroom, repairs: [.launch])]), [])
+        XCTAssertEqual(offered(Self.repairs, [photo(.denied, provider: .photos, repairs: [.allow])]), [.retry, .allowPhotos])
+        XCTAssertEqual(offered(Self.repairs, [photo(.missing, provider: .photos, repairs: [])]), [.retry])
         // Of several, only those that are broken.
-        var other = photo("unreadable", isPending: true)
-        other.provider = "package"
-        let offer = AssetCommandRules.offer(.locateFolder, for: [photo("missing"), other], in: editable)
-        XCTAssertEqual(offer?.subjects, [photo("missing")])
-        XCTAssertNil(AssetCommandRules.offer(.locate, for: [photo("missing"), photo("missing")], in: editable), "one at a time")
-    }
-
-    /// The strip and Manage Assets have an asset each in a form of its own.
-    func testBothListsHaveTheSameRepairs() {
-        func strip(_ state: String, _ isPending: Bool?) -> AssetSubject {
-            AssetSubject(.photo(PhotoAsset(id: "shore", title: "Shore", fileName: "shore.jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: nil,
-                                           provider: "linked", sourceState: state, repairs: Self.files, sourcePending: isPending)))
-        }
-        func managed(_ state: String, _ isPending: Bool) -> AssetSubject {
-            var item = AssetItem(kind: .photo, source: "shore", name: "Shore", fileName: "shore.jpg", provider: "linked")
-            (item.state, item.isPending, item.repairs) = (state, isPending, Self.files)
-            return AssetSubject(item)
-        }
-        XCTAssertEqual(strip("unreadable", true), managed("unreadable", true))
-        for (state, isPending, expected) in [("unreadable", true, []), ("unreadable", false, [.locate, .locateFolder]), ("available", false, [])] as [(String, Bool, [AssetCommand])] {
-            XCTAssertEqual(offered(Self.repairs, [strip(state, isPending ? true : nil)]), expected)
-            XCTAssertEqual(offered(Self.repairs, [managed(state, isPending)]), expected)
-        }
+        var other = photo(.pending)
+        other.provider = .package
+        let offer = AssetCommandRules.offer(.locateFolder, for: [photo(.missing), other], in: editable)
+        XCTAssertEqual(offer?.subjects, [photo(.missing)])
+        XCTAssertNil(AssetCommandRules.offer(.locate, for: [photo(.missing), photo(.missing)], in: editable), "one at a time")
     }
 
     func testABookForReadingOnlyKeepsWhatChangesNothing() {
-        let text = AssetSubject(kind: .text, id: "note", provider: "package", state: "available", hasFile: true, sheets: [2])
+        let text = AssetSubject(kind: .text, id: "note", provider: .package, state: .available, hasFile: true, sheets: [2])
         let all: [AssetCommand] = [.edit, .quickLook, .placeOnCurrentSpread, .rename, .reveal, .openInApp, .goTo(2), .remove]
         XCTAssertEqual(allowed(all, [text]), all)
         XCTAssertEqual(allowed(all, [text], readOnly), [.quickLook, .reveal, .openInApp, .goTo(2)])
         XCTAssertEqual(offered(all, [text], readOnly), all, "they stay in the menu, switched off")
-        XCTAssertEqual(allowed([.locate, .locateFolder, .copyIntoBook], [photo("missing")], readOnly), [])
+        XCTAssertEqual(allowed([.locate, .locateFolder, .copyIntoBook], [photo(.missing)], readOnly), [])
         XCTAssertEqual(allowed([.goTo(3)], [text]), [], "it is not on that sheet any more")
     }
 
     func testPhotosAndTextsArePlacedWhileASheetIsOpen() {
-        let text = AssetSubject(kind: .text, id: "note", state: "available"), file = AssetSubject(kind: .file, id: "track", state: "available")
-        for one in [photo("available"), text] {
+        let text = AssetSubject(kind: .text, id: "note", state: .available), file = AssetSubject(kind: .file, id: "track", state: .available)
+        for one in [photo(.available), text] {
             XCTAssertTrue(AssetCommandRules.allows(.placeOnCurrentSpread, for: [one], in: editable))
             XCTAssertFalse(AssetCommandRules.allows(.placeOnCurrentSpread, for: [one], in: readOnly))
             XCTAssertFalse(AssetCommandRules.allows(.placeOnCurrentSpread, for: [one], in: .init(acceptsEdits: true, canPlace: false)), "no sheet is open")
         }
         XCTAssertNil(AssetCommandRules.offer(.placeOnCurrentSpread, for: [file], in: editable))
         XCTAssertNil(AssetCommandRules.offer(.placeOnCurrentSpread, for: [], in: editable))
-        XCTAssertEqual(AssetCommandRules.offer(.placeOnCurrentSpread, for: [photo("available"), text], in: editable)?.subjects, [photo("available")], "of one kind")
+        XCTAssertEqual(AssetCommandRules.offer(.placeOnCurrentSpread, for: [photo(.available), text], in: editable)?.subjects, [photo(.available)], "of one kind")
     }
 
     func testOnlyAFileOfTheBookGetsAnotherName() {
-        func may(_ kind: AssetKind, _ provider: String, _ state: String) -> Bool { AssetCommandRules.allows(.rename, for: [.init(kind: kind, id: "a", provider: provider, state: state)], in: editable) }
-        XCTAssertEqual([may(.text, "package", "available"), may(.file, "package", "available")], [true, true])
-        XCTAssertEqual([may(.photo, "package", "available"), may(.text, "linked", "available"), may(.file, "package", "missing")], [false, false, false])
+        func may(_ kind: AssetKind, _ provider: SourceProvider, _ state: PictureReport.State) -> Bool { AssetCommandRules.allows(.rename, for: [.init(kind: kind, id: "a", provider: provider, state: state)], in: editable) }
+        XCTAssertEqual([may(.text, .package, .available), may(.file, .package, .available)], [true, true])
+        XCTAssertEqual([may(.photo, .package, .available), may(.text, .linked, .available), may(.file, .package, .missing)], [false, false, false])
     }
 
     /// A choice that was offered a while ago is for the assets as they are now.
     @MainActor
     func testManageAssetsAsksAgainAsAChoiceIsMade() throws {
-        func item(_ state: String, isPending: Bool = false) -> AssetItem {
-            var item = AssetItem(kind: .photo, source: "shore", name: "Shore", fileName: "shore.jpg", provider: "linked")
-            (item.state, item.isPending, item.repairs) = (state, isPending, Self.files)
-            return item
-        }
+        func item(_ state: PictureReport.State) -> AssetItem { AssetItem(.photo(.init()), source: "shore", name: "Shore", fileName: "shore.jpg", provider: .linked, state: state, repairs: Self.files) }
         let model = ManageAssetsModel()
         var run: [ManageAssetsModel.Command] = []
         model.onCommand = { command, _ in run.append(command) }
-        func locate() -> ManageAssetsModel.Choice? { model.menu(for: ["photo:shore"]).joined().first { $0.command == .locate } }
-        model.show([item("unreadable", isPending: true)])
+        func locate() -> ManageAssetsModel.Choice? { model.menu(for: [AssetKey(.photo, "shore")]).joined().first { $0.command == .locate } }
+        model.show([item(.pending)])
         XCTAssertNil(locate())
         XCTAssertFalse(model.buttons.contains { $0.command == .locateFolder })
-        model.show([item("unreadable")])
-        let choice = try XCTUnwrap(locate()), remove = try XCTUnwrap(model.menu(for: ["photo:shore"]).joined().first { $0.command == .remove })
+        model.show([item(.unreadable)])
+        let choice = try XCTUnwrap(locate()), remove = try XCTUnwrap(model.menu(for: [AssetKey(.photo, "shore")]).joined().first { $0.command == .remove })
         model.run(choice)
         XCTAssertEqual(run, [.locate])
-        model.show([item("available")])
+        model.show([item(.available)])
         XCTAssertNil(locate())
         model.run(choice)
         XCTAssertEqual(run, [.locate], "it was found meanwhile")

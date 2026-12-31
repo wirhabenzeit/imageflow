@@ -1,16 +1,17 @@
 import AppKit
+import ImageFlowBookCore
+import ImageFlowBookCore
 import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 
 /// What the menus, the panels and the checks ask of `AssetOperationsController`, and what the window does with the book's texts.
 extension BookWindowController {
-    static func key(_ kind: AssetKind, _ id: String) -> String { AssetOperationsController.key(kind, id) }
 
     // MARK: Import, remove, rename
 
     @objc func runImportPanel() { assetOperations.runImportPanel() }
-    func importFiles(paths: [String], mode: String) { assetOperations.importFiles(paths: paths, mode: mode) }
+    func importFiles(paths: [String], mode: ImportMode) { assetOperations.importFiles(paths: paths, mode: mode) }
     func removeAssets(kind: AssetKind, ids: [String]) { assetOperations.removeAssets(kind: kind, ids: ids) }
     func removeAssets(_ items: [AssetItem]) { assetOperations.removeAssets(items) }
     func renameAsset(kind: AssetKind, id: String, currentName: String) { assetOperations.renameAsset(kind: kind, id: id, currentName: currentName) }
@@ -32,16 +33,16 @@ extension BookWindowController {
     // MARK: Texts
 
     /// Edit Text…: in a window of its own.
-    func edit(_ text: TextAsset) {
-        editText(text.id)
+    func edit(_ text: AssetItem) {
+        editText(text.source)
     }
     func editText(_ id: String) {
         guard acceptsEdits else { return refuseUnsupported() }
         textEditors.edit(id)
     }
     /// The program that the folder of a linked text belongs to, and what opens the text there.
-    func program(of text: TextAsset) -> (name: String, open: () -> Void)? {
-        guard text.provider == "linked", let path = text.originalPath, let address = Obsidian.address(of: path) else { return nil }
+    func program(of text: AssetItem) -> (name: String, open: () -> Void)? {
+        guard text.provider == .linked, let path = text.path, let address = Obsidian.address(of: path) else { return nil }
         return ("Obsidian", { [weak self] in self?.openInObsidian(address) })
     }
     private func openInObsidian(_ address: URL) {
@@ -49,12 +50,12 @@ extension BookWindowController {
         if !NSWorkspace.shared.open(address) { alertSheet("Obsidian could not be opened", detail: "Is it installed?") }
     }
     /// Opens a text's file in its own program.
-    func openText(_ text: TextAsset) -> String? {
+    func openText(_ text: AssetItem) -> String? {
         if let program = program(of: text) {
             program.open()
             return nil
         }
-        guard let path = text.originalPath, FileManager.default.fileExists(atPath: path) else { return "The text’s file is missing." }
+        guard let path = text.path, FileManager.default.fileExists(atPath: path) else { return "The text’s file is missing." }
         if BookJobs.automated { filesOpened.append("open " + (path as NSString).lastPathComponent) } else if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         return nil
     }

@@ -4,14 +4,14 @@ import XCTest
 
 @MainActor
 final class AssetTilesModelTests: XCTestCase {
-    private func photo(_ id: String, _ aspect: Double = 1, day: Int = 1) -> PhotoAsset {
-        PhotoAsset(id: id, title: id, fileName: id + ".jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: aspect, captured: "2024-07-0\(day)T10:00:00")
+    private func photo(_ id: String, _ aspect: Double = 1, day: Int = 1) -> AssetItem {
+        AssetItem(.photo(.init(aspectRatio: aspect, captured: "2024-07-0\(day)T10:00:00")), source: id, name: id, fileName: id + ".jpg", provider: .package)
     }
-    private func model(_ photos: [PhotoAsset], grouping: AssetViewOptions.Grouping = .none) -> AssetTilesModel {
+    private func model(_ photos: [AssetItem], grouping: AssetViewOptions.Grouping = .none) -> AssetTilesModel {
         let list = AssetStripModel(), tiles = AssetTilesModel(list)
         list.onChange = { [weak tiles] change, _ in tiles?.changed(change) }
         tiles.resize(to: CGSize(width: 300, height: 113))
-        list.apply(AssetState(photos: photos, texts: [TextAsset(id: "a", title: "a", fileName: "a.md", excerpt: "", words: 0, originalPath: nil, usage: "", unused: true)]))
+        list.apply(AssetState(photos: photos, texts: [AssetItem(.text(.init(excerpt: "", words: 0)), source: "a", name: "a", fileName: "a.md", provider: .package)]))
         list.updateView { $0.grouping = grouping }
         return tiles
     }
@@ -50,7 +50,7 @@ final class AssetTilesModelTests: XCTestCase {
 
     func testOnlyTheHeadingsInSightAreMade() {
         let tiles = model((0..<900).map { n in
-            PhotoAsset(id: "p\(n)", title: "", fileName: "", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: 1, captured: String(format: "%04d-01-01T10:00:00", 1000 + n / 3))
+            AssetItem(.photo(.init(aspectRatio: 1, captured: String(format: "%04d-01-01T10:00:00", 1000 + n / 3))), source: "p\(n)", name: "", fileName: "", provider: .package)
         }, grouping: .day)
         XCTAssertEqual(tiles.layout.runs.count, 300)
         for distance in [CGFloat(0), 20000, 1e6] {
@@ -75,14 +75,14 @@ final class AssetTilesModelTests: XCTestCase {
         let tiles = model(["a", "b", "c", "d"].map { photo($0) })
         tiles.click("b")
         tiles.click("d", .extends)
-        XCTAssertEqual(tiles.selected.map(\.id), ["b", "c", "d"])
+        XCTAssertEqual(tiles.selected.map(\.source), ["b", "c", "d"])
         // Back over the tile that ⇧ keeps.
         tiles.click("a", .extends)
-        XCTAssertEqual(tiles.selected.map(\.id), ["a", "b"])
+        XCTAssertEqual(tiles.selected.map(\.source), ["a", "b"])
         XCTAssertEqual(tiles.dragged(with: .init(.photo, "a")).map(\.id), ["a", "b"])
         XCTAssertEqual(tiles.dragged(with: .init(.photo, "c")).map(\.id), ["c"])
         tiles.list.apply(AssetState(photos: ["c", "b"].map { photo($0) }, texts: tiles.list.state.texts))
-        XCTAssertEqual(tiles.selected.map(\.id), ["b"])
+        XCTAssertEqual(tiles.selected.map(\.source), ["b"])
         tiles.click("b")
         tiles.list.apply(AssetState(photos: [photo("a")], texts: tiles.list.state.texts))
         tiles.click("a")

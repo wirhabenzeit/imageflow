@@ -117,15 +117,15 @@ final class UITests: XCTestCase {
         ])
     }
 
-    private func photo(_ id: String, unused: Bool, provider: String) -> PhotoAsset {
-        PhotoAsset(id: id, title: id, fileName: id + ".jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: unused, aspectRatio: nil, provider: provider)
+    private func photo(_ id: String, unused: Bool, provider: SourceProvider) -> AssetItem {
+        AssetItem(.photo(.init()), source: id, name: id, fileName: id + ".jpg", provider: provider, isUnused: unused)
     }
 
     func testAssetHeaderStateResponsiveFitTabsAndChips() {
         let list = AssetStripModel(), state = AssetHeaderState(list)
-        list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? "package" : "photos") },
-                              texts: (0..<3).map { TextAsset(id: "t\($0)", title: "", fileName: "", excerpt: "", words: 0, originalPath: nil, usage: "", unused: false) },
-                              files: (0..<4).map { FileAsset(id: "f\($0)", fileName: "", originalPath: nil, usage: "", unused: false) }))
+        list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? .package : .photos) },
+                              texts: (0..<3).map { AssetItem(.text(.init(excerpt: "", words: 0)), source: "t\($0)", name: "", fileName: "", provider: .package, isUnused: false) },
+                              files: (0..<4).map { AssetItem(.file, source: "f\($0)", name: "", fileName: "", provider: .package, isUnused: false) }))
         list.setFilter(.unused)
 
         state.barWidth = 1000

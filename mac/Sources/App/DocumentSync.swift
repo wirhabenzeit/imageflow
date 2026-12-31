@@ -241,7 +241,7 @@ final class DocumentSync {
     private func names(for divergence: SyncDivergence) async -> ConflictNames? {
         guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
         let sheets = window.sidebar.state.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
-        let sources = Dictionary((window.assets?.items ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let sources = Dictionary((window.assets?.items ?? []).map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first })
         return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources,
                              facts: [divergence.facts] + divergence.versions.reversed().map(\.facts))
     }

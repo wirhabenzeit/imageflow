@@ -133,7 +133,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
 
     private func thumbnail(_ photo: String) {
         guard state.thumbnails[photo] == nil, !wanted.contains(photo),
-              let path = book.assets?.photos.first(where: { $0.id == photo })?.thumbnailPath else { return }
+              let path = book.assets?[AssetKey(.photo, photo)]?.thumbnailPath else { return }
         wanted.insert(photo)
         _ = AssetThumbnailCache.shared.request(path: path) { [weak self] image in
             guard let self else { return }

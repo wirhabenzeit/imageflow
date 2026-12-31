@@ -1,4 +1,6 @@
 import Foundation
+import ImageFlowBookCore
+import ImageFlowBookCore
 import ImageFlowBook
 import ImageFlowBookTemplate
 import ImageFlowOpenBook
@@ -23,7 +25,7 @@ extension BookEditing {
     }
 
     /// As `importFiles` of the module, onto the place of a drop.
-    func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: DropPlace) async throws -> (words: String, sources: [String], isPlaced: Bool) {
+    func importFiles(_ paths: [String], mode: ImportMode, dragged: [DraggedPhoto], onto place: DropPlace) async throws -> (words: String, sources: [String], isPlaced: Bool) {
         try await importFiles(paths, mode: mode, dragged: dragged, onto: place.destination)
     }
 

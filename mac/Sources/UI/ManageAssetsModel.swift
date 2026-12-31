@@ -108,8 +108,8 @@ public final class ManageAssetsModel {
     /// While it is copied into, the book takes no edits either.
     private var context: AssetCommandContext { .init(acceptsEdits: isEnabled, supportsLightroom: platform.supportsLightroom) }
     private func offer(_ command: Command, for some: [AssetItem]) -> (items: [AssetItem], isEnabled: Bool)? {
-        guard let offer = command.rule.flatMap({ AssetCommandRules.offer($0, for: some.map(AssetSubject.init), in: context) }) else { return nil }
-        let ids = Set(offer.subjects.map { AssetItem.key($0.kind, $0.id) })
+        guard let offer = command.rule.flatMap({ AssetCommandRules.offer($0, for: some.map { AssetSubject($0, hasFile: $0.path != nil) }, in: context) }) else { return nil }
+        let ids = Set(offer.subjects.map(\.key))
         return (ids.count == some.count ? some : some.filter { ids.contains($0.id) }, offer.isEnabled)
     }
 
@@ -145,7 +145,7 @@ public final class ManageAssetsModel {
 
         add(.edit) { _ in "Edit Text…" }
         add(.quickLook) { $0 == 1 ? "Quick Look" : "Quick Look \($0) Items" }
-        if one { for place in first.places { if let sheet = place.sheet { add(.goTo(sheet)) { _ in "Go to " + place.label } } } }
+        if one { for place in first.sheets { add(.goTo(place.sheet)) { _ in "Go to " + place.label } } }
         groups.append([])
         add(.rename) { _ in "Rename…" }
         add(.copy) { $0 == 1 ? "Copy into Book…" : "Copy \($0) into Book…" }

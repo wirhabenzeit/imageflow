@@ -341,7 +341,7 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
     func testWhatAnotherProgramWritesIsShownInALinkedTextToo() async throws {
         let folder = try starterBook(), (document, book) = try await open(folder), original = self.folder.appendingPathComponent("Day.md")
         try Data("We left early.\n".utf8).write(to: original)
-        let taken = try await document.editing.importFiles([original.path], mode: "link", dragged: []), id = try XCTUnwrap(taken.sources.first)
+        let taken = try await document.editing.importFiles([original.path], mode: .link, dragged: []), id = try XCTUnwrap(taken.sources.first)
         func shown() async -> String? { await document.editing.pictures?.linked()["markdown:" + id]?.contents.map { String(decoding: $0, as: UTF8.self) } }
         try await wait(for: "the text of the original") { await shown() == "We left early.\n" }
         try await saved(document)

@@ -65,8 +65,8 @@ public struct AssetTileLayout: Equatable, Sendable {
     }
 
     /// A photo has the shape of its picture, within bounds, and is filled by it.
-    private func width(of asset: AssetStripModel.Asset) -> CGFloat {
-        switch asset {
+    private func width(of asset: AssetItem) -> CGFloat {
+        switch asset.content {
         case .text: Metrics.textWidth
         case .file: Metrics.fileWidth
         case .photo(let photo): max(tileHeight * Metrics.narrowest, (tileHeight * min(2.2, max(0.6, photo.aspectRatio ?? 1.4))).rounded())

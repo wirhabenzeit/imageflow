@@ -1,14 +1,14 @@
+import ImageFlowBookCore
 import Foundation
 @testable import ImageFlowUI
 import XCTest
 
 @MainActor
 final class AssetStripModelTests: XCTestCase {
-    private func photo(_ id: String, day: Int = 1, unused: Bool = false, provider: String = "package", marks: [String] = [], rating: Int? = nil) -> PhotoAsset {
-        PhotoAsset(id: id, title: id, fileName: id + ".jpg", thumbnailPath: nil, originalPath: nil, rating: rating, flag: nil, usage: "", unused: unused, aspectRatio: nil,
-                   provider: provider, properties: marks, captured: "2025-08-0\(day)T10:00:00")
+    private func photo(_ id: String, day: Int = 1, unused: Bool = false, provider: SourceProvider = .package, marks: Set<AssetViewOptions.Mark> = [], rating: Int? = nil) -> AssetItem {
+        AssetItem(.photo(.init(rating: rating, marks: marks, captured: "2025-08-0\(day)T10:00:00")), source: id, name: id, fileName: id + ".jpg", provider: provider, isUnused: unused)
     }
-    private func ids(_ sections: [AssetStripModel.Section]) -> [[String]] { sections.map { $0.assets.map(\.id) } }
+    private func ids(_ sections: [AssetStripModel.Section]) -> [[String]] { sections.map { $0.assets.map(\.source) } }
 
     func testEachChangeTellsWhatTheViewHasToDoAndWhatWasListedBefore() {
         let model = AssetStripModel()
@@ -71,7 +71,7 @@ final class AssetStripModelTests: XCTestCase {
 
     func testTheLastFileTakesItsTabWithIt() {
         let model = AssetStripModel()
-        model.apply(AssetState(photos: [photo("a")], texts: [], files: [FileAsset(id: "f", fileName: "f", originalPath: nil, usage: "", unused: true)]))
+        model.apply(AssetState(photos: [photo("a")], texts: [], files: [AssetItem(.file, source: "f", name: "f", fileName: "f", provider: .package)]))
         model.setTab(.file)
         XCTAssertEqual(model.visibleCount, 1)
         model.apply(AssetState(photos: [photo("a")], texts: []))
@@ -81,7 +81,7 @@ final class AssetStripModelTests: XCTestCase {
 
     func testTheFilterPopoverActsOnTheListAndKeepsItsButtonsWhileItIsOpen() {
         let model = AssetStripModel(), header = AssetHeaderState(model), filter = header.filter
-        model.apply(AssetState(photos: [photo("a"), photo("b", provider: "lightroom", marks: ["stars"], rating: 4)], texts: []))
+        model.apply(AssetState(photos: [photo("a"), photo("b", provider: .lightroom, marks: [.stars], rating: 4)], texts: []))
         header.showFilter(true)
         XCTAssertTrue(filter.showsRating && !filter.showsFlag)
         XCTAssertTrue(filter.choose(titled: "Lightroom Classic"))
@@ -89,7 +89,7 @@ final class AssetStripModelTests: XCTestCase {
         // The photo of Lightroom is gone, and with the filter off nothing asks for its source any more.
         model.apply(AssetState(photos: [photo("a")], texts: []))
         XCTAssertTrue(filter.choose(titled: "✓ Lightroom Classic"))
-        XCTAssertEqual(model.sources, ["package"])
+        XCTAssertEqual(model.sources, [.package])
         XCTAssertTrue(filter.controlTitles().contains("Lightroom Classic"))
         XCTAssertEqual(filter.controlTitles().last, "[Clear Filters]")
         header.showFilter(false)
@@ -100,24 +100,23 @@ final class AssetStripModelTests: XCTestCase {
     // MARK: - The orders that a search reuses
 
     /// What the list has to be, made from nothing: match, sort, group.
-    private func expected(_ model: AssetStripModel) -> (sections: [[String]], labels: [String?], counts: [String?], shown: [Int], sources: [String]) {
+    private func expected(_ model: AssetStripModel) -> (sections: [[String]], labels: [String?], counts: [String?], shown: [Int], sources: [SourceProvider]) {
         let state = model.state, view = model.viewOptions, words = model.searchText.split(whereSeparator: \.isWhitespace)
         func isFound(_ fields: [String]) -> Bool {
             words.allSatisfy { word in fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil } }
         }
-        let photos = AssetListing.sorted(state.photos.filter { model.filter(of: .photo).matches($0) && isFound([$0.title, $0.fileName, $0.caption ?? ""] + ($0.keywords ?? [])) }, by: view.photoSort)
-        let texts = AssetListing.sorted(state.texts.filter { model.filter(of: .text).matches($0) && isFound([$0.title, $0.fileName, $0.excerpt]) }, by: view.textSort)
-        let files = AssetListing.sorted(state.fileList.filter { model.filter(of: .file).matches($0) && isFound([$0.fileName]) })
+        let photos = AssetListing.sorted(state.photos.filter { model.filter(of: .photo).matches($0) && isFound([$0.name, $0.fileName, $0.photo?.caption ?? ""] + ($0.photo?.keywords ?? [])) }, by: view.photoSort)
+        let texts = AssetListing.sorted(state.texts.filter { model.filter(of: .text).matches($0) && isFound([$0.name, $0.fileName, $0.text?.excerpt ?? ""]) }, by: view.textSort)
+        let files = AssetListing.sorted(state.files.filter { model.filter(of: .file).matches($0) && isFound([$0.fileName]) })
         let shown = [photos.count, texts.count, files.count], filter = model.activeFilter
-        let providers = switch model.activeTab { case .photo: state.photos.map(\.provider); case .text: state.texts.map(\.provider); case .file: state.fileList.map(\.provider) }
-        let sources = AssetFilter.orderedSources(providers + filter.sources.map { Optional($0) })
+        let sources = AssetFilter.orderedSources(filter.sources.union(state.items(model.activeTab).compactMap(\.provider)))
         guard model.isGrouped else {
-            let listed = switch model.activeTab { case .photo: photos.map(\.id); case .text: texts.map(\.id); case .file: files.map(\.id) }
+            let listed = switch model.activeTab { case .photo: photos.map(\.source); case .text: texts.map(\.source); case .file: files.map(\.source) }
             return ([listed], [nil], [nil], shown, sources)
         }
         let groups = AssetListing.groups(all: AssetListing.sorted(state.photos, by: view.photoSort), shown: photos, view: view)
         let unused = filter == .unused ? " unused" : ""
-        return (groups.map { $0.photos.map(\.id) }, groups.map(\.label), groups.map { group in
+        return (groups.map { $0.photos.map(\.source) }, groups.map(\.label), groups.map { group in
             (group.photos.count == group.total ? "" : "\(group.photos.count) of ") + "\(group.total)\(unused) photo" + (group.total == 1 ? "" : "s")
         }, shown, sources)
     }
@@ -127,16 +126,13 @@ final class AssetStripModelTests: XCTestCase {
         var seed: UInt64 = 795
         func random(_ bound: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % bound }
         func one<T>(_ values: [T]) -> T { values[random(values.count)] }
-        let providers = ["package", "linked", "lightroom", "photos"]
+        let providers = SourceProvider.allCases
         func book() -> AssetState {
             let photos = (0..<random(60)).map { index in
-                PhotoAsset(id: "p\(index)", title: one(["", "Zürich \(random(20))", "Harbour \(random(20))"]), fileName: "DSC_\(random(99)).jpg", thumbnailPath: nil, originalPath: nil,
-                           rating: random(6), flag: one([nil, "pick", "reject"]), usage: "", unused: random(2) == 0, aspectRatio: nil, provider: one(providers), sourceState: one([nil, "available", "offline"]),
-                           keywords: one([nil, ["Café", "ferry"], ["Boat"]]), caption: one([nil, "Trip to Italy", "Trip to Málaga"]),
-                           captured: random(8) == 0 ? nil : String(format: "2025-08-%02dT%02d:%02d:00", 1 + random(5), random(24), random(60)), importIndex: index)
+                AssetItem(.photo(.init(rating: random(6), flag: one([nil, .pick, .reject]), marks: Set(AssetViewOptions.Mark.allCases), keywords: one([[], ["Café", "ferry"], ["Boat"]]), caption: one([nil, "Trip to Italy", "Trip to Málaga"]), captured: random(8) == 0 ? nil : String(format: "2025-08-%02dT%02d:%02d:00", 1 + random(5), random(24), random(60)))), source: "p\(index)", name: one(["", "Zürich \(random(20))", "Harbour \(random(20))"]), fileName: "DSC_\(random(99)).jpg", provider: one(providers), state: one([nil, .available, .offline]), isUnused: random(2) == 0, importIndex: index)
             }
-            let texts = (0..<random(8)).map { TextAsset(id: "t\($0)", title: "Trip \($0)", fileName: "\(random(30)).md", excerpt: one(["The café", "A boat"]), words: 2, originalPath: nil, usage: "", unused: random(2) == 0, provider: one(providers), importIndex: $0) }
-            let files = (0..<random(6)).map { FileAsset(id: "f\($0)", fileName: one(["Track", "trip"]) + " \($0).gpx", originalPath: nil, usage: "", unused: random(2) == 0, provider: one(providers)) }
+            let texts = (0..<random(8)).map { AssetItem(.text(.init(excerpt: one(["The café", "A boat"]), words: 2)), source: "t\($0)", name: "Trip \($0)", fileName: "\(random(30)).md", provider: one(providers), isUnused: random(2) == 0, importIndex: $0) }
+            let files = (0..<random(6)).map { AssetItem(.file, source: "f\($0)", name: "", fileName: one(["Track", "trip"]) + " \($0).gpx", provider: one(providers), isUnused: random(2) == 0) }
             return AssetState(photos: photos, texts: texts, files: files)
         }
         let model = AssetStripModel()
@@ -149,8 +145,7 @@ final class AssetStripModelTests: XCTestCase {
             case 1:
                 let state = model.state
                 model.apply(AssetState(photos: state.photos.enumerated().map { index, photo in
-                    index != 3 ? photo : PhotoAsset(id: photo.id, title: "Ferry", fileName: photo.fileName, thumbnailPath: nil, originalPath: nil, rating: 5, flag: nil, usage: "Page 1", unused: !photo.unused, aspectRatio: nil,
-                                                    provider: photo.provider, captured: photo.captured, importIndex: photo.importIndex)
+                    index != 3 ? photo : AssetItem(.photo(.init(rating: 5, captured: photo.photo?.captured)), source: photo.source, name: "Ferry", fileName: photo.fileName, provider: photo.provider, usage: "Page 1", isUnused: !photo.isUnused, importIndex: photo.importIndex)
                 }, texts: state.texts, files: state.files))
             case 2: model.setTab(one([.photo, .photo, .text, .file]))
             case 3: model.updateView { $0.photoSort = one(AssetViewOptions.PhotoSort.allCases) }
@@ -207,8 +202,7 @@ final class AssetStripModelTests: XCTestCase {
         model.apply(AssetState(photos: [photo("trip1", unused: true), photo("b"), photo("trip3"), photo("c", day: 2)], texts: []))
         XCTAssertEqual(ids(model.sections), [["trip1", "trip3"]])
         XCTAssertEqual(model.sections.map(\.count), ["2 of 3 photos"])
-        guard case .photo(let first) = model.sections[0].assets[0] else { return XCTFail("no photo") }
-        XCTAssertTrue(first.unused, "as the book has it now")
+        XCTAssertTrue(model.sections[0].assets[0].isUnused, "as the book has it now")
         model.setSearch("")
         XCTAssertEqual(ids(model.sections), [["trip1", "b", "trip3"], ["c"]])
         XCTAssertEqual(model.sections.map(\.count), ["3 photos", "1 photo"])
@@ -235,7 +229,7 @@ final class AssetStripModelTests: XCTestCase {
         for word in words where !word.contains(where: \.isWhitespace) {
             let search = AssetSearch(word)
             for field in fields {
-                XCTAssertEqual(search.matches(FileAsset(id: "", fileName: field, originalPath: nil, usage: "", unused: false)), field.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil,
+                XCTAssertEqual(search.matches(AssetItem(.file, source: "", name: field, fileName: field, provider: .package, isUnused: false)), field.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil,
                                "\(word.debugDescription) in \(field.debugDescription)")
             }
         }

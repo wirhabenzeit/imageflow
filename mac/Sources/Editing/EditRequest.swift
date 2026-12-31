@@ -186,7 +186,7 @@ public struct EditOperation: Equatable, Sendable {
         return EditOperation("set_photo_metadata", [("photo", .text(ExactString(photo))), ("values", .record(values))])
     }
     /// Whether files that are imported from now on stay where they are ("link") or are copied into the book ("copy").
-    public static func importMode(_ mode: String) -> EditOperation { EditOperation("set_import_mode", [("mode", .text(ExactString(mode)))]) }
+    public static func importMode(_ mode: ImportMode) -> EditOperation { EditOperation("set_import_mode", [("mode", .text(ExactString(mode.rawValue)))]) }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Leaves one page of a spread blank. What it held stays in the spread.

@@ -229,14 +229,13 @@ final class SheetImageCacheTests: XCTestCase {
 @MainActor
 final class AssetStripTests: XCTestCase {
     private func photo(_ id: String, usage: String = "Page 1", unused: Bool = false,
-                       rating: Int? = nil, flag: String? = nil) -> PhotoAsset {
-        PhotoAsset(id: id, title: id, fileName: "\(id).jpg", thumbnailPath: nil, originalPath: "/tmp/\(id).jpg",
-                   rating: rating, flag: flag, usage: usage, unused: unused, aspectRatio: 1.5)
+                       rating: Int? = nil, flag: PhotoFlag? = nil, color: AssetColorLabel? = nil,
+                       captured: String? = nil, marks: Set<AssetViewOptions.Mark> = Set(AssetViewOptions.Mark.allCases), provider: SourceProvider = .linked) -> AssetItem {
+        AssetItem(.photo(.init(aspectRatio: 1.5, rating: rating, flag: flag, color: color, marks: marks, captured: captured)), source: id, name: id, fileName: "\(id).jpg", provider: provider, usage: usage, isUnused: unused, path: "/tmp/\(id).jpg")
     }
 
-    private func text(_ id: String, usage: String = "Page 2", unused: Bool = false) -> TextAsset {
-        TextAsset(id: id, title: id, fileName: "\(id).md", excerpt: "…", words: 12,
-                  originalPath: "/tmp/\(id).md", usage: usage, unused: unused)
+    private func text(_ id: String, usage: String = "Page 2", unused: Bool = false) -> AssetItem {
+        AssetItem(.text(.init(excerpt: "…", words: 12)), source: id, name: id, fileName: "\(id).md", provider: .package, usage: usage, isUnused: unused, path: "/tmp/\(id).md")
     }
 
     private func makeStrip() -> (window: NSWindow, strip: AssetStripView) {
@@ -251,63 +250,47 @@ final class AssetStripTests: XCTestCase {
     }
 
     func testFilters() {
-        var flagged = photo("flagged", flag: "pick")
-        flagged.properties = ["stars", "flag", "color"]
-        var starred = photo("starred", rating: 5)
-        starred.properties = ["stars", "flag", "color"]
-        starred.color = "red"
-        var rejected = photo("rejected", rating: 2, flag: "reject")
-        rejected.properties = ["stars", "flag", "color"]
-        var plain = photo("plain")
-        plain.properties = []
-        plain.provider = "package"
+        let lightroom: Set<AssetViewOptions.Mark> = [.stars, .flag, .color]
+        let flagged = photo("flagged", flag: .pick, marks: lightroom), starred = photo("starred", rating: 5, color: .red, marks: lightroom), rejected = photo("rejected", rating: 2, flag: .reject, marks: lightroom)
+        let plain = photo("plain", marks: [], provider: .package)
         let state = AssetState(photos: [photo("spare", usage: "Not placed", unused: true), flagged, starred, rejected, plain],
                                texts: [text("placed"), text("spare", usage: "Not placed", unused: true)])
-        let ids = { (filter: AssetFilter) in state.photos.filter(filter.matches).map(\.id) }
+        let ids = { (filter: AssetFilter) in state.photos.filter(filter.matches).map(\.source) }
         XCTAssertEqual(ids(.all).count, 5)
         XCTAssertFalse(AssetFilter.all.isActive)
         XCTAssertTrue(AssetFilter.unused.isActive)
         XCTAssertEqual(ids(.unused), ["spare"])
         XCTAssertEqual(ids(.placed), ["flagged", "starred", "rejected", "plain"])
         // A mark filter asks only photos whose provider declares the mark: the plain package photo stays shown,
-        // as photoFilterPredicate keeps other sources' photos; a payload without `properties` declares all.
+        // as photoFilterPredicate keeps other sources' photos.
         XCTAssertEqual(ids(AssetFilter(flag: .picked)), ["flagged", "plain"])
         XCTAssertEqual(ids(AssetFilter(flag: .notRejected)), ["spare", "flagged", "starred", "plain"])
         XCTAssertEqual(ids(AssetFilter(flag: .rejected)), ["rejected", "plain"])
         XCTAssertEqual(ids(AssetFilter(minRating: 2)), ["starred", "rejected", "plain"])
         XCTAssertEqual(ids(AssetFilter(minRating: 3)), ["starred", "plain"])
         XCTAssertEqual(ids(AssetFilter(colors: [.red, .blue])), ["starred", "plain"])
-        XCTAssertEqual(ids(AssetFilter(placement: .placed, sources: ["package"])), ["plain"])
+        XCTAssertEqual(ids(AssetFilter(placement: .placed, sources: [.package])), ["plain"])
         XCTAssertEqual(AssetFilter(placement: .unused, minRating: 3).summary(for: .photo), "Unused · ★★★+")
-        XCTAssertEqual(state.texts.filter(AssetFilter.unused.matches).map(\.id), ["spare"])
+        XCTAssertEqual(state.texts.filter(AssetFilter.unused.matches).map(\.source), ["spare"])
         // Marks are photo properties; a text matches whatever mark filter is set.
         XCTAssertEqual(state.texts.filter(AssetFilter(minRating: 5).matches).count, 2)
-        XCTAssertEqual(AssetFilter.orderedSources(["photos", nil, "package", "lightroom", "package"]),
-                       ["package", "lightroom", "photos"])
+        XCTAssertEqual(AssetFilter.orderedSources([.photos, .package, .lightroom]), [.package, .lightroom, .photos])
     }
 
     func testSearchSortAndGrouping() {
-        func dated(_ id: String, title: String, captured: String?, importIndex: Int) -> PhotoAsset {
-            var asset = PhotoAsset(id: id, title: title, fileName: "\(id).jpg", thumbnailPath: nil, originalPath: nil,
-                               rating: nil, flag: nil, usage: "Page 1", unused: false, aspectRatio: nil)
-            asset.captured = captured
-            asset.importIndex = importIndex
-            return asset
+        func dated(_ id: String, title: String, captured: String?, importIndex: Int) -> AssetItem {
+            AssetItem(.photo(.init(captured: captured)), source: id, name: title, fileName: "\(id).jpg", provider: .package, usage: "Page 1", isUnused: false, importIndex: importIndex)
         }
         let photos = [dated("c", title: "Ölberg 10", captured: "2025-08-02T09:00:00", importIndex: 0),
                       dated("a", title: "Beach 2", captured: nil, importIndex: 1),
                       dated("b", title: "beach 10", captured: "2025-08-01T18:30:00", importIndex: 2),
                       dated("d", title: "Harbour", captured: "2025-08-02T07:15:00", importIndex: 3)]
-        var hidden = TextAsset(id: "t2", title: "Arrival", fileName: "b-arrival.md", excerpt: "The ferry docked late",
-                           words: 4, originalPath: nil, usage: "", unused: true)
-        hidden.importIndex = 0
-        var first = TextAsset(id: "t1", title: "Day two", fileName: "a-day.md", excerpt: "Hiking up",
-                              words: 2, originalPath: nil, usage: "", unused: true)
-        first.importIndex = 1
+        let hidden = AssetItem(.text(.init(excerpt: "The ferry docked late", words: 4)), source: "t2", name: "Arrival", fileName: "b-arrival.md", provider: .package, importIndex: 0)
+        let first = AssetItem(.text(.init(excerpt: "Hiking up", words: 2)), source: "t1", name: "Day two", fileName: "a-day.md", provider: .package, importIndex: 1)
         let state = AssetState(photos: photos, texts: [first, hidden])
         let view = AssetViewOptions.standard
         let list = { (search: String, view: AssetViewOptions) in
-            AssetListing.photos(state, filter: .all, search: search, view: view).map(\.id)
+            AssetListing.photos(state, filter: .all, search: search, view: view).map(\.source)
         }
 
         // Capture time first, undated last; name in Finder order, numbers by value; import order as given.
@@ -325,30 +308,28 @@ final class AssetStripTests: XCTestCase {
         XCTAssertEqual(list("beach 10", view), ["b"])
         XCTAssertEqual(list("c.jpg", view), ["c"])
         XCTAssertEqual(list("nothing", view), [])
-        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "ferry", view: view).map(\.id), ["t2"])
+        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "ferry", view: view).map(\.source), ["t2"])
 
         var texts = view
-        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "", view: texts).map(\.id), ["t2", "t1"])
+        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "", view: texts).map(\.source), ["t2", "t1"])
         texts.textSort = .name
-        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "", view: texts).map(\.id), ["t1", "t2"])
+        XCTAssertEqual(AssetListing.texts(state, filter: .all, search: "", view: texts).map(\.source), ["t1", "t2"])
 
         let groups = AssetListing.groupedByDay(AssetListing.photos(state, filter: .all, search: "", view: view))
         XCTAssertEqual(groups.map(\.day), ["2025-08-01", "2025-08-02", nil])
-        XCTAssertEqual(groups.map { $0.photos.map(\.id) }, [["b"], ["d", "c"], ["a"]])
+        XCTAssertEqual(groups.map { $0.photos.map(\.source) }, [["b"], ["d", "c"], ["a"]])
         XCTAssertEqual(groups.last?.label, "No date")
         XCTAssertNotNil(AssetListing.captureLabel("2025-08-02T09:00:00"))
         XCTAssertNil(AssetListing.captureLabel(nil))
     }
 
     func testTimeGapGroupingSplitsWhereTheGapIsLonger() {
-        func shot(_ id: String, _ captured: String?) -> PhotoAsset {
-            var asset = photo(id)
-            asset.captured = captured
-            return asset
+        func shot(_ id: String, _ captured: String?) -> AssetItem {
+            photo(id, captured: captured)
         }
         let photos = [shot("a", "2025-08-01T10:00:00"), shot("b", "2025-08-01T10:20:00"), shot("c", "2025-08-01T12:30:00"),
                       shot("d", "2025-08-01T20:00:00"), shot("e", nil)]
-        let groupIDs = { (minutes: Int) in AssetListing.groupedByGap(photos, minutes: minutes).map { $0.photos.map(\.id) } }
+        let groupIDs = { (minutes: Int) in AssetListing.groupedByGap(photos, minutes: minutes).map { $0.photos.map(\.source) } }
         XCTAssertEqual(groupIDs(30), [["a", "b"], ["c"], ["d"], ["e"]], "a 30 minute gap")
         XCTAssertEqual(groupIDs(120), [["a", "b"], ["c"], ["d"], ["e"]], "2 h 10 min is more than 2 h")
         XCTAssertEqual(groupIDs(360), [["a", "b", "c"], ["d"], ["e"]], "6 hours")
@@ -360,7 +341,7 @@ final class AssetStripTests: XCTestCase {
         // Filtering keeps the hidden photos' place in their group and reports "n of total".
         let all = photos
         let groups = AssetListing.groups(all: all, shown: [all[0], all[2]], view: { var v = AssetViewOptions(); v.grouping = .gap; v.gapMinutes = 360; return v }())
-        XCTAssertEqual(groups.map { $0.photos.map(\.id) }, [["a", "c"]])
+        XCTAssertEqual(groups.map { $0.photos.map(\.source) }, [["a", "c"]])
         XCTAssertEqual(groups[0].total, 3)
 
         let (_, strip) = makeStrip()
@@ -379,9 +360,8 @@ final class AssetStripTests: XCTestCase {
 
     func testTheCardsSayWhereTheirPartsAre() throws {
         let (_, strip) = makeStrip()
-        var plain = text("plain")
-        plain.provider = "linked"
-        strip.model.apply(AssetState(photos: [], texts: [plain, TextAsset(id: "named", title: "A headline", fileName: "named.md", excerpt: "We left early", words: 3, originalPath: nil, usage: "", unused: true)]))
+        let plain = text("plain")
+        strip.model.apply(AssetState(photos: [], texts: [plain, AssetItem(.text(.init(excerpt: "We left early", words: 3)), source: "named", name: "A headline", fileName: "named.md", provider: .package)]))
         strip.model.setTab(.text)
         let cards = strip.cardParts
         XCTAssertEqual(cards["plain"]?.map(\.name), ["edit", "excerpt", "file", "line", "title"])

@@ -63,10 +63,10 @@ final class SharedBookEditingTests: OpenBookTestCase {
         one.workspace.request("empty")
         two.workspace.request("full")
         two.workspace.select(["full", "pages"])
-        two.workspace.select(asset: "photo:light")
+        two.workspace.select(asset: AssetKey(.photo, "light"))
         XCTAssertEqual([one, two].map(\.workspace.requestedSheetID), ["empty", "full"])
         XCTAssertEqual([one, two].map(\.workspace.selectedSheetIDs), [["empty"], ["full", "pages"]])
-        XCTAssertEqual([one, two].map(\.workspace.inspectorSubject), [.sheet("empty"), .asset("photo:light")])
+        XCTAssertEqual([one, two].map(\.workspace.inspectorSubject), [.sheet("empty"), .asset(AssetKey(.photo, "light"))])
 
         let isPlaced = await editing.edit([.placePhoto("light", in: "hero", of: "empty", page: nil)], basedOn: revision(editing))
         XCTAssertTrue(isPlaced, editing.refusals.words)
@@ -82,7 +82,7 @@ final class SharedBookEditingTests: OpenBookTestCase {
         XCTAssertEqual([one, two].map(\.scopes.last?.bookSettings), [true, true], "A setting of the book is shown in both")
         XCTAssertEqual([one, two].map(\.workspace.requestedSheetID), ["empty", "full"])
         XCTAssertEqual(two.workspace.selectedSheetIDs, ["full", "pages"])
-        XCTAssertEqual(two.workspace.inspectorSubject, .asset("photo:light"))
+        XCTAssertEqual(two.workspace.inspectorSubject, .asset(AssetKey(.photo, "light")))
 
         two.close()
         two.close()

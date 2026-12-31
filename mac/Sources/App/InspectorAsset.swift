@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowBookCore
+import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowUI
@@ -9,9 +11,9 @@ final class InspectorAsset {
     private unowned let book: BookWindowController
     private let sections: InspectorSections
     private var model: AssetInspectorModel { sections.asset }
-    private var shown: (kind: AssetKind, id: String)? {
+    private var shown: AssetKey? {
         didSet {
-            book.workspace.select(asset: shown.map { AssetItem.key($0.kind, $0.id) })
+            book.workspace.select(asset: shown)
             book.readUnsettledPanels()
         }
     }
@@ -32,7 +34,7 @@ final class InspectorAsset {
     /// The user selected something in the strip. What is more than one asset has no settings.
     func strip(selected ids: [String], _ kind: AssetKind) {
         guard ids.count == 1 else { return hide() }
-        shown = (kind, ids[0])
+        shown = AssetKey(kind, ids[0])
         book.inspector.pane.scroll(to: 0)
         refresh()
     }
@@ -50,7 +52,7 @@ final class InspectorAsset {
         asked += 1
         let turn = asked
         Task { [weak self] in
-            let answer = await assets.inspected(shown.kind, shown.id)
+            let answer = await assets.inspected(shown)
             guard let self, asked == turn else { return }
             guard let answer else { return hide() }
             model.show(answer.item, answer.details, enabled: book.acceptsEdits)
@@ -75,11 +77,11 @@ final class InspectorAsset {
         case .quickLook: if !book.assetStrip.quickLook(id: item.source) { QuietChecks.beep() }
         case .edit: book.editText(item.source)
         case .openInProgram:
-            if let text = book.assets?.texts.first(where: { $0.id == item.source }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
+            if let text = book.assets?[item.id], let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
         case .locate: book.locateAsset(kind: item.kind, id: item.source)
-        case .copy: book.copyIntoBook([item.id])
+        case .copy: book.copyIntoBook([item.id.text])
         case .refresh: book.refreshFromLightroom([item.source])
-        case .showInLibrary: if item.provider == "photos" { book.showInPhotos([item.source]) } else { book.showInLightroom(photoIDs: [item.source]) }
+        case .showInLibrary: if item.provider == .photos { book.showInPhotos([item.source]) } else { book.showInLightroom(photoIDs: [item.source]) }
         }
     }
 }

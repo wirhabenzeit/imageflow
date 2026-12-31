@@ -149,7 +149,7 @@ final class InspectorViewsTests: XCTestCase {
 
     func testTheInspectorOfAnAssetShowsItsPhoto() throws {
         let model = AssetInspectorModel()
-        var item = AssetItem(kind: .photo, source: "a", name: "a", fileName: "a.png", provider: "package")
+        var item = AssetItem(.photo(.init()), source: "a", name: "a", fileName: "a.png", provider: .package)
         item.thumbnailPath = try picture("a.png", 480, 320)
         model.show(item, .photo(.init()))
         let view = show(AssetInspectorView(model: model), height: 800)
@@ -185,7 +185,7 @@ final class InspectorViewsTests: XCTestCase {
 
     func testTheMenuForFilesComesWithItsAction() {
         let list = AssetStripModel(), state = AssetHeaderState(list)
-        list.apply(AssetState(photos: [], texts: [], files: [FileAsset(id: "f", fileName: "track.gpx", originalPath: nil, usage: "", unused: true)]))
+        list.apply(AssetState(photos: [], texts: [], files: [AssetItem(.file, source: "f", name: "track.gpx", fileName: "track.gpx", provider: .package)]))
         list.setTab(.file)
         XCTAssertFalse(state.showsFilesMenu)
         func changes(_ change: () -> Void) -> Bool {

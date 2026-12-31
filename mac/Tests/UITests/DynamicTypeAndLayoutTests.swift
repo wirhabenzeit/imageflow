@@ -49,8 +49,7 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
     }
 
     func testThePartsOfACardAreInItAndApart() {
-        var text = TextAsset(id: "a", title: "Towards Kegety", fileName: "a.md", excerpt: "We left early, before the wind came up over the lake", words: 620, originalPath: nil, usage: "Pages 6–7", unused: false)
-        (text.provider, text.sourceState) = ("linked", "offline")
+        let text = AssetItem(.text(.init(excerpt: "We left early, before the wind came up over the lake", words: 620)), source: "a", name: "Towards Kegety", fileName: "a.md", provider: .linked, state: .offline, usage: "Pages 6–7", isUnused: false)
         for height in [60.0, 90, 130] {
             let model = AssetTextCardModel()
             model.show(text, isSelected: false, showSourceBadge: true) {}

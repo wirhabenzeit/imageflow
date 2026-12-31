@@ -137,7 +137,7 @@ extension BookWindowController: CanvasDropTarget {
     }
 
     /// Files from another app: imported and, if they were dropped on a box, placed there, in one step of Undo. They are copied off the main thread.
-    func importDropped(_ dropped: DroppedFiles, mode: String, onto place: DropPlace? = nil) {
+    func importDropped(_ dropped: DroppedFiles, mode: ImportMode, onto place: DropPlace? = nil) {
         guard acceptsEdits else { return QuietChecks.beep() }
         let paths = dropped.files.map(\.path), before = requested, promised = dropped.receive()
         // Read before anything else is dragged.
@@ -151,7 +151,7 @@ extension BookWindowController: CanvasDropTarget {
                 guard !paths.isEmpty else { throw BookEditing.SourceFailure(errorDescription: "The other app did not hand over the files.") }
             }
             // The original of a promised file is only here for a moment.
-            let done = try await editing.importFiles(paths, mode: promised == nil ? mode : "copy", dragged: photos, onto: place?.destination)
+            let done = try await editing.importFiles(paths, mode: promised == nil ? mode : .copy, dragged: photos, onto: place?.destination)
             if done.isPlaced, let place { self?.show(place, unlessLeft: before) } else { self?.importedSources = done.sources }
             return done.words
         }
@@ -160,8 +160,7 @@ extension BookWindowController: CanvasDropTarget {
     /// What was imported is selected in the strip, as in Electron.
     func showImported() {
         guard let first = importedSources.first, let assets else { return }
-        let kind: AssetKind? = assets.photos.contains { $0.id == first } ? .photo : assets.texts.contains { $0.id == first } ? .text : assets.fileList.contains { $0.id == first } ? .file : nil
-        guard let kind else { return }
+        guard let kind = assets.items.first(where: { $0.source == first })?.kind else { return }
         let ids = importedSources
         importedSources = []
         if assetStrip.model.activeTab != kind { assetStrip.model.setTab(kind) }
@@ -204,8 +203,8 @@ extension BookWindowController: CanvasDropTarget {
     private func title(_ source: DroppedSource) -> String { title(DraggedAsset(kind: source.isPhoto ? .photo : .text, id: source.id.text)) }
     private func title(_ asset: DraggedAsset) -> String {
         switch asset.kind {
-        case .photo: assets?.photos.first { $0.id == asset.id }?.title ?? "Photo"
-        case .text: assets?.texts.first { $0.id == asset.id }.map { $0.title.isEmpty ? $0.fileName : $0.title } ?? "Text"
+        case .photo: assets?[AssetKey(.photo, asset.id)]?.name ?? "Photo"
+        case .text: assets?[AssetKey(.text, asset.id)]?.name ?? "Text"
         case .file: "File"
         }
     }

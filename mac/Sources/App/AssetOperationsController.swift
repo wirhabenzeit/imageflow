@@ -32,7 +32,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     /// Imports `paths` (files or folders) with the chosen mode (`copy` or `link`), as the panel chose or a
     /// drop delivered. Folders are walked, and what the book cannot take is skipped and told of.
-    func importFiles(paths: [String], mode: String) {
+    func importFiles(paths: [String], mode: ImportMode) {
         guard !paths.isEmpty else { return }
         guard book.acceptsEdits else {
             QuietChecks.beep()
@@ -58,7 +58,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         panel.resolvesAliases = true
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 34))
         let copyIntoBook = NSButton(checkboxWithTitle: "Copy into book", target: nil, action: nil)
-        copyIntoBook.state = (book.assets?.importPolicy ?? "copy") == "copy" ? .on : .off
+        copyIntoBook.state = (book.assets?.importMode ?? .copy) == .copy ? .on : .off
         copyIntoBook.translatesAutoresizingMaskIntoConstraints = false
         accessory.addSubview(copyIntoBook)
         NSLayoutConstraint.activate([
@@ -68,14 +68,14 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         panel.accessoryView = accessory
         panel.beginSheetModal(for: book.askingWindow) { [weak self] response in
             guard let self, response == .OK, !panel.urls.isEmpty else { return }
-            self.importFiles(paths: panel.urls.map(\.path), mode: copyIntoBook.state == .on ? "copy" : "link")
+            self.importFiles(paths: panel.urls.map(\.path), mode: copyIntoBook.state == .on ? .copy : .link)
         }
     }
 
     /// Copy Imported Files into Book, of the Assets menu.
     func toggleCopiesImports() {
         guard let assets = book.assets else { return }
-        let copies = assets.importPolicy == "link"
+        let copies = assets.importMode == .link
         changeSources { try await $0.set(copiesImports: copies) }
     }
 
@@ -160,7 +160,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     /// was asked already, or an app that cannot read it, is not asked again.
     func askForPhotosAccessIfNeeded(_ state: AssetState) {
         guard !Self.askedForPhotos,
-              state.photos.contains(where: { $0.provider == "photos" && $0.sourceState == "denied" }),
+              state.photos.contains(where: { $0.provider == .photos && $0.state == .denied }),
               let library = book.photosLibrary, library.status == "notDetermined" else { return }
         Self.askedForPhotos = true
         Task { @MainActor in _ = await library.requestAccess() }
@@ -326,14 +326,14 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         }
         panel.beginSheetModal(for: book.askingWindow) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.locateAsset(Self.key(kind, id), at: url.path)
+            self.locateAsset(AssetKey(kind, id).text, at: url.path)
         }
     }
 
     /// The menu's Locate…, for the strip's selection: one asset identified by (kind, id), revalidated through `AssetCommandRules`.
     func locateChosenAsset() {
         let selected = book.assetStrip.selectedKeys
-        guard let state = book.assets, selected.count == 1, let chosen = subject(for: selected[0], in: state),
+        guard let state = book.assets, selected.count == 1, let chosen = state[selected[0]].map(Self.subject),
               AssetCommandRules.allows(.locate, for: [chosen], in: AssetCommandContext(acceptsEdits: book.acceptsEdits)) else {
             QuietChecks.beep()
             return
@@ -373,12 +373,12 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then an edit removes the entries
     /// and clears their placements as one undoable step, as the Electron asset menu's removal does.
     func removeAssets(kind: AssetKind, ids: [String]) {
-        guard let items = book.assets?.items else { return }
-        removeAssets(ids.compactMap { id in items.first { $0.kind == kind && $0.source == id } })
+        guard let assets = book.assets else { return }
+        removeAssets(ids.compactMap { assets[AssetKey(kind, $0)] })
     }
     func removeAssets(_ items: [AssetItem]) {
         guard !items.isEmpty else { return }
-        let placed = items.filter { !$0.isUnused }, run = { [weak self] in self?.removeSources(items.map(\.id)) ?? () }
+        let placed = items.filter { !$0.isUnused }, run = { [weak self] in self?.removeSources(items.map(\.id.text)) ?? () }
         guard !placed.isEmpty else { return run() }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -395,7 +395,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         guard kind != .photo else { return }
         askForName(title: "Rename", message: "Enter a new name for “\(currentName)”.", initial: currentName, button: "Rename") { [weak self] name in
             guard name != currentName else { return }
-            self?.renameSource(Self.key(kind, id), to: name)
+            self?.renameSource(AssetKey(kind, id).text, to: name)
         }
     }
 
@@ -445,22 +445,9 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     // MARK: - Copy into Book
 
-    static func key(_ kind: AssetKind, _ id: String) -> String {
-        switch kind {
-        case .photo: "photo:" + id
-        case .text: "markdown:" + id
-        case .file: "file:" + id
-        }
-    }
-
     /// The assets with these keys (nil: all) as the question before Copy into Book needs them.
     func question(of keys: Set<String>?) -> CopyQuestion {
-        guard let assets = book.assets else { return CopyQuestion([]) }
-        func isThere(_ state: String?) -> Bool { state == nil || state == "available" }
-        let all = assets.photos.map { CopyQuestion.Asset(key: Self.key(.photo, $0.id), name: $0.title, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-            + assets.texts.map { CopyQuestion.Asset(key: Self.key(.text, $0.id), name: $0.fileName, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-            + assets.fileList.map { CopyQuestion.Asset(key: Self.key(.file, $0.id), name: $0.fileName, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
-        return CopyQuestion(all.filter { keys?.contains($0.key) != false })
+        CopyQuestion((book.assets?.items ?? []).filter { keys?.contains($0.id.text) != false })
     }
 
     /// Copy into Book… of these assets, or Copy All into Book…, asked in the window that the command came from.
@@ -500,9 +487,9 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
 
-    func copyChosenIntoBook() { copyIntoBook(book.assetStrip.selectedIDs.map { Self.key(book.assetStrip.model.activeTab, $0) }) }
+    func copyChosenIntoBook() { copyIntoBook(book.assetStrip.selectedIDs.map { AssetKey(book.assetStrip.model.activeTab, $0).text }) }
 
-    var canCopyChosen: Bool { !question(of: Set(book.assetStrip.selectedIDs.map { Self.key(book.assetStrip.model.activeTab, $0) })).keys.isEmpty }
+    var canCopyChosen: Bool { !question(of: Set(book.assetStrip.selectedIDs.map { AssetKey(book.assetStrip.model.activeTab, $0).text })).keys.isEmpty }
 
     // MARK: - One change of the sources
 
@@ -515,28 +502,18 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     // MARK: - Menu
 
-    /// Looks up one asset by its `(kind, id)` key without allocating subjects for the whole library.
-    private func subject(for key: AssetTilesModel.Key, in state: AssetState) -> AssetSubject? {
-        switch key.kind {
-        case .photo: return state.photos.first { $0.id == key.id }.map { AssetSubject(.photo($0)) }
-        case .text: return state.texts.first { $0.id == key.id }.map { AssetSubject(.text($0)) }
-        case .file: return state.fileList.first { $0.id == key.id }.map { AssetSubject(.file($0)) }
-        }
-    }
+    private static func subject(_ asset: AssetItem) -> AssetSubject { AssetSubject(asset, hasFile: asset.shownPath != nil) }
 
     /// Whether an item of the Assets menu that is about the book's sources has something to act on; nil for every other item. Retry and Locate Folder… need a
     /// source that is genuinely unavailable (never while still loading); Locate… asks `AssetCommandRules` for the strip's single `(kind, id)` selection.
     func offers(_ menuItem: NSMenuItem) -> Bool? {
         let context = AssetCommandContext(acceptsEdits: book.acceptsEdits)
-        func hasBroken(in state: AssetState, requiring repair: String? = nil) -> Bool {
-            func matches(_ subject: AssetSubject) -> Bool { subject.isBroken && (repair == nil || subject.repairs.contains(repair!)) }
-            return state.photos.contains { matches(AssetSubject(.photo($0))) }
-                || state.texts.contains { matches(AssetSubject(.text($0))) }
-                || state.fileList.contains { matches(AssetSubject(.file($0))) }
+        func hasBroken(in state: AssetState, requiring repair: AssetRepair? = nil) -> Bool {
+            [state.photos, state.texts, state.files].contains { $0.contains { !$0.isAvailable && !$0.isPending && repair.map($0.repairs.contains) != false } }
         }
         switch menuItem.action {
         case #selector(BookWindowController.toggleCopiesImports):
-            menuItem.state = book.assets?.importPolicy == "link" ? .off : .on
+            menuItem.state = book.assets?.importMode == .link ? .off : .on
             return book.assets != nil
         case #selector(BookWindowController.copyChosenIntoBook): return canCopyChosen && editing.copying == nil
         case #selector(BookWindowController.copyAllIntoBook): return !question(of: nil).keys.isEmpty && editing.copying == nil
@@ -545,10 +522,10 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
             return hasBroken(in: state)
         case #selector(BookWindowController.locateMissingAssets):
             guard book.acceptsEdits, let state = book.assets else { return false }
-            return hasBroken(in: state, requiring: "locate-folder")
+            return hasBroken(in: state, requiring: .locateFolder)
         case #selector(BookWindowController.locateChosenAsset):
             let selected = book.assetStrip.selectedKeys
-            guard let state = book.assets, selected.count == 1, let chosen = subject(for: selected[0], in: state) else { return false }
+            guard let state = book.assets, selected.count == 1, let chosen = state[selected[0]].map(Self.subject) else { return false }
             return AssetCommandRules.allows(.locate, for: [chosen], in: context)
         default: return nil
         }

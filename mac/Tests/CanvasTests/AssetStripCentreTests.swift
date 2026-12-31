@@ -34,10 +34,7 @@ final class AssetStripCentreTests: XCTestCase {
         let strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: width, height: AssetStripView.stripHeight))
         window.contentView?.addSubview(strip)
         strip.model.apply(AssetState(photos: (0..<count).map { n in
-            var photo = PhotoAsset(id: "p\(n)", title: "p\(n)", fileName: "p\(n).jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true,
-                                   aspectRatio: [1.5, 0.67, 1.78, 1][n % 4])
-            photo.captured = String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60)
-            return photo
+            AssetItem(.photo(.init(aspectRatio: [1.5, 0.67, 1.78, 1][n % 4], captured: String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60))), source: "p\(n)", name: "p\(n)", fileName: "p\(n).jpg", provider: .package)
         }, texts: []))
         var options = strip.model.viewOptions
         options.grouping = .day

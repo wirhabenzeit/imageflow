@@ -1,4 +1,5 @@
 #if os(macOS)
+import ImageFlowPictures
 import AppKit
 #endif
 @testable import ImageFlowBookCore
@@ -39,7 +40,7 @@ final class PlatformCapabilitiesTests: XCTestCase {
     /// Of the questions, the inspector, Manage Assets, Synced Books and the cards of Settings.
     private func otherWords(_ platform: PlatformCapabilities) -> [String] {
         func copying(_ names: String...) -> String {
-            CopyQuestion(names.map { .init(key: "markdown:" + $0, name: $0, provider: "linked", isAvailable: false) }, on: platform).words?.detail ?? ""
+            CopyQuestion(names.map { AssetItem(.text(.init()), source: $0, name: $0, fileName: $0, provider: .linked, state: .missing) }, on: platform).words?.detail ?? ""
         }
         func full(_ setting: SyncSetting) -> String { SyncStanding(setting, hasICloud: true, problem: nil, isConnected: true, summary: .idle, hasNoRoom: true, on: platform).text }
         return [copying("a.md"), copying("a.md", "b.md"), platform.textIsCopy, platform.unusedFilesNote, ManageAssetsModel(platform: platform).platform.showInFileBrowser, platform.syncBook("Coast"),
@@ -109,13 +110,13 @@ final class PlatformCapabilitiesTests: XCTestCase {
 
         func offers(_ platform: PlatformCapabilities) -> [String] {
             let model = ManageAssetsModel(platform: platform)
-            func photo(_ id: String, _ state: String) -> AssetItem {
-                var item = AssetItem(kind: .photo, source: id, name: id, fileName: id, provider: "lightroom")
-                (item.state, item.isOutOfDate, item.repairs) = (state, state == "available", state == "available" ? [] : ["launch"])
+            func photo(_ id: String, _ state: PictureReport.State) -> AssetItem {
+                var item = AssetItem(.photo(.init()), source: id, name: id, fileName: id, provider: .lightroom)
+                (item.state, item.isOutOfDate, item.repairs) = (state, state == .available, state == .available ? [] : [.launch])
                 return item
             }
-            model.show([photo("here", "available"), photo("away", "offline")])
-            return model.buttons.map(\.title) + model.menu(for: ["photo:here"]).joined().map(\.title)
+            model.show([photo("here", .available), photo("away", .offline)])
+            return model.buttons.map(\.title) + model.menu(for: [AssetKey(.photo, "here")]).joined().map(\.title)
         }
         XCTAssertEqual(offers(.macOS), ["Refresh 1 Photo from Lightroom Classic", "Open Lightroom Classic", "Copy All 2 into Book…", "Quick Look", "Copy into Book…", "Show in Finder", "Show in Lightroom Classic", "Refresh from Lightroom Classic", "Remove from Book"])
         XCTAssertEqual(offers(.iPadOS), ["Copy All 2 into Book…", "Quick Look", "Copy into Book…", "Show in Files", "Remove from Book"])

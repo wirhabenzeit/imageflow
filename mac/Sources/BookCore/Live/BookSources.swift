@@ -1,3 +1,6 @@
+/// What becomes of a file that is imported: the book gets a copy of it, or follows it where it is.
+public enum ImportMode: String, Sendable { case copy, link }
+
 /// The photos, texts and parameter files of a book and where it uses them, for the panel that lists them all (after
 /// src/asset-usage.ts and src/editing.ts). What their files are like is not known here.
 public struct BookSources: Equatable, Sendable {
@@ -30,8 +33,8 @@ public struct BookSources: Equatable, Sendable {
     }
     public struct Photo: Equatable, Sendable {
         public let id: String
-        /// `package`, `linked`, `lightroom` or `photos`; nil for a source this version does not know.
-        public let provider: String?
+        /// Nil for a source this version does not know.
+        public let provider: SourceProvider?
         /// Of a file in the book: where it is in the book's folder.
         public let path: String?
         /// The one the book gave it, which may be empty; nil where its library's counts.
@@ -57,7 +60,7 @@ public struct BookSources: Equatable, Sendable {
     public let photos: [Photo], texts: [Document], files: [Document]
     /// The extensions that the template's parameters accept.
     public let fileTypes: [String]
-    public let bookID: String, importMode: String
+    public let bookID: String, importMode: ImportMode
     /// The pixels per inch at which the template would have photos printed.
     public let resolution: Double?
 
@@ -149,15 +152,15 @@ extension LiveBook {
                              own: Dictionary(uniqueKeysWithValues: ["title", "caption", "credit", "altText"].compactMap { key in own.string(key).map { (key, $0) } }), use: uses[.photo]?[entry.key] ?? .init())
             },
             texts: documents(texts, .text), files: documents(files, .file), fileTypes: template.fileTypes,
-            bookID: id?.text ?? title.text, importMode: chosenImportMode ?? "copy", resolution: template.format.output?.resolution?.target)
+            bookID: id?.text ?? title.text, importMode: chosenImportMode.flatMap(ImportMode.init) ?? .copy, resolution: template.format.output?.resolution?.target)
     }
 }
 
 extension BookSources { fileprivate enum Kind { case photo, text, file } }
 
 extension SourceLocator {
-    var provider: String {
-        switch self { case .package: return "package"; case .linked: return "linked"; case .lightroom: return "lightroom"; case .photos: return "photos" }
+    var provider: SourceProvider {
+        switch self { case .package: .package; case .linked: .linked; case .lightroom: .lightroom; case .photos: .photos }
     }
     var path: String? {
         if case .package(let path) = self { return path }

@@ -25,26 +25,27 @@ final class BookStripTests: XCTestCase {
         (gone.isDrawn, elsewhere.isDrawn) = (true, true)
         gone.thumbnail = URL(fileURLWithPath: "/t/b.jpg")
         let pictures = ["file": ready, "linked": gone, "elsewhere": elsewhere, "lr": PictureDetails(.offline, problem: "Closed."), "ph": PictureDetails(.denied, problem: "Not allowed."), "new": PictureDetails(.pending)]
-        let documents = ["markdown:t": AssetDocument(state: "available", file: URL(fileURLWithPath: "/b/t.md"), excerpt: TextExcerpt("# Day 1\n\nWe left.", dialect: nil)),
-                         "markdown:u": AssetDocument(state: "missing", problem: "Gone."), "file:f": AssetDocument(state: "unapproved", problem: "No.")]
-        let state = AssetState(try sources(), pictures: pictures, documents: documents), photos = Dictionary(uniqueKeysWithValues: state.photos.map { ($0.id, $0) })
-        func label(_ id: String) -> String? { photos[id].flatMap { assetStateLabel($0.sourceState, isPending: $0.sourcePending == true, problem: $0.sourceProblem) } }
+        let documents = [AssetKey(.text, "t"): AssetDocument(state: .available, file: URL(fileURLWithPath: "/b/t.md"), excerpt: TextExcerpt("# Day 1\n\nWe left.", dialect: nil)),
+                         AssetKey(.text, "u"): AssetDocument(state: .missing, problem: "Gone."), AssetKey(.file, "f"): AssetDocument(state: .unapproved, problem: "No.")]
+        let state = AssetState(try sources(), pictures: pictures, documents: documents), photos = Dictionary(uniqueKeysWithValues: state.photos.map { ($0.source, $0) })
+        func label(_ id: String) -> String? { photos[id]?.stateLabel }
 
         XCTAssertEqual(["file", "linked", "elsewhere", "lr", "ph", "new"].map(label), [nil, "Missing", "On another Mac", "Offline", "No access", "Loading"])
         // What is drawn from the last preview keeps its thumbnail.
         XCTAssertEqual(photos["linked"]?.thumbnailPath, "/t/b.jpg")
-        XCTAssertEqual(photos["linked"]?.sourceProblem, "Not there.")
+        XCTAssertEqual(photos["linked"]?.problem, "Not there.")
         // Lightroom is opened and Photos asked; a file is looked for.
-        XCTAssertEqual(["file", "linked", "lr", "ph"].map { photos[$0]?.repairs }, [["locate", "locate-folder"], ["locate", "locate-folder"], ["launch"], ["allow"]])
-        XCTAssertEqual(["file", "linked", "lr", "ph"].map { photos[$0]?.provider }, ["package", "linked", "lightroom", "photos"])
-        XCTAssertEqual([photos["file"]?.title, photos["file"]?.fileName, photos["file"]?.usage], ["Mine", "a.jpg", "Spread 1"])
-        XCTAssertEqual(photos["file"]?.aspectRatio, 1.5)
-        XCTAssertEqual(photos["file"]?.places, [AssetPlace(label: "Spread 1", sheet: 0)])
-        XCTAssertEqual([photos["file"]?.unused, photos["linked"]?.unused], [false, true])
+        XCTAssertEqual(["file", "linked", "lr", "ph"].map { photos[$0]?.repairs }, [[.locate, .locateFolder], [.locate, .locateFolder], [.launch], [.allow]])
+        XCTAssertEqual(["file", "linked", "lr", "ph"].map { photos[$0]?.provider }, [.package, .linked, .lightroom, .photos])
+        XCTAssertEqual([photos["file"]?.name, photos["file"]?.fileName, photos["file"]?.usage], ["Mine", "a.jpg", "Spread 1"])
+        XCTAssertEqual(photos["file"]?.photo?.aspectRatio, 1.5)
+        XCTAssertEqual(photos["file"]?.places, [.init("Spread 1", sheet: 0)])
+        XCTAssertEqual([photos["file"]?.isUnused, photos["linked"]?.isUnused], [false, true])
         XCTAssertEqual(photos["linked"]?.usage, "Not placed")
 
-        XCTAssertEqual(state.texts.map { "\($0.title)|\($0.excerpt)|\($0.words)|\($0.sourceState ?? "-")" }, ["Day 1|We left.|4|available", "u.md||0|missing"])
-        XCTAssertEqual((state.files ?? []).map { "\($0.fileName)|\($0.usage)|\($0.unused)|\($0.sourceState ?? "-")|\($0.repairs ?? ["none"])" }, ["f.gpx|Book settings|false|unapproved|[\"locate\", \"locate-folder\"]"])
-        XCTAssertEqual(state.files?.first.flatMap { assetStateLabel($0.sourceState, isPending: false, problem: $0.sourceProblem) }, "Not approved")
+        XCTAssertEqual(state.texts.map { "\($0.name)|\($0.text?.excerpt ?? "-")|\($0.text?.words ?? -1)|\($0.state?.rawValue ?? "-")" }, ["Day 1|We left.|4|available", "u.md||0|missing"])
+        XCTAssertEqual(state.files.map { "\($0.fileName)|\($0.usage)|\($0.isUnused)|\($0.state?.rawValue ?? "-")" }, ["f.gpx|Book settings|false|unapproved"])
+        XCTAssertEqual(state.files.map(\.repairs), [[.locate, .locateFolder]])
+        XCTAssertEqual(state.files.first?.stateLabel, "Not approved")
     }
 }
