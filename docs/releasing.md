@@ -41,6 +41,8 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
 
 ## Published downloads
 
+**Notes written by hand.** The release has the list of pull requests that GitHub generates, and the updater shows it. For what people have to know before they update, put `docs/release-notes/<version>.md` (such as `1.2.0.md`) on the branch before the tag: the draft has it above the generated list (`scripts/release-draft.mjs`).
+
 After approval and successful automated checks, the release is public under **GitHub → Releases**. Review the generated notes and download the DMG for an installation spot check. On an Apple silicon Mac that has not run ImageFlow before, open it, drag ImageFlow to Applications, eject the disk image, then launch the installed app. Check that Gatekeeper accepts it, **About ImageFlow** shows the expected version, and a new book made from a built-in template opens, accepts a few imported photos and exports a proof PDF.
 
 No separate **Publish release** click is needed for beta or stable tags. Keep all assets attached under their original names. The built-in updater uses the public ZIP.
