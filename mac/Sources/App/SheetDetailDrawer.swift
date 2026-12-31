@@ -34,7 +34,7 @@ final class SheetDetailDrawer {
     /// Closes the pages some time after the canvas was zoomed out: a pinch often goes in again.
     private var closing: Task<Void, Never>?
     static var pagesStay: Duration = .seconds(5)
-    /// What could not be drawn, by preview and address, is not tried over and over.
+    /// What could not be drawn, by preview and address, is not tried over and over while the canvas is zoomed in.
     private var failed: Set<String> = []
     private var hasEnded = false
 
@@ -89,7 +89,8 @@ final class SheetDetailDrawer {
     private func closePages() {
         stop()
         let all = pages
-        pages = []
+        // The next time the canvas is zoomed in, the network may be there again.
+        (pages, failed) = ([], [])
         for page in all {
             page.preparing?.cancel()
             Task { await page.renderer.close() }
