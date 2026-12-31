@@ -287,6 +287,35 @@ private final class CEFHiddenPages: HiddenPageHost {
             return try result.get()
         }
 
+        /// Counts the parts asked for: their marks have its color.
+        private var parts = 0
+
+        func paint(_ part: PagePart, timeout: Duration) async throws -> CGImage? {
+            let page = page
+            parts += 1
+            let color = PagePart.color(parts)
+            // Without such a frame the page is still of use, so it is not closed as after a job that does not end.
+            let result: Result<CGImage, HiddenPageFailure> = await run(timeout + .seconds(5)) { host in
+                guard let native = page.native, page.gone == nil else { return .failure(HiddenPageFailure(page.gone ?? .closed)) }
+                let frame = HiddenPageJob<CGImage?>()
+                native.painted = { [weak native] pixels, width, height in
+                    guard part.isShown(pixels, width: width, height: height, color: color) else { return }
+                    native?.painted = nil
+                    frame.settle(part.image(pixels))
+                }
+                defer { native.painted = nil }
+                native.showPartX(part.origin.x, y: part.origin.y, scale: part.scale, pixels: CGSize(width: part.width, height: part.height))
+                let marked = await host.value(of: part.script(color: color), in: page, maxLength: 100)
+                if marked.failure != nil { return .failure(HiddenPageFailure(marked)) }
+                // A frame can get lost.
+                let again = Task { while (try? await Task.sleep(for: .milliseconds(500))) != nil { native.paintAgain() } }
+                defer { again.cancel() }
+                guard let image = await frame.value(within: timeout, cancelled: nil) else { return .failure(HiddenPageFailure(.failed("The page did not paint the part."))) }
+                return .success(image)
+            }
+            return try result.get()
+        }
+
         func close() { host?.close(id) }
     }
 

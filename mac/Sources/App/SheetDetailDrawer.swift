@@ -6,8 +6,8 @@ import ImageFlowOpenBook
 /// that is looked at. Their previews are `PreviewCache.width` pixels wide. What is in view of them is drawn as large as it is shown, one sheet after
 /// another in hidden pages, and laid over the preview (`SheetDetail`).
 ///
-/// A page takes up to a second to begin and to show a sheet with a map, but a tenth of one to picture another part of it. So there are two while the canvas
-/// is zoomed in: one keeps the sheet in view, the other has the next one ready; with the live sheet alone in view, they have those above and below.
+/// A page takes up to a second to begin and to show a sheet with a map, but some hundredths of one to paint another part of it: the parts follow a scroll.
+/// So there are two pages while the canvas is zoomed in: one keeps the sheet in view, the other has the next one ready; with the live sheet alone in view, they have those above and below.
 @MainActor
 final class SheetDetailDrawer {
     private final class Page {
@@ -110,10 +110,12 @@ final class SheetDetailDrawer {
     }
     private func key(_ index: Int) -> String { "\(document.sheets[index].id) \(book.previewURLs[index])" }
 
-    /// The first sheet that is not sharp yet.
+    /// The first sheet that is not sharp yet, or else one that would not be after scrolling on a little.
     private func next(of needs: [SheetDetailNeed]) -> (need: SheetDetailNeed, url: String)? {
-        for need in needs where !need.isMet(by: document.details[need.itemID]) {
-            if let url = url(of: need.index) { return (need, url) }
+        for isMet in [SheetDetailNeed.isMet, SheetDetailNeed.isMetAhead] {
+            for need in needs where !isMet(need)(document.details[need.itemID]) {
+                if let url = url(of: need.index) { return (need, url) }
+            }
         }
         return nil
     }
@@ -138,18 +140,20 @@ final class SheetDetailDrawer {
             let item = need.itemID, name = key(need.index)
             drawing = item
             do {
-                let page = try await page(for: url, besides: shown), part = need.part
+                let page = try await page(for: url, besides: shown)
                 let begun = ProcessInfo.processInfo.systemUptime
-                let image = try await page.renderer.detail(url: url, part: part, pixelWidth: need.pixelWidth)
+                let drawn = try await page.renderer.detail(url: url, part: need.part, pixelWidth: need.pixelWidth)
                 try Task.checkCancellation()
-                guard let image else {
+                guard let (image, part) = drawn else {
                     failed.insert(name)
                     continue
                 }
                 // The sheet may have changed or gone meanwhile.
                 guard document.sheets.contains(where: { $0.id == item }) else { continue }
+                let isFirst = document.details[item]?.pixelWidth != need.pixelWidth
                 document.show(SheetDetail(itemID: item, part: part, pixelWidth: need.pixelWidth, image: image))
-                fputs("Detail: sheet \(need.index + 1), \(image.width) × \(image.height) in \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000)) ms\n", stderr)
+                // Not every part of a scroll.
+                if isFirst { fputs("Detail: sheet \(need.index + 1), \(image.width) × \(image.height) in \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000)) ms\n", stderr) }
             } catch {
                 if Task.isCancelled { return }
                 failed.insert(name)
