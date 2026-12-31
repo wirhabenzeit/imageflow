@@ -4,6 +4,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowMacViews
 import ImageFlowUI
 import XCTest
 
@@ -315,6 +316,68 @@ final class DocumentEditsAppTests: AppTestCase {
         try await close(document)
         let last = try heading()
         XCTAssertTrue(last.contains("closed"), last)
+    }
+
+    /// What is typed goes to the page as keys do, and the sheets that are selected right after it by the page's channel:
+    /// the page is not to end the text before it has all of it (#590).
+    func testATextThatIsTypedJustBeforeOtherSheetsAreSelectedIsInTheBook() async throws {
+        let (folder, document, book) = try await openBook()
+        try await select("title", book)
+        try await openEditor(of: "heading", book)
+        let through = try ["contents", "coast", "title", "arriving", "coast", "contents"].map { try XCTUnwrap(ids(book).firstIndex(of: $0), $0) }
+        // The first of them in the same turn as the text: nothing is waited for between the two.
+        book.bookWindow.firstResponder?.insertText("Grüezi")
+        for sheet in through {
+            book.sidebar.model.onSelect?(sheet)
+            await Task.yield()
+        }
+        try await wait(for: "the last of the sheets in the page", within: 60) { isLive(book) && book.selectedSpread == "contents" }
+        await document.editing.whenDone()
+        try await wait(for: "the book on the disk") { await !document.session.current.hasUnsavedEdits }
+        let heading = (try spread("title", folder)["params"] as? [String: Any])?["heading"] as? String ?? ""
+        XCTAssertTrue(heading.contains("Grüezi"), "What was typed is not in the book, which has: " + heading)
+    }
+
+    /// A click on the list of sheets takes the keyboard from the page and selects another sheet, while a text that was entered a moment before is still on its
+    /// way to the page: it is in the book all the same, and the page does not keep the keyboard (#590, where the text was lost in this order of things).
+    func testATextThatIsEnteredJustBeforeTheKeyboardLeavesThePageIsInTheBook() async throws {
+        let (folder, document, book) = try await openBook()
+        try await select("title", book)
+        try await openEditor(of: "heading", book)
+        book.bookWindow.firstResponder?.insertText("Grüezi")
+        // As a click on the list of sheets does, in the same turn.
+        XCTAssertTrue(book.bookWindow.makeFirstResponder(nil))
+        book.sidebar.model.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: "coast")))
+        try await wait(for: "the other sheet in the page", within: 60) { isLive(book) && book.selectedSpread == "coast" }
+        await document.editing.whenDone()
+        try await wait(for: "the book on the disk") { await !document.session.current.hasUnsavedEdits }
+        let heading = (try spread("title", folder)["params"] as? [String: Any])?["heading"] as? String ?? ""
+        XCTAssertTrue(heading.contains("Grüezi"), "What was typed is not in the book, which has: " + heading)
+        let hasFocus = try await evaluate("String(document.hasFocus())", book)
+        XCTAssertEqual(hasFocus, "false", "The page has the keyboard, and the window gave it to nobody")
+    }
+
+    /// The page has just told a crop, and the book has it, when a photo is dropped: the drop is planned on the book with the crop, and is not lost (#636).
+    func testAPhotoThatIsDroppedRightAfterAZoomIsSavedIsPlaced() async throws {
+        let (folder, document, book) = try await openBook()
+        func hero() throws -> [String: Any] { try XCTUnwrap((spread("coast", folder)["boxes"] as? [String: Any])?["hero"] as? [String: Any]) }
+        try await select("coast", book)
+        try await wait(for: "where the boxes are") { book.livePlaces["coast"]?.places.contains { $0.id == "hero" } == true }
+        try await openCrop(book)
+        let number = await document.session.current.number
+        book.performEditBarAction("zoomStep", ["factor": .number(1.3)])
+        book.performEditBarAction("done", nil)
+        // The book has the zoom, and the photo comes at once: before the page knows that, or has the book with it.
+        try await wait(for: "the zoom is in the book") { await document.session.current.number > number }
+        try await edit("a drop after the zoom", document) {
+            guard let box = book.livePlaces["coast"]?.places.first(where: { $0.id == "hero" }) else { return XCTFail("No box") }
+            let sheet = book.canvas.document.sheetFrames[book.requested]
+            let point = NSPoint(x: sheet.minX + (box.x + box.width / 2) * sheet.width, y: sheet.minY + (box.y + box.height / 2) * sheet.height)
+            XCTAssertTrue(book.canvasDropped(.assets([DraggedAsset(kind: .photo, id: "sunset")]), at: book.canvas.document.convert(point, to: nil)))
+        }
+        XCTAssertEqual(try hero()["photo"] as? String, "sunset")
+        let now = await document.session.current.number
+        XCTAssertEqual(now, number + 2, "The zoom and the drop, an edit each")
     }
 
     func testACropAndTurnsThatThePageHasNotToldAreSavedWithTheBook() async throws {
