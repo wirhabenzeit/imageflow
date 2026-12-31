@@ -10,7 +10,7 @@ import { run } from '../scripts/verify-mac-signing.mjs';
 export const notaryArguments = ({ keychainProfile, appleApiKey, appleApiKeyId, appleApiIssuer }) => keychainProfile ? ['--keychain-profile', keychainProfile]
   : ['--key', appleApiKey, '--key-id', appleApiKeyId, '--issuer', appleApiIssuer];
 
-/** Throws, with what Apple says is wrong, unless it accepts `appPath`. In the shape of @electron/notarize, for `notarizeMacRelease`. `execute` and `pause`: tests have others. */
+/** Throws, with what Apple says is wrong, unless it accepts `appPath`. For `notarizeMacRelease`. `execute` and `pause`: tests have others. */
 export async function notarize({ appPath, ...credentials }, execute = run, pause = sleep) {
   const own = notaryArguments(credentials), work = await mkdtemp(join(tmpdir(), 'imageflow-notarize-'));
   // Never the message of the error: it has the whole command, and with it the credentials.

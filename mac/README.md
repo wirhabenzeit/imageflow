@@ -16,7 +16,7 @@ needs no Node for them (see [Books as documents](#books-as-documents) and [Pages
 Where this page or a comment names a file in `desktop/`, it is one of the Electron app, on the branch [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1), whose rules this app took over.
 
 ```sh
-npm run build        # the renderer the app embeds, and the type check of mac/web
+npm run build        # the type checks, also of the pages the app embeds
 npm run start:mac    # builds and opens the app with a copy of the starter book
 npm run test:pr            # what a pull request needs: the Swift tests and the app compiled; posts the result
 npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
@@ -74,7 +74,7 @@ More in [Releasing the native Mac app](../docs/development/native-release.md#upd
 
 ### Xcode
 
-`mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` (Profile for the development build, Release for `--release`) into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. It also builds with the hosted runner's Xcode 26.6. Run `npm ci` and `npm run build` first. The app's target has
+`mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` (Profile for the development build, Release for `--release`) into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. It also builds with the hosted runner's Xcode 26.6. Run `npm ci` first. The app's target has
 `Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the
 project; `ImageFlowCEFHelper` builds Chromium's helper binary, `ImageFlowThumbnail` (`Sources/ThumbnailExtension`) builds the sandboxed Quick Look thumbnail extension embedded in `Contents/PlugIns/`, and everything else the app uses comes from `Package.swift`, as its product `ImageFlowModules`. All of it, the app included, is in Swift 6 language mode. What the bundle has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`). Its **Release** configuration is
 the app as users get it, with the ID of the Electron app: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build. Only `mac/build.sh --release` makes the build that is shipped: it also sets `IMAGEFLOW_RELEASE` for the package's modules, which Xcode's own Release and Archive do not, so those contain the fake Photos library of the checks (unreachable, as a release reads none of the checks' variables, but there). **Profile**, which Product → Profile
@@ -316,8 +316,9 @@ the panels, the edit bar, the guides and the outline of what is edited. It lays 
 
 `checks/page-boxes.mjs` drags photos onto a photo set until it is full, opens Quick Look, chooses a text from the disk, and opens a book whose cover names an unknown layout.
 
-`npm run build` comes first: the renderer it builds (`dist`) draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](#the-presentation).
-`web/build.mjs`, which `mac/build.sh` runs, bundles the live sheet itself.
+`web/build.mjs` builds all pages: the live sheet, and the renderer (`src/main.tsx`), which draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](#the-presentation).
+Every build of the app runs it, into the scratch folder of its own target and configuration, and gets exactly what is there. So a development build, a release build and `npm run build` can run at the same time. It compares the sources and its
+output by their hashes, and builds nothing while both are as they were, for example after a change of Swift alone. `dist`, which `npm run build` leaves, is in no app: it only shows that the renderer can be built.
 
 ## The channel between the page and the app
 
@@ -855,7 +856,7 @@ open, edit, check and export a book after changes of its template.
   template is loaded, before there is a book. A template that calls `file()` while it is loaded gets no file. The styles are left out too.
 - It is read in the default format, once for each compiled bundle. An edit of the book opens no page. Until new declarations are there, or if they are not valid, edits are judged by those before.
 - The page is of the template's author, so its answer is not trusted: at most 8 MB, within 30 s, and checked (`Template(reported:)`).
-- The renderer comes from `Contents/Resources/editor`, where `build.sh` copies `dist/index.html` and `dist/assets`: run `npm run build` first. It is the same in development and in a packaged app.
+- The renderer comes from `Contents/Resources/editor`, where `bundle.sh` puts what `web/build.mjs` built. It is the same in development and in a packaged app.
 - What is wrong is said in the status bar. In the Book check it is `template-declaration-invalid` or `template-id-mismatch` for each problem of the declarations, `template-load-failed` for a template that throws or does not
   finish, and `template-page-failed` when the page itself failed, which is tried again at the next question.
 - Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: edits are refused with the reason.

@@ -7,6 +7,4 @@ out/
 .imageflow-sdk/
 site/.vitepress/dist/
 site/.vitepress/cache/
-mac/web/presentation-bridge.generated.*
-mac/web/sheet-editor.generated.*
 xcuserdata/

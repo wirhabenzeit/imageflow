@@ -1,7 +1,7 @@
 // The tests that need a Mac. This is the only list of their steps: the version commits (packaged.yml), the releases (release.yml) and `npm run test:pr`
 // (scripts/local-mac-tests.mjs) all run it.
 //
-//   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves dist/, .build/mac/ImageFlow.app and, but on a hosted Mac, the release build
+//   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves .build/mac/ImageFlow.app and, but on a hosted Mac, the release build
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodepro
 /** `minutes`: after which `npm run test:pr` gives a suite up. On a hosted Mac the time limit of the job does that. */
 export const suites = {
   swift: { minutes: 45, env: {}, steps: [
-    // The editor in the app (Contents/Resources/editor) is dist/, without which mac/bundle.sh only warns in a development build: the app would be compiled, but not whole.
+    // The type checks of the pages. The app gets pages that its own build makes (mac/web/build.mjs).
     'npm run build',
     // One build of the app, of its in-app tests, which sit behind `#if canImport(ImageFlow)`, and of the package's tests, which are then run, several classes at once.
     xcodebuild('ImageFlowApp', '-quiet build-for-testing'),

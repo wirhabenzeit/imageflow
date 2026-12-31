@@ -286,9 +286,9 @@ Once the native app is final, point the download button of the website at `updat
 
 | What | Now |
 |---|---|
-| `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, until they are sorted (#809, #792). `src/main.tsx` and `index.html` have the two pages that the native app loads from `dist/`: the render frame and the presentation. The policy of the viewer's frames is in `viewer/csp.ts` |
+| `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, until they are sorted (#809, #792). `src/main.tsx` and `index.html` have two of the pages of the native app: the render frame and the presentation. The policy of the viewer's frames is in `viewer/csp.ts` |
 | `mac/checks/handover.mjs` | builds the bridge from the maintenance branch, with that branch's scripts (`mac/checks/bridge.mjs`, [below](#what-only-a-signed-build-proves)) |
-| `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` and `mac/checks/*` | what they import of `scripts/` stays there, without what only the Electron app needed (#811). `resources/entitlements.icloud.mac.plist` stays as it was in 1.1, for the comparison in `mac/checks/release.mjs` |
+| `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` and `mac/checks/*` | what they import of `scripts/` stays there, without what only the Electron app needed (#811). The entitlements are compared with a list in `mac/sign.mjs`, no longer with those of 1.1 |
 | The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([`mac/README.md`](../../mac/README.md)) |
 | The template bundles that the Swift compiler has to match | fixtures in `mac/Tests/TemplateCompilerTests/Fixtures`, as `desktop/project.ts` of 1.1 made them |
 | `scripts/released-templates.mjs` | hashes with `scripts/template-hash.mjs` beside it |

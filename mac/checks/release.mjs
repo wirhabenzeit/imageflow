@@ -8,7 +8,7 @@
 //
 // What is launched is a copy with an ID of its own, which owns no documents: with ImageFlow's, macOS might take it for the installed app. It has a home folder of its own, too.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/release.mjs
-//        node mac/checks/release.mjs --built        with the release build that is there
+//        node mac/checks/release.mjs --built        with the release build that is there. One of a rehearsal needs its SPARKLE_ED_PUBLIC_KEY here too, as --signed does
 //        node mac/checks/release.mjs --signed APP   1 and 2 with this app as it is, for one that is signed with a Developer ID, on a Mac without the user's ImageFlow (CI).
 //                                                   Needs no npm package: the job that signs installs none
 import assert from 'node:assert/strict';
@@ -22,8 +22,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
-import { throwawayKey } from '../update-key.mjs';
-import { developmentDocuments, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
+import { throwawayKey, updatePublicKey } from '../update-key.mjs';
+import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
 
 const signed = process.argv[2] === '--signed' ? resolve(process.argv[3]) : undefined;
@@ -50,10 +50,10 @@ async function rehearsal(source, name, opensNone = false, { uiElement = true } =
   return app;
 }
 
-async function inspect(app) {
-  // iCloud is claimed as the Electron app claims it: by a wrong ID the app would be killed at launch, or see another container. The app itself compiles nothing at run time.
-  const { 'com.apple.security.cs.allow-jit': _, ...electron } = plist('resources/entitlements.icloud.mac.plist');
-  assert.deepEqual(plist('mac/entitlements/app.icloud.plist'), electron);
+/** `key`: the public key of the updates that the app was built with. */
+async function inspect(app, key) {
+  // Also those that this app, signed ad hoc, does not get: iCloud's.
+  for (const name of Object.keys(expectedEntitlements)) await entitlementFile(name);
   const info = plist(join(app, 'Contents/Info.plist'));
   assert.deepEqual([info.CFBundleIdentifier, info.CFBundleShortVersionString, info.CFBundleVersion, info.NSHumanReadableCopyright, info.LSApplicationCategoryType, info.LSMinimumSystemVersion],
     [bundleId, version, buildNumber(version), copyright, 'public.app-category.photography', '15.0']);
@@ -61,6 +61,7 @@ async function inspect(app) {
     [[bundleId + '.book', 'Owner', 'ImageFlowBook.icns'], [bundleId + '.template', 'Owner', 'ImageFlowTemplate.icns']]);
   assert.deepEqual(info.UTExportedTypeDeclarations.map((type) => type.UTTypeIdentifier), [bundleId + '.book', bundleId + '.template']);
   assert.equal(info.UTImportedTypeDeclarations, undefined);
+  assert.equal(info.SUPublicEDKey, key, 'The key of the updates is not the one that this build was given');
   for (const file of iconFiles) assert.ok(await there(join(app, 'Contents/Resources', file)), file);
   // Squirrel takes the quarantine off every file of an update, and gives the update up at one it cannot write (the hand-over from the Electron app).
   assert.equal(execFileSync('find', [app, '!', '-perm', '-u+w'], { encoding: 'utf8' }), '', 'every file of the app can be written by its owner');
@@ -252,8 +253,10 @@ async function runRestoration(app) {
 
 try {
   // With a throwaway key for updates: the owner's is needed only for a release that goes out.
-  if (!signed && !process.argv.includes('--built')) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, SPARKLE_ED_PUBLIC_KEY: throwawayKey().publicKey } });
-  await inspect(signed ?? releaseApp);
+  const own = signed || process.argv.includes('--built') ? undefined : throwawayKey().publicKey;
+  if (own) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, SPARKLE_ED_PUBLIC_KEY: own } });
+  if (own) assert.notEqual(plist('.build/mac/ImageFlow.app/Contents/Info.plist').SUPublicEDKey, own, 'The development build has the key of this release build');
+  await inspect(signed ?? releaseApp, own ?? updatePublicKey('release'));
   if (signed) {
     printReport(signed, await verifyApp(signed));
     await runRelease(signed);

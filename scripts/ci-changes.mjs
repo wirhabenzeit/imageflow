@@ -6,7 +6,7 @@
 // (`mac/AgentHelper`, a package of its own that builds on this one). scripts/mac-suites.mjs has its steps and this file decides it.
 // It also compiles the app (mac/build.sh), so what that reads counts as well,
 // and builds the portable modules for iPadOS (mac/check-ios.mjs), so a change to that check runs it.
-const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key|check-ios)\.mjs|Info\.plist|ImageFlow\.xctestplan)$/, /^mac\/(?:Config|entitlements|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^package-lock\.json$/,
+const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key|check-ios)\.mjs|web\/build\.mjs|Info\.plist|ImageFlow\.xctestplan)$/, /^mac\/(?:Config|entitlements|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^package-lock\.json$/,
   /^scripts\/(?:ci-changes|local-mac-tests|mac-suites)\.mjs$/];
 
 export function swiftRelevant(files) {
