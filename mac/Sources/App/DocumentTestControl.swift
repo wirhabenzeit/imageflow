@@ -110,7 +110,7 @@ final class DocumentTestControl {
         case "editing":
             guard let book = try document(command).book else { throw EditorError("No window") }
             let editing = book.editing
-            return ["isCurrent": book.changesToShow.isEmpty, "dirty": book.sidebar.dirtyIDs.sorted(), "undo": editing.undoLabel ?? NSNull()]
+            return ["isCurrent": book.changesToShow.isEmpty, "dirty": book.workspace.dirtyIDs.sorted(), "undo": editing.undoLabel ?? NSNull()]
         case "menus":
             return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }]
         case "menu":
@@ -137,14 +137,14 @@ final class DocumentTestControl {
         guard let name = command["cmd"] as? String else { return ["error": "bad command"] }
         switch name {
         case "sidebar":
-            guard let sidebar = book.sidebar, let state = sidebar.state else { return ["ready": false] }
-            if command["op"] as? String == "select", let sheet = command["sheet"] as? Int, let ids = sidebar.state?.ids, ids.indices.contains(sheet) { sidebar.model.onSelect?(ids[sheet]) }
+            guard let sidebar = book.sidebar, let state = book.workspace.sheets else { return ["ready": false] }
+            if command["op"] as? String == "select", let sheet = command["sheet"] as? Int, let id = book.workspace.sheet(at: sheet) { sidebar.model.onSelect?(id) }
             book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             let document = book.canvas.document
             let ready = book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
             let hasFrame = book.browser?.layer?.contents != nil
             return ["ready": ready && hasFrame, "ids": state.ids, "selection": book.requested,
-                    "revision": book.currentRevision ?? "",
+                    "revision": book.workspace.currentRevision ?? "",
                     "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                     "aligned": document.sheetFrames.indices.contains(book.requested)
                         && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested))]

@@ -6,10 +6,6 @@ import ImageFlowUI
 extension BookWindowController {
     var previewTask: Task<Void, Never>? { previews.previewTask }
     var previewPass: PreviewPass? { previews.previewPass }
-    var previewURLs: [String] {
-        get { previews.previewURLs }
-        set { previews.previewURLs = newValue }
-    }
     var changedBeforeShown: Bool {
         get { previews.changedBeforeShown }
         set { previews.changedBeforeShown = newValue }

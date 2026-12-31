@@ -42,7 +42,7 @@ final class BookMenusAppTests: AppTestCase {
 
     func testTheBookMenuActsOnTheSelectedSpread() async throws {
         let (_, book) = try await open(starterBook()), bar = menus(book.bookWindow)
-        func ids() -> [String] { book.sidebar.state?.ids ?? [] }
+        func ids() -> [String] { book.workspace.sheets?.ids ?? [] }
         func choose(_ title: String, _ what: String, _ isSo: () -> Bool) async throws {
             try bar.choose("Book", title)
             try await wait(for: what) { isSo() && book.allows(.newSpread) }

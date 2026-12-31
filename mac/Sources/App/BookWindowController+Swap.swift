@@ -20,7 +20,7 @@ extension BookWindowController {
     }
 
     func showSwapped(_ sheet: String) -> SwappedSheet? {
-        guard let index = sidebar.state?.ids.firstIndex(of: sheet), canvas.document.sheets.indices.contains(index) else { return nil }
+        guard let index = workspace.sheets?.ids.firstIndex(of: sheet), canvas.document.sheets.indices.contains(index) else { return nil }
         coverLiveSheet(index)
         let before = canvas.document.sheets[index]
         guard let standIn = SheetItem(swappingPagesOf: before) else { return nil }

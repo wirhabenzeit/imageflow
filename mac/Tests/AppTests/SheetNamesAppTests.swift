@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class SheetNamesAppTests: AppTestCase {
     func testEverySheetHasANameACaptionAndAPosition() async throws {
-        let (_, book) = try await openNamed(), ids = names(book).map(\.id), labels = try XCTUnwrap(book.sidebar.state?.rows)
+        let (_, book) = try await openNamed(), ids = names(book).map(\.id), labels = try XCTUnwrap(book.workspace.sheets?.rows)
         XCTAssertTrue(labels.allSatisfy { !$0.name.isEmpty })
         XCTAssertEqual(name("coast", book), "The coast", "By its heading, and not by its layout")
         XCTAssertEqual(name("weather", book), "Changing weather")
@@ -144,18 +144,18 @@ private extension SheetNamesAppTests {
         return (document, book)
     }
     func names(_ book: BookWindowController) -> [Named] {
-        (book.sidebar.state?.rows ?? []).map { Named(id: $0.id.text, name: $0.name) }
+        (book.workspace.sheets?.rows ?? []).map { Named(id: $0.id.text, name: $0.name) }
     }
     func name(_ id: String, _ book: BookWindowController) -> String? { names(book).first { $0.id == id }?.name }
     /// What stands above the sheet in the canvas.
     func caption(_ id: String, _ book: BookWindowController) -> String? {
         let captions = book.canvas.document.captions
-        return book.sidebar.state?.ids.firstIndex(of: id).flatMap { captions.indices.contains($0) ? captions[$0].title : nil }
+        return book.workspace.sheets?.ids.firstIndex(of: id).flatMap { captions.indices.contains($0) ? captions[$0].title : nil }
     }
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
-        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.choose(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
+        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.workspace.sheets?.ids.count }
+        book.choose(try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: id), id))
         try await wait(for: "the settings of " + id) { book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.pending == nil && book.active == book.requested }
     }
     /// The heading of the selected sheet, by the way the Inspector enters a setting. The Inspector itself does not offer this one, as it is edited on the page.

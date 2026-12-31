@@ -105,12 +105,11 @@ final class SheetDetailDrawer {
 
     /// The address of a sheet that can be drawn now: not while another one is opened for editing, nor as long as its preview is to be replaced.
     private func url(of index: Int) -> String? {
-        guard book.pending == nil, let ids = book.sheetIDs, ids.count == document.sheets.count, ids.count == book.previewURLs.count, ids.indices.contains(index),
-              !book.previewURLs[index].isEmpty, !book.isSheetDirty(ids[index]), !book.isPreviewOwed(index), !document.sheets[index].isExchanged,
-              !failed.contains(key(index)) else { return nil }
-        return book.previewURLs[index]
+        guard book.pending == nil, book.workspace.sheetIDs.count == document.sheets.count, let preview = book.workspace.sheet(at: index).map(book.workspace.preview(of:)),
+              !preview.url.isEmpty, !preview.isDirty, !document.sheets[index].isExchanged, !failed.contains(key(index)) else { return nil }
+        return preview.url
     }
-    private func key(_ index: Int) -> String { "\(document.sheets[index].id) \(book.previewURLs[index])" }
+    private func key(_ index: Int) -> String { "\(document.sheets[index].id) \(book.workspace.previewURL(at: index) ?? "")" }
 
     /// The first sheet that is not sharp yet, or else one that would not be after scrolling on a little.
     private func next(of needs: [SheetDetailNeed]) -> (need: SheetDetailNeed, url: String)? {

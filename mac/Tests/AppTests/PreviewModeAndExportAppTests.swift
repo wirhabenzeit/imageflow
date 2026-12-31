@@ -129,9 +129,9 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
 
         // A change of the template loads the page again, on the same sheet. One that declares no sites asks nothing.
         try edit("template/index.tsx", of: folder) { try replace(Self.sites, with: "", in: &$0) }
-        let revision = book.currentRevision
+        let revision = book.workspace.currentRevision
         try edit("template/styles.css", of: folder) { $0 += "\n.presentation-probe { color: red; }\n" }
-        try await wait(for: "the changed template") { book.currentRevision != revision }
+        try await wait(for: "the changed template") { book.workspace.currentRevision != revision }
         try await wait(for: sheets[count - 1], at: count - 2, of: count - 1, in: show)
 
         book.togglePresentation()
@@ -207,7 +207,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     func testTheCoverIsAPDFOfItsOwnAndAnExportCanBeCancelled() async throws {
         let (_, book) = try await open(starterBook()), jobs = book.jobs
         // The starter's own is blank.
-        let isTitled = await book.editing.edit([.setParameter(ParameterAddress(sheet: coverID, key: "title"), to: .text("Our Summer"))], basedOn: book.currentRevision.map { BookRevision(id: $0) })
+        let isTitled = await book.editing.edit([.setParameter(ParameterAddress(sheet: coverID, key: "title"), to: .text("Our Summer"))], basedOn: book.workspace.currentRevision.map { BookRevision(id: $0) })
         XCTAssertTrue(isTitled)
         try await drawn(book)
         try await wait(for: "a cover that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: true) }

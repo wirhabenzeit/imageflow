@@ -55,7 +55,7 @@ final class WindowRestorationAppTests: AppTestCase {
     // MARK: Opened again
 
     func testABookComesBackOnTheSheetItWasLeftOn() async throws {
-        let folder = try starterBook(), (document, book) = try await open(folder), ids = try XCTUnwrap(book.sidebar.state?.ids), last = ids.count - 1
+        let folder = try starterBook(), (document, book) = try await open(folder), ids = try XCTUnwrap(book.workspace.sheets?.ids), last = ids.count - 1
         XCTAssertGreaterThan(last, 1, "One that a book does not open on by itself")
         XCTAssertNotEqual(book.requested, last)
         // The canvas gets its sheets with the first preview.
@@ -150,7 +150,7 @@ final class WindowRestorationAppTests: AppTestCase {
 
     func testABookRenamedWhileClosedStillComesBack() async throws {
         let original = try starterBook("BeforeRename"), renamed = folder.appendingPathComponent("AfterRename.imageflow")
-        let (document, book) = try await open(original), ids = try XCTUnwrap(book.sidebar.state?.ids), last = ids.count - 1
+        let (document, book) = try await open(original), ids = try XCTUnwrap(book.workspace.sheets?.ids), last = ids.count - 1
         try await wait(for: "the sheets") { book.canvas.document.sheets.count == ids.count }
         book.goToSheet(last)
         let archive = try archive(book)
@@ -189,7 +189,7 @@ final class WindowRestorationAppTests: AppTestCase {
     }
 
     func testAnOpenBookKeepsItsWindowAndItsSheet() async throws {
-        let folder = try starterBook(), (document, book) = try await open(folder), sheet = book.selectedSpread, last = try XCTUnwrap(book.sidebar.state?.ids.last)
+        let folder = try starterBook(), (document, book) = try await open(folder), sheet = book.selectedSpread, last = try XCTUnwrap(book.workspace.sheets?.ids.last)
         XCTAssertNotEqual(sheet, last)
         let answer = await restore(try archive(BookWindowState(book: folder, sheet: last)))
         XCTAssertNil(answer.error)

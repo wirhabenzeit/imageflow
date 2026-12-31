@@ -90,8 +90,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) lazy var bookSettings = BookSettingEdits(editing)
     /// The changes that are not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
     var changesToShow: [(number: Int, sheets: Set<String>?)] = []
-    /// The book whose sheets the sidebar lists.
-    var shownSheets: ShownSheets?
     /// The strip's assets are of a book whose photos, texts and files were others or elsewhere.
     var assetsOutdated = false
     /// `StripAssets` is being asked.
@@ -211,7 +209,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// The embedded editor and its page (`BookWindowController+Page.swift` conforms to `EditorHost`).
     lazy var editorBridge = EditorBridge(
-        host: self, engine: engine, editing: editing, bookWindow: bookWindow,
+        host: self, workspace: workspace, engine: engine, editing: editing, bookWindow: bookWindow,
         canvas: canvas, editBar: editBar, statusBar: statusBar,
         canvasColumn: canvasColumn, assetStripEdge: assetStripEdge
     )
@@ -219,8 +217,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     lazy var assetOperations = AssetOperationsController(book: self)
     /// The previews of the sheets and the tiles of the layout picker (`BookWindowController+Previews.swift` has what others ask of it).
     lazy var previews = PreviewPipeline(book: self)
-    /// The book revision in the latest render URLs.
-    var currentRevision: String?
 
     /// `directory` is the window's own, and goes with it.
     init(engine: EditorEngine, directory: URL, editing: BookEditing) {
@@ -648,7 +644,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         loadDrafts(key: draftKey)
         coordinator.bookOpened()
         showFirst(sheets)
-        coordinator.hasSheets = sidebar.state?.ids.isEmpty == false
+        coordinator.hasSheets = workspace.sheets?.ids.isEmpty == false
         showEmptyBook()
         let restored = sheetToRestore
         sheetToRestore = nil
@@ -658,10 +654,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             return report("This book has no spreads yet.")
         }
         // A book opens on its first spread, as Electron's does, the cover being one click above it. One that macOS opens again is where it was.
-        if let restored, let index = sidebar.state?.ids.firstIndex(of: restored) {
+        if let restored, let index = workspace.sheets?.ids.firstIndex(of: restored) {
             coordinator.setRequested(index)
             beginsAtSelection = true
-        } else if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
+        } else if coordinator.requested == 0, workspace.sheets?.ids.first == ".cover", (workspace.sheets?.ids.count ?? 0) > 1 {
             coordinator.setRequested(1)
         }
         drawFirstPreviews()
@@ -669,23 +665,26 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows other sheets in the sidebar and on the canvas. One that stays keeps its preview, wherever it is now, and a live editor its sheet; one that is new gets a placeholder.
     /// `dirty`: the sheets to draw again, nil for all. `placeholder`: how large one is, also in a canvas that is still empty; else as the first sheet there.
-    func arrange(_ next: SheetList, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
-        let ids = sidebar.state?.ids ?? [], sheets = canvas.document.sheets
-        let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
-        let moved = ids != next.ids
-        coordinator.hasSheets = !next.ids.isEmpty
+    func arrange(_ next: ShownSheets, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
+        let ids = workspace.sheetIDs, nextIDs = next.state.ids, sheets = canvas.document.sheets
+        let place = { (index: Int) in ids.indices.contains(index) ? nextIDs.firstIndex(of: ids[index]) : nil }
+        let moved = ids != nextIDs
+        // Before the window has them: the coordinator still counts by the old ones.
+        coordinator.hasSheets = !nextIDs.isEmpty
+        if moved { editorBridge.forgetSheets() }
+        workspace.show(next)
         if moved {
-            editorBridge.forgetSheets()
             // As the page does for a selected sheet that is gone: the sheet now in its place.
-            workspace.show(sheetIDs: next.ids)
-            coordinator.sheetsChanged(selected: workspace.requestedIndex ?? max(0, min(requested, next.ids.count - 1)), place: place)
+            coordinator.sheetsChanged(selected: workspace.requestedIndex ?? max(0, min(requested, nextIDs.count - 1)), place: place)
             bookWindow.invalidateRestorableState()
         }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
-        sidebar.bookChanged(next, dirty: dirty)
+        workspace.markDirty(dirty)
+        sidebar.sync()
+        chromeChanged()
         guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return }
-        if sheets.count != next.ids.count { canvas.document.selection = -1 }
-        showItems(next.ids.enumerated().map { index, id in old[id] ?? SheetItem(url: previewFile(index), placeholderSize: size) })
+        if sheets.count != nextIDs.count { canvas.document.selection = -1 }
+        showItems(nextIDs.enumerated().map { index, id in old[id] ?? SheetItem(url: previewFile(index), placeholderSize: size) })
         canvas.document.selection = requested
         if animated { canvas.document.animateReorder(from: sheets.map(\.id)) }
         sidebar.sync()
@@ -818,14 +817,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Reads the selected sheet's layout state without disturbing the editor or the command in flight.
     func refreshLayouts() {
-        if sidebar.state?.ids.isEmpty == true { return inspector.showNoSheet() }
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        if workspace.sheets?.ids.isEmpty == true { return inspector.showNoSheet() }
+        guard let ids = workspace.sheets?.ids, ids.indices.contains(requested) else { return }
         showLayouts(of: ids[requested])
     }
 
     /// Reads the selected sheet's parameter state.
     func refreshInspector() {
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        guard let ids = workspace.sheets?.ids, ids.indices.contains(requested) else { return }
         showInspector(of: ids[requested])
     }
 

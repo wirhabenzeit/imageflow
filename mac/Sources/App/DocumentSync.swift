@@ -240,7 +240,7 @@ final class DocumentSync {
     /// As the window calls its sheets and assets, and the template its fields. What only the other version has goes by that one.
     private func names(for divergence: SyncDivergence) async -> ConflictNames? {
         guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
-        let sheets = window.sidebar.state.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
+        let sheets = window.workspace.sheets.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
         let sources = Dictionary((window.assets?.items ?? []).map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first })
         return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources,
                              facts: [divergence.facts] + divergence.versions.reversed().map(\.facts))
@@ -452,11 +452,11 @@ extension BookWindowController {
         return await cover(previewFile(0))
     }
     private func cover(_ file: URL) async -> Data? {
-        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.rows.first?.pages).map { !$0.contains("–") } ?? false
+        let isSpread = workspace.sheets?.ids.first == ".cover" || (workspace.sheets?.rows.first?.pages).map { !$0.contains("–") } ?? false
         return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {
-        guard changesToShow.isEmpty, let first = sidebar.state?.ids.first, !sidebar.dirtyIDs.contains(first), canvas.document.sheets.first?.isReadable == true else { return nil }
+        guard changesToShow.isEmpty, let first = workspace.sheets?.ids.first, !workspace.preview(of: first).isDirty, canvas.document.sheets.first?.isReadable == true else { return nil }
         if let pass = previewPass, !pass.completed.contains(0) || pass.incomplete.contains(0) { return nil }
         return previewFile(0)
     }

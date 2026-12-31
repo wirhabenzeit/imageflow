@@ -504,7 +504,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
             let painter = try await renderer(), capturer = try await renderer()
             capturer.onlyCaptures = true
             func compare(_ index: Int, _ width: CGFloat, _ part: CGRect) async throws {
-                let url = book.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
+                let url = book.workspace.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
                 let drawn = try await painter.detail(url: url, part: part, pixelWidth: width), painted = try XCTUnwrap(drawn, what)
                 let picture = try await capturer.detail(url: url, part: painted.part, pixelWidth: width), captured = try XCTUnwrap(picture, what)
                 XCTAssertEqual(Double(painted.image.width), Double(captured.image.width), accuracy: 1, what)
@@ -572,9 +572,9 @@ final class CanvasAndZoomAppTests: AppTestCase {
             """).write(to: template, atomically: true, encoding: .utf8)
         let book = try await settledBook(folder)
         let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
-        let preview = try await renderer.sheet(url: book.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
+        let preview = try await renderer.sheet(url: book.workspace.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
         XCTAssertEqual(preview.pictures, .failed)
-        let detail = try await renderer.detail(url: book.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
+        let detail = try await renderer.detail(url: book.workspace.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
         XCTAssertNil(detail)
         await renderer.close()
     }
@@ -592,7 +592,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         book.canvas.updateDocumentLayout(preservingViewport: true)
         XCTAssertEqual(document.sheetFrames[0].width / document.sheetFrames[0].height, 3, accuracy: 0.01)
         let middle = document.visibleRect.midY - document.sheetFrames[1].minY
-        try book.beginPreviewPass(book.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
+        try book.beginPreviewPass(book.workspace.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
         try await wait(for: "the cover") { document.sheets[0].isReadable && book.previewTask == nil }
         try check("Drawn")
         XCTAssertEqual(document.visibleRect.midY - document.sheetFrames[1].minY, middle, accuracy: 2, "What is looked at stays where it is")
@@ -695,7 +695,7 @@ private struct SurfaceState: Decodable {
 }
 
 private extension BookWindowController {
-    var ids: [String] { sidebar.state?.ids ?? [] }
+    var ids: [String] { workspace.sheets?.ids ?? [] }
     /// The page has the outline of what its open editor edits on the canvas.
     var isBoxOpen: Bool { canvas.document.isEditingBox }
     var pageHasKeys: Bool { browser.map { (bookWindow.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false }

@@ -24,7 +24,7 @@ final class BookCheckAppTests: AppTestCase {
         XCTAssertGreaterThan(stops.count, 1)
         check.state.step(forward: true)
         XCTAssertEqual(check.state.positionText, "1 of \(stops.count)")
-        if let target = stops[0].target { try await wait(for: "the sheet of the first place") { book.sidebar.state?.ids[book.requested] == target } }
+        if let target = stops[0].target { try await wait(for: "the sheet of the first place") { book.workspace.sheets?.ids[book.requested] == target } }
 
         let sheet = try XCTUnwrap(stops.compactMap(\.target).first)
         check.show(scope: sheet)
@@ -44,9 +44,9 @@ final class BookCheckAppTests: AppTestCase {
         try await wait(for: "the report", within: 90) { book.jobs.report != nil && !book.jobs.checking }
         XCTAssertEqual(book.jobs.report?.state, "ready", book.jobs.findings.map(\.message).joined(separator: "\n"))
         XCTAssertFalse(book.jobs.findings.contains { $0.code == "text-source-missing" })
-        let at = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "notebook"))
+        let at = try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: "notebook"))
         book.goToSheet(at)
-        try await wait(for: "its sheet") { book.sidebar.state?.ids[book.requested] == "notebook" && book.expectedEditorFrame(for: at) == book.editorContainer?.frame }
+        try await wait(for: "its sheet") { book.workspace.sheets?.ids[book.requested] == "notebook" && book.expectedEditorFrame(for: at) == book.editorContainer?.frame }
     }
 
     func testTheBadgeOpensAndClosesThePanel() async throws {

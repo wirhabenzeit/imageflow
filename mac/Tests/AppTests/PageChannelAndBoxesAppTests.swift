@@ -310,7 +310,7 @@ private extension PageChannelAndBoxesAppTests {
         }
     }
     func show(_ spread: String, in book: BookWindowController) async throws {
-        let sheet = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: spread), "No spread " + spread)
+        let sheet = try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: spread), "No spread " + spread)
         book.choose(sheet)
         try await settle(book)
         XCTAssertEqual(book.requested, sheet)

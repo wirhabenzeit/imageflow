@@ -52,7 +52,7 @@ final class BookJobs {
     func canExport(cover: Bool) -> Bool {
         guard !exporting, book.coordinator.ready, !book.coordinator.isClosing,
               info != nil else { return false }
-        return cover ? info?.hasCover == true : book.sidebar.state?.isWithoutSpreads != true
+        return cover ? info?.hasCover == true : book.workspace.sheets?.isWithoutSpreads != true
     }
 
     /// Asks where to save a design proof and how (or uses `preset`, which a check passes), and makes it.

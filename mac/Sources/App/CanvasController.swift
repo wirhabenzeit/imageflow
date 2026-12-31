@@ -27,7 +27,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     }
 
     private var canvas: CanvasScrollView { book.canvas }
-    private var ids: [String] { book.sidebar.state?.ids ?? [] }
+    private var ids: [String] { book.workspace.sheets?.ids ?? [] }
 
     /// Once the canvas is in its window.
     func start() {
@@ -71,7 +71,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     }
 
     private func pages(of index: Int) -> (count: Int, split: Bool) {
-        let sheets = book.shownSheets
+        let sheets = book.workspace.shownSheets
         let count = sheets.flatMap { $0.pages.halves.indices.contains(index) ? $0.pages.halves[index].count : nil } ?? 1
         return (count, count > 1 && ids.indices.contains(index) && sheets?.split.contains(ids[index]) == true)
     }
@@ -83,12 +83,12 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             return SheetCaption(title: coverLabel ?? ["Cover", row.name].filter { !$0.isEmpty }.joined(separator: " · "), mark: mark)
         }
         let title = [(row.pages.contains("–") ? "Pages " : "Page ") + row.pages, row.name].filter { !$0.isEmpty }.joined(separator: " · ")
-        return SheetCaption(title: title, mark: mark, symbol: book.shownSheets == nil ? nil : symbol.0, symbolName: symbol.1)
+        return SheetCaption(title: title, mark: mark, symbol: book.workspace.shownSheets == nil ? nil : symbol.0, symbolName: symbol.1)
     }
 
     /// With every change of what the window shows.
     func refresh() {
-        let document = canvas.document, rows = book.sidebar.state?.rows ?? []
+        let document = canvas.document, rows = book.workspace.sheets?.rows ?? []
         if rows.count != document.sheets.count { return }
         let marks = book.jobs.rows.marks
         let captions = rows.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element.id.text]) }

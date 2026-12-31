@@ -132,11 +132,11 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return QuietChecks.beep() }
+        guard let ids = workspace.sheets?.ids, ids.indices.contains(requested) else { return QuietChecks.beep() }
         present(from: ids[requested])
     }
     @objc func presentFromBeginning() {
-        guard let first = sidebar.state?.ids.first else { return QuietChecks.beep() }
+        guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
         present(from: first)
     }
 
@@ -145,7 +145,7 @@ extension BookWindowController {
 
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
-        sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
+        workspace.sheets?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
             && !pageHasEditor && bookWindow.attachedSheet == nil
     }
 
@@ -156,7 +156,7 @@ extension BookWindowController {
             bookPresentation.window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard canPresent, sidebar.state?.ids.contains(sheet) == true,
+        guard canPresent, workspace.sheets?.ids.contains(sheet) == true,
               let screen = bookWindow.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
         _ = bookWindow.makeFirstResponder(nil)
@@ -169,7 +169,7 @@ extension BookWindowController {
         bookPresentation = nil
         guard !coordinator.isClosing, bookWindow.isVisible else { return }
         if let problem { report(problem) }
-        if let index = sidebar.state?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
+        if let index = workspace.sheets?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
         bookWindow.makeKeyAndOrderFront(nil)
         _ = bookWindow.makeFirstResponder(canvas.document)
     }

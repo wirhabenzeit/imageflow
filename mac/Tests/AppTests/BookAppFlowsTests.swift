@@ -20,7 +20,7 @@ final class BookAppFlowsTests: AppTestCase {
         XCTAssertEqual(window.representedURL?.path, folder.path)
         XCTAssertLessThan(window.level.rawValue, NSWindow.Level.normal.rawValue, "Behind the windows of all other apps")
         XCTAssertFalse(NSApp.isActive)
-        XCTAssertEqual(book.sidebar.state?.ids.count, (try project(of: folder)["spreads"] as? [Any]).map { $0.count + (book.sidebar.state?.ids.first == ".cover" ? 1 : 0) })
+        XCTAssertEqual(book.workspace.sheets?.ids.count, (try project(of: folder)["spreads"] as? [Any]).map { $0.count + (book.workspace.sheets?.ids.first == ".cover" ? 1 : 0) })
 
         let again = try await open(folder)
         XCTAssertTrue(again.document === document)

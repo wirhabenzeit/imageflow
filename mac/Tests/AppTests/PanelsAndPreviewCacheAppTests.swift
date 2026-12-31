@@ -60,12 +60,12 @@ class DrawnBookTestCase: AppTestCase {
     func isLive(_ book: BookWindowController) -> Bool { book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
     /// Every sheet has a picture of the book as it is now, and nothing is being drawn.
     func isDrawn(_ book: BookWindowController) -> Bool {
-        book.previewTask == nil && book.changesToShow.isEmpty && book.sidebar.dirtyIDs.isEmpty && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable)
+        book.previewTask == nil && book.changesToShow.isEmpty && book.workspace.dirtyIDs.isEmpty && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable)
     }
     func drawn(_ book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await wait(for: "the live sheet and all previews", within: 120, file: file, line: line) { isLive(book) && isDrawn(book) }
     }
-    func ids(_ book: BookWindowController) -> [String] { book.sidebar.state?.ids ?? [] }
+    func ids(_ book: BookWindowController) -> [String] { book.workspace.sheets?.ids ?? [] }
     /// Selects a sheet as a click in the sidebar does, and waits until the Inspector is about it.
     func select(_ id: String, in book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         let index = try XCTUnwrap(ids(book).firstIndex(of: id), "No sheet " + id, file: file, line: line)
@@ -205,7 +205,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         XCTAssertEqual(before.current, "opener")
 
         picker.onChoose?("panorama")
-        try await wait(for: "the other layout") { picker.state.current == "panorama" && book.sidebar.state?.rows[book.requested].layout == "panorama" }
+        try await wait(for: "the other layout") { picker.state.current == "panorama" && book.workspace.sheets?.rows[book.requested].layout == "panorama" }
         XCTAssertEqual(picker.state.spreadId, "coast")
         XCTAssertNotEqual(picker.state.previewKey, before.previewKey)
         try await drawn(book)
@@ -241,11 +241,11 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         // A control keeps what is typed until it is committed, and then changes the book once.
         try await set("mode", .text("rich"))
         try await set("lined", .bool(true))
-        let revision = book.currentRevision
+        let revision = book.workspace.currentRevision
         XCTAssertEqual(form.settings.state(forKey: "steps")?.text, "2")
         form.settings.state(forKey: "steps")?.text = "7"
         XCTAssertEqual(form.uncommittedEdit?.value, .number(7))
-        XCTAssertEqual(book.currentRevision, revision, "Typing alone changes nothing")
+        XCTAssertEqual(book.workspace.currentRevision, revision, "Typing alone changes nothing")
         form.commitPending()
         try await wait(for: "the number") { form.state.sheet.values["steps"] == .number(7) }
         XCTAssertNil(form.uncommittedEdit)
@@ -292,8 +292,8 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         showAll(book)
         try await drawn(book)
         func pictures() -> [String: UUID] { Dictionary(uniqueKeysWithValues: zip(ids(book), book.canvas.document.sheets.map(\.id))) }
-        func names() -> [String] { book.sidebar.state?.rows.map(\.name) ?? [] }
-        func layouts() -> [String?] { book.sidebar.state?.rows.map(\.layout) ?? [] }
+        func names() -> [String] { book.workspace.sheets?.rows.map(\.name) ?? [] }
+        func layouts() -> [String?] { book.workspace.sheets?.rows.map(\.layout) ?? [] }
         /// One edit and its Undo. The list has it at once, and only a sheet that is new (or came back) has no picture.
         func step(_ what: String, on sheet: String, _ act: (Int) -> Void, _ shows: (_ before: [String]) -> Bool) async throws {
             try await select(sheet, in: book)
@@ -307,8 +307,8 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
             book.bookWindow.undoBook(nil)
             try await wait(for: "Undo of " + what, within: 10) { ids(book) == before.ids && names() == before.names && layouts() == before.layouts }
         }
-        let state = try XCTUnwrap(book.sidebar.state), kinds = layouts()
-        try await step("add", on: "coast", { book.ask(.newSpread, $0) }) { ids(book).count == $0.count + 1 && state.spreadCount + 1 == book.sidebar.state?.spreadCount }
+        let state = try XCTUnwrap(book.workspace.sheets), kinds = layouts()
+        try await step("add", on: "coast", { book.ask(.newSpread, $0) }) { ids(book).count == $0.count + 1 && state.spreadCount + 1 == book.workspace.sheets?.spreadCount }
         try await step("duplicate", on: "coast", { book.ask(.duplicate, $0) }) { ids(book).count == $0.count + 1 }
         try await step("delete", on: "coast", { book.ask(.delete, $0) }) { ids(book).count == $0.count - 1 && !ids(book).contains("coast") }
         let from = try XCTUnwrap(state.rows.indices.first { state.rows[$0].isMovable && $0 + 1 < state.rows.count && state.rows[$0 + 1].isMovable }), moved = state.ids[from]
@@ -359,7 +359,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
     func testAChangeByAnotherProgramDrawsTheSheetsAgain() async throws {
         let folder = try starterBook(), (_, book) = try await open(folder)
         try await drawn(book)
-        let before = ids(book), files = try previewFiles(book), revision = book.currentRevision
+        let before = ids(book), files = try previewFiles(book), revision = book.workspace.currentRevision
         try editProject(of: folder) { project in
             var spreads = try XCTUnwrap(project["spreads"] as? [[String: Any]])
             let at = try XCTUnwrap(spreads.firstIndex { $0["id"] as? String == "coast" })
@@ -368,7 +368,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
             spreads[at]["params"] = params
             project["spreads"] = spreads
         }
-        try await wait(for: "the changed book") { book.currentRevision != revision }
+        try await wait(for: "the changed book") { book.workspace.currentRevision != revision }
         try await drawn(book)
         XCTAssertEqual(ids(book), before)
         let after = try previewFiles(book)

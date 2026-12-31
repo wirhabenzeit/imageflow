@@ -59,7 +59,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     }
 
     private var selectedSheet: String? {
-        let ids = book.sidebar.state?.ids ?? []
+        let ids = book.workspace.sheets?.ids ?? []
         return ids.indices.contains(book.requested) ? ids[book.requested] : nil
     }
 
@@ -67,7 +67,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     func refresh() {
         let jobs = book.jobs
         state.update(rows: jobs.rows, checking: jobs.checking, hasReport: jobs.report != nil)
-        let numbers = Dictionary((book.sidebar.state?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
+        let numbers = Dictionary((book.workspace.sheets?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
         if state.pageNumbers != numbers { state.pageNumbers = numbers }
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }
@@ -118,7 +118,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     }
 
     private func go(to item: BookCheckRow.Item) {
-        guard let target = item.target, let index = book.sidebar.state?.ids.firstIndex(of: target) else { QuietChecks.beep(); return }
+        guard let target = item.target, let index = book.workspace.sheets?.ids.firstIndex(of: target) else { QuietChecks.beep(); return }
         book.goToSheet(index)
         outline(item)
     }

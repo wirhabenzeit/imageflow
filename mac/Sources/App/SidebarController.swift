@@ -13,15 +13,6 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     var sheets: SheetListModel { list.model.list }
     /// Its place in the window.
     private var pane: SidePane!
-    private(set) var state: SheetList? {
-        didSet {
-            book.workspace.show(sheetIDs: state?.ids ?? [])
-            book.chromeChanged()
-        }
-    }
-
-    /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
-    private(set) var dirtyIDs = Set<String>()
 
     init(_ book: BookWindowController) {
         self.book = book
@@ -29,7 +20,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
             // The list may still show one that is gone.
-            guard let index = state?.ids.firstIndex(of: sheet) else { return sync() }
+            guard let index = book.workspace.index(of: sheet) else { return sync() }
             // Before the one of them that is shown, so that they stay together.
             book.workspace.select(sheets.selection)
             navigate(index, animated: true)
@@ -142,21 +133,10 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.focusList()
     }
 
-    func accept(_ next: SheetList?) {
-        if let next { state = next }
-        sync()
-    }
-
-    /// The sheets are others: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
-    func bookChanged(_ next: SheetList, dirty: Set<String>? = nil) {
-        dirtyIDs = dirty.map { dirtyIDs.union($0).intersection(next.ids) } ?? Set(next.ids)
-        accept(next)
-    }
-    func markDirty(_ ids: Set<String>) { dirtyIDs.formUnion(ids) }
-
+    /// Shows the sheets as the window has them, with the pictures that the canvas shows of them.
     func sync() {
-        guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
-        model.groupActions = { [weak self] ids in self?.book.shownSheets?.state.selections.actions(for: ids) ?? .init() }
+        guard let state = book.workspace.sheets, state.ids.count == book.canvas.document.sheets.count else { return }
+        model.groupActions = { [weak self] ids in self?.book.workspace.shownSheets?.state.selections.actions(for: ids) ?? .init() }
         model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
         // The list may have selected new copies together.
         book.workspace.select(sheets.selection)
@@ -179,21 +159,5 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
         if case .chooseLayout(let definition) = command, let sheet = sheets.first { return book.inspector.perform(definition: definition, sheet: sheet) }
         book.edit(command, sheets)
-    }
-
-    func previewReady(_ index: Int) {
-        if let state, state.ids.indices.contains(index) { dirtyIDs.remove(state.ids[index]) }
-        sync()
-    }
-
-    /// The sheet's preview lacks pictures its template draws: it is owed another, by a pass that replaces this one too.
-    func previewOwed(_ index: Int) {
-        if let state, state.ids.indices.contains(index) { dirtyIDs.insert(state.ids[index]) }
-        sync()
-    }
-
-    func isPreviewOwed(_ index: Int) -> Bool {
-        guard let state, state.ids.indices.contains(index) else { return false }
-        return dirtyIDs.contains(state.ids[index])
     }
 }

@@ -45,7 +45,8 @@ public struct WorkspaceReading: Equatable, Sendable {
     let turn: Int
 }
 
-/// What one window (or scene) of a book shows of it: which sheets are requested, live and selected, what the Inspector is about, and how the panels show.
+/// What one window (or scene) of a book shows of it: its sheets and what there is of their previews, which of them are requested, live and selected, what the Inspector is about, and how the panels
+/// show. Whatever in the window asks for one of these asks here.
 /// The book, its edits and its Undo are the session's, which several workspaces can share; none of them knows of another.
 ///
 /// Sheets are kept by their IDs. An index is worked out from `sheetIDs` when it is asked for, so it cannot be one from before the sheets were ordered anew.
@@ -55,8 +56,14 @@ public final class BookWorkspace {
 
     // MARK: - Sheets
 
+    /// The book as its sheets were listed last. nil until they are, also in a book that is open and whose template says nothing of them yet.
+    public private(set) var shownSheets: ShownSheets?
+    /// The book is open, whether or not its sheets could be listed.
+    private var isOpen = false
+    /// The list of sheets: nil until the book is open, and without any while they are not known.
+    public var sheets: SheetList? { shownSheets?.state ?? (isOpen ? SheetList() : nil) }
     /// The sheets of the book in their order, the cover (".cover") among them.
-    public private(set) var sheetIDs: [String] = []
+    public var sheetIDs: [String] { shownSheets?.state.ids ?? [] }
     /// The one that the user asked for last. The canvas, the sidebar and the Inspector are about it.
     public private(set) var requestedSheetID: String?
     /// The page of it that the panels are about, on a sheet whose pages have a layout each; nil on any other.
@@ -69,16 +76,24 @@ public final class BookWorkspace {
     public func index(of sheet: String?) -> Int? { sheet.flatMap { sheetIDs.firstIndex(of: $0) } }
     public var requestedIndex: Int? { index(of: requestedSheetID) }
     public var activeIndex: Int? { index(of: activeSheetID) }
+    /// The sheet at this place of the list.
+    public func sheet(at index: Int) -> String? { sheetIDs.indices.contains(index) ? sheetIDs[index] : nil }
     /// In the order of the book.
     public var selectedIndices: [Int] { sheetIDs.indices.filter { selectedSheetIDs.contains(sheetIDs[$0]) } }
 
     /// The book has these sheets now. What is requested, live and selected stays so wherever it is now. For a requested sheet that is gone comes the one in its place,
-    /// or the last.
-    public func show(sheetIDs next: [String]) {
-        guard next != sheetIDs else { return }
+    /// or the last. `sheets`: nil for a book that is open while nothing is known of them.
+    public func show(_ sheets: ShownSheets?) {
+        let before = self.sheets, next = sheets?.state.ids ?? []
+        guard next != sheetIDs else {
+            (shownSheets, isOpen) = (sheets, true)
+            if self.sheets != before { forgetPreviews(but: Set(next)) }
+            return
+        }
         selecting {
             let place = requestedIndex, known = Set(next)
-            sheetIDs = next
+            (shownSheets, isOpen) = (sheets, true)
+            forgetPreviews(but: known)
             if let place, let requestedSheetID, !known.contains(requestedSheetID) { goTo(next.isEmpty ? nil : next[min(place, next.count - 1)]) }
             if let activeSheetID, !known.contains(activeSheetID) { self.activeSheetID = nil }
             if let selectedPhoto, !known.contains(selectedPhoto.spread) { self.selectedPhoto = nil }
@@ -114,10 +129,38 @@ public final class BookWorkspace {
 
     /// The state machine behind the live editor counts sheets by their places in `sheetIDs`.
     public func follow(requested: Int, active: Int?) {
-        func sheet(_ index: Int?) -> String? { index.flatMap { sheetIDs.indices.contains($0) ? sheetIDs[$0] : nil } }
-        request(sheet(requested))
-        set(\.activeSheetID, sheet(active))
+        request(sheet(at: requested))
+        set(\.activeSheetID, active.flatMap(sheet(at:)))
     }
+
+    // MARK: - Previews
+
+    /// By the sheet. One that is drawn before it is listed has its own already.
+    private var previews: [String: SheetPreviewState] = [:]
+    /// The book revision that the previews are of.
+    public private(set) var currentRevision: String?
+
+    public func preview(of sheet: String) -> SheetPreviewState { previews[sheet] ?? .init() }
+    /// Where the newest drawing has each sheet, in their order.
+    public var previewURLs: [String] { sheetIDs.map { preview(of: $0).url } }
+    public func previewURL(at index: Int) -> String? { sheet(at: index).map { preview(of: $0).url } }
+    /// The sheets whose preview is out of date.
+    public var dirtyIDs: Set<String> { Set(previews.filter(\.value.isDirty).keys) }
+    public func isDirty(at index: Int) -> Bool { sheet(at: index).map { preview(of: $0).isDirty } ?? false }
+    /// The previews of these sheets are out of date, also of those that are not listed yet. nil: of all.
+    public func markDirty(_ sheets: Set<String>?) { for sheet in sheets ?? Set(sheetIDs) { previews[sheet, default: .init()].isDirty = true } }
+    public func setDirty(_ isDirty: Bool, at index: Int) {
+        if let sheet = sheet(at: index), preview(of: sheet).isDirty != isDirty { previews[sheet, default: .init()].isDirty = isDirty }
+    }
+    public func setLacksPictures(_ lacks: Bool, at index: Int) {
+        if let sheet = sheet(at: index), preview(of: sheet).lacksPictures != lacks { previews[sheet, default: .init()].lacksPictures = lacks }
+    }
+    /// A drawing of the book has these sheets there.
+    public func show(previews urls: [String: String], of revision: String?) {
+        for sheet in sheetIDs { previews[sheet, default: .init()].url = urls[sheet] ?? "" }
+        currentRevision = revision
+    }
+    private func forgetPreviews(but known: Set<String>) { previews = previews.filter { known.contains($0.key) } }
 
     // MARK: - The Inspector
 
@@ -184,7 +227,7 @@ public final class BookWorkspace {
     // MARK: - What is read anew
 
     /// `changedSheets`: those that a change of the book may have made different, nil for all. The list of sheets also says what can be undone, so every change concerns it.
-    /// A change of which sheets there are is seen once they are listed (`show(sheetIDs:)`).
+    /// A change of which sheets there are is seen once they are listed (`show`).
     public func refreshScope(for changedSheets: Set<String>?, concernsSources: Bool) -> WorkspaceRefreshScope {
         let inspected = [requestedSheetID, selectedPhoto?.spread].compactMap(\.self)
         let isConcerned = changedSheets.map { !$0.isDisjoint(with: inspected) || requestedSheetID == nil } ?? true

@@ -670,7 +670,7 @@ private extension AssetPanelAppTests {
     // MARK: The window
 
     func layout(_ book: BookWindowController) { book.bookWindow.contentView?.layoutSubtreeIfNeeded() }
-    func index(_ sheet: String, _ book: BookWindowController) throws -> Int { try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: sheet)) }
+    func index(_ sheet: String, _ book: BookWindowController) throws -> Int { try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: sheet)) }
     func spread(_ id: String, _ folder: URL) throws -> [String: Any] { try XCTUnwrap((project(of: folder)["spreads"] as? [[String: Any]])?.first { $0["id"] as? String == id }) }
     func photo(_ id: String, _ book: BookWindowController) -> AssetItem? { book.assets?[AssetKey(.photo, id)] }
     func title(_ id: String, _ book: BookWindowController) -> String { photo(id, book)?.name ?? "" }

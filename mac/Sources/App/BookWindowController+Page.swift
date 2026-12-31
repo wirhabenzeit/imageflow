@@ -65,9 +65,9 @@ extension BookWindowController {
     /// Left and right go from page to page, up and down from sheet to sheet, as in the Electron app.
     @discardableResult
     func step(_ key: String) -> Bool {
-        guard !coordinator.isClosing, let count = sidebar.state?.ids.count else { return false }
+        guard !coordinator.isClosing, let count = workspace.sheets?.ids.count else { return false }
         sidebar.sheets.selectCurrentOnly()
-        let pages = shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
+        let pages = workspace.shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
         let next: PageSteps.Place?
         switch key {
         case "left", "right": next = pages.page(from: .init(sheet: requested, side: selectedPage ?? selectedSide), forward: key == "right")
@@ -93,7 +93,7 @@ extension BookWindowController {
     // MARK: The selected spreads
 
     /// The book as it is now, for `SpreadCommandRules`.
-    var spreadContext: SpreadCommandContext { .init(sidebar.state, acceptsEdits: acceptsEdits, groupActions: sidebar.model.groupActions) }
+    var spreadContext: SpreadCommandContext { .init(workspace.sheets, acceptsEdits: acceptsEdits, groupActions: sidebar.model.groupActions) }
 
     /// Whether the book takes this command now for the sheets it is about.
     func allows(_ command: SpreadCommand) -> Bool {
@@ -148,11 +148,7 @@ extension BookWindowController {
 
 extension BookWindowController: EditorHost {
     var hasPendingSheetChanges: Bool { !changesToShow.isEmpty }
-    var sheetIDs: [String]? { sidebar.state?.ids }
     var sidebarHasFocus: Bool { sidebar.hasFocus }
-    func isSheetDirty(_ id: String) -> Bool { sidebar.dirtyIDs.contains(id) }
-    func isPreviewOwed(_ index: Int) -> Bool { sidebar.isPreviewOwed(index) }
-    func markPreviewOwed(_ index: Int) { sidebar.previewOwed(index) }
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
     func resetDraftsSeeded() { draftsSeeded = nil }
 
@@ -246,7 +242,7 @@ extension BookWindowController: EditorHost {
     }
 
     func importFile(_ path: String, for ask: AppAsksChooseFiles) {
-        guard let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return }
+        guard let sheet = workspace.sheets?.ids.firstIndex(of: ask.spread) else { return }
         let place = SheetPlace(kind: ask.kind == "photo" ? "photo" : "markdown", id: ask.box, page: ask.page, x: 0, y: 0, width: 1, height: 1), mode = assets?.importMode ?? .copy
         report("Importing files…")
         assetOperations.changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: ask.spread, half: ask.page.flatMap(PageSide.init) ?? .left, place: place)).words }

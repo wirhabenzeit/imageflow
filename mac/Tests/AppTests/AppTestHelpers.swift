@@ -266,8 +266,8 @@ final class Answers {
 
 /// What the sidebar tells the window, for the sheet at this place of the book.
 extension BookWindowController {
-    private func sheet(at index: Int) -> String { sidebar.state.flatMap { $0.ids.indices.contains(index) ? $0.ids[index] : nil } ?? "none" }
+    private func sheet(at index: Int) -> String { workspace.sheet(at: index) ?? "none" }
     func choose(_ index: Int) { sidebar.model.onSelect?(sheet(at: index)) }
-    func ask(_ command: SpreadCommand, _ index: Int) { sidebar.model.onCommand?(command, sidebar.state?.ids.isEmpty == true ? [] : [sheet(at: index)]) }
+    func ask(_ command: SpreadCommand, _ index: Int) { sidebar.model.onCommand?(command, workspace.sheets?.ids.isEmpty == true ? [] : [sheet(at: index)]) }
 }
 #endif

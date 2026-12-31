@@ -132,7 +132,7 @@ extension BookWindowController: CanvasDropTarget {
         }
     }
     private func show(_ place: DropPlace, unlessLeft before: Int) {
-        guard requested == before, let sheet = sidebar.state?.ids.firstIndex(of: place.spread), sheet != before else { return }
+        guard requested == before, let sheet = workspace.sheets?.ids.firstIndex(of: place.spread), sheet != before else { return }
         select(sheet)
     }
 
@@ -171,7 +171,7 @@ extension BookWindowController: CanvasDropTarget {
 
     /// The sheet under a point of the window, and what of it takes a source of one of these kinds.
     private func dropPlace(_ point: NSPoint, for kinds: Set<String>) -> DropPlace? {
-        guard let (sheet, at) = sheetPlace(point), let ids = sidebar.state?.ids, ids.indices.contains(sheet), canvas.document.sheets.indices.contains(sheet) else { return nil }
+        guard let (sheet, at) = sheetPlace(point), let ids = workspace.sheets?.ids, ids.indices.contains(sheet), canvas.document.sheets.indices.contains(sheet) else { return nil }
         let id = ids[sheet], live = editorShowsSheet && active == sheet ? livePlaces[id] : nil
         let place = (live ?? dropSession?.places(of: canvas.document.sheets[sheet]))?.place(at: at, for: kinds)
         return DropPlace(sheet: sheet, spread: id, half: at.x < 0.5 ? .left : .right, place: place)
