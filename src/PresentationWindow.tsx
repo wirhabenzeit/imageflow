@@ -31,6 +31,6 @@ export function PresentationWindow({ api }: { api?: PresentationHost }) {
   }, [!!state, error, api]);
   if (error) return <main className="presentation"><p className="presentation-message" role="alert">{error}</p>
     <div className="presentation-help"><button onClick={() => void api?.closePresentation()}>End Presentation</button></div></main>;
-  return state ? <Presentation summary={state.summary} start={state.start} close={(spread) => void api?.closePresentation(spread)} />
+  return state ? <Presentation host={api} summary={state.summary} start={state.start} close={(spread) => void api?.closePresentation(spread)} />
     : <main className="presentation"><p className="presentation-message" role="status">Preparing presentation…</p></main>;
 }

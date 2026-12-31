@@ -17,26 +17,13 @@ This increment supports the first part of the authoring loop: edit project-owned
 - MCP checks can render an unsaved command batch on top of the saved book, so a new layout can be previewed in the real text flow before it is inserted. See [draft previews](mcp.md#draft-previews).
 - MCP checks can also render layouts with synthetic long, empty, portrait-photo, valid-GPX and malformed-file content in separate fixture books per format. They report tested and skipped coverage and return a bannered fixture contact sheet. See [layout fixtures](mcp.md#layout-fixtures).
 
-## Internal app API
+## The check
 
-The Electron preload exposes `checkBook(id, request)` and `cancelCheck()` to the editor. These are internal app integration points. External agents use the local MCP bridge documented in [mcp.md](mcp.md). The current session ID is the same one used by existing save/export calls and changes when the app adopts a new project state.
-
-```ts
-const result = await window.imageflow!.checkBook(currentSessionId, {
-  // Optional: refuse a check if the inputs differ from an earlier result.
-  expectedRevision: previouslyInspectedRevision,
-  preview: {
-    target: { spread: 'spread-id', side: 'right' },
-    bounds: 'trim',
-    maxEdge: 1000,
-    format: 'png',
-  },
-});
-```
+The check was first an internal call of the Electron app's editor page, `checkBook`, over its IPC. Both are gone: agents and tools ask with `check_book` over the local MCP bridge ([mcp.md](mcp.md#check-levels)), and the native app's own Book check draws the book with the same renderer. What follows is the check as it was then; its codes have other names now.
 
 Omit `preview` to check the book without generating an image. A preview target can identify a spread, a specific side of that spread, or a current physical page number. An inactive side of a single-page end is rejected. Resolution is bounded to 1600 pixels on the longest edge. `bounds: 'bleed'` includes the output bleed; trim is the default.
 
-An IPC failure returns `{ error }`. A completed check returns `{ value }`, with:
+A completed check has:
 
 - `state`, attempted input `revision`, and structured `diagnostics`.
 - `checks.bundle`, `checks.declarations`, `checks.layout`, opt-in `checks.typescript` and `checks.fixtures`; `print` explicitly reports `not-run`.

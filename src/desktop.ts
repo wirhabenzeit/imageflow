@@ -114,13 +114,13 @@ export const maxThumbnailIds = 6;
 // The most sheets one main-canvas capture renders in a single batch.
 export const maxCanvasIds = 4;
 
-/** What the page that presents a book has of the app, as `window.imageflow` (mac/web/presentation-bridge.ts). The web viewer draws the same presentation without it. */
+/** What the page that presents a book has of the app, as `window.imageflow` (mac/web/presentation-bridge.ts), which src/main.tsx alone reads. The web viewer draws the same presentation without it. */
 export type PresentationHost = {
   presentationState(): Promise<Result<{ summary: ProjectSummary; start: string }>>;
   /** The book is another one now: whole, for the presentation to show. */
   onProjectChanged(listener: (result: Result<ProjectSummary>) => void): () => void;
   /** A zoom command of the View menu, whose shortcuts reach the app before the page. */
-  onCommand(listener: (command: 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit') => void): () => void;
+  onCommand(listener: (command: 'zoom-in' | 'zoom-out' | 'zoom-fit') => void): () => void;
   setPresentationSpread(spread: string): Promise<void>;
   closePresentation(spread?: string): Promise<void>;
 };
@@ -268,8 +268,6 @@ export type LayoutFailure = { spread: string; page?: PageSide; message: string; 
 
 declare global {
   interface Window {
-    /** On the page of a presentation only. */
-    imageflow?: PresentationHost;
     imageflowLayoutGeometry?: BookGeometry;
     imageflowSheetMetadata?: SheetMetadata[];
     imageflowTemplate?: TemplateInfo;
