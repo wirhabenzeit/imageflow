@@ -1,14 +1,15 @@
-// The tests that need a Mac. This is the only list of their steps: the version commits (packaged.yml), the releases (release.yml) and `npm run test:pr`
-// (scripts/local-mac-tests.mjs) all run it.
+// The tests that need a Mac. This is the only list of their steps in CI: the version commits (packaged.yml), the releases (release.yml), the nightly run (desktop-full.yml)
+// and `npm run test:pr` (scripts/local-mac-tests.mjs) all run it. The `test:mac:*` commands of package.json run single parts of it by hand.
 //
 //   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves .build/mac/ImageFlow.app and, but on a hosted Mac, the release build
+//   node scripts/mac-suites.mjs nightly    what a pull request leaves out: the Swift tests with nothing skipped, and the in-app tests
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ${plan} -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO ${action}`;
 
-/** `minutes`: after which `npm run test:pr` gives a suite up. On a hosted Mac the time limit of the job does that. */
+/** `minutes`: after which `npm run test:pr` gives a suite up. On a hosted Mac the time limit of the job does that. `nightly`: not one that `npm run test:pr` runs. */
 export const suites = {
   swift: { minutes: 45, env: {}, steps: [
     // The type checks of the pages. The app gets pages that its own build makes (mac/web/build.mjs).
@@ -24,6 +25,14 @@ export const suites = {
     'bash mac/build.sh',
     // The app as users get it compiles other code (`IMAGEFLOW_RELEASE`), which nothing else builds before a tag. A release and a version commit on a hosted Mac have built it already.
     '[ -n "$GITHUB_ACTIONS" ] || bash mac/build.sh --release',
+  ] },
+  nightly: { nightly: true, env: {}, steps: [
+    'npm run build',
+    'TEST_RUNNER_IMAGEFLOW_FULL_TESTS=1 ' + xcodebuild('ImageFlow', 'test'),
+    'node mac/check-ios.mjs',
+    'swift test --package-path mac/AgentHelper',
+    // Last: they start the app, which the other steps do not need.
+    xcodebuild('ImageFlowApp', '-maximum-parallel-testing-workers 4 test'),
   ] },
 };
 
@@ -47,7 +56,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log('\n$ ' + step);
     const { status } = spawnSync('bash', ['-c', step], { cwd: fileURLToPath(new URL('../', import.meta.url)), env: { ...process.env, ...env }, stdio: 'inherit' });
     if (status !== 0) {
-      if (step.includes('test-without-building')) printFailures();
+      if (step.includes('xcodebuild ')) printFailures();
       console.error('Failed: ' + step);
       process.exit(1);
     }

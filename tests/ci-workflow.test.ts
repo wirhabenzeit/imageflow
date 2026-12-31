@@ -19,6 +19,14 @@ test('the native tests that need no window run nightly in full, and before the r
   assert.match(scripts['test:mac'], /npm run build && npm run test:mac:unit && /);
 });
 
+test('the nightly suite runs the commands of `npm run test:mac`, with nothing left out', async () => {
+  const scripts = JSON.parse(await readFile('package.json', 'utf8')).scripts as Record<string, string>;
+  const { suites } = await script<{ suites: Record<string, { steps: string[] }> }>('mac-suites');
+  for (const step of ['TEST_RUNNER_IMAGEFLOW_FULL_TESTS=1 ' + scripts['test:mac:unit'], 'swift test --package-path mac/AgentHelper', scripts['test:mac:app'], 'node mac/check-ios.mjs']) {
+    assert.ok(suites.nightly.steps.includes(step), step);
+  }
+});
+
 test('the test plan of the Swift package has every test target, and runs their classes side by side', async () => {
   const targets = [...(await readFile('mac/Package.swift', 'utf8')).matchAll(/\.testTarget\(\s*name: "(\w+)"/g)].map(([, name]) => name).filter((name) => name !== 'AppTests');
   const plan = JSON.parse(await readFile('mac/ImageFlow.xctestplan', 'utf8')).testTargets as { parallelizable: boolean; target: { name: string } }[];
