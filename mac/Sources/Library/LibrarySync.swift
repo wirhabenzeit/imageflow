@@ -249,6 +249,8 @@ public actor LibrarySync {
         self.status = status
         if again == nil { soon(wait) } else { next() }
     }
+    /// Somebody who asked for a pass waits for its end. For the tests.
+    var isAwaited: Bool { !waiting.isEmpty }
     private func wake() {
         let all = waiting
         waiting = []

@@ -161,7 +161,8 @@ final class LibrarySyncTests: XCTestCase {
         await sync.remoteChanged()
         await eventually("a pass") { self.status.isSyncing }
         let sync = sync!, id = storage.id, chosen = Task { await sync.syncHere(id) }
-        try await Task.sleep(for: .milliseconds(100))
+        // The pass goes on only once the choice has been made.
+        await eventually("the choice") { await sync.isAwaited }
         isHeld.change { $0 = false }
         let done = await chosen.value
         XCTAssertNil(done.pause)
