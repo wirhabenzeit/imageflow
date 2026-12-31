@@ -394,7 +394,7 @@ extension TaskLocal {
 }
 
 /// Runs blocking file work away from the main thread and from Swift's own small pool of threads.
-func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+public func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
     let (flushed, fault) = (BookFiles.flushed, BookFiles.fault)
     return try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {

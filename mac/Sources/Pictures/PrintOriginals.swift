@@ -54,7 +54,10 @@ extension OpenBookPictures {
     private static let attempts = 3
 }
 
-private func offMainThread(_ body: @escaping @Sendable () -> Void) async { await Task.detached(priority: .userInitiated, operation: body).value }
+/// Reading, moving and flushing files blocks: away from the main thread and from Swift's own small pool of threads.
+private func offMainThread(_ body: @escaping @Sendable () -> Void) async {
+    await withCheckedContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) } }
+}
 
 private final class PrintOriginals: @unchecked Sendable {
     private let lock = NSLock()
