@@ -136,9 +136,8 @@ public struct EditOperation: Equatable, Sendable {
     }
     /// Adds a copy of a spread behind it.
     public static func duplicateSpread(_ spread: ExactString) -> EditOperation { EditOperation("duplicate_spread", [("spread", .text(spread))]) }
-    /// `to`: "up", "down", "start" or "end".
-    public static func moveSpreads(_ spreads: [ExactString], to: String) -> EditOperation {
-        EditOperation("move_spreads", [("spreads", .list(spreads.map { .text($0) })), ("to", .text(ExactString(to)))])
+    public static func moveSpreads(_ spreads: [ExactString], to: SpreadDirection) -> EditOperation {
+        EditOperation("move_spreads", [("spreads", .list(spreads.map { .text($0) })), ("to", .text(ExactString(to.rawValue)))])
     }
     public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
     /// Puts photos of a library on the book's list; one it has already stays as it is.

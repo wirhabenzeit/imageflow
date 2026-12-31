@@ -170,18 +170,18 @@ enum MainMenu {
         return menu
     }
 
-    private static let spreadCommands: [(title: String, op: String, key: String, modifiers: NSEvent.ModifierFlags)?] = [
-        ("New Spread", "add", "n", [.command, .shift]), ("Duplicate Spread", "duplicate", "d", .command), ("Delete Spread", "delete", "", []), nil,
-        ("Move Up", "up", "\u{F700}", [.command, .option]), ("Move Down", "down", "\u{F701}", [.command, .option]),
-        ("Move to Start", "start", "", []), ("Move to End", "end", "", []), ("Swap Pages", "swap", "", []),
+    private static let spreadCommands: [(title: String, command: SpreadCommand, key: String, modifiers: NSEvent.ModifierFlags)?] = [
+        ("New Spread", .newSpread, "n", [.command, .shift]), ("Duplicate Spread", .duplicate, "d", .command), ("Delete Spread", .delete, "", []), nil,
+        ("Move Up", .moveUp, "\u{F700}", [.command, .option]), ("Move Down", .moveDown, "\u{F701}", [.command, .option]),
+        ("Move to Start", .moveToStart, "", []), ("Move to End", .moveToEnd, "", []), ("Swap Pages", .swapPages, "", []),
     ]
 
     private static func makeBookMenu() -> NSMenu {
         let menu = NSMenu(title: "Book")
-        for command in spreadCommands {
-            guard let command else { menu.addItem(.separator()); continue }
-            let item = add(command.title, #selector(BookWindowController.runSpreadCommand(_:)), command.key, command.modifiers, to: menu)
-            item.representedObject = command.op
+        for entry in spreadCommands {
+            guard let entry else { menu.addItem(.separator()); continue }
+            let item = add(entry.title, #selector(BookWindowController.runSpreadCommand(_:)), entry.key, entry.modifiers, to: menu)
+            item.representedObject = entry.command
         }
         menu.addItem(.separator())
         add("Check Book", #selector(BookWindowController.checkBook), "k", [.command, .shift], to: menu)
@@ -314,20 +314,11 @@ extension DocumentAppDelegate {
 /// The Book menu's commands about the selected spread, which the sidebar has for its row.
 extension BookWindowController {
     @objc func runSpreadCommand(_ sender: NSMenuItem) {
-        guard let op = sender.representedObject as? String, canRun(op) else { return QuietChecks.beep() }
-        // Several selected spreads are the list's to say.
-        if sidebar.sheets.isGroup, op != "add" { return sidebar.model.run(op) }
-        let sheet = requested
-        // As the arrow keys of the list: past the spread beside it.
-        if op == "up" || op == "down" { sidebar.perform("move", sheet: sheet, target: sheet + (op == "up" ? -1 : 1)) } else { sidebar.perform(op, sheet: sheet) }
+        guard let command = sender.representedObject as? SpreadCommand else { return QuietChecks.beep() }
+        run(command)
     }
-
-    /// Whether the book takes this command for the selected spread now.
-    func canRun(_ op: String) -> Bool { SpreadCommand(op).map { allows($0) } ?? false }
+    func run(_ command: SpreadCommand) { sidebar.perform(command, on: workspace.sheets(for: command)) }
 
     @objc func checkBook() { jobs.checkByHand() }
-    @objc func deleteSelectedSpread() {
-        guard canRun("delete") else { return }
-        if sidebar.sheets.isGroup { sidebar.model.run("delete") } else { sidebar.perform("delete", sheet: requested) }
-    }
+    @objc func deleteSelectedSpread() { run(.delete) }
 }

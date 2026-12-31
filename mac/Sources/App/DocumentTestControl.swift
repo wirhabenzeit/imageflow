@@ -138,7 +138,7 @@ final class DocumentTestControl {
         switch name {
         case "sidebar":
             guard let sidebar = book.sidebar, let state = sidebar.state else { return ["ready": false] }
-            if command["op"] as? String == "select", let sheet = command["sheet"] as? Int { sidebar.model.onSelect?(sheet) }
+            if command["op"] as? String == "select", let sheet = command["sheet"] as? Int, let ids = sidebar.state?.ids, ids.indices.contains(sheet) { sidebar.model.onSelect?(ids[sheet]) }
             book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             let document = book.canvas.document
             let ready = book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1

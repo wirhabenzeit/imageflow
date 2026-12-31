@@ -5,42 +5,53 @@ import ImageFlowUI
 
 /// The window chrome's commands that belong to no one panel: Focus Mode, and the File menu's export items.
 extension BookWindowController {
-    /// Every panel is hidden.
-    private var panelsAllHidden: Bool { sidebar.mode == .hidden && assetsMode == .hidden && inspector.mode == .hidden }
+    // MARK: The layout of the window
 
-    /// Focus Mode has the panels as they are now, and not the user: their modes are not to be remembered. Of this window alone.
-    var remembersPanels: Bool { focusRestore == nil }
+    /// The panels and the canvas as this layout has them, in a window that opens. That is no choice of the user's, so it is not kept for the next one.
+    func show(_ layout: BookWindowLayout) {
+        isShowingLayout = true
+        defer { isShowingLayout = false }
+        workspace.leaveFocus()
+        sidebar.show(layout.modes.sidebar, width: layout.sidebarWidth)
+        inspector.show(layout.modes.inspector, width: layout.inspectorWidth)
+        setAssetsMode(layout.modes.assets)
+        canvasShows.show(layout.canvas)
+    }
 
-    /// Focus Mode is on: it hid the panels, and none has come back.
-    var isFocusMode: Bool { focusRestore != nil && panelsAllHidden }
+    /// The user has arranged the window: the next one opens so, and this one if macOS opens it again.
+    func layoutChanged() {
+        guard !isShowingLayout, !focusTransition else { return }
+        PanelPreferences.layout = workspace.layout
+        bookWindow.invalidateRestorableState()
+    }
 
     /// A panel brought back by hand ends Focus Mode: the layout in force is the one to remember from then on.
     /// Called from the chrome refresh; a toggle in progress (which hides the panels one by one) is left alone.
     func endFocusIfBroken() {
-        guard focusRestore != nil, !focusTransition, !panelsAllHidden else { return }
-        focusRestore = nil
-        PanelPreferences.save("sidebar", mode: sidebar.mode, persists: remembersPanels)
-        PanelPreferences.save("assets", mode: assetsMode, persists: remembersPanels)
-        PanelPreferences.save("inspector", mode: inspector.mode, persists: remembersPanels)
+        guard workspace.modesBeforeFocus != nil, !focusTransition, !workspace.hidesAllPanels else { return }
+        workspace.leaveFocus()
+        layoutChanged()
     }
 
     /// Hides the sidebar, the assets and the inspector, or brings them back in the modes they had.
     @objc func toggleFocusMode() {
         focusTransition = true
-        defer { focusTransition = false; refreshChrome() }
-        if isFocusMode, let saved = focusRestore {
-            focusRestore = nil
-            sidebar.setMode(saved.sidebar)
-            setAssetsMode(saved.assets)
-            inspector.setMode(saved.inspector)
-        } else if panelsAllHidden {
+        defer {
+            focusTransition = false
+            layoutChanged()
+            refreshChrome()
+        }
+        if workspace.isFocusMode, let modes = workspace.leaveFocus() {
+            sidebar.setMode(modes.sidebar)
+            setAssetsMode(modes.assets)
+            inspector.setMode(modes.inspector)
+        } else if workspace.hidesAllPanels {
             // Nothing to hide: show the panels in their last visible modes instead.
-            focusRestore = nil
             sidebar.toggle()
             toggleAssetStrip()
             inspector.toggle()
         } else {
-            focusRestore = (sidebar.mode, assetsMode, inspector.mode)
+            workspace.enterFocus()
             sidebar.setMode(.hidden)
             setAssetsMode(.hidden)
             inspector.setMode(.hidden)

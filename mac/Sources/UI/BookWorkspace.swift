@@ -1,3 +1,4 @@
+import Foundation
 import ImageFlowBookCore
 import Observation
 
@@ -106,6 +107,11 @@ public final class BookWorkspace {
     /// These are selected together. The requested one is said by `request`, before or after.
     public func select(_ sheets: Set<String>) { set(\.selectedSheetIDs, sheets.intersection(sheetIDs)) }
 
+    /// Which sheets a command of the menu bar or a key is for: all that are selected, in the order of the book. A new spread goes behind the requested one.
+    public func sheets(for command: SpreadCommand) -> [String] {
+        command == .newSpread || selectedSheetIDs.count < 2 ? requestedSheetID.map { [$0] } ?? [] : sheetIDs.filter(selectedSheetIDs.contains)
+    }
+
     /// The state machine behind the live editor counts sheets by their places in `sheetIDs`.
     public func follow(requested: Int, active: Int?) {
         func sheet(_ index: Int?) -> String? { index.flatMap { sheetIDs.indices.contains($0) ? sheetIDs[$0] : nil } }
@@ -143,12 +149,37 @@ public final class BookWorkspace {
         if selection != before { selectionGeneration += 1 }
     }
 
-    // MARK: - The panels
+    // MARK: - The layout of the window
 
     // Where AppKit has the panes, they are set through those (`SidePane`, `BookWindowController.setAssetsMode`), which move them too.
     public var sidebarMode = PanelMode.expanded
     public var assetsMode = PanelMode.expanded
     public var inspectorMode = PanelMode.expanded
+    /// Of the expanded panes; nil for one that has its usual width.
+    public var sidebarWidth: CGFloat?
+    public var inspectorWidth: CGFloat?
+    public var canvasLayout = CanvasLayout()
+
+    public var modes: PanelModes { PanelModes(sidebar: sidebarMode, assets: assetsMode, inspector: inspectorMode) }
+    public var hidesAllPanels: Bool { modes == PanelModes(sidebar: .hidden, assets: .hidden, inspector: .hidden) }
+
+    /// The modes before Focus Mode hid the panels; nil outside Focus Mode.
+    public private(set) var modesBeforeFocus: PanelModes?
+    /// Focus Mode is on: it hid the panels, and none has come back.
+    public var isFocusMode: Bool { modesBeforeFocus != nil && hidesAllPanels }
+    /// The panels are about to be hidden.
+    public func enterFocus() { modesBeforeFocus = modes }
+    /// The modes to bring back, if the panels are to come back as they were.
+    @discardableResult
+    public func leaveFocus() -> PanelModes? {
+        defer { set(\.modesBeforeFocus, nil) }
+        return modesBeforeFocus
+    }
+
+    /// How the user has arranged the window, for the next one and for this one when it is opened again. Focus Mode passes: it has the panels as they were before.
+    public var layout: BookWindowLayout {
+        BookWindowLayout(modes: isFocusMode ? modesBeforeFocus ?? modes : modes, sidebarWidth: sidebarWidth.map(Double.init), inspectorWidth: inspectorWidth.map(Double.init), canvas: canvasLayout)
+    }
 
     // MARK: - What is read anew
 

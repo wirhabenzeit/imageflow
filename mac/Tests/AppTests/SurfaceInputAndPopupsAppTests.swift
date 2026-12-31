@@ -428,7 +428,7 @@ final class SurfaceInputAndPopupsAppTests: AppTestCase {
             """)
         let started = ProcessInfo.processInfo.systemUptime
         var slowest = 0.0
-        book.sidebar.model.onSelect?(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "still")))
+        book.choose(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "still")))
         try await wait(for: "the slow sheet", within: 60) {
             let asked = ProcessInfo.processInfo.systemUptime
             _ = try await page.request(PageAsksPing(text: "ping"))

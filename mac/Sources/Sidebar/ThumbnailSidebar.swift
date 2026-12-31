@@ -72,21 +72,19 @@ public final class ThumbnailSidebar: NSHostingView<SidebarView> {
     public override func keyDown(with event: NSEvent) { if !takes(event) { super.keyDown(with: event) } }
 
     private func takes(_ event: NSEvent) -> Bool {
-        // Letters by what they are on this keyboard, so ⌘Z is where it is written.
+        // Letters by what they are on this keyboard.
         let letter = event.charactersIgnoringModifiers?.lowercased(), key = event.specialKey
         switch event.modifierFlags.intersection([.command, .option, .control, .shift]) {
         case [.command, .option]:
             switch key {
-            case .upArrow: if !model.moveSelection(by: -1) { NSSound.beep() }
-            case .downArrow: if !model.moveSelection(by: 1) { NSSound.beep() }
-            case .leftArrow, .rightArrow: model.swapPages()
+            case .upArrow: if !model.run(.moveUp) { NSSound.beep() }
+            case .downArrow: if !model.run(.moveDown) { NSSound.beep() }
+            case .leftArrow, .rightArrow: model.run(.swapPages)
             default:
                 guard letter == "s" else { return false }
-                model.swapPages()
+                model.run(.swapPages)
             }
             return true
-        case [.command] where letter == "z": model.undo(); return true
-        case [.command, .shift] where letter == "z": model.redo(); return true
         case []:
             if [.delete, .backspace, .deleteForward].contains(key) { return model.deleteSelection() }
             return list.takes(key, extending: false)

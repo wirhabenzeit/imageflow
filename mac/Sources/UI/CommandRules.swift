@@ -117,30 +117,15 @@ public enum AssetCommandRules {
 
 // MARK: - Spreads
 
-/// What can be done with the spreads of a book.
+/// What can be done with the spreads of a book, as the sidebar, the menus, the keys and the page ask for it. It goes with the IDs of the sheets it is for, which stay the same while
+/// their places change.
 public enum SpreadCommand: Hashable, Sendable {
     case newSpread, duplicate, delete, moveUp, moveDown, moveToStart, moveToEnd, swapPages
-    /// To another place in the list, the cover counted.
-    case move(to: Int)
+    /// Behind another sheet, the cover among them; nil puts it first.
+    case move(after: String?)
     case chooseLayout(String)
     /// The cover is shown on the canvas, or not. It changes nothing of the book.
     case toggleCover
-
-    /// By the names that the menus and the page have for it. Nil for one that is none of these, as "undo".
-    public init?(_ name: String, target: Int? = nil) {
-        switch name {
-        case "add": self = .newSpread
-        case "duplicate": self = .duplicate
-        case "delete": self = .delete
-        case "up": self = .moveUp
-        case "down": self = .moveDown
-        case "start": self = .moveToStart
-        case "end": self = .moveToEnd
-        case "swap": self = .swapPages
-        case "move": if let target { self = .move(to: target) } else { return nil }
-        default: return nil
-        }
-    }
 }
 
 /// The book as its window has it now.
@@ -156,27 +141,36 @@ public struct SpreadCommandContext {
 }
 
 public enum SpreadCommandRules {
-    /// Whether the book takes the command for these sheets, by their IDs: one that is gone by now takes none. `listed`: the sheets as they were listed when a place among them was
-    /// chosen, which is another place once their order is another.
-    public static func allows(_ command: SpreadCommand, on sheets: [String], listed: [String]? = nil, in context: SpreadCommandContext) -> Bool {
+    /// Whether the book takes the command for these sheets, by their IDs: one that is gone by now takes none.
+    public static func allows(_ command: SpreadCommand, on sheets: [String], in context: SpreadCommandContext) -> Bool {
         guard let state = context.state else { return false }
         if command == .toggleCover { return state.ids.contains(cover) }
         guard context.acceptsEdits else { return false }
-        // It is the first one, behind no other.
-        if command == .newSpread, state.isWithoutSpreads { return true }
+        // It is the first one, behind no other or behind the cover.
+        if command == .newSpread, state.isWithoutSpreads { return sheets.allSatisfy(state.ids.contains) }
         let places = sheets.compactMap { state.ids.firstIndex(of: $0) }
         guard let place = places.first, places.count == sheets.count, !sheets.contains(cover) || command == .newSpread else { return false }
         guard places.count == 1 else { return context.groupActions.map { allows(command, $0(Set(sheets))) } ?? false }
 
         switch command {
-        case .move(let target): return (listed ?? state.ids) == state.ids && canMove(from: place, to: target, state)
+        case .move(let other): return self.place(of: sheets[0], after: other, in: state.ids).map { canMove(from: place, to: $0, state) } ?? false
         case .swapPages: return state.swappable.indices.contains(place) && state.swappable[place]
         case .chooseLayout(let layout): return state.layouts(at: place).choices.contains { $0.id == layout }
         default: return allows(command, state.actions(at: place))
         }
     }
 
+    /// "Delete Spread", or for several "Delete 12 Spreads", as the Electron app names them.
+    public static func title(_ verb: String, for count: Int) -> String { count > 1 ? "\(verb) \(count) Spreads" : "\(verb) Spread" }
+
     private static let cover = ".cover"
+
+    /// Where a sheet will be once it is behind the other one; nil if the book lacks one of them.
+    static func place(of sheet: String, after other: String?, in ids: [String]) -> Int? {
+        guard let from = ids.firstIndex(of: sheet) else { return nil }
+        guard let other else { return 0 }
+        return other == sheet ? nil : ids.firstIndex(of: other).map { $0 < from ? $0 + 1 : $0 }
+    }
 
     private static func allows(_ command: SpreadCommand, _ actions: SidebarSheetActions) -> Bool {
         switch command {

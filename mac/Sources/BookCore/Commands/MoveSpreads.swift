@@ -1,8 +1,11 @@
+/// Where `move_spreads` moves the spreads to.
+public enum SpreadDirection: String, CaseIterable, Sendable { case up, down, start, end }
+
 /// `move_spreads`: moves several spreads together one place up or down, or to the start or the end, keeping their order. It is
 /// no operation of the TypeScript rules: the editor does it with `spreadSelectionOrder` of src/spread-order.ts, which this
 /// follows. The whole order is checked at once, as single moves can pass through one that the format does not allow.
 struct MoveSpreads: BookCommand {
-    enum Direction: String, CaseIterable, Sendable { case up, down, start, end }
+    typealias Direction = SpreadDirection
 
     static let name = "move_spreads"
     static let shape = OperationShape([

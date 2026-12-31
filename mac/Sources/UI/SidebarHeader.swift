@@ -54,6 +54,9 @@ public final class SidebarHeaderModel {
 
     public enum Action: CaseIterable, Sendable {
         case add, duplicate, up, down, delete
+        public var command: SpreadCommand {
+            switch self { case .add: .newSpread; case .duplicate: .duplicate; case .up: .moveUp; case .down: .moveDown; case .delete: .delete }
+        }
         public var label: String {
             switch self { case .add: "New Spread"; case .duplicate: "Duplicate Spread"; case .up: "Move Spread Up"; case .down: "Move Spread Down"; case .delete: "Delete Spread" }
         }

@@ -3,7 +3,7 @@ import Foundation
 
 /// How a panel around the canvas shows — the thumbnail sidebar, the inspector and the asset strip — as in the
 /// Electron app (src/panels.tsx): at its full, resizable size, as a narrow rail of thumbnails only, or not at all.
-public enum PanelMode: String, CaseIterable, Sendable {
+public enum PanelMode: String, CaseIterable, Codable, Sendable {
     case expanded, compact, hidden
 
     /// The width of a side pane as a rail.

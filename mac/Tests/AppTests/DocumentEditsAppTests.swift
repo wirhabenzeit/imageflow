@@ -25,14 +25,14 @@ final class DocumentEditsAppTests: AppTestCase {
             assertSame(try project(of: folder), start, what)
         }
         let list = book.sidebar.model
-        try await edit("add", document) { list.onAction?("add", sheet) }
+        try await edit("add", document) { book.ask(.newSpread, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Spread added")
         try await wait(for: "the new one is selected") { ids(book).count == before.count + 1 && book.requested == sheet + 1 }
         XCTAssertFalse(before.contains(selected()))
         XCTAssertEqual(try spreads(folder).count, before.filter { $0 != ".cover" }.count + 1)
         try await undone("add")
 
-        try await edit("duplicate", document) { list.onAction?("duplicate", sheet) }
+        try await edit("duplicate", document) { book.ask(.duplicate, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Spread duplicated")
         try await wait(for: "the copy is selected") { ids(book).count == before.count + 1 && book.requested == sheet + 1 }
         var copy = try spread(selected(), folder)
@@ -40,7 +40,7 @@ final class DocumentEditsAppTests: AppTestCase {
         assertSame(copy, try spread("coast", folder), "The copy has all of it")
         try await undone("duplicate")
 
-        try await edit("delete", document) { list.onAction?("delete", sheet) }
+        try await edit("delete", document) { book.ask(.delete, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Spread deleted")
         try await wait(for: "the one that follows is selected") { ids(book) == before.filter { $0 != "coast" } && selected() == before[sheet + 1] }
         try await undone("delete")
@@ -62,13 +62,13 @@ final class DocumentEditsAppTests: AppTestCase {
             assertSame(try project(of: folder), start, what)
         }
         let movable = try XCTUnwrap(book.sidebar.state).movable
-        try await moved("a drag down", to: sheet + 2) { list.onMove?(sheet, sheet + 2) }
+        try await moved("a drag down", to: sheet + 2) { book.ask(.move(after: before[sheet + 2]), sheet) }
         try await select("coast", book)
-        try await moved("to the start", to: try XCTUnwrap(movable.firstIndex(of: true))) { list.onAction?("start", sheet) }
+        try await moved("to the start", to: try XCTUnwrap(movable.firstIndex(of: true))) { book.ask(.moveToStart, sheet) }
         try await select("coast", book)
-        try await moved("to the end", to: try XCTUnwrap(movable.lastIndex(of: true))) { list.onAction?("end", sheet) }
+        try await moved("to the end", to: try XCTUnwrap(movable.lastIndex(of: true))) { book.ask(.moveToEnd, sheet) }
 
-        try await edit("two are deleted", document) { list.onGroupAction?("delete", ["coast", "headlands"]) }
+        try await edit("two are deleted", document) { list.onCommand?(.delete, ["coast", "headlands"]) }
         XCTAssertEqual(document.editing.undoLabel, "2 spreads deleted")
         XCTAssertEqual(try spreads(folder), before.filter { ![".cover", "coast", "headlands"].contains($0) })
         try await edit("undo of both", document) { document.undo() }
@@ -81,7 +81,7 @@ final class DocumentEditsAppTests: AppTestCase {
         let sheet = book.requested
         XCTAssertEqual(book.sidebar.state?.swappable[sheet], true)
         XCTAssertEqual(book.sidebar.state?.swappable[try XCTUnwrap(ids(book).firstIndex(of: "coast"))], false, "One layout for the whole spread")
-        try await edit("swap", document) { book.sidebar.model.onSwap?(sheet) }
+        try await edit("swap", document) { book.ask(.swapPages, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Pages swapped")
         let old = try XCTUnwrap(before["pages"] as? [String: Any]), new = try XCTUnwrap(spread("arriving", folder)["pages"] as? [String: Any])
         assertSame(new["left"], old["right"], "left")
@@ -111,7 +111,7 @@ final class DocumentEditsAppTests: AppTestCase {
 
         // By the menu of a sheet that is not the selected one, which stays.
         let row = try XCTUnwrap(ids(book).firstIndex(of: "weather")), requested = book.requested
-        try await edit("layout by the sidebar", document) { book.sidebar.model.onChangeLayout?(row, choice.id) }
+        try await edit("layout by the sidebar", document) { book.ask(.chooseLayout(choice.id), row) }
         XCTAssertEqual(try spread("weather", folder)["definition"] as? String, choice.id)
         XCTAssertEqual(book.requested, requested)
         try await edit("undo by the sidebar", document) { document.undo() }
@@ -151,7 +151,7 @@ final class DocumentEditsAppTests: AppTestCase {
         let (folder, document, book) = try await openBook(), before = ids(book), start = try project(of: folder)
         XCTAssertEqual(before.first, ".cover")
         try await select(".cover", book)
-        for command in ["duplicate", "delete", "up", "down", "start", "end", "swap"] { XCTAssertFalse(book.canRun(command), command) }
+        for command in [.duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages] as [SpreadCommand] { XCTAssertFalse(book.allows(command), "\(command)") }
         XCTAssertEqual(book.sidebar.state?.movable.first, false)
         _ = try await setting("frontFlapText", book)
         try await edit("flap text", document) { set("frontFlapText", .text("On the flap"), book) }
@@ -165,8 +165,8 @@ final class DocumentEditsAppTests: AppTestCase {
         assertSame(try project(of: folder)["spreads"], start["spreads"], "The spreads after Undo")
         // The first spread stands behind it, and goes no further.
         try await select(before[1], book)
-        XCTAssertFalse(book.canRun("up"))
-        XCTAssertTrue(book.canRun("add"))
+        XCTAssertFalse(book.allows(.moveUp))
+        XCTAssertTrue(book.allows(.newSpread))
     }
 
     func testAnEditRightAfterASheetWasSelectedIsOfThatSheet() async throws {
@@ -174,7 +174,7 @@ final class DocumentEditsAppTests: AppTestCase {
         for (id, key, value) in [(".cover", "frontFlapText", "Zz"), ("settlements", "align", "")] {
             let sheet = try XCTUnwrap(ids(book).firstIndex(of: id))
             try await select(ids(book)[sheet + 1], book)
-            book.sidebar.model.onSelect?(sheet)
+            book.choose(sheet)
             XCTAssertFalse(isLive(book), "The page has yet to open it")
             try await wait(for: "its settings") { form.state.spreadId == id && form.visibleFieldKeys.contains(key) }
             var words = value
@@ -328,7 +328,7 @@ final class DocumentEditsAppTests: AppTestCase {
         // The first of them in the same turn as the text: nothing is waited for between the two.
         book.bookWindow.firstResponder?.insertText("Grüezi")
         for sheet in through {
-            book.sidebar.model.onSelect?(sheet)
+            book.choose(sheet)
             await Task.yield()
         }
         try await wait(for: "the last of the sheets in the page", within: 60) { isLive(book) && book.selectedSpread == "contents" }
@@ -347,7 +347,7 @@ final class DocumentEditsAppTests: AppTestCase {
         book.bookWindow.firstResponder?.insertText("Grüezi")
         // As a click on the list of sheets does, in the same turn.
         XCTAssertTrue(book.bookWindow.makeFirstResponder(nil))
-        book.sidebar.model.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: "coast")))
+        book.choose(try XCTUnwrap(ids(book).firstIndex(of: "coast")))
         try await wait(for: "the other sheet in the page", within: 60) { isLive(book) && book.selectedSpread == "coast" }
         await document.editing.whenDone()
         try await wait(for: "the book on the disk") { await !document.session.current.hasUnsavedEdits }
@@ -446,7 +446,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "\(count) spreads", within: 60) { ids(book).filter { $0 != ".cover" }.count == count && empty.choices.isEmpty == (count > 0) }
             XCTAssertEqual(try spreads(folder).count, count)
         }
-        try await edit("delete", document) { book.sidebar.model.onAction?("delete", sheet) }
+        try await edit("delete", document) { book.ask(.delete, sheet) }
         try await shows(0)
         XCTAssertEqual(ids(book), hasCover ? [".cover"] : [])
         XCTAssertEqual(empty.text, "This book has no spreads yet")
@@ -457,7 +457,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try await shows(1)
         XCTAssertEqual([try spreads(folder), ids(book)], [first, before])
 
-        try await edit("delete again", document) { book.sidebar.model.onAction?("delete", sheet) }
+        try await edit("delete again", document) { book.ask(.delete, sheet) }
         try await shows(0)
         let opening = try XCTUnwrap(empty.choices.first), layout = try XCTUnwrap(empty.choices.dropFirst().first)
         let count = try XCTUnwrap(opening.split(separator: " ").compactMap { Int($0) }.first)
@@ -477,7 +477,7 @@ final class DocumentEditsAppTests: AppTestCase {
         // Opened as it is, and New Spread.
         try await close(document)
         let next = try await openEmpty(folder)
-        try await edit("New Spread", next.document) { next.book.sidebar.model.onAction?("add", 0) }
+        try await edit("New Spread", next.document) { next.book.ask(.newSpread, 0) }
         try await wait(for: "the first spread") { ids(next.book).filter { $0 != ".cover" }.count == 1 }
         XCTAssertEqual(next.document.editing.undoLabel, "Added " + layout)
     }
@@ -504,7 +504,7 @@ private extension DocumentEditsAppTests {
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
         try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.sidebar.model.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: id), id))
+        book.choose(try XCTUnwrap(ids(book).firstIndex(of: id), id))
         do {
             try await wait(for: id + " in the page and the panels", within: 60) {
                 isLive(book) && book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.inspector.layoutPicker.state.spreadId == id

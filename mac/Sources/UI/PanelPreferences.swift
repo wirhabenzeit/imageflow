@@ -2,28 +2,36 @@ import CoreGraphics
 import Foundation
 import ImageFlowBookCore
 
-/// The panels' modes and sizes across launches. UI checks (`IMAGEFLOW_TEST_CONTROL=1`) neither read nor write
-/// them, so every check starts from the defaults and never leaves the user's own layout changed.
+/// What the app itself remembers of its windows, beside what macOS keeps of each (`BookWindowLayout`): how a new window opens, and choices that are the same in every window or go with a
+/// book (`BookFlag`). UI checks (`IMAGEFLOW_TEST_CONTROL=1`) neither read nor write them, so every check starts from the defaults and never leaves the user's own layout changed.
 @MainActor
 public enum PanelPreferences {
     private static let store: UserDefaults? =
         CheckMode.isOn ? nil : .standard
 
-    public static func mode(_ panel: String) -> PanelMode? {
-        store?.string(forKey: "panels.\(panel).mode").flatMap(PanelMode.init(rawValue:))
+    /// How the next new window opens: as the one that the user arranged last. A window that is open, or that macOS opens again, has a layout of its own.
+    public static var layout: BookWindowLayout {
+        get { store.map(layout(in:)) ?? BookWindowLayout() }
+        set { if let store { save(newValue, in: store) } else { noted = newValue } }
     }
+    /// For checks: what would be kept.
+    public private(set) static var noted: BookWindowLayout?
 
-    public static func size(_ panel: String) -> CGFloat? {
-        guard let value = store?.object(forKey: "panels.\(panel).size") as? Double, value.isFinite else { return nil }
-        return CGFloat(value)
+    static func layout(in store: UserDefaults) -> BookWindowLayout {
+        func mode(_ panel: String) -> PanelMode { store.string(forKey: "panels.\(panel).mode").flatMap(PanelMode.init(rawValue:)) ?? .expanded }
+        func width(_ panel: String) -> Double? { (store.object(forKey: "panels.\(panel).size") as? Double).flatMap { $0.isFinite ? $0 : nil } }
+        return BookWindowLayout(modes: PanelModes(sidebar: mode("sidebar"), assets: mode("assets"), inspector: mode("inspector")),
+                                sidebarWidth: width("sidebar"), inspectorWidth: width("inspector"),
+                                canvas: CanvasLayout(isGrid: store.bool(forKey: "canvas.grid"), columns: (1...4).first { store.bool(forKey: "canvas.columns.\($0)") } ?? 2))
     }
-
-    /// `persists`: false for a window in Focus Mode, which hides its panels: those modes are not the layout the next window should open in.
-    /// Each window says so for itself.
-    public static func save(_ panel: String, mode: PanelMode, size: CGFloat? = nil, persists: Bool) {
-        guard persists else { return }
-        store?.set(mode.rawValue, forKey: "panels.\(panel).mode")
-        if let size { store?.set(Double(size), forKey: "panels.\(panel).size") }
+    static func save(_ layout: BookWindowLayout, in store: UserDefaults) {
+        for (panel, mode) in [("sidebar", layout.modes.sidebar), ("assets", layout.modes.assets), ("inspector", layout.modes.inspector)] { store.set(mode.rawValue, forKey: "panels.\(panel).mode") }
+        for (panel, width) in [("sidebar", layout.sidebarWidth), ("inspector", layout.inspectorWidth)] {
+            // One without a width has the usual one, and not that of the window before.
+            if let width { store.set(width, forKey: "panels.\(panel).size") } else { store.removeObject(forKey: "panels.\(panel).size") }
+        }
+        store.set(layout.canvas.isGrid, forKey: "canvas.grid")
+        for count in 1...4 { store.set(count == layout.canvas.columns, forKey: "canvas.columns.\(count)") }
     }
 
     /// The size the user gave a book's window last, for the next one. nil before that, and in a check.
@@ -48,4 +56,29 @@ public enum PanelPreferences {
     public static func setFlag(_ key: String, _ value: Bool) {
         if let store { store.set(value, forKey: key) } else { checked[key] = value }
     }
+    fileprivate static func removeFlag(_ key: String) {
+        store?.removeObject(forKey: key)
+        checked[key] = nil
+    }
+}
+
+/// A choice about one book, on this Mac: every window of the book opens with it. It goes by the book's ID, so it stays when the book is renamed or moved. A book without one, as before
+/// its first edit by ImageFlow 1.2, has only its folder; what was chosen then is found once more when it has its ID.
+@MainActor
+public struct BookFlag {
+    private let key: String, byFolder: String
+
+    public init(_ name: String, book id: String?, folder: String) {
+        byFolder = name + "." + folder
+        key = id.map { name + "." + $0.lowercased() } ?? byFolder
+    }
+
+    public var value: Bool { PanelPreferences.flag(PanelPreferences.hasFlag(key) ? key : byFolder) }
+    public func set(_ value: Bool) {
+        PanelPreferences.setFlag(key, value)
+        // Else another book that comes to this place would have it.
+        if key != byFolder { PanelPreferences.removeFlag(byFolder) }
+    }
+    /// What was chosen for the folder is the book's from now on.
+    public func adopt() { if PanelPreferences.hasFlag(byFolder) { set(value) } }
 }

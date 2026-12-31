@@ -21,9 +21,9 @@ struct ShownSheets {
 /// Where the pictures of a book's sheets are (`ShownDrawing`, in `Sources/OpenBook`): it comes later than the sheets, so each is found by the id of its spread.
 
 extension SidebarState {
-    /// What Undo offers is said by the document. `names`: of the rows.
+    /// `names`: of the rows.
     init(_ list: SheetList, names: [String]) {
-        self.init(ids: list.rows.map(\.id.text), movable: list.rows.map(\.isMovable), swappable: list.rows.map(\.canSwapPages), canUndo: false, canRedo: false,
+        self.init(ids: list.rows.map(\.id.text), movable: list.rows.map(\.isMovable), swappable: list.rows.map(\.canSwapPages),
                   labels: zip(list.rows, names).map { SidebarSheetLabel(pages: $0.pages, name: $1) },
                   actions: list.rows.map(\.actions).map {
                       SidebarSheetActions(add: $0.add, duplicate: $0.duplicate, delete: $0.delete, up: $0.up, down: $0.down, start: $0.start, end: $0.end)

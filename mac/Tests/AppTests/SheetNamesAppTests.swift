@@ -26,7 +26,7 @@ final class SheetNamesAppTests: AppTestCase {
         try await wait(for: "the sheets on the canvas") { book.canvas.document.sheetFrames.count == ids.count }
         for id in ["coast", "notebook", ids[ids.count - 1], ids[0]] {
             let sheet = try XCTUnwrap(ids.firstIndex(of: id))
-            book.sidebar.model.onSelect?(sheet)
+            book.choose(sheet)
             try await wait(for: "the position of " + id) { book.statusBar.positionText == "Spread \(sheet + 1) of \(ids.count)" }
         }
     }
@@ -76,7 +76,7 @@ final class SheetNamesAppTests: AppTestCase {
             try await position(sheet, of: before.count)
         }
         try await position(sheet, of: before.count)
-        list.onAction?("duplicate", sheet)
+        book.ask(.duplicate, sheet)
         try await wait(for: "the copy is named as the first") { names(book).count == before.count + 1 && names(book)[sheet + 1].name == "The coast" }
         try await position(sheet + 1, of: before.count + 1)
         let copy = names(book)[sheet + 1].id
@@ -90,7 +90,7 @@ final class SheetNamesAppTests: AppTestCase {
         try await wait(for: "its first name") { name(copy, book) == "The coast" }
         try await undone()
 
-        list.onAction?("add", sheet)
+        book.ask(.newSpread, sheet)
         // The heading a new chapter opener of this template starts with.
         try await wait(for: "the new sheet is named") { names(book).count == before.count + 1 && names(book)[sheet + 1].name == "Field notes" }
         try await position(sheet + 1, of: before.count + 1)
@@ -98,7 +98,7 @@ final class SheetNamesAppTests: AppTestCase {
 
         // The pages of the sheets behind it are others then.
         let last = try XCTUnwrap(before.last?.id), pages = caption(last, book)
-        list.onAction?("delete", sheet)
+        book.ask(.delete, sheet)
         try await position(sheet, of: before.count - 1)
         XCTAssertEqual(names(book), before.filter { $0.id != "coast" })
         try await wait(for: "the captions count on") { caption(last, book) != pages }
@@ -156,7 +156,7 @@ private extension SheetNamesAppTests {
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
         try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.sidebar.model.onSelect?(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
+        book.choose(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
         try await wait(for: "the settings of " + id) { book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.pending == nil && book.active == book.requested }
     }
     /// The heading of the selected sheet, by the way the Inspector enters a setting. The Inspector itself does not offer this one, as it is edited on the page.

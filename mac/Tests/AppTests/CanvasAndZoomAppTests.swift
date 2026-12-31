@@ -53,8 +53,6 @@ final class CanvasAndZoomAppTests: AppTestCase {
 
     func testTheGridAndTheHiddenCover() async throws {
         let (document, book) = try await settled(starterBook()), canvas = book.canvas, bar = menus(book.bookWindow), folder = try XCTUnwrap(document.fileURL)
-        // The app remembers it for the next window, that of another test.
-        defer { book.canvasShows.setLayout(grid: false, columns: 2) }
         func frames() -> [CGRect] { canvas.document.sheetFrames }
         try bar.choose("View", "Canvas Layout", "Grid")
         XCTAssertTrue(book.canvasShows.isGrid && canvas.document.columns == 2)
@@ -73,7 +71,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try bar.choose("View", "Show Cover")
         XCTAssertEqual([book.canvasShows.showsCover, frames()[0].height == 0, book.requested == 1], [false, true, true])
         XCTAssertEqual(frames()[1].minY, top, "The first spread stands where the cover did")
-        book.sidebar.model.onSelect?(0)
+        book.choose(0)
         try await wait(for: "a cover that is chosen is shown") { book.canvasShows.showsCover && frames()[0].height > 0 }
 
         // It is remembered for the book, which opens on a spread. Without spreads the cover is all there is to show.
@@ -81,13 +79,16 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try bar.choose("View", "Show Cover")
         XCTAssertFalse(book.canvasShows.showsCover)
         try await close(document)
-        let next = try await settled(folder)
+        // Also under another name.
+        let renamed = folder.deletingLastPathComponent().appendingPathComponent("Renamed.imageflow")
+        try FileManager.default.moveItem(at: folder, to: renamed)
+        let next = try await settled(renamed)
         XCTAssertEqual([next.book.canvasShows.showsCover, next.book.canvas.document.sheetFrames[0].height == 0, next.book.requested == 1], [false, true, true])
         try await close(next.document)
-        var project = try project(of: folder)
+        var project = try project(of: renamed)
         project["spreads"] = [Any]()
-        try JSONSerialization.data(withJSONObject: project).write(to: folder.appendingPathComponent("project.json"))
-        let last = try await open(folder).book
+        try JSONSerialization.data(withJSONObject: project).write(to: renamed.appendingPathComponent("project.json"))
+        let last = try await open(renamed).book
         try await wait(for: "the cover of a book that has nothing else") { last.ids == [".cover"] && last.canvas.document.sheetFrames.first.map { $0.height > 0 } == true }
     }
 
@@ -182,7 +183,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
     func testTheLiveEditorGoesFromSheetToSheet() async throws {
         let book = try await settledBook(), browser = try XCTUnwrap(book.browser), page = book.page?.page
         XCTAssertEqual(book.editorContainer?.frame, book.canvas.document.sheetFrames[1])
-        for sheet in [3, 5, 6] { book.sidebar.model.onSelect?(sheet) }
+        for sheet in [3, 5, 6] { book.choose(sheet) }
         XCTAssertFalse(book.editorShowsSheet)
         try await settle(book)
         XCTAssertEqual([book.requested, book.active, book.canvas.document.selection], [6, 6, 6])
@@ -671,7 +672,7 @@ private extension CanvasAndZoomAppTests {
         }
     }
     func show(_ sheet: Int, in book: BookWindowController) async throws {
-        book.sidebar.model.onSelect?(sheet)
+        book.choose(sheet)
         try await settle(book)
         XCTAssertEqual(book.requested, sheet)
     }

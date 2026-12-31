@@ -54,7 +54,7 @@ protocol EditorHost: AnyObject {
     func handleCheckMenuChoice(_ choice: String?) -> Bool
     func takeCanvasInfo(_ ask: AppAsksCanvasInfo)
     func startPresentation(from spread: String) -> Bool
-    func performSidebarCommand(_ command: String, sheet: Int, target: Int?)
+    func perform(_ command: SpreadCommand, on sheet: String)
     func switchLayout(of spread: String, page: String?, to layout: String)
     func stepSheet(_ key: String) -> Bool
     func beginCarriedDrag()
@@ -606,18 +606,8 @@ final class EditorBridge {
 
     /// A command of the page's menu for a spread, as the sidebar carries it out.
     private func perform(_ ask: AppAsksSpreadCommand) -> Bool {
-        guard host.acceptsEdits, let ids = host.sheetIDs, let sheet = ids.firstIndex(of: ask.spread) else { return false }
-        switch ask.command {
-        case "add-spread": host.performSidebarCommand("add", sheet: sheet, target: nil)
-        case "duplicate-spread": host.performSidebarCommand("duplicate", sheet: sheet, target: nil)
-        case "delete-spread": host.performSidebarCommand("delete", sheet: sheet, target: nil)
-        case "move-spread-start": host.performSidebarCommand("start", sheet: sheet, target: nil)
-        case "move-spread-end": host.performSidebarCommand("end", sheet: sheet, target: nil)
-        case "swap-pages": host.performSidebarCommand("swap", sheet: sheet, target: nil)
-        case "move-spread-up" where sheet > 0: host.performSidebarCommand("move", sheet: sheet, target: sheet - 1)
-        case "move-spread-down" where sheet + 1 < ids.count: host.performSidebarCommand("move", sheet: sheet, target: sheet + 1)
-        default: return false
-        }
+        guard host.acceptsEdits, host.sheetIDs?.contains(ask.spread) == true, let command = SpreadCommand(page: ask.command) else { return false }
+        host.perform(command, on: ask.spread)
         return true
     }
 
@@ -921,4 +911,21 @@ final class EditorContainerView: NSView {
         return super.hitTest(point)
     }
     override func accessibilityParent() -> Any? { (superview as? SheetDocumentView)?.accessibilitySheet(under: self) ?? super.accessibilityParent() }
+}
+
+private extension SpreadCommand {
+    /// By the name that the page's menu has for it.
+    init?(page name: String) {
+        switch name {
+        case "add-spread": self = .newSpread
+        case "duplicate-spread": self = .duplicate
+        case "delete-spread": self = .delete
+        case "move-spread-up": self = .moveUp
+        case "move-spread-down": self = .moveDown
+        case "move-spread-start": self = .moveToStart
+        case "move-spread-end": self = .moveToEnd
+        case "swap-pages": self = .swapPages
+        default: return nil
+        }
+    }
 }

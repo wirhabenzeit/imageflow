@@ -1098,10 +1098,30 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 - **What the edit bar is about** has an outline in the accent colour with a white line beside it, 2 points thick at every zoom, for as long as its editor is open: a box, an element or
   a text. The page says where it is (event `edited`) and draws none itself here; the outline of the sheet and of the page fades meanwhile.
 - **Canvas Layout** is one column or a grid of 1–4 (`SheetLayout`, pure); in a grid the up and down arrows go by rows. **Show Cover** hides the cover on the canvas only; choosing it in the list shows it again.
-  Both are kept: the layout for all windows, the hidden cover by the book's path. A book of only a cover shows it.
+  The layout is the window's, the hidden cover the book's (see [Whose a choice is](#whose-a-choice-is)). A book of only a cover shows it.
 - **Space-drag** moves a canvas that is zoomed in, unless text is being typed.
 
 `checks/canvas.mjs` runs all of this in the app.
+
+### Whose a choice is
+
+| Whose | What | Where |
+| --- | --- | --- |
+| The window's | selected sheets, page and photos; the modes of the panels, the widths of the side panes, the layout of the canvas (`BookWindowLayout`) | `BookWorkspace`; macOS keeps the selected sheet and the layout with the window (`BookWindowState`) |
+| The next new window's | the layout and the size of the window that was arranged last; which sections of the Inspector are folded | `PanelPreferences`, in the user defaults |
+| The book's, on this Mac | whether its cover is hidden | `BookFlag`, by the book's ID, so it stays when the book is renamed or moved |
+| Nobody's | Focus Mode, zoom, guides, the photo that is open | gone with the window |
+
+- **Focus Mode** hides the panels and notes the modes from before (`BookWorkspace.modesBeforeFocus`). Those are the window's layout meanwhile, for macOS and for the next window. A panel that is brought back by hand ends it.
+- A window that macOS opens again gets its own layout, which does not become that of the next new one.
+- UI checks neither read nor write the user defaults; `PanelPreferences.noted` says what a check would have kept.
+
+### Commands about spreads
+
+Every one is a `SpreadCommand` with the IDs of its sheets, never their places: another window, a sync or an agent may order the sheets anew while a menu is open or a drag is under way. A move names the sheet it goes behind.
+The menu bar and the keys take the selection of the window (`BookWorkspace.sheets(for:)`), a menu of the list the sheets it was opened for, the page the sheet of its button. All end in
+`SidebarController.perform(_:on:)`, which asks `SpreadCommandRules` once more, against the book as it is then: a command for a sheet that is gone, or to a place that is, does nothing but beep and
+bring the list up to date. The same rules enable the menu items and the buttons. Undo and Redo are about no sheet, and go by `UndoRouting` to the text that is being typed or to the book.
 
 ### Several windows of one book
 
