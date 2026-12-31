@@ -273,6 +273,9 @@ final class AgentsAppTests: AppTestCase {
         let opened = try await evaluate(book, "window.__imageflowSheetTest.openEditor({ element: 'dial' }).then(one => String(one.opened))")
         XCTAssertTrue(opened.contains("true"), opened)
         try await wait(for: "the editor is open") { try await editing().contains("element editor") && book.pageEditing != nil }
+        let unasked = await book.settleForJob(isAskedFor: false), stays = try await editing()
+        XCTAssertNil(unasked)
+        XCTAssertTrue(stays.contains("element editor"), "The check of a changed book closes no editor")
         func click() async throws {
             try await self.click(book, 0.5, 0.5)
         }
