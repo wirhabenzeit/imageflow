@@ -476,7 +476,8 @@ final class SyncAppTests: AppTestCase {
         let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow)
         try menus(window).choose("File", "Sync", "Stop Syncing on This Mac…")
         try await answer("Cancel", on: window)
-        XCTAssertEqual(label(document), "In sync")
+        // It still syncs, and may be about to.
+        try await shows(document, "In sync")
         try menus(window).choose("File", "Sync", "Stop Syncing on This Mac…")
         try await answer("Stop Syncing", on: window)
         try await wait(for: "nothing is shown of it") { label(document) == nil }
