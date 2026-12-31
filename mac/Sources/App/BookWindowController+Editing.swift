@@ -38,8 +38,7 @@ extension BookWindowController {
         }
         book.onNotice = { [weak self] in self?.report($0) }
         book.askConversion = { [weak self] book in
-            while let self, !self.bookWindow.isVisible, !self.editorBridge.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !self.editorBridge.coordinator.isClosing else { return nil }
+            guard let self, await self.waits(until: { self.bookWindow.isVisible }) else { return nil }
             return await self.conversionQuestion.ask(book, called: (self.document as? BookDocument)?.shownTitle ?? self.bookWindow.title, in: self.bookWindow)
         }
         book.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
@@ -64,8 +63,7 @@ extension BookWindowController {
         var sites = SitesObserver()
         sites.ask = { [weak self] sites in
             // The template can be read before the window is there.
-            while let self, !self.bookWindow.isVisible, !self.editorBridge.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !self.editorBridge.coordinator.isClosing else { return false }
+            guard let self, await self.waits(until: { self.bookWindow.isVisible }) else { return false }
             return await self.trustQuestion.ask(sites, in: self.bookWindow)
         }
         sites.onNotice = { [weak self] in self?.report($0) }
@@ -90,6 +88,16 @@ extension BookWindowController {
                 if case .changed = recovery { self.alertSheet("A text was not saved", detail: recovery.words) } else { self.report(recovery.words) }
             }
         }
+    }
+    /// Waits until this is so of the window or of its book (`stateChanges`), or for as long as `limit`. False if the book is closed first.
+    func waits(within limit: TimeInterval? = nil, until isSo: () -> Bool) async -> Bool {
+        let end = limit.map { ProcessInfo.processInfo.systemUptime + $0 }
+        while !editorBridge.coordinator.isClosing, !isSo() {
+            let left = end.map { $0 - ProcessInfo.processInfo.systemUptime }
+            if let left, left <= 0 { break }
+            do { try await stateChanges.next(within: left) } catch { return false }
+        }
+        return !editorBridge.coordinator.isClosing
     }
     /// Takes this window from the book, which may have others.
     func disconnectEditing() {

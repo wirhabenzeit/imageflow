@@ -106,6 +106,7 @@ extension BookWindowController: EditorHost {
         workspace.follow(requested: editorBridge.requested, active: editorBridge.active)
         followPage()
         historyChanged()
+        stateChanges.note()
         jobs.checkSoon()
         previews.windowChanged()
     }

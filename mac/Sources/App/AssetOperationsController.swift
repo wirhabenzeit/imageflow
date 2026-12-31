@@ -236,8 +236,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     func take(sent: LightroomSent) {
         Task { [weak self] in
             // A book that is just being opened takes them once it is there.
-            for _ in 0..<600 where self?.book.acceptsEdits == false { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let self, !book.editorBridge.coordinator.isClosing else { return }
+            guard let self, await book.waits(within: 60, until: { self.book.acceptsEdits }) else { return }
             guard book.acceptsEdits, editing.pictures != nil else {
                 return book.alertSheet("The photos from Lightroom Classic were not added", detail: "This book cannot be changed now. Send them again once it can.")
             }

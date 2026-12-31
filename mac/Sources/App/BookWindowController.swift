@@ -161,6 +161,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) var sidebar: SidebarController!
     /// The right-hand inspector pane: the layout picker with the parameter inspector below it.
     private(set) var inspector: InspectorController!
+    /// The window was shown or hidden, or its book was opened, began to take edits or is being closed: whoever waits for that (`waits`) looks again.
+    let stateChanges = StateChanges()
+    private var visibility: NSKeyValueObservation?
     /// Keep the bars and the panels as the owners of the state have it, while the window is there.
     var followers: ChromeFollowers?
 
@@ -211,6 +214,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         inspector.join(shell.inspector)
         sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         connectEditing()
+        // Also one that AppKit shows by itself, as it does for a window that it opens again with the app.
+        visibility = bookWindow.observe(\.isVisible) { [stateChanges] _, _ in MainActor.assumeIsolated { stateChanges.note() } }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
