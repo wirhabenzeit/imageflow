@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowPageChannel
 import ImageFlowUI
 
 /// What stands above a sheet: its pages and layout, a dot where the Book check found something, and for the selected
