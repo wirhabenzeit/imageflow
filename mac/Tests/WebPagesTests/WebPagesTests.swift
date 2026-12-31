@@ -348,6 +348,10 @@ final class WebPagesTests: XCTestCase {
     func testAZoomIsCoveredUntilThePageIsDrawn() async throws {
         let (window, view) = try await sheet("<body style='background: linear-gradient(90deg, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%)'><script>parent.postMessage('here', '*')</script>")
         defer { view.page.close(); window.close() }
+        // Before macOS 27 the page is never zoomed out (`leastZoom`), and nothing would be redrawn here: the cover is the same on every Mac, so it is tried without that limit.
+        let least = WebSheetView.leastZoom
+        defer { WebSheetView.leastZoom = least }
+        WebSheetView.leastZoom = 0
         window.orderFrontRegardless()
         view.fit(scale: 1)
         _ = try await said(view) { $0 == "here" }
