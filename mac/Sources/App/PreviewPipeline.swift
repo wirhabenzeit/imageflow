@@ -97,6 +97,15 @@ final class PreviewPipeline {
         await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
     }
 
+    /// Shows the preview in the sheet's place. A sheet that had none yet stands there like the others of the book: the cover has other proportions, and so has
+    /// every sheet after a change of the format. The canvas is laid out anew then, and what is in the middle of the view stays there.
+    private func put(_ item: SheetItem, at index: Int) {
+        let document = canvas.document, frame = document.sheetFrames.indices.contains(index) ? document.sheetFrames[index] : .zero
+        document.sheets[index] = item
+        // Not for the fraction of a pixel by which two pictures of a sheet can differ.
+        if frame.height > 0, abs(frame.width / frame.height / item.aspectRatio - 1) > 0.002 { canvas.updateDocumentLayout(preservingViewport: true) }
+    }
+
     /// Shows a capture of the sheet that leaves the editor as its preview, unless a preview that was written since is newer.
     func install(_ live: SheetPreview, places: SheetPlaces?, at index: Int) async throws {
         let file = previewFile(index)
@@ -107,7 +116,7 @@ final class PreviewPipeline {
         await prepareReplacement(item, at: index)
         try checkOpen()
         guard writes.isLatest(token) else { return }
-        canvas.document.sheets[index] = item
+        put(item, at: index)
         note(live.pictures, of: index)
         if live.pictures != .drawing { sidebar.previewReady(index) } else { sidebar.sync() }
         canvas.document.displayIfNeeded()
@@ -406,7 +415,7 @@ final class PreviewPipeline {
         await prepareReplacement(item, at: index)
         try Task.checkCancellation()
         guard isCurrent(index, pass), isInstallable(token) else { return }
-        canvas.document.sheets[index] = item
+        put(item, at: index)
         note(preview.pictures, of: index)
         if owesPictures || pass.incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
         // A format changed outside the app resizes the sheet under the live editor.
