@@ -4,7 +4,7 @@ A native AppKit shell for ImageFlow, built on the findings of the #519 spikes (P
 the book canvas, the thumbnail sidebar and every gesture; the sheet that is edited is a small React page (`web/sheet-editor.tsx`) in an embedded browser placed over
 the selected sheet, and Swift owns the book.
 
-The prototype edits a disposable copy of the starter book. After building the editor, `node mac/run.mjs --book PATH`
+After `npm run build`, `node mac/run.mjs` opens the app with a disposable copy of the starter book. `node mac/run.mjs --book PATH`
 tries a copy of an existing book (the original stays untouched), and `node mac/run.mjs --edit PATH` edits the book
 where it is (see [Editing a book in place](#editing-a-book-in-place)). The native shell includes an asset strip,
 sidebar, layout picker and parameter inspector. The strip imports photos, Markdown texts and other files — copied into
@@ -19,7 +19,7 @@ Where this page or a comment names a file in `desktop/`, it is one of the Electr
 npm run build        # the type checks, also of the pages the app embeds
 npm run start:mac    # builds and opens the app with a copy of the starter book
 npm run test:pr            # what a pull request needs: the Swift tests and the app compiled; posts the result
-npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
+npm run test:mac:quick     # builds the app and runs the sandbox check on it
 npm run test:mac           # all Swift tests and all checks of the app
 npm run test:mac:unit      # all tests of the Swift package, about a minute once they are built; `npm run test:mac:unit -- -only-testing:SyncTests` those of one target
 npm run test:mac:headless  # the same with nothing left out, some three minutes; also nightly in CI
@@ -55,7 +55,7 @@ A check that fails is run once more by itself. One that then passes is listed as
 - **What a check is for:** what only an external process or the running app can show, such as windows, Chromium, OS sandboxing, Sparkle updates, quitting and other programs. Rules of the book, its files, sync and the state of a view belong in the Swift package tests; in-app UI, editor, asset, sync and agent flows belong in `ImageFlowAppTests`.
 - **No new test compares with the Electron app or runs its code.** What still has to be true of 1.0 is that its books and settings open here. The golden cases were recorded from the TypeScript rules and stay as cases of the book rules.
 - **What does not belong in a check:** each case of a rule (one edit of a kind is enough to see that edits arrive), and limits on how long something takes.
-- **A change of the app's window or its views** is not tested by the Swift package tests alone: run `ImageFlowAppTests` (`npm run test:mac:app`) or `npm run test:mac:quick` before it is merged.
+- **A change of the app's window or its views** is not tested by the Swift package tests alone: run `ImageFlowAppTests` (`npm run test:mac:app`) before it is merged.
 
 ### Release builds
 
@@ -93,8 +93,8 @@ holds that every process the app starts is its own or macOS's.
 
 A hidden page (`Sources/Editor/CEF/CEFHiddenPages.swift`, `HiddenPage.inc`) is a windowless browser in a request context of its own, held in memory, whose
 renderer can be ended alone. The app answers each of its requests from the built editor app and the one book, runs its own script in the page within a deadline and
-size limit, and refuses navigation, popups, downloads, dialogs, permissions and printing (but for an export's page). `checks/sandbox.mjs` and
-`checks/template-trust.mjs` try to get out of one.
+size limit, and refuses navigation, popups, downloads, dialogs, permissions and printing (but for an export's page). `checks/sandbox.mjs` tries
+to get out of one.
 
 Each sheet preview and each batch of the layout picker's tiles is
 a render in a hidden page too (`Sources/Editor/CEF/CEFPreviewRenderer.swift`), with the network rule of
@@ -110,11 +110,10 @@ without any preview come before those with an older one. Only a preview with all
 `PreviewCache` keeps them under the content of the whole book. So whenever a pass has ended, the previews of all sheets are kept as those of the book as it is then,
 also of the sheets the last edit did not change (`keepPreviews`): the next launch draws nothing. Where the book is another one than the previews are of (it was
 changed outside the app, or the app ended before the pass did), the launch shows the newest preview it has of each spread at once, and draws them all again.
-`checks/swift-panels.mjs` holds that. The app logs when each step of the launch was done (`Launch: … at … ms`, `LaunchClock`) and what each preview took.
+The app logs when each step of the launch was done (`Launch: … at … ms`, `LaunchClock`) and what each preview took.
 
 The picture taken of a sheet as it leaves the live editor follows the same rule: the app asks the sheet's frame whether its
 pictures are drawn (`sheet-pictures`), and one that lacks some is shown for now, while the sheet waits for those pages.
-`checks/late-pictures.mjs` holds that.
 
 The live editor runs the template too:
 
@@ -129,10 +128,10 @@ The frames of the live editor that run the template (the live sheet, the inline 
 renderer process of their own, so a layout that computes for seconds does not hold up the editor page. The answers of `https://render`
 carry `Origin-Agent-Cluster: ?1`, which parts the processes and leaves cookies and `SameSite` as they were.
 The frames still share that one process, so a slow live sheet does hold up the inline text and an element editor.
-`checks/template-process.mjs` holds this. Known limit: a `<select>` in an inline element
+Known limit: a `<select>` in an inline element
 editor that is shown scaled opens its list too far below its field and unscaled; choosing from it works. What Chromium tells input methods of such a frame differs,
 which `Sources/Editor/CEF/SurfaceText.inc` makes up for (the size of composed characters, and the text after a
-composition); `checks/template-text.mjs` types, inserts and composes in one.
+composition).
 
 The app also decides every request of the editor browser itself, those of workers and redirects included (`EditorRequestRule`, asked by `IFMakeResourceFilter` in
 `Guard.inc`): it lets through what the app serves, and the [sites the template may reach](#sites-a-template-may-reach). The content security
@@ -159,8 +158,7 @@ None of what it asks for passes the rules above, as it belongs to no page. `Sour
 - **At the network**: the global request context goes through the proxy that is not there, so what a later Chromium adds goes nowhere either. Chromium asks for the time before CEF lets
   the app set a proxy, so the same preference is written into the profile, a new temporary folder, before CEF starts. If the proxy cannot be set, the app creates no page at all.
 
-The contexts of the pages have their own proxy rules, so the sites the user trusts are still reached. `checks/template-trust.mjs` reads Chromium's net log of a session and fails if a request, a DNS lookup or
-a connection goes to a host no book asked for. The log may still name `2001:4860:4860::8888`: Chromium asks the system for a route there to see whether there is IPv6, and sends nothing.
+The contexts of the pages have their own proxy rules, so the sites the user trusts are still reached. Chromium's net log of a session may still name `2001:4860:4860::8888`: Chromium asks the system for a route there to see whether there is IPv6, and sends nothing.
 
 `checks/sandbox.mjs` fails if the app loses the sandbox or one of those refusals. The content security policy comes with
 scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused.
@@ -186,8 +184,6 @@ a trusted one is never asked about again, also not after its template changed.
 - **Book → Template → Stop Trusting This Book’s Template…** empties `ReachableSites` first, so that no page starts another request, not even a hidden one that Chromium has yet to end; what was sent before is not
   called back, and may still arrive. Then it takes the record back (`BookSession.stopTrustingTemplate`), and ends an export or a Book check that runs, also one of an agent, as its hidden page was made with the sites; a check that the user had asked for is made again. An untrusted book never syncs, so its sync ends on this Mac (`SyncScheduler.endHere`), also without a storage or with one that is out of reach. The question comes again when the book is opened again, or when its template or its sites change.
 - Not done: a declined question is not asked again when an element editor opens.
-
-`checks/template-trust.mjs` runs it in the app with a server on this Mac as the sites, and pages without a content security policy.
 
 ## Template panel surfaces (ADR 0016)
 
@@ -217,7 +213,7 @@ per CSS pixel the texture shows the whole sheet, in steps of 0.5; above that it 
 so its size follows the window and not the zoom, and scrolling out of the part asks for another.
 The raster follows when the zoom pauses for 60 ms. Until then, and until the new paint is there, the previous image is stretched.
 The size of a frame does not tell what it shows: after a change the page marks two corners of what it should paint, and the first frame
-without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`). `checks/zoom.mjs` holds all this.
+without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`).
 A heavy sheet is drawn sharp at the new scale only after that, in its own process, and Chromium may not hand over the picture with that last
 change. So the page goes on changing one invisible pixel for 3 s after a zoom (`view.follow`), which brings it.
 The other sheets have only their previews, 2400 pixels wide. Where one is shown more than 1.25 times as large, the part in view is drawn in a
@@ -228,9 +224,6 @@ of 3 but leaves the frame of the live sheet stretched), and the frame is taken f
 Without a marked frame within 5 s the part is captured as a PNG, which takes about a tenth of a second.
 The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
 each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
-
-`checks/input.mjs` exercises viewport and iframe size, layer raster width, native hit testing,
-text composition, drag selection, and crop and inline text geometry across zoom.
 
 When jumping beyond the canvas cache, the canvas can use the matching sidebar thumbnail until
 the full-size decode completes. A replacement preview has its own ID even at the same file path.
@@ -251,12 +244,11 @@ menu model for right-click and Control-click. AppKit displays it and returns the
 Dropdown widgets paint into a separate layer in sheet coordinates. A wheel over a dropdown scrolls
 the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop editor can handle the gesture.
 
-Text goes into the frames of the template too (a heading edited on the page). `checks/template-text.mjs` types, inserts and
-composes in one and reads back what an input method would. It holds whether such a frame shares the editor page's
-renderer process or has its own, as now: Chromium then leaves the sizes of composed characters unscaled and does not report
+Text goes into the frames of the template too (a heading edited on the page). Whether such a frame shares the editor page's
+renderer process or has its own, as now, matters to an input method: Chromium then leaves the sizes of composed characters unscaled and does not report
 a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
 
-`checks/popups.mjs` is a part of `checks/input.mjs`. In test mode the menu is built normally but
+In test mode the menu is built normally but
 the harness chooses or cancels its command without entering AppKit's modal menu loop. For a manual
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
 menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
@@ -313,8 +305,6 @@ the panels, the edit bar, the guides and the outline of what is edited. It lays 
   text shows it in Quick Look, and a drag moves what is in a box to another box or into a photo set (`useMove.ts`, `moves.ts`).
 - **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
 - **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it, and a release build does not have it: `bundle.sh` gives `web/build.mjs` `--release` for one.
-
-`checks/page-boxes.mjs` drags photos onto a photo set until it is full, opens Quick Look, chooses a text from the disk, and opens a book whose cover names an unknown layout.
 
 `web/build.mjs` builds all pages: the live sheet, and the renderer (`src/main.tsx`), which draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](#the-presentation).
 Every build of the app runs it, into the scratch folder of its own target and configuration, and gets exactly what is there. So a development build, a release build and `npm run build` can run at the same time. It compares the sources and its
@@ -392,8 +382,6 @@ under the pointer for input methods, and the test control. **What still looks re
 previews until they are drawn, a preview pass while an edit is under way, and CEF's message pump (at least 30 times a second
 while anything happens, 4 times when nothing has for a quarter of a second, `Bridge.mm`).
 
-`checks/page-channel.mjs` runs all of this in the app (`--measure` for times).
-
 ## Layout
 
 | Path | What it is |
@@ -405,7 +393,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), and `PageMarkMemory`. |
 | `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report. |
 | `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, with a fake for tests, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the portable modules that `node mac/check-ios.mjs` builds. |
-| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks (the SwiftUI `BookWorkspaceView` is for the iPad); `SidebarController` turns sidebar actions into book edits; `BookEditing+Mac.swift` supplies the Mac compiler, caches and Lightroom hooks for `ImageFlowOpenBook`'s `BookEditing`; `UndoRouting.swift` shares one Undo/Redo target resolver across menus, toolbar and commands; `PreviewCache` keeps previews between launches. Parts of the window's work have classes of their own: `PreviewPipeline` draws the pictures of the sheets that are not live (the previews of the canvas and the sidebar, one pass at a time, and the tiles of the layout picker), `EditorBridge` is the window's side of the live editor page, and `AssetOperationsController` does what the asset strip and its menus ask for. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks; `SidebarController` turns sidebar actions into book edits; `BookEditing+Mac.swift` supplies the Mac compiler, caches and Lightroom hooks for `ImageFlowOpenBook`'s `BookEditing`; `UndoRouting.swift` shares one Undo/Redo target resolver across menus, toolbar and commands; `PreviewCache` keeps previews between launches. Parts of the window's work have classes of their own: `PreviewPipeline` draws the pictures of the sheets that are not live (the previews of the canvas and the sidebar, one pass at a time, and the tiles of the layout picker), `EditorBridge` is the window's side of the live editor page, and `AssetOperationsController` does what the asset strip and its menus ask for. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
 | `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, `CEF`, Chromium, like the Electron app's artwork and print path, and `WebKit`, which shows books with the system's engine when the user turns it on (see [Books shown with WebKit](#books-shown-with-webkit)). |
 | `Sources/WebPages` | `ImageFlowWebPages`: the pages of a book in WebKit, for the Mac and an iPad: `WebHiddenPages`, `WebEditorPage`, `WebWall` (what they reach), and the Mac's `WebSheetView`. |
 | `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `BookEditing` (queueing edits, undo history, texts, sources and copies), `BookPlacement` (validated spread placement planning and commit), `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`node mac/check-ios.mjs`). |
@@ -497,7 +485,6 @@ plugin looks for, and removes it at the end. Each open book has a `DocumentPictu
 is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `LocalDrawings` has the
 sheets drawn again that show a picture which arrived, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
 once a book is open. Opening Lightroom Classic and installing its plugin is `LightroomApp`; the app offers it where Import Selected from Lightroom Classic… finds no plugin.
-`checks/picture-facts.mjs` drives all of it with a simulated plugin and a fake Photos library.
 
 **Two apps at once**, two runs of this one or this one and Electron. The one started last writes the bridge file. The plugin stays
 with the app it is connected to until that ends, and then reads the file again. An app removes only a file of its own. If the one that wrote it last
@@ -538,7 +525,7 @@ place's time zone has 15 s, in the background, and arrives as a change; a connec
 
 *Import Selected from Lightroom Classic…* and *Import from Photos…* are the app's own (`BookWindowController+LibraryImport.swift`). `PictureLibraries` says which photos are meant
 (`selectedInLightroom()` asks the plugin, `named(picked:)` gives the picker's choice its cloud identifiers), and `BookEditing.add` puts them on the list with the command `add_sources`, one step of Undo called "Import assets".
-A photo that the book has is not added again. Everything else follows from the changed book: `DocumentPictures` fetches the previews and facts, and the strip shows them. No sheet is drawn again, since none shows the new photo. `checks/import-library.mjs` drives it with the stand-ins. It cannot open the system's picker, and hands over what that would.
+A photo that the book has is not added again. Everything else follows from the changed book: `DocumentPictures` fetches the previews and facts, and the strip shows them. No sheet is drawn again, since none shows the new photo.
 What the plugin's own *Send to ImageFlow* sends goes into the book in front. *Refresh from Lightroom Classic* fetches pictures anew; one that was edited there since has the badge “Out of date”.
 
 ### Files, and originals that were moved
@@ -555,7 +542,6 @@ Files come into a book (`BookEditing+Sources.swift`), from *Import…*, a drop, 
 - **Locate…** takes the chosen file for the source, whatever its bytes are. **Locate Folder…** looks for everything that is missing: a file at its own path only needs to be approved; any other is found by name and bytes, which are known of photos from their
   facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`, which also takes a relative path, for a new name in the book's folder. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
 
-`checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
 **Without being asked** (`SourceSearch.inChosenFolders`, once for a source or folder): originals that are missing are looked for in the folders that were chosen with Locate Folder… before, which `locations.json` has. Only the bytes count there, never the name that the book gives, so no book has this Mac
 read a file by naming it. An original on a disk that is not connected (`/Volumes/…`) is away, not missing, and not looked for: a backup of it is not to take its place. A folder with too much in it is forgotten. A linked text or parameter file that got another name in its folder is found by its
 file number and the time it was created or, where that is not known, its size and date (`BookFileSources.follow`). Neither is a step of Undo; the status bar says it.
@@ -646,7 +632,7 @@ one of any other tile that tile alone. There is no selecting with a box: ⇧ and
 
 The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files a larger icon. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
 of the tiles stays there (`AssetStripCentre`): held by the asset, not by a distance, until the user scrolls. A list that is all in view stays at its beginning. The height
-is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`). `checks/asset-panel.mjs` holds all of this.
+is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`).
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
@@ -788,7 +774,7 @@ What it finds otherwise than the check of the Electron app (`desktop/typecheck.t
 
 And from the snapshot it is given: dotfiles are not checked, and a link that leads nowhere counts as absent (Electron gives up on the whole check).
 
-**Tests:** `npm run test:mac:unit -- -only-testing:TemplateCompilerTests`, and `node mac/checks/run.mjs template` with the app.
+**Tests:** `npm run test:mac:unit -- -only-testing:TemplateCompilerTests`.
 
 Differences from the Electron app, all in what a template hardly does:
 
@@ -846,8 +832,7 @@ The Electron app's window has no type check in its Book check: only its agent to
 changes. A `TemplateCompilerFailure` has words of its own (`template-compiler-failed` in the check), and is tried again at the next question. Without the helper in the app bundle, or when the cache cannot be
 written, the book cannot be shown, and the window says why.
 
-`swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles. `node mac/checks/swift-document.mjs --only template` (`checks/swift-template.mjs`) has the app
-open, edit, check and export a book after changes of its template.
+`swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles.
 
 **What it declares.** `TemplatePages` (`Sources/OpenBook/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle.
 `DeclarationsPage` (`Sources/BookTemplate/`) answers each request of that page and refuses all others: the page has no network.
@@ -1010,8 +995,6 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 - **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated.
 - **Quitting and closing** ask first if a book is being exported, and quitting also while originals are still being uploaded or a book is downloading.
 
-`checks/new-books.mjs` makes a book from each built-in template, edits, closes and opens it again. `checks/library-windows.mjs` has the Welcome and Templates windows and the commands above. Given a folder, both save pictures of the windows there.
-
 ### Editing in the window
 
 | | |
@@ -1085,9 +1068,6 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 - **Another width** is told to the model before AppKit lays the sidebar out (`ThumbnailSidebar.setFrameSize`), so the tiles and the scroll follow the divider in the same frame.
 - **AppKit** keeps two things: the keys, by the first responder, which the menus ask for; and the menu of a sheet, which the canvas has too.
 
-`node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo, and checks the list and what is on disk.
-`--only names` (`checks/swift-names.mjs`, also part of `panels`) reads the names in the three samples, renames sheets, and prints how long a name takes.
-
 ### The canvas
 
 `SheetDocumentView` draws the sheets and what stands above them; `CanvasController` says what, and holds the choices of the View menu.
@@ -1101,8 +1081,6 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 - **Canvas Layout** is one column or a grid of 1–4 (`SheetLayout`, pure); in a grid the up and down arrows go by rows. **Show Cover** hides the cover on the canvas only; choosing it in the list shows it again.
   The layout is the window's, the hidden cover the book's (see [Whose a choice is](#whose-a-choice-is)). A book of only a cover shows it.
 - **Space-drag** moves a canvas that is zoomed in, unless text is being typed.
-
-`checks/canvas.mjs` runs all of this in the app.
 
 ### Whose a choice is
 
@@ -1157,8 +1135,6 @@ taken, its size and up to what size it prints; and where it is placed. A text ha
 **A photo in its box** has a bar below the canvas while its crop is edited (`EditBarContentView`): zoom, both turns, Reset Crop, and in its menu Replace Photo… (thumbnails with a search, `PhotoPicker`), Crop Values… (the middle and the zoom as numbers), the flips and Remove Photo. While the Inspector is
 closed the bar also has the settings of the box and Caption….
 
-`node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app.
-
 ### The automatic Book check
 
 It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page: it would end the typing. `CheckOrder` (tested without the app) decides when a check begins, which one a change
@@ -1178,8 +1154,6 @@ Book → Check Book (⇧⌘K) and Check This Spread, which lists that sheet's fi
 (`src/check-panel.ts`) with its report, with names for IDs and what tells each place from the others, and the app adds page numbers and pictures. A row's places are shown as pictures of their photos;
 a place takes the window to its sheet and outlines its box. ‹ › step through the places and keep their position when the report is made again. Findings the app makes without a page (a template that does not
 compile) are grouped by their code. Notes that are only good to know are listed last and counted nowhere.
-
-`checks/book-check.mjs` runs this in the app; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 
@@ -1214,8 +1188,6 @@ Its surface fills the window (`IFSurfaceFillsWindow`): the page is as wide as th
 It is not a full-screen window of macOS, which would take a Space of its own. While it has the keys, the menu bar and the Dock hide, the zoom commands are its own and the item is End Presentation. The window and
 the page go when it ends, with the book's window at the latest, and the editor is then on the sheet shown last. It is not offered while an editor is open on the page. A plain ⇧W is typed where a text has the keys.
 
-`checks/preview-mode.mjs` holds this, up to closing the book and quitting while it is on.
-
 ### The text editor
 
 Edit Text… opens a text in a window of its own (`TextEditorWindow.swift`, around `MarkdownEditorView`), one for each text; *Open in Default App* is beside it. The text view is the system's, for its find bar (⌘F, ⌘G), spelling and Undo; the fields of the header, the words, the preview and the
@@ -1228,7 +1200,7 @@ questions are SwiftUI. `MarkdownEditorModel` decides what is written and is test
 - **Closing, Duplicate, the two Reverts and Copy into Book** save the open texts first, and do not go on if one cannot be saved. While a book closes, and while its texts are copied into it, the editors take no keys.
 - **A read-only book** offers no editor.
 
-The preview is the system's reading of Markdown, not what the page draws. `checks/text-editor.mjs` runs all this, and `checks/asset-panel.mjs` the Inspector of assets, the bar of a photo, Copy into Book and unused files.
+The preview is the system's reading of Markdown, not what the page draws.
 
 ### Edits from the native controls
 
@@ -1254,7 +1226,7 @@ Every change of the book, whoever made it, reaches the page as `applyChange`: a 
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
 `taken: false` and takes the whole book, which `projectChanged` offers it. A frame that the page opens in between, for a sheet that is new, waits until the pages have that book (`BookPageServer`).
 
-`checks/swift-document.mjs [--book PATH] [--only edits|panels|names|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`swift test --package-path mac --filter BookDocumentTests` tests the part without AppKit.
 
 ## The book store
 
@@ -1776,7 +1748,7 @@ book of an earlier format is shown, checked, exported and duplicated as it is, a
 ## The document core
 
 `Sources/BookCore` (`ImageFlowBookCore`) holds the rules of a book in Swift, as [ADR 0018](../docs/decisions/0018-native-app-swift-session.md)
-decided. **The app links it but does not use it yet.** It imports Foundation and nothing else, so it can be built for other Apple systems.
+decided. The app and the modules around it use them. It imports Foundation and nothing else, so it can be built for other Apple systems.
 
 | Folder | What it does |
 | --- | --- |
@@ -2359,7 +2331,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 - in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
 
-`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. The app itself was never run with iCloud: [the test with two Macs](../docs/development/icloud-sync-test.md#by-hand-with-two-macs) is the owner's, with `node mac/sign.mjs --development`.
+`SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. The app itself was never run with iCloud: [the test with two Macs](../docs/development/icloud-sync-test.md#by-hand-with-two-macs) is the owner's, with `node mac/sign.mjs --development`.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
@@ -2596,8 +2568,6 @@ placeholder.
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
 - **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).
 - **`app.log` and `sync.log`** are in `~/Library/Logs/ImageFlow`, the files the Electron app writes, too: starting and quitting step by step and what failed; how each sync ended. Help → Show Sync Log shows the latter in the Finder.
-
-`checks/menus.mjs` and `checks/settings.mjs` hold this.
 
 ## Interaction notes
 
