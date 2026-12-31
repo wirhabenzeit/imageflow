@@ -6,8 +6,6 @@ import { listProblems, newItemId, p, parameterSchema, parameterWarnings, resolve
 import type { ListParameter } from '../src/parameters';
 import { photoIndexSchema, projectSchema } from '../src/project';
 import type { ProjectFiles } from '../src/project';
-import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
-import type { ProjectCommandErrorCode } from '../src/project-commands';
 import { editorChanges } from '../src/editor-changes';
 import { changedValues } from '../src/editor-session';
 import { capabilities } from '../src/runtime-exports';
@@ -125,66 +123,6 @@ function files(params: Record<string, unknown> = { tracks: [{ id: 'a', track: 'g
     photoIndex: photoIndexSchema.parse({}),
   };
 }
-const target = { scope: 'element', spread: 's', owner: 'map', key: 'tracks' } as const;
-const saved = (result: { files: ProjectFiles }) => result.files.project.spreads[0].elements.map.params.tracks;
-function failure(operations: unknown, code: ProjectCommandErrorCode, before = files()) {
-  const original = structuredClone(before);
-  assert.throws(() => applyProjectCommands(before, template, operations), (error) => error instanceof ProjectCommandError && error.code === code,
-    JSON.stringify(operations));
-  assert.deepEqual(before, original);
-}
-
-test('agents set a whole list, validated per item and per file', () => {
-  const result = applyProjectCommands(files(), template, [{ op: 'set_parameter', ...target, value: [{ id: 'x', track: 'gpx2', label: 'Day 1' }] }]);
-  assert.deepEqual(saved(result), [{ id: 'x', track: 'gpx2', label: 'Day 1' }]);
-  assert.deepEqual(result.changes, ['Updated elements.map.tracks']);
-  // The same list again changes nothing.
-  assert.deepEqual(applyProjectCommands(files(), template, [{ op: 'set_parameter', ...target, value: saved({ files: files() }) }]).changes, []);
-  failure([{ op: 'set_parameter', ...target, value: [{ track: 'gpx1' }] }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'set_parameter', ...target, value: [{ id: 'x', track: 'missing' }] }], 'SOURCE_NOT_FOUND');
-  failure([{ op: 'set_parameter', ...target, value: [{ id: 'x', track: 'notes' }] }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'set_parameter', ...target, value: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }] }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'set_parameter', ...target, key: 'zoom', value: [] }], 'INVALID_PARAMETER_VALUE');
-});
-
-test('agents insert, update, move and remove list items by ID', () => {
-  const result = applyProjectCommands(files(), template, [
-    { op: 'insert_list_item', ...target, item: { id: 'c', track: 'gpx1', label: 'Day 3' }, after: 'a' },
-    { op: 'update_list_item', ...target, id: 'b', values: { colour: '#ffffff' } },
-    { op: 'move_list_item', ...target, id: 'b', after: null },
-    { op: 'remove_list_item', ...target, id: 'a' },
-  ]);
-  assert.deepEqual(saved(result), [{ id: 'b', track: 'gpx2', colour: '#ffffff' }, { id: 'c', track: 'gpx1', label: 'Day 3' }]);
-  assert.deepEqual(result.changes, ['Added item c to elements.map.tracks', 'Updated item b of elements.map.tracks',
-    'Moved item b in elements.map.tracks', 'Removed item a from elements.map.tracks']);
-  // An inserted item without an ID gets a new one, appended.
-  const appended = saved(applyProjectCommands(files(), template, [{ op: 'insert_list_item', ...target, item: { track: 'gpx2' } }])) as { id: string }[];
-  assert.equal(appended.length, 3);
-  assert.match(appended[2].id, /^i[0-9a-f]{10}$/);
-  // A document list without a saved value starts from its default.
-  const document = applyProjectCommands(files(), template, [{ op: 'insert_list_item', scope: 'document', key: 'stops', item: { id: 'away', place: 'Away' } }]);
-  assert.deepEqual(document.files.project.params.stops, [{ id: 'item1', place: 'Home' }, { id: 'away', place: 'Away' }]);
-  // Items on an element without saved parameters create its state.
-  const empty = files();
-  empty.project.spreads[0].elements = {};
-  assert.deepEqual(saved(applyProjectCommands(empty, template, [{ op: 'insert_list_item', ...target, item: { id: 'n' } }])), [{ id: 'n' }]);
-});
-
-test('list item operations reject what the list does not allow', () => {
-  failure([{ op: 'update_list_item', ...target, id: 'nope', values: { label: 'x' } }], 'ITEM_NOT_FOUND');
-  failure([{ op: 'remove_list_item', ...target, id: 'nope' }], 'ITEM_NOT_FOUND');
-  failure([{ op: 'move_list_item', ...target, id: 'a', after: 'nope' }], 'ITEM_NOT_FOUND');
-  failure([{ op: 'move_list_item', ...target, id: 'a', after: 'a' }], 'INVALID_POSITION');
-  failure([{ op: 'insert_list_item', ...target, item: { id: 'a' } }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'insert_list_item', ...target, item: { colour: 'red' } }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'insert_list_item', ...target, item: { track: 'missing' } }], 'SOURCE_NOT_FOUND');
-  failure([{ op: 'update_list_item', ...target, id: 'a', values: { id: 'z' } }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'insert_list_item', ...target, item: {} }, { op: 'insert_list_item', ...target, item: {} }], 'INVALID_PARAMETER_VALUE');
-  failure([{ op: 'remove_list_item', ...target, key: 'zoom', id: 'a' }], 'NOT_A_LIST');
-  // A saved list the template no longer allows is replaced whole, not edited item by item.
-  failure([{ op: 'remove_list_item', ...target, id: 'a' }], 'INVALID_PARAMETER_VALUE', files({ tracks: [{ id: 'a' }, { id: 'a' }] }));
-});
-
 test('an open editor sees no change when a list is set to the same items', () => {
   const state = { spread: files().project.spreads[0], params: {} };
   const editorTarget = { kind: 'element' as const, spread: 's', element: 'map' };

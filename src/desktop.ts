@@ -292,7 +292,7 @@ declare global {
   }
 }
 
-/** An operation of src/project-commands.ts. */
+/** An operation of src/project-operations.ts. */
 export type EditOperation = { op: string } & Record<string, unknown>;
 /** A caption typed for the photo of a box, over the caption `before`: the host says what it changes (`saveCaption` of src/page-protocol.ts). */
 export type CaptionRequest = { photo: string; caption: string; before: string; spread: string; page?: PageSide; layout: string; box: string;

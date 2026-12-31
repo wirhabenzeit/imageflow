@@ -1,5 +1,5 @@
 /// What a command may have to know of a photo's original that the book does not say, for `replace_source`. The core reads no
-/// pictures: whoever has opened the original passes it in (`photo` in the options of `applyProjectCommands`).
+/// pictures: whoever has opened the original passes it in.
 public struct PhotoOriginal: Equatable, Sendable {
     /// In pixels, upright, the way the page shows it.
     public let width: Int, height: Int

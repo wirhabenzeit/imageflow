@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createElement, Fragment } from 'react';
 import type { ReactNode } from 'react';
@@ -17,9 +18,8 @@ import type { FieldNode, InspectorNode, InspectorSelection, Shown } from '../src
 import { stableTemplate } from '../src/panel-model';
 import { p, resolveParams } from '../src/parameters';
 import type { Parameter, Parameters } from '../src/parameters';
-import { coverInstance, photoIndexSchema, projectSchema } from '../src/project';
+import { coverInstance, projectSchema } from '../src/project';
 import type { Project, Values } from '../src/project';
-import { applyProjectCommands } from '../src/project-commands';
 import { sheetTemplate } from '../src/cover-sheet';
 
 // The panel draws from the inspector model (ADR 0016). Nothing is to change for the user: these tests hold the
@@ -264,6 +264,18 @@ const alternative = (field: FieldNode) => {
   }
 };
 
+// What `set_parameter` makes of the book of the next test, as the app's own tests replay it (mac/Tests/BookCoreTests/UnitTestReplayTests.swift).
+function savedByTheApp() {
+  type Delta = (string | [number, number])[];
+  const { books, cases } = JSON.parse(readFileSync('mac/Tests/BookCoreTests/Fixtures/unit-tests/edits/panel-model.json', 'utf8')) as {
+    books: { project: string; savedProject: string | null }[]; cases: { book: number; steps: { do: unknown; project: Delta }[] }[] };
+  return new Map(cases.map(({ book, steps: [step] }) => {
+    const lines = (books[book].savedProject ?? books[book].project).split('\n');
+    const { bookId: _new, ...project } = JSON.parse(step.project.flatMap((part) => typeof part === 'string' ? [part] : lines.slice(part[0], part[0] + part[1])).join('\n'));
+    return [JSON.stringify(step.do), project];
+  }));
+}
+
 test('writeField puts a value where set_parameter does, for every scope and every field the model has', () => {
   const split = { id: 'sp', definition: 'story', params: {}, boxes: {}, elements: {}, split: true,
     pages: { left: { definition: 'plain', params: {}, boxes: {}, elements: {} }, right: { definition: 'story', params: {}, boxes: { hero: { params: {} } }, elements: {} } } };
@@ -274,6 +286,7 @@ test('writeField puts a value where set_parameter does, for every scope and ever
     select('s1', { owner: { type: 'element', id: 'badge' }, edits: ['elements.badge.text', 'heading'] }), select('sp', { page: 'left' }), select('sp', { page: 'right', owner: { type: 'box', id: 'hero' } }),
     select(coverInstance), select(coverInstance, { owner: { type: 'box', id: 'front' } }), select(coverInstance, { owner: { type: 'element', id: 'seal' } }),
   ];
+  const saved = savedByTheApp();
   const scopes = new Set<string>();
   let checked = 0;
   for (const selection of selections) {
@@ -281,10 +294,11 @@ test('writeField puts a value where set_parameter does, for every scope and ever
     for (const { nodes } of model.sections) {
       for (const field of fieldsOf(nodes)) {
         const value = alternative(field);
-        const commanded = applyProjectCommands({ project, photoIndex: photoIndexSchema.parse({ one: { path: 'one.jpg' } }) }, info, [{ op: 'set_parameter', ...field.target, value }]);
         const written = structuredClone(project);
         writeField(written, field.target, value);
-        assert.deepEqual(written, commanded.files.project, JSON.stringify(field.target));
+        const expected = saved.get(JSON.stringify([{ op: 'set_parameter', ...field.target, value }]));
+        assert.ok(expected, 'a case of the app for ' + JSON.stringify(field.target));
+        assert.deepEqual(JSON.parse(JSON.stringify(projectSchema.parse(written))), expected, JSON.stringify(field.target));
         assert.notDeepEqual(written, project, 'a write changed something: ' + JSON.stringify(field.target));
         scopes.add(field.target.scope);
         checked++;

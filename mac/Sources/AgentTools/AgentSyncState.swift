@@ -91,7 +91,7 @@ struct AgentSyncState {
 }
 
 extension SyncDivergence {
-    /// `formatMergeConflicts` of src/sync-merge.ts: at most three places.
+    /// At most three places.
     var places: String {
         let shown = conflicts.prefix(3).map(\.label).joined(separator: "; ")
         return conflicts.count > 3 ? shown + "; and \(conflicts.count - 3) more" : shown

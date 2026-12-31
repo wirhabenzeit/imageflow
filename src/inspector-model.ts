@@ -41,7 +41,7 @@ import type { PageSide, Project, SpreadState, Values } from './project';
 // shows it when an editor frame fails. The model does not look at capabilities, so the same model serves both.
 
 /**
- * The address of a parameter, exactly as `set_parameter` takes it (src/project-commands.ts): `{ op: 'set_parameter',
+ * The address of a parameter, exactly as `set_parameter` takes it (src/project-operations.ts): `{ op: 'set_parameter',
  * ...target, value }` is a valid command for it on the project the model was built from. `document` and `cover` need
  * no sheet; a layout's `spread` setting names its spread and, on a sheet shown as pages, its page; a box or element
  * names its owner and its sheet, the cover as `cover: true`.

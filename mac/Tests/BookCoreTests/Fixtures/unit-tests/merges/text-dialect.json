@@ -1,0 +1,12 @@
+{
+"projectLocal": "{\n  \"schemaVersion\": 1,\n  \"title\": \"Book\",\n  \"template\": {\n    \"id\": \"t\",\n    \"version\": \"1\"\n  },\n  \"params\": {},\n  \"texts\": {\n    \"b\": {\n      \"path\": \"b.md\",\n      \"linked\": true\n    }\n  },\n  \"files\": {},\n  \"spreads\": []\n}\n",
+"photosLocal": "{}\n",
+"projectStored": "{\n  \"schemaVersion\": 1,\n  \"title\": \"Book\",\n  \"template\": {\n    \"id\": \"t\",\n    \"version\": \"1\"\n  },\n  \"params\": {},\n  \"texts\": {\n    \"b\": {\n      \"path\": \"b.md\",\n      \"linked\": true\n    }\n  },\n  \"files\": {},\n  \"spreads\": []\n}\n",
+"photosStored": "{}\n",
+"projectMerged": "{\n  \"schemaVersion\": 6,\n  \"title\": \"Book\",\n  \"template\": {\n    \"id\": \"t\",\n    \"version\": \"1\"\n  },\n  \"params\": {},\n  \"texts\": {\n    \"b\": {\n      \"path\": \"b.md\",\n      \"linked\": true,\n      \"dialect\": \"obsidian\"\n    }\n  },\n  \"files\": {},\n  \"spreads\": []\n}\n",
+"photosMerged": "{}\n",
+"content": {},
+"cases": [
+{"name":"a dialect set on one Mac reaches another, which keeps its own path to the linked text 1","base":{},"local":{},"remote":{"project":[[0,11],"      \"linked\": true,","      \"dialect\": \"obsidian\"",[12,6]]},"runs":[{"ok":true,"project":null,"photos":null,"content":[],"conflicts":[],"summary":""}]}
+]
+}

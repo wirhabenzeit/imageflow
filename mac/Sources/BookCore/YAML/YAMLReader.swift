@@ -44,7 +44,7 @@ enum YAMLReader {
         case unreadable
         /// What the package reads and this port does not. (Of very deep nesting that is not known, only assumed.)
         case unsupported(isMapping: Bool)
-        /// The value, and what it calls the keys that are collections (`collectionKeys` in src/sync-merge.ts).
+        /// The value, and what it calls the keys that are collections (`collectionKeys` of the TypeScript merge).
         case value(JSON, collectionKeys: [String])
     }
     private static func isMapping(_ root: YAMLNode?) -> Bool {

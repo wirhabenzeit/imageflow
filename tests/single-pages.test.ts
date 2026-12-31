@@ -9,9 +9,6 @@ import type { FacingFormat, ResolvedFormat, SinglePageFormat } from '../src/form
 import { boundGeometry, design, lenientFormat, page, spread } from '../src/geometry';
 import { layoutChoices } from '../src/layouts';
 import { coverSequenceFindings, sequenceFindings } from '../src/sequence-findings';
-import { projectSchema } from '../src/project';
-import type { ProjectFiles } from '../src/project';
-import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 
 const calendar = printFormat({
@@ -248,29 +245,6 @@ test('fixtures render each layout only in the formats it fits', () => {
   const all = planFixtures(template, fixtureRequestSchema.parse({ layouts: ['month', 'body'], cases: ['typical'], formats: 'all' }));
   assert.deepEqual(all.layouts, ['month', 'body']);
   assert.deepEqual(all.skipped.filter(({ format }) => format).map(({ layout, format }) => [layout, format]), [['body', 'calendar']]);
-});
-
-test('MCP commands insert and switch only layouts that fit the book’s format', () => {
-  const files = (): ProjectFiles => ({
-    project: projectSchema.parse({ schemaVersion: 1, title: 'Calendar', template: { id: 'calendar', version: '1' }, format: 'calendar',
-      spreads: [{ id: 'jan', definition: 'month' }] }),
-    photoIndex: {},
-  });
-  const template = info('calendar');
-  const inserted = applyProjectCommands(files(), template, [{ op: 'insert_spread', definition: 'year', after: 'jan' }]);
-  assert.deepEqual(inserted.files.project.spreads.map(({ definition }) => definition), ['month', 'year']);
-  assert.throws(() => applyProjectCommands(files(), template, [{ op: 'insert_spread', definition: 'body' }]), (error) =>
-    error instanceof ProjectCommandError && error.code === 'INCOMPATIBLE_LAYOUT' && /which has no facing pages\. Insert a single-page layout/.test(error.message));
-  assert.throws(() => applyProjectCommands(files(), template, [{ op: 'switch_layout', spread: 'jan', definition: 'body' }]), (error) =>
-    error instanceof ProjectCommandError && error.code === 'INCOMPATIBLE_LAYOUT' && /Choose a single-page layout/.test(error.message));
-  // A format selected earlier in the batch applies to the commands after it.
-  const switched = applyProjectCommands(files(), template, [{ op: 'select_format', format: 'book' }, { op: 'insert_spread', definition: 'other' }]);
-  assert.deepEqual(switched.files.project.spreads.map(({ definition }) => definition), ['month', 'other']);
-  // There, the first spread must become a single right page.
-  assert.throws(() => applyProjectCommands(files(), template, [{ op: 'select_format', format: 'book' }, { op: 'switch_layout', spread: 'jan', definition: 'body' }]),
-    (error) => error instanceof ProjectCommandError && /requires a page layout that allows the right side in Square/.test(error.message));
-  const closing = applyProjectCommands(files(), template, [{ op: 'select_format', format: 'book' }, { op: 'insert_spread', definition: 'year' }]);
-  assert.equal(closing.files.project.spreads.at(-1)?.definition, 'year');
 });
 
 test('a fixture preview in a format shows the layouts that fit it, however many others come first', () => {

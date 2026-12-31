@@ -45,7 +45,7 @@ final class MergeRulesTests: XCTestCase {
     }
 }
 
-/// The tests that came with the corrections of issue 617, from tests/sync-merge.test.ts.
+/// The tests that came with the corrections of issue 617.
 /// Whether two texts have the same front matter by value, whatever it is written like, and the same body.
 func sayTheSame(_ a: String, _ b: String) -> Bool {
     let (a, b) = (Markdown(a), Markdown(b))

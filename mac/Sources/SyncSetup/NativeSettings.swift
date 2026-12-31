@@ -160,7 +160,7 @@ private final class SettingsFile: Sendable {
     }
 }
 
-/// The one storage that this Mac's books sync through (`SyncBackend` of src/settings.ts).
+/// The one storage that this Mac's books sync through.
 public enum SyncSetting: Equatable, Sendable {
     case folder(URL)
     case iCloud

@@ -1,4 +1,4 @@
-// The Markdown merge of src/sync-merge.ts: the front matter by key, the body by line. It works on UTF-8 bytes, because a
+// The Markdown merge, as the Electron app had it in src/sync-merge.ts: the front matter by key, the body by line. It works on UTF-8 bytes, because a
 // Swift string takes "\r\n" for one character and compares by canonical equivalence.
 
 private let returnByte = UInt8(ascii: "\r"), lineByte = UInt8(ascii: "\n")

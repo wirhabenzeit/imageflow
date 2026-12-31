@@ -6,7 +6,6 @@ import { boxDeclaration, expandedBoxes, itemSet, newSetItemKey, removeSetItem } 
 import { bookFormatOf, projectSchema, spreadSchema } from '../src/project';
 import type { SpreadState } from '../src/project';
 import { removeFromBook } from '../src/source-removal';
-import { stripDeletedReferences } from '../src/sync-merge';
 
 // Photo sets (issue 423, step 1): a layout's `photoSet` box holds an ordered list of photos. A state keeps each set's
 // items in `sets` and each item as an ordinary box state in `boxes`; an item always holds a photo, and a set without
@@ -143,19 +142,5 @@ test('removing a photo from the book removes the items that held it', () => {
   assert.deepEqual(after.boxes.hero, { params: {} });
   assert.equal('sets' in after.pages!.left!, false);
   assert.deepEqual(after.pages!.left!.boxes, {});
-  assert.equal(spreadSchema.safeParse(after).success, true);
-});
-
-test('a photo a sync merge removes takes the items that held it', () => {
-  const raw = structuredClone({ ...book([{ ...spread(), pages: { right: { definition: 'days', boxes: { 'phones-x': item('a') }, sets: { phones: ['phones-x'] } } } }]),
-    cover: { definition: 'c', params: {}, elements: {}, boxes: { hero: item('a') } } }) as Record<string, any>;
-  stripDeletedReferences(raw, { photos: new Set(['a', 'h']), texts: new Set(), files: new Set() });
-  const [after] = raw.spreads;
-  assert.deepEqual(after.sets, { phones: ['phones-b', 'phones-c'] });
-  assert.deepEqual(Object.keys(after.boxes), ['hero', 'phones-b', 'phones-c']);
-  assert.deepEqual(after.boxes.hero, { params: {} });
-  assert.equal('sets' in after.pages.right, false);
-  assert.deepEqual(after.pages.right.boxes, {});
-  assert.deepEqual(raw.cover.boxes.hero, { params: {} });
   assert.equal(spreadSchema.safeParse(after).success, true);
 });

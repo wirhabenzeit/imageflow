@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { controlLayout, layoutFields, matches, visibleControls } from '../src/controls';
 import type { ControlItem, ControlNode } from '../src/controls';
+import { withDefaultCover } from '../src/default-cover';
 import type { TemplateInfo } from '../src/desktop';
 import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
@@ -13,9 +14,9 @@ import { axisOptions, pickerAxes } from '../src/layouts';
 import { p, resolveParams } from '../src/parameters';
 import type { Parameters } from '../src/parameters';
 import { boxDeclaration } from '../src/photo-sets';
-import { coverInstance, photoIndexSchema, projectSchema } from '../src/project';
+import { coverInstance, projectSchema } from '../src/project';
 import type { PageSide, Project, SpreadState, Values } from '../src/project';
-import { applyProjectCommands } from '../src/project-commands';
+import { projectOperationSchema } from '../src/project-operations';
 import { capabilitiesFor } from '../src/runtime-exports';
 
 const format = formatSchema.parse({
@@ -218,8 +219,9 @@ test('the cover is a sheet of its own, with its layout\'s settings', () => {
   const none = inspectorModel(base, unsaved, select(coverInstance));
   assert.deepEqual([none.sheet.layout, none.sheet.problem, keys(section(none, 'layout').nodes)], ['wrap', undefined, ['tint', 'spine']]);
   const field = fieldsOf(section(none, 'layout').nodes)[0];
-  const applied = applyProjectCommands({ project: unsaved, photoIndex: photoIndexSchema.parse({}) }, base, [{ op: 'set_parameter', ...field.target, value: '#102030' }]);
-  assert.equal(fieldsOf(section(inspectorModel(base, applied.files.project, select(coverInstance)), 'layout').nodes)[0].value, '#102030');
+  const written = withDefaultCover(structuredClone(unsaved), base);
+  writeField(written, field.target, '#102030');
+  assert.equal(fieldsOf(section(inspectorModel(base, written, select(coverInstance)), 'layout').nodes)[0].value, '#102030');
   assert.equal(Object.hasOwn(unsaved, 'cover'), false, 'the project it was given is not changed');
   // A page named with the cover is not the cover's: its settings are read from the cover itself.
   assert.deepEqual(inspectorModel(base, book([story()]), select(coverInstance, { page: 'left' })).sheet, { id: coverInstance, cover: true, split: false, layout: 'wrap' });
@@ -469,7 +471,7 @@ test('a family\'s axes come from its picker: choice, choices, a component beside
   assert.equal(shown, 'n-l');
 });
 
-// Every field's address is a command the book accepts: change the value through it, rebuild, and the field shows it.
+// Every field's address is that of a command: change the value through it, rebuild, and the field shows it.
 const alternative = (field: FieldNode) => {
   const { param, value } = field;
   switch (param.type) {
@@ -485,7 +487,7 @@ const alternative = (field: FieldNode) => {
   }
 };
 
-test('every field target is a set_parameter address the book accepts', () => {
+test('every field target is a set_parameter address, and leads to the value the field shows', () => {
   const split = { id: 'sp', definition: 'story', params: {}, boxes: {}, elements: {}, split: true,
     pages: { left: { definition: 'plain', params: {}, boxes: {}, elements: {} }, right: { definition: 'story', params: {}, boxes: { hero: { params: {} } }, elements: {} } } };
   const info: TemplateInfo = { ...base, parameters: { ...document, ...everything }, controls: undefined };
@@ -503,8 +505,10 @@ test('every field target is a set_parameter address the book accepts', () => {
       for (const field of fieldsOf(nodes)) {
         const value = alternative(field);
         const operation = { op: 'set_parameter', ...field.target, value };
-        const result = applyProjectCommands({ project, photoIndex: photoIndexSchema.parse({ one: { path: 'one.jpg' } }) }, info, [operation]);
-        const rebuilt = inspectorModel(info, result.files.project, selection);
+        assert.equal(projectOperationSchema.safeParse(operation).error?.issues[0].message, undefined, JSON.stringify(operation));
+        const written = structuredClone(project);
+        writeField(written, field.target, value);
+        const rebuilt = inspectorModel(info, written, selection);
         const again = fieldsOf(section(rebuilt, id).nodes).find(({ target }) => JSON.stringify(target) === JSON.stringify(field.target));
         assert.ok(again, id + ' ' + JSON.stringify(field.target));
         assert.deepEqual(again.value, value, JSON.stringify(operation));

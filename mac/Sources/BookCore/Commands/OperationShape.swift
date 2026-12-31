@@ -1,4 +1,4 @@
-// The form of the operations (`projectOperationsSchema` of src/project-commands.ts, a zod schema). A batch is checked
+// The form of the operations (`projectOperationsSchema` of src/project-operations.ts, a zod schema). A batch is checked
 // whole before any of it runs. The first problem counts, in zod's words, because agents read them.
 
 /// Checks a value: what is wrong with it, or nil. A missing field is checked as nil.

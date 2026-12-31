@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The merge of two versions of a book as src/sync-merge.ts does it: the files byte for byte, and every word it shows.
+/// The merge of two versions of a book as src/sync-merge.ts of the Electron app did it: the files byte for byte, and every word it shows.
 final class MergeTests: XCTestCase {
     /// The first case of each kind, each order of the two sides for each file, and the first with each kind of conflict that a side wins.
     private func sample(_ family: Golden, _ sample: inout CaseSample) -> [JSON] {

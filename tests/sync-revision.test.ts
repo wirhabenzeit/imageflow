@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import { computeBookStateRevision } from '../src/book-revision';
 import { photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
 import type { PhotoIndex, Project } from '../src/project';
-import { mergeBookStates } from '../src/sync-merge';
 import { portableManifests, projectManifests, verifiedStateRevision } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
 import { registerLocatorKind } from '../src/source-locator';
@@ -12,9 +11,8 @@ import type { LocatorKind } from '../src/source-locator';
 
 /*
  * One book state has one revision on every path a sync takes it along (the Portugal book, 1 Dec): what a save writes and
- * a Mac reads back, the snapshot a push sends, what a pull writes on another Mac, and a merge commit and what applying
- * it writes. A path that derives a field differently (the format, which `withBookFormat` counts from the photo index
- * and `projectSchema` does not) leaves a commit no Mac can take. Every kind of source, at every book format.
+ * a Mac reads back, the snapshot a push sends, and what a pull writes on another Mac. A path that derives a field differently (the format, which `withBookFormat` counts from the photo index
+ * and `projectSchema` does not) leaves a commit no Mac can take. (Merges are the app's: mac/Tests/BookCoreTests/UnitTestReplayTests.swift.) Every kind of source, at every book format.
  */
 const schemas = { project: projectSchema, photos: photoIndexSchema };
 // A photo on a server every Mac reads itself (reach `online`), which no build has yet: its locator syncs whole.
@@ -90,19 +88,6 @@ test('a book state has one revision on every path a sync takes it along, for eve
         const pulled = written(blob, there);
         assert.equal(await revisionOf(pulled.project, pulled.photos), revision, 'pull: ' + name);
 
-        // Merge: each side changes a spread and the other Mac adds a photo of the same kind.
-        const local = plain(blob), remote = plain(blob);
-        (local.project as Raw).spreads[0].params = { ...(local.project as Raw).spreads[0].params, here: 1 };
-        (remote.project as Raw).spreads.at(-1)!.params = { ...(remote.project as Raw).spreads.at(-1)!.params, there: 1 };
-        (remote.photos as Record<string, unknown>).another = entry;
-        const merged = mergeBookStates({ base: { project: blob.project, photos: blob.photos, content }, local: { project: local.project, photos: local.photos, content },
-          remote: { project: remote.project, photos: remote.photos, content }, texts: {}, prefer: 'remote' });
-        assert.ok(merged.ok, 'merge: ' + name);
-        const mergedRevision = await computeBookStateRevision({ project: merged.project, photos: merged.photos, contentDigests: content });
-        const mergedBlob = { ...plain(portableManifests(merged.project, merged.photos)), content } as unknown as StateBlob;
-        assert.equal(await verifiedStateRevision(mergedBlob, { bookStateRevision: mergedRevision }, schemas), mergedRevision, 'merge commit: ' + name);
-        const applied = written(mergedBlob, there);
-        assert.equal(await revisionOf(applied.project, applied.photos), mergedRevision, 'merge applied: ' + name);
         checked++;
       }
     }

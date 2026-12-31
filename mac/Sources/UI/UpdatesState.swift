@@ -7,7 +7,7 @@ public enum UpdateChannel: String, CaseIterable, Sendable {
     public var title: String { rawValue.capitalized }
 }
 
-/// Updates of the app, for Settings, the app menu and the notice (`UpdateState` in src/updates.ts). The Mac app moves it (mac/Sources/Updates/AppUpdater.swift).
+/// Updates of the app, for Settings, the app menu and the notice (`UpdateState` of the Electron app). The Mac app moves it (mac/Sources/Updates/AppUpdater.swift).
 @MainActor @Observable
 public final class UpdatesState {
     public enum Phase: Equatable, Sendable {

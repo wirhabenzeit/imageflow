@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { advertisedSchemas, inlineSingleReferences, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpOutputSchemas, mcpToolName, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 import { parseActiveEditor } from '../src/mcp-results';
-import { projectOperationNames, projectOperationSchema } from '../src/project-commands';
+import { projectOperationNames, projectOperationSchema } from '../src/project-operations';
 
 type JsonSchema = { description?: string; const?: unknown; properties?: Record<string, JsonSchema>; items?: JsonSchema; anyOf?: JsonSchema[];
   oneOf?: JsonSchema[]; allOf?: JsonSchema[]; additionalProperties?: JsonSchema | boolean };
