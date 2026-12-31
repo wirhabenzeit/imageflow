@@ -3,6 +3,11 @@ import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import WebKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// The page of the editor, or of a presentation, in a web view: what it loads and where it may go, and the transport of its `PageChannel`. The view around it, with its zoom, keys and
 /// touches, is each platform's own.
@@ -10,6 +15,14 @@ import WebKit
 public final class WebEditorPage: NSObject {
     public let web: WKWebView
     private weak var channel: PageChannel?
+    /// Pixels for a point of the screen.
+    static var screenScale: Double {
+        #if os(macOS)
+        Double(NSScreen.main?.backingScaleFactor ?? 2)
+        #else
+        Double(UITraitCollection.current.displayScale)
+        #endif
+    }
     private let rule: NavigationRule, page: URL?
     private var gate: WebGate!, starting: Task<Void, Never>?
     private var isClosed = false
@@ -23,6 +36,9 @@ public final class WebEditorPage: NSObject {
         let configuration = WebPages.configuration(WebSchemes(answer)), content = configuration.userContentController
         // `webkit.messageHandlers` is there in every frame, also in those of a template: `isMainFrame` below tells who speaks, and the channel's secret.
         content.addUserScript(WKUserScript(source: "window.__imageflowToApp = (text) => webkit.messageHandlers.imageflow.postMessage(text);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // WebKit counts the zoom of the page in, and the canvas zooms the page (`WebSheetView`). A sheet is drawn for the pixels of the screen, as in the embedded Chromium: with another number
+        // at each zoom, none of the pictures that its preview has drawn, as its maps, would fit, and each would be drawn anew as the sheet opens.
+        content.addUserScript(WKUserScript(source: "Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => \(Self.screenScale) });", injectionTime: .atDocumentStart, forMainFrameOnly: false))
         // In a world of its own, which no page sees.
         content.addUserScript(WKUserScript(source: "addEventListener('beforeinput', () => webkit.messageHandlers.input.postMessage(null), true);", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         // The field of a text is in a frame of the template's own, which loads after the click that opens it. A frame of another origin that asks for the keys itself then gets none:

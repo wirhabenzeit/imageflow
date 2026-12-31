@@ -262,6 +262,13 @@ final class WebPagesTests: XCTestCase {
         XCTAssertEqual(asked.value, "hi", asked.message ?? "")
     }
 
+    func testStylesWrapEvenly() {
+        func wrapped(_ styles: String) -> String { String(decoding: WebPages.evenlyWrapped(Data(styles.utf8)), as: UTF8.self) }
+        XCTAssertEqual(wrapped("p{text-wrap:pretty}h1{ text-wrap-style : pretty !important; color: red }"), "p{text-wrap:auto}h1{ text-wrap-style : auto !important; color: red }")
+        XCTAssertEqual(wrapped("p { text-wrap: wrap pretty }"), "p { text-wrap: wrap auto }")
+        for same in [".pretty { text-wrap: balance }", "p { text-wrap: nowrap } .pretty { color: red }", "p::before { content: 'pretty' }"] { XCTAssertEqual(wrapped(same), same) }
+    }
+
     #if os(macOS)
     // MARK: A sheet of the canvas
 
@@ -269,6 +276,7 @@ final class WebPagesTests: XCTestCase {
     private func sheet(_ body: String, height: CGFloat = 400) async throws -> (window: NSWindow, view: WebSheetView) {
         let editor = PageOrigins.app.editor + "/"
         let view = WebSheetView(frame: NSRect(x: 0, y: 0, width: 600, height: height), url: editor, frames: PageOrigins.app.render + "/", sites: nil, channel: PageChannel(log: { _ in }), answer: { url, _ in
+            if url.hasSuffix("/template.css") { return HiddenPageResponse(status: 200, headers: ["content-type": "text/css"], body: Data("#text { text-wrap: pretty }".utf8)) }
             // Neither the page nor a sheet scrolls (render.css): scroll bars that are always shown, as with a mouse and on the Macs that run the checks, would take from their width.
             let own = "<!doctype html><style>html { overflow: hidden } body { margin: 0; font: 17px/1.4 Georgia } iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }</style>"
             return HiddenPageResponse(status: 200, headers: ["content-type": "text/html"], body: Data((own + (url == editor ? "<iframe src='\(Self.page)'></iframe><script>addEventListener('message', ({ data }) => { window.said = data; })</script>" : body)).utf8))
@@ -298,7 +306,8 @@ final class WebPagesTests: XCTestCase {
 
     /// Whatever the zoom of the canvas, the page is as wide as its sheet, and its lines break at the same words.
     func testASheetIsLaidOutTheSameAtEveryZoom() async throws {
-        let body = "<div id=text style='width: 437px'>\(Self.words)</div><script>const t = document.querySelector('#text').firstChild, r = document.createRange();"
+        // The styles of the template ask for `text-wrap: pretty`, with which WebKit breaks the lines at other words at each zoom (`WebPages.evenlyWrapped`).
+        let body = "<link rel=stylesheet href='/template.css'><div id=text style='width: 437px'>\(Self.words)</div><script>const t = document.querySelector('#text').firstChild, r = document.createRange();"
             + "function lines() { let last, all = []; for (let i = 0; i < t.length; i++) { if (t.data[i - 1] !== ' ') continue; r.setStart(t, i); r.setEnd(t, i + 1); const y = r.getBoundingClientRect().top; if (last !== undefined && y - last > 5) all.push(i); last = y; } return all.join(' '); }"
             + "setInterval(() => parent.postMessage([innerWidth, innerHeight, Math.round(devicePixelRatio * 100) / 100, lines(), Math.round(document.documentElement.getBoundingClientRect().width * 100) / 100].join('|'), '*'), 40)</script>"
         let (window, view) = try await sheet(body)
@@ -326,11 +335,101 @@ final class WebPagesTests: XCTestCase {
             sizes.insert(parts[0] + ", " + parts[4])
             // In whole points, cut off.
             XCTAssertEqual(height + 0.5, 604, accuracy: view.slack + 0.5)
+            // The pictures of a sheet, as its maps, are kept by it: with another number at each zoom every one would be drawn anew.
+            XCTAssertEqual(Double(parts[2]), WebEditorPage.screenScale)
             lines.insert(parts[3])
             report.append("\(width) × \(scale)\(WebSheetView.leastZoom == least ? "" : ", shrunk"): " + parts.joined(separator: "|"))
         }
         XCTAssertEqual(sizes, ["1200, 1200"], report.joined(separator: "\n"))
         XCTAssertEqual(lines.count, 1, report.joined(separator: "\n"))
+    }
+
+    /// The drawing of before stays, stretched, until the page is drawn at the new zoom: else it is there for some frames in the wrong size.
+    func testAZoomIsCoveredUntilThePageIsDrawn() async throws {
+        let (window, view) = try await sheet("<body style='background: linear-gradient(90deg, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%)'><script>parent.postMessage('here', '*')</script>")
+        defer { view.page.close(); window.close() }
+        window.orderFrontRegardless()
+        view.fit(scale: 1)
+        _ = try await said(view) { $0 == "here" }
+        try await Task.sleep(for: .milliseconds(300))
+        let web = view.page.web
+        /// Every change of the zoom that comes within the time, and whether it was covered; and whether the page is bare again at the end.
+        func changes(for time: Duration) async throws -> [Bool] {
+            var zoom = web.pageZoom, covered: [Bool] = []
+            let seen = web.observe(\.pageZoom) { web, _ in MainActor.assumeIsolated {
+                if web.pageZoom != zoom { covered.append(view.cover != nil) }
+                zoom = web.pageZoom
+            } }
+            defer { seen.invalidate() }
+            let end = ContinuousClock.now + time
+            while ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+            return covered
+        }
+        for scale in [1.4, 0.9] as [CGFloat] {
+            let before = web.pageZoom
+            view.fit(scale: scale)
+            XCTAssertEqual(web.pageZoom, before, "not while the zoom may still move")
+            // The canvas lays itself out again.
+            view.fit(scale: scale)
+            let covered = try await changes(for: .milliseconds(1500))
+            XCTAssertEqual(covered, [true], "to \(scale)")
+            XCTAssertNil(view.cover)
+            XCTAssertNotEqual(web.pageZoom, before)
+        }
+        // Zoomed on before the redraw is done: it ends at the last zoom, with nothing over the page.
+        view.fit(scale: 1.6)
+        try await Task.sleep(for: .milliseconds(95))
+        view.fit(scale: 1.2)
+        _ = try await changes(for: .milliseconds(2000))
+        XCTAssertNil(view.cover)
+        let backing = window.backingScaleFactor
+        XCTAssertEqual(web.pageZoom, max(WebSheetView.leastZoom, 1.2 * 600 / 1200 / backing), accuracy: 0.001)
+        // A WebKit that does not answer in time holds nothing up.
+        let patience = WebSheetView.patience
+        defer { WebSheetView.patience = patience }
+        WebSheetView.patience = 0
+        view.fit(scale: 2)
+        _ = try await changes(for: .milliseconds(1000))
+        XCTAssertNil(view.cover)
+        XCTAssertEqual(web.pageZoom, max(WebSheetView.leastZoom, 2 * 600 / 1200 / backing), accuracy: 0.001)
+    }
+
+    /// The canvas keeps its preview of a sheet until the page is drawn: it says that a sheet is open before WebKit shows it, and was white for a moment.
+    func testASheetIsShownOnlyOnceItIsDrawn() async throws {
+        let (window, view) = try await sheet("<script>parent.postMessage('here', '*')</script>")
+        defer { view.page.close(); window.close() }
+        window.orderFrontRegardless()
+        view.fit(scale: 1)
+        _ = try await said(view) { $0 == "here" }
+        XCTAssertFalse(view.isWaitingToShow, "one that nobody hid, as a presentation, is there from the start")
+        let web = view.page.web, lens = try XCTUnwrap(web.superview)
+        func shown(within time: Duration) async throws -> Bool {
+            let end = ContinuousClock.now + time
+            while lens.alphaValue == 0, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+            return lens.alphaValue == 1
+        }
+        view.setShown(false)
+        XCTAssertEqual(lens.alphaValue, 0)
+        // A page that takes long to draw what it has now.
+        _ = try await view.page.evaluate("void requestAnimationFrame(() => { const end = performance.now() + 300; while (performance.now() < end); window.drawn = true; })")
+        view.setShown(true)
+        XCTAssertTrue(view.isWaitingToShow)
+        let soon = try await shown(within: .milliseconds(3000))
+        XCTAssertTrue(soon)
+        // Hidden again before it was drawn: the wait of before shows nothing.
+        view.setShown(false)
+        view.setShown(true)
+        view.setShown(false)
+        let never = try await shown(within: .milliseconds(1300))
+        XCTAssertFalse(never)
+        // The canvas is zoomed while it is hidden and while it waits: it comes at that zoom, with nothing over it.
+        view.fit(scale: 1.5)
+        view.setShown(true)
+        let zoomed = try await shown(within: .milliseconds(3000))
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertTrue(zoomed)
+        XCTAssertNil(view.cover)
+        XCTAssertEqual(web.pageZoom, max(WebSheetView.leastZoom, 1.5 * 600 / 1200 / window.backingScaleFactor), accuracy: 0.001)
     }
 
     /// A click lands where the canvas shows it, and what is typed is undone in the text, not in the book.
