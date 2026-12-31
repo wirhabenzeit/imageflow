@@ -1,3 +1,4 @@
+import ImageFlowBookCore
 import Observation
 
 /// The sidebar of a book: its header, its settings, its sheets, and what can be done with the selected ones. The window makes the edits: it is told of them, and gives the sidebar the
@@ -16,13 +17,13 @@ public final class SidebarModel {
     /// Check This Spread, in the menu of a sheet with findings.
     public var onCheck: ((String) -> Void)?
     /// What a selection of several spreads can do, by their IDs. Without it one sheet is selected at a time.
-    public var groupActions: ((Set<String>) -> SidebarSheetActions)? { didSet { list.selectsSeveral = groupActions != nil } }
+    public var groupActions: ((Set<String>) -> SheetList.Actions)? { didSet { list.selectsSeveral = groupActions != nil } }
 
     /// The copies of several spreads become the selection once they are listed.
     public var selectsNewSheets = false
     /// Those copies, until the window shows one of them.
     private var added: Set<String> = []
-    private var state: SidebarState?
+    private var state: SheetList?
 
     public init() {
         header.perform = { [weak self] in self?.run($0.command) }
@@ -53,36 +54,32 @@ public final class SidebarModel {
     }
 
     /// `items`: the previews of the sheets. `selection`: the sheet that the window shows.
-    public func update(items: [SheetItem], state: SidebarState, selection: Int) {
+    public func update(items: [SheetItem], state: SheetList, selection: Int) {
         if selectsNewSheets, let old = self.state?.ids, state.ids != old {
             selectsNewSheets = false
             added = Set(state.ids).subtracting(old)
         }
         self.state = state
-        let sheets = zip(state.ids, items).enumerated().map { index, sheet in
-            let (id, item) = sheet, isCover = id == ".cover", label = state.label(at: index), name = isCover ? "Cover" : "Sheet \(index + 1)"
-            func allows(_ list: [Bool]) -> Bool { !isCover && list.indices.contains(index) && list[index] }
-            return SheetListModel.Sheet(id: id, item: item, pages: label.map(\.pages).flatMap { $0.isEmpty ? nil : $0 } ?? name, name: label?.name ?? "",
-                                        isMovable: allows(state.movable), isSwappable: allows(state.swappable))
-        }
+        let sheets = zip(state.rows, items).map { SheetListModel.Sheet(id: $0.id.text, item: $1, pages: $0.pages, name: $0.name, isMovable: $0.isMovable, isSwappable: $0.canSwapPages) }
         list.show(sheets, shows: selection, added: added)
         if !added.isEmpty, added.isSubset(of: list.selection) { added = [] }
-        header.title = state.book?.title ?? ""
-        header.counts = state.book.map { "\($0.pages) pages · \($0.spreads) spreads" } ?? (sheets.isEmpty ? "" : "\(sheets.count) sheets")
+        header.title = state.title
+        header.counts = state == SheetList() ? "" : "\(state.pageCount) pages · \(state.spreadCount) spreads"
         refreshActions()
     }
 
     // MARK: - What can be done
 
     /// With this sheet, or with the selection it is part of.
-    private func actions(for index: Int?) -> SidebarSheetActions {
-        guard let index, list.sheets.indices.contains(index), let own = state?.actions(at: index) else { return .none }
-        guard list.isGroup, list.selection.contains(list.sheets[index].id), let group = groupActions?(list.selection) else { return own }
+    private func actions(for index: Int?) -> SheetList.Actions {
+        guard let index, list.sheets.indices.contains(index), let own = state?.rows[index].actions else { return .init() }
+        guard list.isGroup, list.selection.contains(list.sheets[index].id), var group = groupActions?(list.selection) else { return own }
         // A new spread goes behind the one sheet that is shown.
-        return SidebarSheetActions(add: own.add, duplicate: group.duplicate, delete: group.delete, up: group.up, down: group.down, start: group.start, end: group.end)
+        group.add = own.add
+        return group
     }
     private func refreshActions() {
-        var next = actions(for: list.currentIndex).availability
+        var next = actions(for: list.currentIndex)
         // The first spread of a book is behind none.
         if state?.isWithoutSpreads == true { next.add = true }
         if next != header.actions { header.actions = next }
@@ -128,9 +125,9 @@ public final class SidebarModel {
                     item("Move Up", .moveUp, can.up), item("Move Down", .moveDown, can.down),
                     item("Move to Start", .moveToStart, can.start), item("Move to End", .moveToEnd, can.end)]
         if sheet.isSwappable, !isGroup { menu.append(item("Swap Pages", .swapPages, true)) }
-        if let layouts = state?.layouts(at: index), layouts.choices.count > 1, !isGroup {
-            menu += [.separator, .submenu("Change Layout", layouts.choices.map { choice in
-                .item(choice.label, isChecked: choice.id == layouts.current) { [weak self] in self?.run(.chooseLayout(choice.id), on: [sheet.id]) }
+        if let row = state?.rows[index], row.layoutChoices.count > 1, !isGroup {
+            menu += [.separator, .submenu("Change Layout", row.layoutChoices.map { choice in
+                .item(choice.label, isChecked: choice.id == row.layout) { [weak self] in self?.run(.chooseLayout(choice.id), on: [sheet.id]) }
             })]
         }
         if list.marks[sheet.id] != nil { menu += [.separator, .item("Check This Spread") { [weak self] in self?.onCheck?(sheet.id) }] }

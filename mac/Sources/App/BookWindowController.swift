@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAppSupport
+import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowBookPages
 import ImageFlowLocations
@@ -666,7 +667,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows other sheets in the sidebar and on the canvas. One that stays keeps its preview, wherever it is now, and a live editor its sheet; one that is new gets a placeholder.
     /// `dirty`: the sheets to draw again, nil for all. `placeholder`: how large one is, also in a canvas that is still empty; else as the first sheet there.
-    func arrange(_ next: SidebarState, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
+    func arrange(_ next: SheetList, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
         let ids = sidebar.state?.ids ?? [], sheets = canvas.document.sheets
         let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
         let moved = ids != next.ids

@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowUI
 
 /// Which commands an asset and a spread have, whatever menu, key or action asks.
@@ -118,22 +119,23 @@ final class CommandRulesTests: XCTestCase {
     private static let all: [SpreadCommand] = [.newSpread, .duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages]
 
     /// The cover, two spreads and a closing page, which stays where it is.
-    private let state = SidebarState(
-        ids: [".cover", "a", "b", "end"], movable: [false, true, true, false], swappable: [false, true, false, false],
-        actions: [
-            .none,
-            .init(add: true, duplicate: true, delete: true, up: false, down: true, start: false, end: true),
-            .init(add: true, duplicate: true, delete: true, up: true, down: false, start: true, end: false),
-            .init(add: false, duplicate: false, delete: true, up: false, down: false, start: false, end: false),
-        ],
-        layouts: [.none, .init(current: "grid", choices: [.init(id: "grid", label: "Grid"), .init(id: "wide", label: "Wide")]), .none, .none])
+    private let state = SheetList(rows: [
+        row(".cover"),
+        .init(id: "a", pages: "1–2", name: "", isMovable: true, canSwapPages: true, actions: .init(add: true, duplicate: true, delete: true, down: true, end: true),
+              layout: "grid", layoutChoices: [.init(id: "grid", label: "Grid"), .init(id: "wide", label: "Wide")]),
+        row("b", isMovable: true, .init(add: true, duplicate: true, delete: true, up: true, start: true)),
+        row("end", .init(delete: true)),
+    ])
+    private static func row(_ id: String, isMovable: Bool = false, _ actions: SheetList.Actions = .init()) -> SheetList.Row {
+        .init(id: ExactString(id), pages: "", name: "", isMovable: isMovable, canSwapPages: false, actions: actions)
+    }
 
-    private func context(_ state: SidebarState?, acceptsEdits: Bool = true) -> SpreadCommandContext {
+    private func context(_ state: SheetList?, acceptsEdits: Bool = true) -> SpreadCommandContext {
         .init(state, acceptsEdits: acceptsEdits) { ids in
-            ids == ["a", "b"] ? .init(add: false, duplicate: true, delete: true, up: false, down: false, start: false, end: false) : .none
+            ids == ["a", "b"] ? .init(duplicate: true, delete: true) : .init()
         }
     }
-    private func allowed(_ ids: [String], of commands: [SpreadCommand] = all, _ state: SidebarState? = nil, acceptsEdits: Bool = true) -> [SpreadCommand] {
+    private func allowed(_ ids: [String], of commands: [SpreadCommand] = all, _ state: SheetList? = nil, acceptsEdits: Bool = true) -> [SpreadCommand] {
         commands.filter { SpreadCommandRules.allows($0, on: ids, in: context(state ?? self.state, acceptsEdits: acceptsEdits)) }
     }
 
@@ -166,12 +168,12 @@ final class CommandRulesTests: XCTestCase {
 
     func testTheCoverIsHiddenInABookForReadingOnlyToo() {
         XCTAssertEqual(allowed([], of: [.toggleCover], acceptsEdits: false), [.toggleCover])
-        XCTAssertEqual(allowed([], of: [.toggleCover], SidebarState(ids: ["a"], movable: [true], swappable: [false])), [])
+        XCTAssertEqual(allowed([], of: [.toggleCover], SheetList(rows: [Self.row("a", isMovable: true)])), [])
     }
 
     func testABookWithoutSpreadsGetsItsFirst() {
         for ids in [[], [".cover"]] {
-            let empty = SidebarState(ids: ids, movable: ids.map { _ in false }, swappable: ids.map { _ in false })
+            let empty = SheetList(rows: ids.map { Self.row($0) })
             XCTAssertEqual(allowed(ids, empty), [.newSpread])
             XCTAssertEqual(allowed(ids, empty, acceptsEdits: false), [])
             XCTAssertEqual(allowed([], empty), [.newSpread], "behind none")
@@ -182,13 +184,12 @@ final class CommandRulesTests: XCTestCase {
 
     /// The menu was opened, or the drag begun, before the book became another one.
     func testACommandForABookThatChangedMeanwhile() {
-        let without = SidebarState(ids: [".cover", "b", "end"], movable: [false, true, false], swappable: [false, false, false],
-                                   actions: [.none, .init(add: true, duplicate: true, delete: true, up: false, down: false, start: false, end: false), .none])
+        let without = SheetList(rows: [Self.row(".cover"), Self.row("b", isMovable: true, .init(add: true, duplicate: true, delete: true)), Self.row("end")])
         XCTAssertEqual(allowed(["a"], without), [], "the spread is gone, and no other is taken for it")
         XCTAssertEqual(allowed(["a", "b"], without), [])
         XCTAssertEqual(allowed(["b"], without), [.newSpread, .duplicate, .delete], "it cannot move any more")
         // A drag is to a place behind another spread, wherever that is by now.
-        let long = SidebarState(ids: ["c", "a", "b", "d"], movable: Array(repeating: true, count: 4), swappable: Array(repeating: false, count: 4))
+        let long = SheetList(rows: ["c", "a", "b", "d"].map { Self.row($0, isMovable: true) })
         func moves(_ id: String, _ other: String?) -> Bool { SpreadCommandRules.allows(.move(after: other), on: [id], in: context(long)) }
         XCTAssertEqual([moves("a", "d"), moves("a", nil), moves("d", "c")], [true, true, true])
         XCTAssertEqual([moves("a", "c"), moves("c", nil), moves("a", "a")], [false, false, false], "it is there already")
@@ -197,11 +198,10 @@ final class CommandRulesTests: XCTestCase {
 
     @MainActor
     func testSidebarDeleteSpreadMenuCapturesSpreadIDAcrossInterveningRemovalAndReorder() throws {
-        func sheets(_ ids: [String]) -> ([SheetItem], SidebarState) {
+        func sheets(_ ids: [String]) -> ([SheetItem], SheetList) {
             let items = ids.map { SheetItem(url: URL(fileURLWithPath: "/tmp/\($0).png")) }
-            let acts = ids.map { _ in SidebarSheetActions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true) }
-            let state = SidebarState(ids: ids, movable: ids.map { _ in true }, swappable: ids.map { _ in false }, actions: acts)
-            return (items, state)
+            let all = SheetList.Actions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
+            return (items, SheetList(rows: ids.map { Self.row($0, isMovable: true, all) }))
         }
         let model = SidebarModel()
         var ran: [(SpreadCommand, [String])] = []

@@ -270,7 +270,7 @@ extension BookWindowController {
     /// The book is drawn for the first time in this window.
     func showFirst(_ sheets: ShownSheets?) {
         shownSheets = sheets
-        sidebar.accept(sheets?.state ?? SidebarState(ids: [], movable: [], swappable: []))
+        sidebar.accept(sheets?.state ?? SheetList())
         followPage()
         findPreviews()
         currentRevision = panels.drawing?.id
@@ -400,8 +400,8 @@ extension BookWindowController {
         case .moveUp: move(sheet, to: place - 1, state)
         case .moveDown: move(sheet, to: place + 1, state)
         // The first and the last spread may have to stay where they are.
-        case .moveToStart: move(sheet, to: state.movable.firstIndex(of: true) ?? place, state)
-        case .moveToEnd: move(sheet, to: state.movable.lastIndex(of: true) ?? place, state)
+        case .moveToStart: move(sheet, to: state.rows.firstIndex(where: \.isMovable) ?? place, state)
+        case .moveToEnd: move(sheet, to: state.rows.lastIndex(where: \.isMovable) ?? place, state)
         case .newSpread, .duplicate, .delete, .swapPages: change(command, sheet)
         case .chooseLayout, .toggleCover: refuseUnsupported()
         }
@@ -478,12 +478,12 @@ extension BookWindowController {
             }
         }
     }
-    private func move(_ sheet: String, to target: Int, _ state: SidebarState) {
+    private func move(_ sheet: String, to target: Int, _ state: SheetList) {
         let others = state.ids.filter { $0 != sheet }
         guard target == 0 || others.indices.contains(target - 1) else { return sidebar.sync() }
         move(sheet, after: target > 0 ? others[target - 1] : nil, state)
     }
-    private func move(_ id: String, after previous: String?, _ state: SidebarState) {
+    private func move(_ id: String, after previous: String?, _ state: SheetList) {
         guard previous != state.ids.firstIndex(of: id).flatMap({ $0 > 0 ? state.ids[$0 - 1] : nil }) else { return sidebar.sync() }
         guard id != coverID.text, !(previous == nil && state.ids.first == coverID.text) else { return refuseUnsupported() }
         sheetToSelect = id

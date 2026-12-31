@@ -1,3 +1,5 @@
+import ImageFlowBookCore
+
 // Which commands a book takes for an asset or a spread, and for which of those that are chosen. Every menu, toolbar, key and accessibility action asks here twice: as it offers a
 // command, and again as the command is chosen, since the book may be another one by then.
 
@@ -130,12 +132,12 @@ public enum SpreadCommand: Hashable, Sendable {
 
 /// The book as its window has it now.
 public struct SpreadCommandContext {
-    public let state: SidebarState?
+    public let state: SheetList?
     public let acceptsEdits: Bool
     /// What several spreads can do together (`SidebarModel.groupActions`).
-    public let groupActions: ((Set<String>) -> SidebarSheetActions)?
+    public let groupActions: ((Set<String>) -> SheetList.Actions)?
 
-    public init(_ state: SidebarState?, acceptsEdits: Bool, groupActions: ((Set<String>) -> SidebarSheetActions)? = nil) {
+    public init(_ state: SheetList?, acceptsEdits: Bool, groupActions: ((Set<String>) -> SheetList.Actions)? = nil) {
         (self.state, self.acceptsEdits, self.groupActions) = (state, acceptsEdits, groupActions)
     }
 }
@@ -154,9 +156,9 @@ public enum SpreadCommandRules {
 
         switch command {
         case .move(let other): return self.place(of: sheets[0], after: other, in: state.ids).map { canMove(from: place, to: $0, state) } ?? false
-        case .swapPages: return state.swappable.indices.contains(place) && state.swappable[place]
-        case .chooseLayout(let layout): return state.layouts(at: place).choices.contains { $0.id == layout }
-        default: return allows(command, state.actions(at: place))
+        case .swapPages: return state.rows[place].canSwapPages
+        case .chooseLayout(let layout): return state.rows[place].layoutChoices.contains { $0.id == layout }
+        default: return allows(command, state.rows[place].actions)
         }
     }
 
@@ -172,7 +174,7 @@ public enum SpreadCommandRules {
         return other == sheet ? nil : ids.firstIndex(of: other).map { $0 < from ? $0 + 1 : $0 }
     }
 
-    private static func allows(_ command: SpreadCommand, _ actions: SidebarSheetActions) -> Bool {
+    private static func allows(_ command: SpreadCommand, _ actions: SheetList.Actions) -> Bool {
         switch command {
         case .newSpread: actions.add
         case .duplicate: actions.duplicate
@@ -186,10 +188,10 @@ public enum SpreadCommandRules {
     }
 
     /// None that has to stay where it is may be in the way.
-    private static func canMove(from place: Int, to target: Int, _ state: SidebarState) -> Bool {
-        guard state.ids.indices.contains(target), target != place else { return false }
-        if target == place - 1, state.actions(at: place).up { return true }
-        if target == place + 1, state.actions(at: place).down { return true }
-        return (min(place, target)...max(place, target)).allSatisfy { state.movable.indices.contains($0) && state.movable[$0] }
+    private static func canMove(from place: Int, to target: Int, _ state: SheetList) -> Bool {
+        guard state.rows.indices.contains(target), target != place else { return false }
+        if target == place - 1, state.rows[place].actions.up { return true }
+        if target == place + 1, state.rows[place].actions.down { return true }
+        return (min(place, target)...max(place, target)).allSatisfy { state.rows[$0].isMovable }
     }
 }

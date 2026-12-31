@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 import ImageFlowMacViews
 import ImageFlowPageChannel
 import ImageFlowUI
@@ -75,27 +76,24 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         return (count, count > 1 && ids.indices.contains(index) && sheets?.split.contains(ids[index]) == true)
     }
 
-    private func caption(of index: Int, _ id: String, mark: BookCheckRow.Level?) -> SheetCaption {
-        let labels = book.sidebar.state?.labels ?? []
-        let label = labels.indices.contains(index) ? labels[index] : nil
+    private func caption(of index: Int, _ row: SheetList.Row, mark: BookCheckRow.Level?) -> SheetCaption {
         let pages = pages(of: index)
         let symbol = pages.split ? ("rectangle.split.2x1", "Two page layouts") : pages.count > 1 ? ("rectangle", "Spread layout") : ("rectangle.portrait", "Single page")
-        if id == ".cover" {
-            return SheetCaption(title: coverLabel ?? ["Cover", label?.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), mark: mark)
+        if row.id == coverID {
+            return SheetCaption(title: coverLabel ?? ["Cover", row.name].filter { !$0.isEmpty }.joined(separator: " · "), mark: mark)
         }
-        let number = label?.pages ?? ""
-        let title = [number.isEmpty ? "" : (number.contains("–") ? "Pages " : "Page ") + number, label?.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let title = [(row.pages.contains("–") ? "Pages " : "Page ") + row.pages, row.name].filter { !$0.isEmpty }.joined(separator: " · ")
         return SheetCaption(title: title, mark: mark, symbol: book.shownSheets == nil ? nil : symbol.0, symbolName: symbol.1)
     }
 
     /// With every change of what the window shows.
     func refresh() {
-        let document = canvas.document, ids = ids
-        if ids.count != document.sheets.count { return }
+        let document = canvas.document, rows = book.sidebar.state?.rows ?? []
+        if rows.count != document.sheets.count { return }
         let marks = book.jobs.rows.marks
-        let captions = ids.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element]) }
+        let captions = rows.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element.id.text]) }
         document.captions = captions
-        document.coverIndex = ids.firstIndex(of: ".cover")
+        document.coverIndex = rows.firstIndex { $0.id == coverID }
         // A cover that is chosen is shown, as in the Electron app.
         if shownRequested != book.requested {
             shownRequested = book.requested

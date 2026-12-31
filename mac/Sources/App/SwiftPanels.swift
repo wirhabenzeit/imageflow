@@ -64,10 +64,11 @@ final class SwiftPanels: BookPanels {
     // MARK: The sheets
 
     func sheets() async throws -> ShownSheets {
-        let (list, facts, number, revision) = try await queue.sheets()
+        var (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
-        return ShownSheets(number: number, revision: revision, state: SidebarState(list, names: names.names(of: rows, revision: revision.id)), info: BookInfo(facts),
-                           pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)), selections: list.selections)
+        for (at, name) in names.names(of: rows, revision: revision.id).enumerated() { list.rows[at].name = name }
+        return ShownSheets(number: number, revision: revision, state: list, info: BookInfo(facts),
+                           pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)))
     }
 
     // MARK: The layout picker

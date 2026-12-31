@@ -61,7 +61,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "the order of before") { ids(book) == before }
             assertSame(try project(of: folder), start, what)
         }
-        let movable = try XCTUnwrap(book.sidebar.state).movable
+        let movable = try XCTUnwrap(book.sidebar.state).rows.map(\.isMovable)
         try await moved("a drag down", to: sheet + 2) { book.ask(.move(after: before[sheet + 2]), sheet) }
         try await select("coast", book)
         try await moved("to the start", to: try XCTUnwrap(movable.firstIndex(of: true))) { book.ask(.moveToStart, sheet) }
@@ -79,8 +79,8 @@ final class DocumentEditsAppTests: AppTestCase {
         let (folder, document, book) = try await openBook(), start = try project(of: folder), before = try spread("arriving", folder)
         try await select("arriving", book)
         let sheet = book.requested
-        XCTAssertEqual(book.sidebar.state?.swappable[sheet], true)
-        XCTAssertEqual(book.sidebar.state?.swappable[try XCTUnwrap(ids(book).firstIndex(of: "coast"))], false, "One layout for the whole spread")
+        XCTAssertEqual(book.sidebar.state?.rows[sheet].canSwapPages, true)
+        XCTAssertEqual(book.sidebar.state?.rows[try XCTUnwrap(ids(book).firstIndex(of: "coast"))].canSwapPages, false, "One layout for the whole spread")
         try await edit("swap", document) { book.ask(.swapPages, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Pages swapped")
         let old = try XCTUnwrap(before["pages"] as? [String: Any]), new = try XCTUnwrap(spread("arriving", folder)["pages"] as? [String: Any])
@@ -152,7 +152,7 @@ final class DocumentEditsAppTests: AppTestCase {
         XCTAssertEqual(before.first, ".cover")
         try await select(".cover", book)
         for command in [.duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages] as [SpreadCommand] { XCTAssertFalse(book.allows(command), "\(command)") }
-        XCTAssertEqual(book.sidebar.state?.movable.first, false)
+        XCTAssertEqual(book.sidebar.state?.rows.first?.isMovable, false)
         _ = try await setting("frontFlapText", book)
         try await edit("flap text", document) { set("frontFlapText", .text("On the flap"), book) }
         XCTAssertEqual(document.editing.undoLabel, "Front flap text updated")

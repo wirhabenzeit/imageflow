@@ -67,8 +67,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     func refresh() {
         let jobs = book.jobs
         state.update(rows: jobs.rows, checking: jobs.checking, hasReport: jobs.report != nil)
-        let sidebar = book.sidebar.state
-        let numbers = Dictionary(zip(sidebar?.ids ?? [], (sidebar?.labels ?? []).map(\.pages)), uniquingKeysWith: { first, _ in first })
+        let numbers = Dictionary((book.sidebar.state?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
         if state.pageNumbers != numbers { state.pageNumbers = numbers }
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }

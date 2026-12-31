@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowBookCore
 @testable import ImageFlowUI
 import XCTest
 
@@ -8,7 +9,7 @@ final class SheetListModelTests: XCTestCase {
     private var sidebar: SidebarModel!
     private var list: SheetListModel { sidebar.list }
     private var chosen: [Int] = [], moved: [String] = [], swapped: [String] = [], grouped: [String] = []
-    private let all = SidebarSheetActions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
+    private let all = SheetList.Actions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
 
     override func setUp() async throws {
         sidebar = SidebarModel()
@@ -28,8 +29,10 @@ final class SheetListModelTests: XCTestCase {
 
     /// The cover and sheets of one letter each. A capital one has to stay where it is.
     private func show(_ letters: String, selected: Int = 0) {
-        let ids = [".cover"] + letters.map(String.init), count = ids.count
-        let state = SidebarState(ids: ids, movable: ids.map { $0 == $0.lowercased() }, swappable: Array(repeating: true, count: count), actions: Array(repeating: all, count: count))
+        let ids = [".cover"] + letters.map(String.init)
+        let state = SheetList(rows: ids.enumerated().map { at, id in
+            .init(id: ExactString(id), pages: at == 0 ? "Cover" : "\(at)", name: "", isMovable: at > 0 && id == id.lowercased(), canSwapPages: at > 0, actions: all)
+        })
         sidebar.update(items: ids.map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 3, height: 2)) }, state: state, selection: selected)
     }
     private var selected: String { list.selectedIDs.joined() }

@@ -240,7 +240,7 @@ final class DocumentSync {
     /// As the window calls its sheets and assets, and the template its fields. What only the other version has goes by that one.
     private func names(for divergence: SyncDivergence) async -> ConflictNames? {
         guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
-        let sheets = window.sidebar.state.map { Dictionary(zip($0.ids, ($0.labels ?? []).map(\.name)), uniquingKeysWith: { first, _ in first }) }
+        let sheets = window.sidebar.state.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
         let sources = Dictionary((window.assets?.items ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources,
                              facts: [divergence.facts] + divergence.versions.reversed().map(\.facts))
@@ -452,7 +452,7 @@ extension BookWindowController {
         return await cover(previewFile(0))
     }
     private func cover(_ file: URL) async -> Data? {
-        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.labels?.first?.pages).map { !$0.contains("–") } ?? false
+        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.rows.first?.pages).map { !$0.contains("–") } ?? false
         return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {

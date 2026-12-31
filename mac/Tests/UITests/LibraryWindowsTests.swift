@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowBook
 @testable import ImageFlowLibrary
 @testable import ImageFlowSyncSetup
@@ -83,7 +84,7 @@ final class LibraryWindowsTests: XCTestCase {
         model.finishRenaming("Late")
         XCTAssertEqual(renamed.count, 3)
         XCTAssertNil(model.draft)
-        model.actions = SidebarActionAvailability(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
+        model.actions = SheetList.Actions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
         XCTAssertTrue(SidebarHeaderModel.Action.allCases.allSatisfy(model.allows))
         model.isReadOnly = true
         XCTAssertFalse(SidebarHeaderModel.Action.allCases.contains(where: model.allows))

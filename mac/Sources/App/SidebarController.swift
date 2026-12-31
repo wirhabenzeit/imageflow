@@ -14,7 +14,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     /// The panes of the window: this one, the canvas and the inspector's.
     let split: WorkspaceShell
     private var pane: SidePane { split.sidebar }
-    private(set) var state: SidebarState? {
+    private(set) var state: SheetList? {
         didSet {
             book.workspace.show(sheetIDs: state?.ids ?? [])
             book.chromeChanged()
@@ -143,13 +143,13 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.focusList()
     }
 
-    func accept(_ next: SidebarState?) {
+    func accept(_ next: SheetList?) {
         if let next { state = next }
         sync()
     }
 
     /// The sheets are others: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
-    func bookChanged(_ next: SidebarState, dirty: Set<String>? = nil) {
+    func bookChanged(_ next: SheetList, dirty: Set<String>? = nil) {
         dirtyIDs = dirty.map { dirtyIDs.union($0).intersection(next.ids) } ?? Set(next.ids)
         accept(next)
     }
@@ -157,10 +157,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
-        model.groupActions = { [weak self] ids in
-            guard let actions = self?.book.shownSheets?.selections.actions(for: ids) else { return .none }
-            return SidebarSheetActions(add: false, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
-        }
+        model.groupActions = { [weak self] ids in self?.book.shownSheets?.state.selections.actions(for: ids) ?? .init() }
         model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
         // The list may have selected new copies together.
         book.workspace.select(sheets.selection)

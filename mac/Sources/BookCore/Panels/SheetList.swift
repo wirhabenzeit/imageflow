@@ -1,20 +1,22 @@
 /// What the list of sheets shows of a book: a row for each sheet, and what stands above them.
 ///
-/// It follows from the book and its template's declarations alone. What the layouts themselves call their sheets (`title` in a
+/// It follows from the book and its template's declarations alone, and is what the window, the sidebar and the commands for spreads have of a book's sheets. What the layouts themselves call their sheets (`title` in a
 /// template) only the page can work out: whoever has these names puts them into `name`.
 public struct SheetList: Equatable, Sendable {
     /// A layout of the Change Layout menu.
-    public struct LayoutChoice: Equatable, Sendable { public let id: String, label: String }
+    public struct LayoutChoice: Equatable, Sendable {
+        public let id: String, label: String
+        public init(id: String, label: String) { (self.id, self.label) = (id, label) }
+    }
     /// What the commands for a single sheet can do with it.
     public struct Actions: Equatable, Sendable {
-        public init() {}
-        init(add: Bool, duplicate: Bool, delete: Bool, up: Bool, down: Bool, start: Bool, end: Bool) {
+        public init(add: Bool = false, duplicate: Bool = false, delete: Bool = false, up: Bool = false, down: Bool = false, start: Bool = false, end: Bool = false) {
             (self.add, self.duplicate, self.delete, self.up, self.down, self.start, self.end) = (add, duplicate, delete, up, down, start, end)
         }
         /// Whether a new spread can go behind it.
-        public fileprivate(set) var add = false
-        public fileprivate(set) var duplicate = false, delete = false
-        public fileprivate(set) var up = false, down = false, start = false, end = false
+        public var add: Bool
+        public let duplicate: Bool, delete: Bool
+        public let up: Bool, down: Bool, start: Bool, end: Bool
     }
     public struct Row: Equatable, Sendable {
         /// The spread's, or `coverID`.
@@ -35,6 +37,12 @@ public struct SheetList: Equatable, Sendable {
         public let layout: String?
         /// None for the cover.
         public let layoutChoices: [LayoutChoice]
+
+        public init(id: ExactString, pages: String, halves: [PageSide] = [], isSplit: Bool = false, name: String, isMovable: Bool, canSwapPages: Bool, actions: Actions = .init(), layout: String? = nil,
+                    layoutChoices: [LayoutChoice] = []) {
+            (self.id, self.pages, self.halves, self.isSplit, self.name) = (id, pages, halves, isSplit, name)
+            (self.isMovable, self.canSwapPages, self.actions, self.layout, self.layoutChoices) = (isMovable, canSwapPages, actions, layout, layoutChoices)
+        }
     }
 
     /// In the order of the book. The exterior cover comes first where the format has one.
@@ -46,6 +54,16 @@ public struct SheetList: Equatable, Sendable {
     public var listsCover: Bool { rows.first?.id == coverID }
     /// What a selection of several spreads can do.
     public let selections: SpreadSelections
+
+    /// Without any, the list of a book that could not be read.
+    public init(rows: [Row] = [], title: String = "", pageCount: Int = 0, spreadCount: Int = 0, coverLabel: String? = nil, selections: SpreadSelections = .init()) {
+        (self.rows, self.title, self.pageCount, self.spreadCount, self.coverLabel, self.selections) = (rows, title, pageCount, spreadCount, coverLabel, selections)
+    }
+
+    /// Of the sheets, by which the app knows them.
+    public var ids: [String] { rows.map(\.id.text) }
+    /// The book has no sheet but, perhaps, its cover.
+    public var isWithoutSpreads: Bool { rows.allSatisfy { $0.id == coverID } }
 }
 
 /// What the commands for several spreads can do, `spreadCommandState` of src/spread-commands.ts. The cover is no spread.
@@ -53,6 +71,9 @@ public struct SpreadSelections: Equatable, Sendable {
     let ids: [ExactString]
     let footprints: [Sheet.Footprint]
     let rule: PositionRule
+    init(ids: [ExactString], footprints: [Sheet.Footprint], rule: PositionRule) { (self.ids, self.footprints, self.rule) = (ids, footprints, rule) }
+    /// Nothing: of a book without spreads.
+    public init() { self.init(ids: [], footprints: [], rule: PositionRule(hasFacingPages: false, hasSingleEnds: false)) }
 
     public func actions(for selected: Set<String>) -> SheetList.Actions {
         let chosen = Set(ids.indices.filter { selected.contains(ids[$0].text) })

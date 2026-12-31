@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 @testable import ImageFlowMacViews
 @testable import ImageFlowUI
 import SwiftUI
@@ -18,16 +19,16 @@ final class SidebarTests: XCTestCase {
         sidebar = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
         window.contentView = sidebar
         window.orderBack(nil)
-        sidebar.model.groupActions = { _ in .none }
+        sidebar.model.groupActions = { _ in .init() }
         // As the window does.
         sidebar.model.onSelect = { [weak self] id in self?.show(self?.state.ids.firstIndex(of: id) ?? 0); self?.sidebar.focusList() }
     }
     override func tearDown() async throws { window.close() }
 
-    private var items: [SheetItem] = [], state = SidebarState(ids: [], movable: [], swappable: [])
+    private var items: [SheetItem] = [], state = SheetList()
     private func fill(_ count: Int) {
         items = (0..<count).map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 1500, height: 1000)) }
-        state = SidebarState(ids: (0..<count).map { "s\($0)" }, movable: Array(repeating: true, count: count), swappable: Array(repeating: true, count: count))
+        state = SheetList(rows: (0..<count).map { .init(id: ExactString("s\($0)"), pages: "\($0 + 1)", name: "", isMovable: true, canSwapPages: true) })
         show(0)
     }
     private func show(_ index: Int) { sidebar.model.update(items: items, state: state, selection: index) }
@@ -81,7 +82,7 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(window.firstResponder?.tryToPerform(#selector(NSResponder.selectAll(_:)), with: nil), true)
         XCTAssertEqual(list.selection.count, 30)
         var deleted: [String] = []
-        sidebar.model.groupActions = { _ in SidebarSheetActions(add: false, duplicate: false, delete: true, up: false, down: false, start: false, end: false) }
+        sidebar.model.groupActions = { _ in SheetList.Actions(delete: true) }
         sidebar.model.onCommand = { command, ids in deleted = ["\(command)", "\(ids.count)"] }
         key(.delete)
         XCTAssertEqual(deleted, ["delete", "30"])
