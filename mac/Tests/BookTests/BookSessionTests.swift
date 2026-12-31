@@ -226,7 +226,7 @@ final class BookSessionTests: BookTestCase {
 
     func testRulesThatNeverAnswerAreGivenUpInTime() async throws {
         let folder = try makeBook(), clock = ManualClock(), asked = Box(0)
-        let session = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), patience: 7, saving: clock.savingAndRules)
+        let session = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), patience: 7, saving: clock.savingAndRules, outsideChanges: .reportedByHost)
         try await edit(session, ["project.json": Self.project("Committed")])
         let hanging = try command([:], hangs: true)
         let revision = await session.current.snapshot.revision

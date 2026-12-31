@@ -151,7 +151,7 @@ final class BookRecoveryTests: BookTestCase {
 
         // Where the record is, the save is finished.
         var (place, places) = cuts.value[0]
-        var opened = try await BookSession.open(place, locations: places, rules: TestRules(), saving: .onRequest)
+        var opened = try await BookSession.open(place, locations: places, rules: TestRules(), outsideChanges: .watched, saving: .onRequest)
         XCTAssertEqual(opened.openNotices, [])
         XCTAssertEqual(text(place, path), "New")
         XCTAssertEqual(try leftovers(place), [])
@@ -159,7 +159,7 @@ final class BookRecoveryTests: BookTestCase {
 
         // On another Mac the old version comes back.
         place = cuts.value[1].0
-        opened = try await BookSession.open(place, locations: BookLocations(books: work.appendingPathComponent("other")), rules: TestRules(), saving: .onRequest)
+        opened = try await BookSession.open(place, locations: BookLocations(books: work.appendingPathComponent("other")), rules: TestRules(), outsideChanges: .watched, saving: .onRequest)
         XCTAssertEqual(opened.openNotices, [.broughtBack(path: path)])
         XCTAssertEqual(text(place, path), "Old")
         await opened.close()
@@ -171,7 +171,7 @@ final class BookRecoveryTests: BookTestCase {
         try write("Old", bare, BookPath.aside(path))
         try write("A file", bare, "texts/a")
         for (place, places) in [(place, places), (bare, locations)] {
-            opened = try await BookSession.open(place, locations: places, rules: TestRules(), saving: .onRequest)
+            opened = try await BookSession.open(place, locations: places, rules: TestRules(), outsideChanges: .watched, saving: .onRequest)
             guard case .kept(path: path, at: let kept)? = opened.openNotices.first else { return XCTFail("\(opened.openNotices)") }
             XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "Old")
             XCTAssertEqual(text(place, "texts/a"), "A file")
@@ -200,7 +200,7 @@ final class BookRecoveryTests: BookTestCase {
             let opening = BookFiles.$fault.withValue({ call, path in
                 if call == .open && path == folder.path { asked.value += 1 }
                 return nil
-            }) { Task { [locations] in try await BookSession.open(folder, locations: locations, rules: TestRules(), access: access, rulesPatience: 30, saving: .onRequest) } }
+            }) { Task { [locations] in try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .watched, access: access, rulesPatience: 30, saving: .onRequest) } }
             // It is at the book, and now waits for its turn. If it did not, it would find no manifest and fail.
             try await until("it opens the folder") { asked.value > 0 }
             try await Task.sleep(nanoseconds: 100_000_000)
@@ -213,7 +213,7 @@ final class BookRecoveryTests: BookTestCase {
     // MARK: - Sessions that nobody holds
 
     private func letGo(_ folder: URL, _ saving: BookSaving, _ use: (BookSession) async throws -> Void) async throws {
-        let session = try await BookSession.open(folder, locations: locations, rules: TestRules(), saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .reportedByHost, saving: saving)
         try await use(session)
     }
 
@@ -366,7 +366,7 @@ final class BookRecoveryTests: BookTestCase {
         let folder = try makeBook(), clock = ManualClock(), holds = Box<[Bool]>([])
         var saving = clock.saving
         saving.holdsProcess = { holds.value.append($0) }
-        let session = try await open(folder, saving: saving)
+        let session = try await open(folder, saving: saving, outsideChanges: .reportedByHost)
         await session.setProbe { if $0 == .checked { throw noSpace } }
         XCTAssertEqual(holds.value, [])
         try await edit(session, ["texts/intro.md": "Mine"])
@@ -383,7 +383,7 @@ final class BookRecoveryTests: BookTestCase {
         XCTAssertEqual(holds.value, [true, false, true, false])
 
         // A save that was abandoned in the middle still writes.
-        let other = try makeBook("Other.imageflow"), last = try await open(other, saving: saving), gate = Gate { $0 == .checked }
+        let other = try makeBook("Other.imageflow"), last = try await open(other, saving: saving, outsideChanges: .reportedByHost), gate = Gate { $0 == .checked }
         await last.setProbe(gate.probe)
         holds.value = []
         try await edit(last, ["texts/intro.md": "Mine"])

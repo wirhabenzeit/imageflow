@@ -190,9 +190,9 @@ final class BookDocumentController: NSDocumentController {
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
         let parts = BookParts(setup.engine), locations = setup.locations(folder), session: BookSession
-        do { session = try await BookSession.open(folder, locations: locations, rules: parts.rules, finishingSyncHere: finishingSyncHere) } catch BookError.notWritable {
+        do { session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched, finishingSyncHere: finishingSyncHere) } catch BookError.notWritable {
             // On a disk or in a folder that takes no changes: it can still be read and exported.
-            session = try await BookSession.open(folder, locations: locations, rules: parts.rules, access: .readOnly)
+            session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched, access: .readOnly)
         }
         opened.append(Opened(session: session, parts: parts))
         return (session, parts)

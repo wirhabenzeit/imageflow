@@ -45,7 +45,7 @@ final class SwiftBookRulesTests: XCTestCase {
         Array("{\"info\":".utf8) + JSONText.compact(.record(Record(template))) + Array(",\"defaultFormatId\":\"\(defaultFormat)\"}".utf8)
     }
     private func open(_ rules: any BookRules, saving: BookSaving = BookSaving()) async throws -> BookSession {
-        try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, saving: saving)
+        try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, outsideChanges: .watched, saving: saving)
     }
     private func apply(_ session: BookSession, _ operations: String, label: String? = nil) async throws -> BookCommit {
         let label = label.map { ",\"label\":\"" + $0 + "\"" } ?? ""

@@ -132,7 +132,7 @@ final class BookTemplateTests: XCTestCase {
         try Data(project.utf8).write(to: folder.appendingPathComponent("project.json"))
         try Data("{}".utf8).write(to: folder.appendingPathComponent("photos.json"))
         try Data(template.utf8).write(to: index)
-        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state of " + name)), rules: Rules())
+        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state of " + name)), rules: Rules(), outsideChanges: .watched)
         sessions.append(session)
         return (session, BookTemplate(session, compiler: compiler, cache: cache), index)
     }

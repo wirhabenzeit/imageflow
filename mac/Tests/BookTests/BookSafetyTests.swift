@@ -189,7 +189,7 @@ final class BookSafetyTests: BookTestCase {
         weak var watched: BookSession?
         var events: Listener<BookEvent>?
         do {
-            let session = try await BookSession.open(folder, locations: locations, rules: TestRules(), saving: clock.saving)
+            let session = try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .reportedByHost, saving: clock.saving)
             (watched, events) = (session, Listener(session.events))
             try await edit(session, ["texts/intro.md": "Edited"])
         }

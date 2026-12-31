@@ -56,10 +56,8 @@ class EditingTestCase: XCTestCase {
     }
     /// Each book has a place of its own for the state on this Mac: opened beside another one, a copy of a book gets a new id.
     func open(_ folder: URL, _ rules: SwiftBookRules, maximumAnswers: Int = 100, wrap: (SwiftBookRules) -> any BookRules = { $0 }) async throws -> Open {
-        var saving = BookSaving.onRequest
-        saving.watches = false
         let locations = BookLocations(books: work.appendingPathComponent("state-of-" + folder.lastPathComponent, isDirectory: true))
-        let session = try await BookSession.open(folder, locations: locations, rules: wrap(rules), saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: wrap(rules), outsideChanges: .reportedByHost, saving: .onRequest)
         sessions.append(session)
         return Open(folder: folder, session: session, queue: EditQueue(session, rules: rules, maximumAnswers: maximumAnswers), rules: rules)
     }

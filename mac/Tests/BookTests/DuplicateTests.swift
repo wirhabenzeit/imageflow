@@ -66,7 +66,7 @@ final class DuplicateTests: BookTestCase {
             for (path, text) in try contents(book) { XCTAssertFalse(text.contains(work.path), path) }
         }
         // Another account of this Mac, or another Mac.
-        let other = try await BookSession.open(moved, locations: BookLocations(books: work.appendingPathComponent("other account")), rules: TestRules()), none = await other.sourceLocations
+        let other = try await BookSession.open(moved, locations: BookLocations(books: work.appendingPathComponent("other account")), rules: TestRules(), outsideChanges: .watched), none = await other.sourceLocations
         XCTAssertEqual(none, SourceLocations())
         await other.close()
     }

@@ -147,9 +147,7 @@ class AgentToolsTestCase: XCTestCase {
     /// Nothing is saved but what is asked for.
     func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, reference: AgentReference = reference, patience: Duration = .seconds(30), rulesPatience: TimeInterval = 20) async throws -> Open {
         let rules = SwiftBookRules(template: template, patience: rulesPatience)
-        var saving = BookSaving.onRequest
-        saving.watches = false
-        let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, outsideChanges: .reportedByHost, access: access, saving: .onRequest)
         sessions.append(session)
         let queue = EditQueue(session, rules: rules), window = TestWindow(), handle = UUID().uuidString.lowercased()
         window.previews = try PicturePreviewStore(folder: work.appendingPathComponent("previews", isDirectory: true))

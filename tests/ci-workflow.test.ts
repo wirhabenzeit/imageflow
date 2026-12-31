@@ -36,7 +36,7 @@ test('a pull request needs the Swift tests exactly when the Swift package, or wh
   }
   assert.equal(swiftRelevant(['src/main.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   // The job compiles the app too, which these decide.
-  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
+  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/check-ios.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
 });
 

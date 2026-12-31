@@ -31,6 +31,50 @@ final class BookOutsideTests: BookTestCase {
         await session.close()
     }
 
+    /// A host that watches by file coordination, as an iPad app would: the session itself watches nothing, and hears only what it is told.
+    private final class Host: NSObject, NSFilePresenter, @unchecked Sendable {
+        let presentedItemURL: URL?
+        let presentedItemOperationQueue = OperationQueue()
+        private let session: BookSession
+        init(_ folder: URL, _ session: BookSession) { (presentedItemURL, self.session) = (folder, session) }
+        func presentedItemDidChange() { report() }
+        func presentedSubitemDidChange(at url: URL) { report() }
+        private func report() { Task { [session] in await session.checkOutside() } }
+    }
+
+    func testAHostReportsChangesWhereTheSessionWatchesNothing() async throws {
+        let folder = try makeBook(), session = try await open(folder, outsideChanges: .reportedByHost), before = await session.current.snapshot
+        // Longer than the system takes to tell a session that watches.
+        try write(Self.project("Untold"), folder, "project.json")
+        try await Task.sleep(for: .seconds(1))
+        var state = await session.current
+        XCTAssertEqual(state.snapshot.revision, before.revision, "the session watches the folder by itself")
+
+        // What changed before the host listened is found by the look that begins it.
+        let host = Host(folder, session)
+        NSFileCoordinator.addFilePresenter(host)
+        defer { NSFileCoordinator.removeFilePresenter(host) }
+        await session.setPresenter(BookPresenter(host))
+        await session.checkOutside()
+        let first = try await event(session) { if case .reloaded(_, let paths) = $0 { return paths } else { return nil } }
+        XCTAssertEqual(first, ["project.json"])
+
+        // From here on nobody asks the session to look but the host.
+        let theirs = Data(Self.project("Theirs").utf8)
+        try await offMain {
+            var problem: NSError?, failure: Error?
+            NSFileCoordinator().coordinate(writingItemAt: folder.appendingPathComponent("project.json"), options: .forReplacing, error: &problem) { url in
+                do { try theirs.write(to: url, options: .atomic) } catch { failure = error }
+            }
+            if let problem = problem ?? failure { throw problem }
+        }
+        let second = try await event(session) { if case .reloaded(_, let paths) = $0 { return paths } else { return nil } }
+        XCTAssertEqual(second, ["project.json"])
+        state = await session.current
+        XCTAssertEqual(state.snapshot.project, theirs)
+        await session.close()
+    }
+
     func testOwnSavesAreNoOutsideChange() async throws {
         let folder = try makeBook()
         let session = try await open(folder)

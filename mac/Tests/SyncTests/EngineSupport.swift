@@ -84,9 +84,7 @@ final class Mac: @unchecked Sendable {
     }
     /// A session of its own of the book, and what syncs it.
     func opened() async throws -> (BookSession, SyncEngine, SyncRemote) {
-        var saving = BookSaving.onRequest
-        saving.watches = false
-        let session = try await BookSession.open(folder, locations: locations, rules: rules, saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, outsideChanges: .reportedByHost, saving: .onRequest)
         // A copied folder: the user says that it is the same book.
         if await session.question != nil { try await session.answer(.same) }
         let remote = SyncRemote(store, cache: cache?() ?? MemoryRemoteCache()), clock = clock

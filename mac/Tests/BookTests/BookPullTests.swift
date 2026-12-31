@@ -548,11 +548,11 @@ final class BookPullCrashTests: BookPullCase {
         let marked = try XCTUnwrap(steps.firstIndex(of: .pullMarked))
         for (number, (step, copy, places)) in crashes.value.enumerated() {
             if number >= marked && step != .pullRecorded {
-                let refusal = await error { try await BookSession.open(copy, locations: places, rules: TestRules(), access: .readOnly) }
+                let refusal = await error { try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched, access: .readOnly) }
                 // On HFS+ a manifest that is just being exchanged is noticed first.
                 if case .interruptedSave = refusal { XCTAssertFalse(try exchanges(work), "\(step)") } else { XCTAssertEqual(refusal, .unfinishedSync, "\(step)") }
             }
-            let session = try await BookSession.open(copy, locations: places, rules: TestRules(), saving: .onRequest), now = await session.current.snapshot
+            let session = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched, saving: .onRequest), now = await session.current.snapshot
             XCTAssertEqual(try book(copy), number < marked ? old : new, "\(number) \(step)")
             XCTAssertEqual(now.documents["texts/intro.md"], Data((number < marked ? "Hello\n" : "Synced\n").utf8), "\(step)")
             XCTAssertEqual(session.openNotices, [], "\(step)")
@@ -593,7 +593,7 @@ final class BookPullCrashTests: BookPullCase {
                     if count.value == stop + 1 { throw Injected() }
                 }
             }
-            let session = try await BookSession.open(copy, locations: own, rules: TestRules(), saving: .onRequest)
+            let session = try await BookSession.open(copy, locations: own, rules: TestRules(), outsideChanges: .watched, saving: .onRequest)
             XCTAssertEqual(try book(copy), new, "\(stop)")
             try assertConcluded(version, own)
             await session.close()
@@ -615,7 +615,7 @@ final class BookPullCrashTests: BookPullCase {
         let (cut, places) = try XCTUnwrap(first.value), before = try contents(cut), file = try lockFile(cut, places)
         let bridge = try Bridge(file)
         XCTAssertTrue(bridge.holds)
-        await assertThrows(.alreadyOpen) { try await BookSession.open(cut, locations: places, rules: TestRules(), saving: .onRequest) }
+        await assertThrows(.alreadyOpen) { try await BookSession.open(cut, locations: places, rules: TestRules(), outsideChanges: .watched, saving: .onRequest) }
         let wrong = try FolderLock(FolderIdentity(folder.path), places)
         XCTAssertThrowsError(try PullRun.resume(cut.path, places, holding: wrong)) { XCTAssertEqual($0 as? BookError, .busy) }
         XCTAssertEqual(try contents(cut), before)
@@ -633,10 +633,8 @@ final class BookPullCrashTests: BookPullCase {
     func testAnErrorOfTheDiskAtEachCall() async throws {
         var (refused, unfinished) = (0, 0)
         // It is not to be finished behind the test's back.
-        var saving = BookSaving.onRequest
-        saving.watches = false
         for number in stride(from: 0, to: 5000, by: isFullRun ? 3 : 41) {
-            let folder = try syncedBook("\(number).imageflow"), session = try await open(folder, saving: saving), before = try book(folder)
+            let folder = try syncedBook("\(number).imageflow"), session = try await open(folder, outsideChanges: .reportedByHost), before = try book(folder)
             let version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything), seen = Box(0)
             let taken = try await BookFiles.$fault.withValue({ _, _ in
                 seen.value += 1
@@ -708,7 +706,7 @@ final class BookPullCrashTests: BookPullCase {
     /// A program changed files of the version while the book was closed half-way. The version is finished, and theirs is kept.
     func testAFileChangedAfterTheCrash() async throws {
         for path in ["texts/intro.md", "template/index.tsx", "project.json"] {
-            let folder = try syncedBook("\(UUID()).imageflow"), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
+            let folder = try syncedBook("\(UUID()).imageflow"), session = try await open(folder, saving: stillClock, outsideChanges: .reportedByHost), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
             await session.setProbe { if $0 == .pullPlaced("template/index.tsx") { throw Injected() } }
             let taken = try await take(session, version)
             XCTAssertNotNil(taken.unfinished, "\(taken)")
@@ -725,7 +723,7 @@ final class BookPullCrashTests: BookPullCase {
 
     /// The staged file is gone or damaged after the marker. The book is not shown as if it were whole.
     func testAStagedFileLostAfterTheMarker() async throws {
-        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything)
+        let folder = try syncedBook(), session = try await open(folder, saving: stillClock, outsideChanges: .reportedByHost), version = try await staged(session, folder, Self.everything)
         await session.setProbe { if $0 == .pullMarked { throw Injected() } }
         _ = try await take(session, version)
         await session.close()
@@ -751,7 +749,7 @@ final class BookPullCrashTests: BookPullCase {
         return (copy, places, version, old, new)
     }
     private func open(_ folder: URL, at places: BookLocations, _ access: BookAccess = .edit) async throws -> BookSession {
-        try await BookSession.open(folder, locations: places, rules: TestRules(), access: access, saving: .onRequest)
+        try await BookSession.open(folder, locations: places, rules: TestRules(), outsideChanges: .watched, access: access, saving: .onRequest)
     }
     /// With some files of each version, and with none changed yet.
     private static let halfDone: [SaveStep] = [.pullPlaced("template/index.tsx"), .replaced("photos.json"), .pullSaved]
@@ -892,7 +890,7 @@ final class BookPullCrashTests: BookPullCase {
             XCTAssertEqual(try contents(moved), files, "nothing was changed")
             XCTAssertNotNil(try PullPlan.marked(in: state))
 
-            let session = try await BookSession.open(moved, locations: places, rules: TestRules(), finishingSyncHere: true, saving: .onRequest), id = await session.bookID
+            let session = try await BookSession.open(moved, locations: places, rules: TestRules(), outsideChanges: .watched, finishingSyncHere: true, saving: .onRequest), id = await session.bookID
             XCTAssertEqual(id, Self.id)
             XCTAssertEqual(try book(moved), new, "\(step)")
             XCTAssertNil(try PullSign.read(moved.path))

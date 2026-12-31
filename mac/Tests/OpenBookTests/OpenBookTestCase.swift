@@ -53,9 +53,7 @@ class OpenBookTestCase: XCTestCase {
         let template = try XCTUnwrap(Self.golden().object("template"))
         let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         let rules = SwiftBookRules(template: declared), pages = NoPages()
-        var saving = BookSaving.onRequest
-        saving.watches = false
-        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, saving: saving)
+        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, outsideChanges: .reportedByHost, saving: .onRequest)
         sessions.append(session)
         let compiled = BookTemplate(session, compiler: nil, cache: TemplateBundleCache(folder: work.appendingPathComponent("cache", isDirectory: true)), builtIn: builtIn)
         let editing = BookEditing(session, BookParts(rules: rules, declarations: TemplatePages(pages), pages: pages), template: compiled,

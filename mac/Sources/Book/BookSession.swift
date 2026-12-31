@@ -137,7 +137,10 @@ public actor BookSession {
     private var lock: FileLock?
     /// The lock of the folder across both apps (BridgeLock.swift), held as long as `lock`.
     private var acrossApps: FolderLock?
+    private let outsideChanges: OutsideChanges
+    #if os(macOS)
     private var watcher: BookWatcher?
+    #endif
     var coordination = Coordinated()
     let edits = Turns()
     private let files = Turns()
@@ -257,13 +260,15 @@ public actor BookSession {
     /// not open by itself. Without such a pull it does nothing.
     ///
     /// `rulesPatience` is how long a call of the rules may take before it is given up. `saving` is when edits are saved.
-    public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, access: BookAccess = .edit, finishingSyncHere: Bool = false,
+    ///
+    /// `outsideChanges`: who tells the session that another program changed the folder.
+    public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, outsideChanges: OutsideChanges, access: BookAccess = .edit, finishingSyncHere: Bool = false,
                             rulesPatience: TimeInterval = 30, saving: BookSaving = BookSaving()) async throws -> BookSession {
         let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere, rules.stagedStates) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
         try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
-        let session = BookSession(opened, snapshot, rules, access, locations, rulesPatience, saving)
+        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, rulesPatience, saving)
         if access == .edit {
             LiveSessions.shared.add(session)
             // `openNotices` has them.
@@ -352,11 +357,11 @@ public actor BookSession {
         }
     }
 
-    private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ access: BookAccess, _ locations: BookLocations,
+    private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ outsideChanges: OutsideChanges, _ access: BookAccess, _ locations: BookLocations,
                  _ rulesPatience: TimeInterval, _ saving: BookSaving) {
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         acrossApps = opened.acrossApps
-        (openNotices, approvals, identity, self.locations) = (opened.notices, opened.allowed.approvals, opened.identity, locations)
+        (openNotices, approvals, identity, self.locations, self.outsideChanges) = (opened.notices, opened.allowed.approvals, opened.identity, locations, outsideChanges)
         sourceLocations = Self.sourceLocations(opened.allowed, of: snapshot.documents)
         (question, bookID) = (opened.home?.question, opened.bookID)
         (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
@@ -1152,7 +1157,9 @@ public actor BookSession {
         await clearSign()
         await noteHome()
         await lookAtNames()
+        #if os(macOS)
         watcher = nil
+        #endif
         lock = nil
         acrossApps = nil
         handle.close()
@@ -1686,8 +1693,8 @@ public actor BookSession {
 
     // MARK: - Changes from outside
 
-    /// Looks at the folder now. The session does so by itself when the system reports a change, and when a save meets one;
-    /// volumes that report none (network shares) need it when the app becomes active.
+    /// Looks at the folder now. The session does so by itself when a save meets a change and, if it watches the folder (`OutsideChanges.watched`), when the system reports one;
+    /// volumes that report none (network shares) need it when the app becomes active. A host that has taken this on (`.reportedByHost`) calls it whenever it hears of a change.
     public func checkOutside() async {
         await files.enter()
         defer { files.end() }
@@ -1763,12 +1770,14 @@ public actor BookSession {
     }
 
     private func watch() {
-        guard saving.watches else { return }
+        #if os(macOS)
+        guard case .watched = outsideChanges else { return }
         watcher = BookWatcher(snapshot.folder) { [weak self] in
             Task { [weak self] in await self?.changeSeen() }
         }
         // What changed between reading the book and now.
         Task { [weak self] in await self?.changeSeen() }
+        #endif
     }
 
     private func changeSeen() async {

@@ -884,7 +884,7 @@ private final class OtherMac {
         scheduler = SyncScheduler(store, locations: locations, mac: "Laptop", signals: Silence()) { _ in throw CancellationError() }
         await scheduler.syncsAutomatically(false)
         let opening = await scheduler.willOpen(folder)
-        session = try await BookSession.open(folder, locations: locations, rules: parts.rules)
+        session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched)
         editing = BookEditing(session, parts, isCopy: true, pictures: nil, facts: nil)
         if await session.question != nil { try await session.answer(.same) }
         id = await scheduler.opened(opening, SyncableBook(session: session, pictures: nil))

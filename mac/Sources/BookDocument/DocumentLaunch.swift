@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowBook
-import ImageFlowLegacyImport
 
 /// How the app is launched:
 ///   ImageFlow [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]…
@@ -63,9 +62,12 @@ public struct DocumentLaunch: Equatable, Sendable {
     }
     public static var home: String? { getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } }
 
-    /// `folder` is as `BookPlace.canonical` has it.
-    public func locations(for folder: URL) -> BookLocations {
+    /// Where the state of the book at `folder` is, which is as `BookPlace.canonical` has it.
+    ///
+    /// `inPlace`: the locations of the books that are opened where they are, of a folder of state and ImageFlow's folder in Application Support. The app gives them, since there may be state
+    /// of an app before this one, which has to be asked for. Disposable copies have none.
+    public func locations(for folder: URL, inPlace: (_ books: URL, _ userData: URL) -> BookLocations) -> BookLocations {
         if let copies, folder.path.hasPrefix(BookPlace.canonical(copies).path + "/") { return BookLocations(books: copies.appendingPathComponent("state", isDirectory: true)) }
-        return LegacyImport.locations(books: state ?? userData.appendingPathComponent("books", isDirectory: true), userData: userData)
+        return inPlace(state ?? userData.appendingPathComponent("books", isDirectory: true), userData)
     }
 }

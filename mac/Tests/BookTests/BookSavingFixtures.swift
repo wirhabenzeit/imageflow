@@ -23,7 +23,6 @@ final class ManualClock: @unchecked Sendable {
     func timed(_ saving: BookSaving) -> BookSaving {
         var saving = saving
         saving.timer = { [self] in timer($0) }
-        saving.watches = false
         return saving
     }
     /// The time that the rules may take, too.
@@ -184,7 +183,7 @@ struct OpenBook { let session: BookSession, clock: ManualClock, states: Listener
 
 extension BookTestCase {
     func opened(_ folder: URL, rules: any BookRules = TestRules()) async throws -> OpenBook {
-        let clock = ManualClock(), session = try await open(folder, rules: rules, saving: clock.saving)
+        let clock = ManualClock(), session = try await open(folder, rules: rules, saving: clock.saving, outsideChanges: .reportedByHost)
         return OpenBook(session: session, clock: clock, states: Listener(session.durability), events: Listener(session.events))
     }
 

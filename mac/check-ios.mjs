@@ -1,38 +1,35 @@
-// Compiles the modules that a future iPad app would share for iPadOS (the iOS 18 simulator), so that nothing of AppKit gets into them unnoticed.
+// Builds the modules that a future iPad app would share for iPadOS (the iOS simulator), so that nothing of AppKit gets into them unnoticed.
 //   node mac/check-ios.mjs
-// Which files a module has and what it imports is read from mac/Package.swift. Only the list below is this file's: the modules that are meant to be portable. One that
-// imports a module outside the list, or a package, fails here: add that module, or take the import out.
-import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, readdir, rm } from 'node:fs/promises';
+// Which modules these are is said in mac/Package.swift alone, by the product ImageFlowPortable, whose scheme Xcode builds with the settings of the package: Swift 6, and iOS 18 at the least.
+// What a build does not find is looked at first: a module that needs one outside the product, or a package, and an import that its target does not declare, also where only the Mac compiles it.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
-export const portable = ['ImageFlowLocations', 'ImageFlowBook', 'ImageFlowBookCore', 'ImageFlowPictures', 'ImageFlowPageChannel', 'ImageFlowTemplateCompiler', 'ImageFlowBookRules', 'ImageFlowBookDocument',
-  'ImageFlowAgents', 'ImageFlowEditing', 'ImageFlowBookTemplate', 'ImageFlowBookPages', 'ImageFlowSync', 'ImageFlowSyncCloudKit', 'ImageFlowSyncSchedule', 'ImageFlowLibrary',
-  'ImageFlowSyncSetup', 'ImageFlowAppSupport', 'ImageFlowUI', 'ImageFlowOpenBook', 'ImageFlowPhotosLibrary', 'ImageFlowWebPages', 'ImageFlowLegacyImport'];
+export const product = 'ImageFlowPortable';
 
-/** The portable modules of a package (`swift package dump-package`), each after those it imports: name, folder, folders left out, and all modules below it. */
-export function plan(manifest, names = portable) {
-  const targets = new Map(manifest.targets.map((target) => [target.name, target])), below = new Map(), order = [];
-  const visit = (name, from) => {
-    if (below.has(name)) return below.get(name);
+/** The targets of the product in a manifest (`swift package dump-package`): name, folder, folders left out, and the modules each declares. Throws for one that needs what is not in the product. */
+export function portableTargets(manifest) {
+  const names = manifest.products.find(({ name }) => name === product)?.targets;
+  if (!names?.length) throw new Error('mac/Package.swift has no product ' + product + '.');
+  const targets = new Map(manifest.targets.map((target) => [target.name, target]));
+  return names.map((name) => {
     const target = targets.get(name);
-    if (!target) throw new Error(name + ' is no module of mac/Package.swift' + (from ? ', but ' + from + ' imports it.' : '.'));
-    if (!names.includes(name)) throw new Error(from + ' imports ' + name + ', which is not in the list of portable modules (mac/check-ios.mjs).');
-    const all = new Set();
-    below.set(name, all);
-    for (const dependency of target.dependencies) {
+    const uses = target.dependencies.map((dependency) => {
       const [kind] = Object.keys(dependency), [other] = dependency[kind];
-      if (kind === 'product') throw new Error(name + ' imports the package ' + other + ', which this check does not build.');
-      all.add(other);
-      for (const deeper of visit(other, name)) all.add(deeper);
-    }
-    order.push({ name, path: target.path ?? 'Sources/' + name, exclude: target.exclude ?? [], uses: [...all] });
-    return all;
-  };
-  for (const name of names) visit(name);
-  return order;
+      if (kind === 'product') throw new Error(`${name} needs the package ${other}, and a portable module needs none.`);
+      if (!names.includes(other)) throw new Error(`${name} needs ${other}, which is not in the product ${product} (mac/Package.swift).`);
+      return other;
+    });
+    return { name, path: target.path ?? 'Sources/' + name, exclude: target.exclude ?? [], uses };
+  });
+}
+
+/** The modules of the package that Swift code imports and its target does not declare. `modules`: all that the package has. */
+export function undeclaredImports(code, { name, uses }, modules) {
+  const imported = [...code.matchAll(/^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*(?:(?:public|package|internal|fileprivate|private)[ \t]+)?import[ \t]+(?:(?:struct|class|enum|protocol|typealias|func|let|var)[ \t]+)?(\w+)/gm)].map(([, module]) => module);
+  return [...new Set(imported)].filter((module) => modules.includes(module) && module !== name && !uses.includes(module));
 }
 
 async function sources(folder, exclude) {
@@ -44,21 +41,23 @@ async function sources(folder, exclude) {
   return found.sort();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+async function check() {
   const mac = fileURLToPath(new URL('.', import.meta.url)), out = join(mac, '../.build/ios-check');
-  const run = promisify(execFile), text = (file, args) => execFileSync(file, args, { encoding: 'utf8', maxBuffer: 64 << 20 });
-  const sdk = text('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path']).trim();
-  const modules = plan(JSON.parse(text('swift', ['package', '--package-path', mac, 'dump-package'])));
-  await rm(out, { recursive: true, force: true });
-  for (const { name, path, exclude, uses } of modules) {
-    const files = await sources(join(mac, path), exclude), folder = join(out, name);
-    await mkdir(folder, { recursive: true });
-    console.log(`iOS check: ${name} (${files.length} files)`);
-    await run('swiftc', ['-sdk', sdk, '-target', 'arm64-apple-ios18.0-simulator', '-parse-as-library', '-whole-module-optimization', '-Onone', '-suppress-warnings', '-module-name', name,
-      // One for all, as the package gives it: `package` declarations are for the modules of mac/Package.swift among themselves.
-      '-package-name', 'mac',
-      ...uses.flatMap((below) => ['-I', join(out, below)]), '-emit-module', '-emit-module-path', join(folder, name + '.swiftmodule'), '-emit-library', '-static', '-o', join(folder, `lib${name}.a`), ...files],
-    { maxBuffer: 64 << 20 }).catch((error) => { console.error(error.stderr || error.message); process.exit(1); });
+  const manifest = JSON.parse(execFileSync('swift', ['package', '--package-path', mac, 'dump-package'], { encoding: 'utf8', maxBuffer: 64 << 20 }));
+  const targets = portableTargets(manifest), modules = manifest.targets.map(({ name }) => name), wrong = [];
+  for (const target of targets) {
+    for (const file of await sources(join(mac, target.path), target.exclude)) {
+      for (const module of undeclaredImports(await readFile(file, 'utf8'), target, modules)) wrong.push(`${relative(join(mac, '..'), file)} imports ${module}, which ${target.name} does not declare in mac/Package.swift.`);
+    }
   }
-  console.log(`All ${modules.length} portable modules compile for iPadOS (arm64-apple-ios18.0-simulator).`);
+  if (wrong.length) throw new Error(wrong.join('\n'));
+  // Anew each time: a module that an earlier build left there would be found although nothing builds it any more.
+  await rm(out, { recursive: true, force: true });
+  console.log(`iOS check: building the ${targets.length} modules of ${product}`);
+  const { status } = spawnSync('xcodebuild', ['-quiet', '-project', join(mac, 'ImageFlow.xcodeproj'), '-scheme', product, '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', out,
+    'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO', 'build'], { stdio: 'inherit' });
+  if (status !== 0) throw new Error(`${product} does not build for iPadOS.`);
+  console.log(`All ${targets.length} modules of ${product} build for iPadOS.`);
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await check().catch((error) => { console.error(error.message); process.exit(1); });

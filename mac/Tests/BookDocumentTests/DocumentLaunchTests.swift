@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBook
 @testable import ImageFlowBookDocument
 
 final class DocumentLaunchTests: XCTestCase {
@@ -38,5 +39,26 @@ final class DocumentLaunchTests: XCTestCase {
         XCTAssertNil(launch.state)
         XCTAssertNil(launch.copies)
         XCTAssertEqual(launch.books.map(\.path), ["/a.imageflow"])
+    }
+
+    /// Whoever puts the app together says where the state of the user's books is, with what an app before this one left of them. A disposable copy has nothing of that.
+    func testTheAppSaysWhereTheBooksOfTheUserHaveTheirState() throws {
+        func asked(_ arguments: String..., book: String) throws -> (books: String, given: [String]) {
+            var given: [String] = []
+            let launch = try DocumentLaunch(["ImageFlow", "--user-data", "/data"] + arguments) { self.support }
+            let locations = launch.locations(for: URL(fileURLWithPath: book, isDirectory: true)) { books, userData in
+                given = [books.path, userData.path]
+                return BookLocations(books: URL(fileURLWithPath: "/composed", isDirectory: true))
+            }
+            return (locations.books.path, given)
+        }
+        var (books, given) = try asked(book: "/a.imageflow")
+        XCTAssertEqual([books] + given, ["/composed", "/data/books", "/data"])
+        (books, given) = try asked("--state", "/state", book: "/a.imageflow")
+        XCTAssertEqual([books] + given, ["/composed", "/state", "/data"])
+        (books, given) = try asked("--copies", "/copies", book: "/copies/a.imageflow")
+        XCTAssertEqual([books] + given, ["/copies/state"])
+        (books, given) = try asked("--copies", "/copies", book: "/a.imageflow")
+        XCTAssertEqual([books] + given, ["/composed", "/data/books", "/data"])
     }
 }

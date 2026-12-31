@@ -45,10 +45,9 @@ public struct BookSaving: Sendable {
         return saving
     }()
 
-    /// Tests move the time themselves, and look for changes from outside only when they say so.
+    /// Tests move the time themselves.
     /// It runs from the call on; what it returns waits for its end.
     var timer: Timer = BookSaving.clock
-    var watches = true
     /// The same for the time that a call of the rules may take.
     var rulesTimer: Timer = BookSaving.clock
     typealias Timer = @Sendable (TimeInterval) -> @Sendable () async throws -> Void
