@@ -126,10 +126,10 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         // The view does that.
         case .quickLook: break
         case .edit: if let first = ids.first { book.editText(first) }
-        case .open: if let text = book.assets?.texts.first(where: { $0.id == ids.first }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
+        case .open: if let text = items.first.flatMap({ book.assets?[$0.id] }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
         case .reveal: Self.reveal(items.compactMap(\.path), book)
         case .rename: if let item = items.first { book.renameAsset(kind: item.kind, id: item.source, currentName: item.fileName) }
-        case .copy: book.copyIntoBook(items.map(\.id))
+        case .copy: book.copyIntoBook(items.map(\.id.text))
         case .remove: book.removeAssets(items)
         case .showInLightroom: book.showInLightroom(photoIDs: ids)
         case .refresh: book.refreshFromLightroom(ids)

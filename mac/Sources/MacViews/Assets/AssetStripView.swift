@@ -60,9 +60,9 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// the change (C-13).
     public var onRename: ((AssetKind, String, String) -> Void)?
     /// The pencil and Edit Text…: the host's editor.
-    public var onEditText: ((TextAsset) -> Void)?
+    public var onEditText: ((AssetItem) -> Void)?
     /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
-    public var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
+    public var programOf: ((AssetItem) -> (name: String, open: () -> Void)?)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
     public var onNewText: (() -> Void)?
     /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
@@ -72,7 +72,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     public var onImport: (() -> Void)?
     /// Files dropped on the strip from Finder or Photos, with the mode the drop means (`copy` or `link`): the
     /// Option key inverts the book's own policy for this drop, as the Electron strip's drop does.
-    public var onImportFiles: ((DroppedFiles, String) -> Void)?
+    public var onImportFiles: ((DroppedFiles, ImportMode) -> Void)?
     /// Locate…, the repair menu item of one chosen asset whose provider offers it.
     public var onLocate: ((AssetKind, String) -> Void)?
     /// Locate Folder…, the repair menu item for any missing source the chosen folder may hold.
@@ -86,7 +86,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// Manage Assets…
     public var onManage: (() -> Void)? { get { headerState.onManage } set { headerState.onManage = newValue } }
     /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
-    public var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
+    public var onCopy: (([AssetKey]) -> Void)?
     /// Show in Photos, for chosen photos of the library of Apple Photos.
     public var onShowInPhotos: (([String]) -> Void)?
     /// Show in Lightroom Classic, for chosen photos of a reachable catalog.
@@ -190,7 +190,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         headerState.onLocateFolder = { [weak self] in self?.onLocateFolder?() }
         headerState.onCopyFiles = { [weak self] in
             guard let self else { return }
-            onCopy?(model.outsideFiles.map { (AssetKind.file, $0.id) })
+            onCopy?(model.outsideFiles.map(\.id))
         }
         headerState.onImport = { [weak self] in self?.onImport?() }
         headerState.filter.sourceIcon = { AssetAppIcons.images[$0] }
@@ -329,12 +329,12 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     }
 
     /// The selected asset shown first in the strip.
-    public var selectedID: String? { tiles.selected.first?.id }
-    public var selectedIDs: [String] { tiles.selected.map(\.id) }
+    public var selectedID: String? { tiles.selected.first?.source }
+    public var selectedIDs: [String] { tiles.selected.map(\.source) }
     /// The selected assets with their kind, since photos, texts and files may share an ID.
-    public var selectedKeys: [AssetTilesModel.Key] { tiles.selected.map { AssetTilesModel.Key($0.kind, $0.id) } }
+    public var selectedKeys: [AssetKey] { tiles.selected.map(\.id) }
     /// The shown assets' IDs in strip order, for checks.
-    public var displayedIDs: [String] { model.sections.flatMap { $0.assets.map(\.id) } }
+    public var displayedIDs: [String] { model.sections.flatMap { $0.assets.map(\.source) } }
 
     /// The tiles in sight in strip coordinates, in list order, for the one-row and sizing checks (C-14).
     public var tileFrames: [NSRect] {
@@ -376,9 +376,9 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     }
 
     /// The pencil's edit handler for one text (C-7).
-    private func editHandler(for text: TextAsset) -> (() -> Void)? {
-        guard AssetCommandRules.allows(.edit, for: [AssetSubject(.text(text))], in: commandContext) else { return nil }
-        return { [weak self] in self?.perform(.edit, [.init(.text, text.id)]) { [weak self] in if case .text(let text)? = $0.first { self?.onEditText?(text) } } }
+    private func editHandler(for text: AssetItem) -> (() -> Void)? {
+        guard AssetCommandRules.allows(.edit, for: [Self.subject(text)], in: commandContext) else { return nil }
+        return { [weak self] in self?.perform(.edit, [text.id]) { [weak self] in if let text = $0.first { self?.onEditText?(text) } } }
     }
 
     /// The parts of the text and file cards in sight, by asset, in their card's coordinates; for checks.
@@ -425,7 +425,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         case 36, 76: // Return, and Enter of the number pad
             guard !extends, onPlace != nil, !tiles.selected.isEmpty else { return false }
             // Held down, it places once.
-            if !event.isARepeat { placeOnCurrentSpread(tiles.selected.map { .init($0.kind, $0.id) }) }
+            if !event.isARepeat { placeOnCurrentSpread(tiles.selected.map(\.id)) }
         default: return false
         }
         return true
@@ -484,22 +484,22 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     public func contextMenu() -> NSMenu? {
         let chosen = tiles.selected
         guard let first = chosen.first else { return nil }
-        let menu = NSMenu(), keys = chosen.map { AssetTilesModel.Key($0.kind, $0.id) }, subjects = chosen.map(AssetSubject.init), context = commandContext
+        let menu = NSMenu(), keys = chosen.map(\.id), subjects = chosen.map(Self.subject), context = commandContext
         menu.autoenablesItems = false
         /// `run`: with the assets that the command is for, as they are when the item is chosen.
-        func add(_ command: AssetCommand, to menu: NSMenu, _ title: (Int) -> String, _ run: @escaping ([AssetStripModel.Asset]) -> Void) {
+        func add(_ command: AssetCommand, to menu: NSMenu, _ title: (Int) -> String, _ run: @escaping ([AssetItem]) -> Void) {
             guard let offer = AssetCommandRules.offer(command, for: subjects, in: context) else { return }
             menu.addItem(AssetMenuItem(title(offer.subjects.count), enabled: offer.isEnabled) { [weak self] in self?.perform(command, keys, run) })
         }
         // A text's own way in: the pencil's action, the in-app editor where one exists, the default app
         // otherwise (C-7, C-13).
-        add(.edit, to: menu, { _ in "Edit Text…" }) { [weak self] in if case .text(let text)? = $0.first { self?.onEditText?(text) } }
-        add(.quickLook, to: menu, { $0 > 1 ? "Quick Look \($0) Items" : "Quick Look “\(first.title)”" }) { [weak self] _ in self?.showQuickLook() }
+        add(.edit, to: menu, { _ in "Edit Text…" }) { [weak self] in if let text = $0.first { self?.onEditText?(text) } }
+        add(.quickLook, to: menu, { $0 > 1 ? "Quick Look \($0) Items" : "Quick Look “\(first.name)”" }) { [weak self] _ in self?.showQuickLook() }
         if onPlace != nil {
             add(.placeOnCurrentSpread, to: menu, { $0 > 1 ? "Place \($0) Assets on Current Spread" : "Place on Current Spread" }) { [weak self] in self?.place($0) }
         }
         if chosen.count == 1, let onGoTo {
-            let places = first.places
+            let places = first.sheets
             if places.count == 1 {
                 add(.goTo(places[0].sheet), to: menu, { _ in "Go to \(places[0].label)" }) { _ in onGoTo(places[0].sheet) }
             } else if places.count > 1 {
@@ -513,64 +513,62 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         // Rename…, where the book owns the file: a linked original keeps its name (C-13).
         if let onRename {
             add(.rename, to: menu, { _ in "Rename…" }) {
-                switch $0.first {
-                case .text(let text)?: onRename(.text, text.id, text.fileName)
-                case .file(let file)?: onRename(.file, file.id, file.fileName)
-                case .photo?, nil: break
-                }
+                if let asset = $0.first, asset.kind != .photo { onRename(asset.kind, asset.source, asset.fileName) }
             }
         }
-        if let onCopy { add(.copyIntoBook, to: menu, { $0 == 1 ? "Copy into Book…" : "Copy \($0) into Book…" }) { onCopy($0.map { ($0.kind, $0.id) }) } }
+        if let onCopy { add(.copyIntoBook, to: menu, { $0 == 1 ? "Copy into Book…" : "Copy \($0) into Book…" }) { onCopy($0.map(\.id)) } }
         menu.addItem(.separator())
-        add(.reveal, to: menu, { _ in "Show in Finder" }) { NSWorkspace.shared.activateFileViewerSelecting($0.compactMap(\.path).map { URL(fileURLWithPath: $0) }) }
-        if chosen.count == 1, case .text(let text) = first, let program = programOf?(text) {
+        add(.reveal, to: menu, { _ in "Show in Finder" }) { NSWorkspace.shared.activateFileViewerSelecting($0.compactMap(\.shownPath).map { URL(fileURLWithPath: $0) }) }
+        if chosen.count == 1, first.kind == .text, let program = programOf?(first) {
             // A note in a vault opens there; any other text in the default app.
             menu.addItem(AssetMenuItem("Open in " + program.name) { program.open() })
         } else {
-            add(.openInApp, to: menu, { _ in "Open in Default App" }) { if let path = $0.first?.path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
+            add(.openInApp, to: menu, { _ in "Open in Default App" }) { if let path = $0.first?.shownPath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
         }
         // The repair section as the Electron asset menu orders it, offered only for sources that are not
         // available and only where their provider says a repair exists (src/asset-menu.ts assetMenu).
-        if let onShowInLightroom { add(.showInLightroom, to: menu, { _ in "Show in Lightroom Classic" }) { onShowInLightroom(.photo, $0.map(\.id)) } }
-        if let onRefresh { add(.refreshLightroom, to: menu, { _ in "Refresh from Lightroom Classic" }) { onRefresh($0.map(\.id)) } }
-        if let onShowInPhotos { add(.showInPhotos, to: menu, { _ in "Show in Photos" }) { onShowInPhotos($0.map(\.id)) } }
+        if let onShowInLightroom { add(.showInLightroom, to: menu, { _ in "Show in Lightroom Classic" }) { onShowInLightroom(.photo, $0.map(\.source)) } }
+        if let onRefresh { add(.refreshLightroom, to: menu, { _ in "Refresh from Lightroom Classic" }) { onRefresh($0.map(\.source)) } }
+        if let onShowInPhotos { add(.showInPhotos, to: menu, { _ in "Show in Photos" }) { onShowInPhotos($0.map(\.source)) } }
         if let onLaunchLightroom { add(.launchLightroom, to: menu, { _ in "Open Lightroom Classic" }) { _ in onLaunchLightroom() } }
         if let onAllowPhotos { add(.allowPhotos, to: menu, { _ in "Allow Access to Photos…" }) { _ in onAllowPhotos() } }
         if let onRetry { add(.retry, to: menu, { _ in "Retry" }) { _ in onRetry() } }
-        if let onLocate { add(.locate, to: menu, { _ in "Locate…" }) { if let asset = $0.first { onLocate(asset.kind, asset.id) } } }
+        if let onLocate { add(.locate, to: menu, { _ in "Locate…" }) { if let asset = $0.first { onLocate(asset.kind, asset.source) } } }
         if let onLocateFolder { add(.locateFolder, to: menu, { _ in "Locate Folder…" }) { _ in onLocateFolder() } }
         // Remove from Book last, as the Electron asset menu ends with it: one undoable step that clears
         // the placements with it (C-12, C-13). The host asks again for what is placed.
         if let onRemove {
             menu.addItem(.separator())
-            add(.remove, to: menu, { $0 > 1 ? "Remove \($0) Assets from Book" : "Remove from Book" }) { onRemove(first.kind, $0.map(\.id)) }
+            add(.remove, to: menu, { $0 > 1 ? "Remove \($0) Assets from Book" : "Remove from Book" }) { onRemove(first.kind, $0.map(\.source)) }
         }
         return menu
     }
 
     // MARK: - What the rules allow
 
+    /// A photo whose original is not here can still be looked at: its preview is.
+    private static func subject(_ asset: AssetItem) -> AssetSubject { AssetSubject(asset, hasFile: asset.shownPath != nil) }
     private var commandContext: AssetCommandContext { .init(acceptsEdits: !isReadOnly, canPlace: onPlace != nil && canPlace?() ?? true) }
 
     /// Runs a command for those of these assets that it is for, as the book has them now: they, the book or its sheet may be others since it was offered. Whether it ran.
     @discardableResult
-    private func perform(_ command: AssetCommand, _ keys: [AssetTilesModel.Key], _ run: ([AssetStripModel.Asset]) -> Void) -> Bool {
+    private func perform(_ command: AssetCommand, _ keys: [AssetKey], _ run: ([AssetItem]) -> Void) -> Bool {
         let assets = model.assets(keys)
-        guard let offer = AssetCommandRules.offer(command, for: assets.map(AssetSubject.init), in: commandContext), offer.isEnabled else {
+        guard let offer = AssetCommandRules.offer(command, for: assets.map(Self.subject), in: commandContext), offer.isEnabled else {
             if !CheckMode.isOn { NSSound.beep() }
             return false
         }
-        let taken = Set(offer.subjects.map { AssetTilesModel.Key($0.kind, $0.id) })
-        run(assets.filter { taken.contains(.init($0.kind, $0.id)) })
+        let taken = Set(offer.subjects.map(\.key))
+        run(assets.filter { taken.contains($0.id) })
         return true
     }
 
     // MARK: - Placing without a drag
 
-    private func place(_ assets: [AssetStripModel.Asset]) { if let first = assets.first { onPlace?(first.kind, assets.map(\.id)) } }
+    private func place(_ assets: [AssetItem]) { if let first = assets.first { onPlace?(first.kind, assets.map(\.source)) } }
     /// As the context menu's item: ↩ for the selected tiles, and for one tile an action of VoiceOver, which takes the selection along if the tile is part of it, as a drag does.
     @discardableResult
-    private func placeOnCurrentSpread(_ keys: [AssetTilesModel.Key]) -> Bool { perform(.placeOnCurrentSpread, keys) { place($0) } }
+    private func placeOnCurrentSpread(_ keys: [AssetKey]) -> Bool { perform(.placeOnCurrentSpread, keys) { place($0) } }
 
     /// Gives the photos and texts that have a tile the action for it, now and whenever others get one. Whether the sheet on show can take one is asked as it is used.
     private func offerPlacing() {
@@ -591,14 +589,14 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// The menu for a right-click at a point of the tiles, from their upper left corner.
     private func contextMenu(at point: CGPoint) -> NSMenu? {
         guard let asset = tiles.asset(at: point) else { return nil }
-        if !tiles.selection.contains(asset.id) { tiles.click(asset.id) }
+        if !tiles.selection.contains(asset.source) { tiles.click(asset.source) }
         return contextMenu()
     }
 
     // MARK: - Quick Look
 
-    private var previewAssets: [AssetStripModel.Asset] {
-        tiles.selected.filter { $0.path != nil }
+    private var previewAssets: [AssetItem] {
+        tiles.selected.filter { $0.shownPath != nil }
     }
 
     private func toggleQuickLook() {
@@ -619,7 +617,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// Quick Look of an asset of the tab on show, which it selects; false if there is no file to show.
     public func quickLook(id: String) -> Bool {
         select(ids: [id])
-        guard previewAssets.contains(where: { $0.id == id }) else { return false }
+        guard previewAssets.contains(where: { $0.source == id }) else { return false }
         window?.makeFirstResponder(tilesHost)
         showQuickLook()
         return true
@@ -659,27 +657,27 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     public func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         let assets = previewAssets
-        guard assets.indices.contains(index), let path = assets[index].path else { return nil }
-        return AssetPreviewItem(url: URL(fileURLWithPath: path), title: assets[index].title)
+        guard assets.indices.contains(index), let path = assets[index].shownPath else { return nil }
+        return AssetPreviewItem(url: URL(fileURLWithPath: path), title: assets[index].name)
     }
 
     // MARK: - File drop destination
 
     /// The files a drag carries that the book can take, or nil when it carries none: only a drag from another app lands here.
-    private func droppedFiles(_ info: NSDraggingInfo) -> DroppedFiles? { drops.read(info) { DroppedFiles($0, accept: model.state.fileTypes ?? []) } }
+    private func droppedFiles(_ info: NSDraggingInfo) -> DroppedFiles? { drops.read(info) { DroppedFiles($0, accept: model.state.fileTypes) } }
 
-    private func dropMode(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String { DroppedFiles.mode(model.state, optionHeld: optionHeld) }
+    private func dropMode(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> ImportMode { DroppedFiles.mode(model.state, optionHeld: optionHeld) }
 
     /// The drop a drag delivered, as a test drives the same path without a dragging session.
     public func performFileDrop(_ files: [URL], optionHeld: Bool) {
         guard !files.isEmpty else { return }
-        onImportFiles?(DroppedFiles(files, accept: model.state.fileTypes ?? []), dropMode(optionHeld: optionHeld))
+        onImportFiles?(DroppedFiles(files, accept: model.state.fileTypes), dropMode(optionHeld: optionHeld))
     }
 
     /// The label the guide puts at the bottom of the window while files are dragged over it: which of copy or
     /// link the drop will do, and that Option changes it.
     private func showDropHint() {
-        let link = dropMode() == "link"
+        let link = dropMode() == .link
         dropHint.stringValue = link
             ? "Linking to the originals — hold Option to copy them into the book"
             : "Copying into the book — hold Option to link to the originals"
@@ -720,10 +718,10 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
 private extension AssetStripModel {
     /// These, in this order, as far as the book has them.
-    func assets(_ keys: [AssetTilesModel.Key]) -> [Asset] {
-        guard keys.count > 1 else { return keys.compactMap { asset($0.kind, $0.id) } }
+    func assets(_ keys: [AssetKey]) -> [AssetItem] {
+        guard keys.count > 1 else { return keys.compactMap { state[$0] } }
         let wanted = Set(keys)
-        let found = (state.photos.map(Asset.photo) + state.texts.map(Asset.text) + state.fileList.map(Asset.file)).map { (AssetTilesModel.Key($0.kind, $0.id), $0) }.filter { wanted.contains($0.0) }
+        let found = state.items.filter { wanted.contains($0.id) }.map { ($0.id, $0) }
         let known = Dictionary(found) { first, _ in first }
         return keys.compactMap { known[$0] }
     }

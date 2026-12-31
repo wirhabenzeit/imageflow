@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// The version of a pull that the app before this one staged (`FormerApp.resumePull`), as the document core reads it from the bytes of its state.
 public protocol StagedState: SyncedBook {
@@ -17,5 +18,5 @@ public protocol StagedStateReader: Sendable {
     func check(project: Data, photos: Data) throws
     /// As in `SyncedBook`, of the book on this Mac.
     func ownedFiles(_ project: Data) throws -> [String]
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String
+    func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String
 }

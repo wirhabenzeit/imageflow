@@ -13,8 +13,8 @@ actor BookCheck {
         var draft: Draft?
         /// What a check of the very same book has found, for the fixtures.
         var baseline: Record?
-        /// `width` and `height` of the originals, as far as their sources say.
-        var sizes = Record()
+        /// The originals, as far as their sources say how large they are.
+        var sizes: [ExactString: PhotoOriginal?] = [:]
     }
     /// The book is the saved one after operations, which gave spreads these names.
     struct Draft: Sendable { let references: Record, affectedSpreads: [String] }

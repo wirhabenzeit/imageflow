@@ -48,8 +48,6 @@ public struct BookSaving: Sendable {
     /// Tests move the time themselves.
     /// It runs from the call on; what it returns waits for its end.
     var timer: Timer = BookSaving.clock
-    /// The same for the time that a call of the rules may take.
-    var rulesTimer: Timer = BookSaving.clock
     typealias Timer = @Sendable (TimeInterval) -> @Sendable () async throws -> Void
     static let clock: Timer = { seconds in
         let end = ContinuousClock.now + .seconds(seconds)

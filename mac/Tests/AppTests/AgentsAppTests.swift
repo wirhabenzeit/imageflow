@@ -256,7 +256,7 @@ final class AgentsAppTests: AppTestCase {
         let still = try await draft()
         XCTAssertTrue(still.contains("typed "), still)
 
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "the typing is saved") { try headings(document)["title"]?.contains("typed ") == true && !book.pageTyping }
         XCTAssertEqual(try headings(document)["weather"], "Beside the typing")
         XCTAssertEqual(book.editing.refusals.count, refusals)
@@ -508,7 +508,7 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8), "Hello\n")
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent("texts").path).filter { $0.hasPrefix(id) }.count, 1)
         XCTAssertEqual((same["history"] as? [String: Any])?["undo"] as? String, "Import assets", "A new name is no step of Undo")
-        try await wait(for: "the asset strip has it") { book.assets?.texts.contains { $0.id == id } == true }
+        try await wait(for: "the asset strip has it") { book.assets?.texts.contains { $0.source == id } == true }
 
         // The page has the whole book again, as after any change of its files, and follows the next edit.
         let next = try await apply([heading("coast", "After the import")]).fields

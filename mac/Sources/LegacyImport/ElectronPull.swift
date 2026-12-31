@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowBook
 
 /// Ends a pull that Electron marked in its own state and did not finish: forward, by the same `PullRun` as the store's own pulls, or, where that cannot be done, by
@@ -263,8 +264,8 @@ struct ElectronPull {
         do {
             new = try version.manifests(project: project, photos: photos)
             owned = try version.ownedFiles(new.project)
-            let files = Dictionary(owned.map { ($0, version.content[$0].map(ContentReading.digest) ?? .missing) }) { one, _ in one }
-            let template = version.content.filter { $0.key.hasPrefix("template/") }.mapValues(ContentReading.digest)
+            let files = Dictionary(owned.map { ($0, version.content[$0].map(FileReading.digest) ?? .missing) }) { one, _ in one }
+            let template = version.content.filter { $0.key.hasPrefix("template/") }.mapValues(FileReading.digest)
             revision = try version.stateRevision(project: new.project, photos: new.photos, files: files, template: template)
         } catch { throw Hopeless(reason: error.localizedDescription) }
         guard revision == marker.pull.bookStateRevision else { throw Hopeless(reason: "The pulled book does not match its snapshot.") }

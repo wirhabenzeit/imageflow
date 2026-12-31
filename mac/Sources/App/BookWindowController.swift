@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAppSupport
+import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowBookPages
 import ImageFlowLocations
@@ -305,7 +306,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func connectEditBar() {
-        editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
+        editBar.onAction = { [weak self] in self?.performEditBarAction($0) }
         editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
         editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
     }
@@ -331,7 +332,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         assetStrip.onManage = { [weak self] in self?.manageAssets() }
         assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
-        assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map { Self.key($0.kind, $0.id) }) }
+        assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map(\.text)) }
         assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
@@ -666,7 +667,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows other sheets in the sidebar and on the canvas. One that stays keeps its preview, wherever it is now, and a live editor its sheet; one that is new gets a placeholder.
     /// `dirty`: the sheets to draw again, nil for all. `placeholder`: how large one is, also in a canvas that is still empty; else as the first sheet there.
-    func arrange(_ next: SidebarState, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
+    func arrange(_ next: SheetList, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
         let ids = sidebar.state?.ids ?? [], sheets = canvas.document.sheets
         let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
         let moved = ids != next.ids

@@ -39,12 +39,12 @@ struct PageSources {
         let state = report.state
         switch source.provider {
         // One the sync record names that this Mac never had in that version. One it had, and that is gone, went missing here.
-        case "package":
+        case .package:
             guard state == .missing, let named = synced?.photos[source.id], synced?.local[source.id] == nil, digest != named else { return nil }
             return "not-downloaded"
-        case "linked": return state == .unapproved && FileSource.isElsewhere(report.problem) ? "other-mac" : nil
-        case "lightroom": return state == .offline ? "catalog" : nil
-        case "photos": return [.offline, .missing, .denied].contains(state) ? "photos" : nil
+        case .linked: return state == .unapproved && FileSource.isElsewhere(report.problem) ? "other-mac" : nil
+        case .lightroom: return state == .offline ? "catalog" : nil
+        case .photos: return [.offline, .missing, .denied].contains(state) ? "photos" : nil
         default: return nil
         }
     }
@@ -52,8 +52,8 @@ struct PageSources {
     private static func failed(_ state: PictureReport.State, _ problem: String, _ source: SourceEntry) -> [(String, JSON)] {
         let repairs: [String]
         switch source.provider {
-        case "lightroom": repairs = state == .offline ? ["launch"] : []
-        case "photos": repairs = state == .denied ? ["allow"] : []
+        case .lightroom: repairs = state == .offline ? ["launch"] : []
+        case .photos: repairs = state == .denied ? ["allow"] : []
         default: repairs = state == .offline ? [] : ["locate", "locate-folder"]
         }
         return [("state", .string(state.rawValue)), ("problem", .string(problem)), ("repairs", .list(repairs.map(JSON.string)))]

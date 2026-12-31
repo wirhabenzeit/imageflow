@@ -146,6 +146,22 @@ final class BookPagesTests: XCTestCase {
         return words(a) == words(b) ? [] : ["\(path): \(words(a)) instead of \(words(b))"]
     }
 
+    private func digest(of content: PageContent, _ change: (inout PageContent) -> Void) throws -> String {
+        var content = content
+        change(&content)
+        return try PageBook(content, id: UUID().uuidString, scope: UUID().uuidString, files: OwnFiles()).contentDigest
+    }
+    /// Previews are kept by it from one launch to the next.
+    func testTheDigestOfTheContentIsOfWhatCanBeSeen() throws {
+        let content = try open().content
+        let digest = try self.digest(of: content) { _ in }
+        XCTAssertEqual(try self.digest(of: content) { ($0.epoch, $0.number, $0.undo) = (4, 9, "Move") }, digest)
+        XCTAssertEqual(try self.digest(of: content) { $0.network.reverse() }, digest)
+        XCTAssertNotEqual(try self.digest(of: content) { $0.network.append("https://tiles.example") }, digest)
+        XCTAssertNotEqual(try self.digest(of: content) { $0.pictures.removeAll() }, digest)
+        XCTAssertNotEqual(try self.digest(of: content) { $0.sheets.removeLast() }, digest)
+    }
+
     /// The pages read a linked source by `path` and `linked: true` (src/source-locations.ts), whichever format the book has: without a path, one linked text in a box kept the whole book from being drawn.
     func testThePagesAreToldOfLinkedSourcesAsTheyReadThem() throws {
         // The fixture is what the Electron app told them. Only where the originals are is not told any more.

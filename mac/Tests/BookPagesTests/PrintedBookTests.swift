@@ -123,13 +123,6 @@ final class PrintedBookTests: XCTestCase {
         print("Scaled for print: \(ratio) dB against sharp")
     }
 
-    /// The words of the export are made from the findings, so nothing of one may be lost on the way.
-    func testAFindingKeepsAllThatThePageSays() throws {
-        let given = text(#"{"message":"M","code":"source-unavailable","spread":"a","where":"Page 1","cover":true,"box":"b","source":"p","page":"left","details":{"count":2,"size":"x"},"sourceKind":"photo","state":"offline","problem":"P","away":"lightroom"}"#)
-        let again = try JSONEncoder().encode(JSONDecoder().decode(PrintPlan.Finding.self, from: given))
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: again) as? NSDictionary, try JSONSerialization.jsonObject(with: given) as? NSDictionary)
-    }
-
     func testTheCoverOfAProofIsItsFirstSheet() throws {
         let sheets = folder.appendingPathComponent("sheets.pdf"), cover = folder.appendingPathComponent("cover.pdf"), bound = folder.appendingPathComponent("bound.pdf")
         try FileManager.default.moveItem(at: printed(), to: sheets)

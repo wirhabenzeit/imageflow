@@ -19,7 +19,7 @@ final class ConversionTests: BookTestCase {
                 BookConversion(project: Data($0.project), photos: Data($0.photos), paths: $0.locations.paths, locals: $0.locations.locals)
             }
         }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange { try await rules.apply(commands, to: book, context: context) }
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange { try await rules.apply(edit, to: book, context: context) }
         func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange { try await rules.replay(step, direction, on: book, context: context) }
     }
 

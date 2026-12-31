@@ -205,7 +205,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         XCTAssertEqual(before.current, "opener")
 
         picker.onChoose?("panorama")
-        try await wait(for: "the other layout") { picker.state.current == "panorama" && book.sidebar.state?.layouts?[book.requested].current == "panorama" }
+        try await wait(for: "the other layout") { picker.state.current == "panorama" && book.sidebar.state?.rows[book.requested].layout == "panorama" }
         XCTAssertEqual(picker.state.spreadId, "coast")
         XCTAssertNotEqual(picker.state.previewKey, before.previewKey)
         try await drawn(book)
@@ -292,8 +292,8 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         showAll(book)
         try await drawn(book)
         func pictures() -> [String: UUID] { Dictionary(uniqueKeysWithValues: zip(ids(book), book.canvas.document.sheets.map(\.id))) }
-        func names() -> [String] { book.sidebar.state?.labels?.map(\.name) ?? [] }
-        func layouts() -> [String?] { book.sidebar.state?.layouts?.map(\.current) ?? [] }
+        func names() -> [String] { book.sidebar.state?.rows.map(\.name) ?? [] }
+        func layouts() -> [String?] { book.sidebar.state?.rows.map(\.layout) ?? [] }
         /// One edit and its Undo. The list has it at once, and only a sheet that is new (or came back) has no picture.
         func step(_ what: String, on sheet: String, _ act: (Int) -> Void, _ shows: (_ before: [String]) -> Bool) async throws {
             try await select(sheet, in: book)
@@ -308,12 +308,12 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
             try await wait(for: "Undo of " + what, within: 10) { ids(book) == before.ids && names() == before.names && layouts() == before.layouts }
         }
         let state = try XCTUnwrap(book.sidebar.state), kinds = layouts()
-        try await step("add", on: "coast", { book.ask(.newSpread, $0) }) { ids(book).count == $0.count + 1 && state.book.map { $0.spreads + 1 } == book.sidebar.state?.book?.spreads }
+        try await step("add", on: "coast", { book.ask(.newSpread, $0) }) { ids(book).count == $0.count + 1 && state.spreadCount + 1 == book.sidebar.state?.spreadCount }
         try await step("duplicate", on: "coast", { book.ask(.duplicate, $0) }) { ids(book).count == $0.count + 1 }
         try await step("delete", on: "coast", { book.ask(.delete, $0) }) { ids(book).count == $0.count - 1 && !ids(book).contains("coast") }
-        let from = try XCTUnwrap(state.movable.indices.first { state.movable[$0] && $0 + 1 < state.movable.count && state.movable[$0 + 1] }), moved = state.ids[from]
+        let from = try XCTUnwrap(state.rows.indices.first { state.rows[$0].isMovable && $0 + 1 < state.rows.count && state.rows[$0 + 1].isMovable }), moved = state.ids[from]
         try await step("move", on: moved, { book.ask(.moveDown, $0) }) { _ in ids(book)[from + 1] == moved && book.requested == from + 1 }
-        let pair = try XCTUnwrap(state.swappable.firstIndex(of: true))
+        let pair = try XCTUnwrap(state.rows.firstIndex(where: \.canSwapPages))
         try await step("swap", on: state.ids[pair], { book.ask(.swapPages, $0) }) { _ in layouts()[pair] != kinds[pair] }
         let coast = try XCTUnwrap(state.ids.firstIndex(of: "coast"))
         try await step("change of the layout", on: "coast", { book.ask(.chooseLayout("panorama"), $0) }) { _ in layouts()[coast] == "panorama" }

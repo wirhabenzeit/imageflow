@@ -1,22 +1,6 @@
+import ImageFlowBookCore
 import Observation
 import SwiftUI
-
-/// Which quick actions may run on the currently selected spread.
-public struct SidebarActionAvailability: Equatable, Sendable {
-    public var add: Bool
-    public var duplicate: Bool
-    public var delete: Bool
-    public var up: Bool
-    public var down: Bool
-    public var start: Bool
-    public var end: Bool
-
-    public static let none = SidebarActionAvailability(add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false)
-
-    public init(add: Bool, duplicate: Bool, delete: Bool, up: Bool, down: Bool, start: Bool, end: Bool) {
-        (self.add, self.duplicate, self.delete, self.up, self.down, self.start, self.end) = (add, duplicate, delete, up, down, start, end)
-    }
-}
 
 /// What stands above the sheets in the sidebar.
 @MainActor @Observable
@@ -32,7 +16,8 @@ public final class SidebarHeaderModel {
     /// The sidebar is a rail, of thumbnails alone.
     public var isCompact = false
     /// What the selected sheet allows.
-    public var actions = SidebarActionAvailability.none
+    /// Which quick actions may run on the currently selected spread.
+    public var actions = SheetList.Actions()
     /// The book is open for reading only, whatever a sheet would allow.
     public var isReadOnly = false
     @ObservationIgnored public var perform: (Action) -> Void = { _ in }

@@ -140,11 +140,10 @@ struct TestRules: BookRules {
 
     func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        let request = try JSONParser.parse(commands).object
-        if let gate { await gate.pass(request?.string("label") ?? "") }
-        guard let test = request?.array("operations")?.items.first?.object, test.string("op") == "test" else {
-            return try await rules.apply(commands, to: book, context: context)
+    func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        if let gate { await gate.pass(edit.label ?? "") }
+        guard case .operations(let operations) = edit.change, let test = operations.first?.object, test.string("op") == "test" else {
+            return try await rules.apply(edit, to: book, context: context)
         }
         if test.has("fail") { throw Broken() }
         var edits: [String: FileEdit] = [:]
@@ -194,9 +193,9 @@ actor Gate {
     }
     @discardableResult
     private func wait(_ call: RulesCall<Void>, _ what: @autoclosure () -> String) async -> Bool {
-        let limit = DispatchWorkItem { call.end(.failure(BookError.rulesSilent)) }
+        let limit = DispatchWorkItem { call.end(.failure(NoAnswer())) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: limit)
         defer { limit.cancel() }
-        do { try await call.answer(); return true } catch BookError.rulesSilent { XCTFail(what()); return false } catch { return false }
+        do { try await call.answer(); return true } catch is NoAnswer { XCTFail(what()); return false } catch { return false }
     }
 }

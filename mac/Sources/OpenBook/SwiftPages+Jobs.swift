@@ -53,7 +53,7 @@ extension SwiftPages {
     // MARK: The Book check
 
     /// What `window.imageflowCheckReport()` answers (src/check-report.ts).
-    private struct Drawn: Decodable {
+    struct Drawn: Decodable {
         struct Finding: Decodable {
             /// The sites that wait for the user's permission, with spaces between them.
             struct Details: Decodable { let networkPending: String? }
@@ -62,17 +62,11 @@ extension SwiftPages {
         let state: String, diagnostics: [Finding]
         /// The rows of the panel (src/check-panel.ts), which also hold what the app found itself.
         let panel: [BookCheckRow]
-        var report: CheckReport { CheckReport(state: state, issues: SwiftPages.findings(diagnostics)) }
-    }
-    private nonisolated static func findings(_ all: [Drawn.Finding]) -> [CheckFinding] {
-        all.map {
+        var report: CheckReport { CheckReport(state: state, issues: diagnostics.map {
             CheckFinding(code: $0.code, stage: $0.stage, severity: $0.severity, message: $0.message, suggestion: $0.suggestion, location: $0.location, occurrences: $0.occurrences,
                          needsPermission: $0.details?.networkPending?.isEmpty == false ? true : nil)
-        }
+        }) }
     }
-    /// Those of `diagnostics` alone.
-    nonisolated public static func findings(in diagnostics: Data) throws -> [CheckFinding] { try findings(JSONDecoder().decode([Drawn.Finding].self, from: diagnostics)) }
-
     /// What the app found itself, as the page's panel takes it.
     private struct Found: Encodable { let code: String?, message: String, path: String?, line: Int?, column: Int? }
 

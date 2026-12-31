@@ -7,7 +7,7 @@ public enum InspectorSubject: Equatable, Sendable {
     /// The sheet that is selected; nil in a book without any.
     case sheet(String?)
     /// A photo whose crop editor is open on the canvas.
-    case photo(spread: String, page: String?, box: String)
+    case photo(spread: String, page: PageSide?, box: String)
     /// The one asset that is selected in the strip.
     case asset(AssetItem.ID)
 }
@@ -123,8 +123,8 @@ public final class BookWorkspace {
 
     /// The box of a photo on a sheet.
     public struct Photo: Equatable, Sendable {
-        public let spread: String, page: String?, box: String
-        public init(spread: String, page: String?, box: String) { (self.spread, self.page, self.box) = (spread, page, box) }
+        public let spread: String, page: PageSide?, box: String
+        public init(spread: String, page: PageSide?, box: String) { (self.spread, self.page, self.box) = (spread, page, box) }
     }
     public private(set) var selectedPhoto: Photo?
     public private(set) var selectedAsset: AssetItem.ID?

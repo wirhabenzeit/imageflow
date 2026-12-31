@@ -23,17 +23,7 @@ struct LocalBook {
         mirror = MirrorReadings.read(saved.mirror.map(Array.init))
     }
     static func state(_ saved: SavedBook) throws -> SyncState {
-        func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
-            Dictionary(files.map { path, reading in
-                switch reading {
-                case .digest(let digest): return (ExactString(path), .digest(digest))
-                case .missing: return (ExactString(path), .missing)
-                case .danglingLink: return (ExactString(path), .danglingLink)
-                case .unreadable: return (ExactString(path), .unreadable)
-                }
-            }) { one, _ in one }
-        }
-        return try SyncState.read(project: Array(saved.project), photos: Array(saved.photos), files: readings(saved.files), template: readings(saved.template))
+        try SyncedSnapshot.state(project: saved.project, photos: saved.photos, files: saved.files, template: saved.template)
     }
     /// The texts and files a `project.json` has in the book's folder.
     @Sendable static func ownedFiles(_ project: Data) throws -> [String] { try SyncedSnapshot.ownedFiles(project) }

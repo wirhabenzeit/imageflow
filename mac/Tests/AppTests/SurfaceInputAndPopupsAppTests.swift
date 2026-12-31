@@ -105,7 +105,7 @@ final class SurfaceInputAndPopupsAppTests: AppTestCase {
                 // Blink rounds fractional glyph positions differently at different scales.
                 XCTAssertTrue(now.count == 4 && zip(now, start).allSatisfy { abs($0 - $1) < 0.1 }, "\(kind.rawValue) moved at \(zoom): \(start) to \(now)")
             }
-            book.performEditBarAction("done", nil)
+            book.performEditBarAction(.done)
             try await wait(for: "it is closed", within: 10) { let isGone = try await box().isEmpty; return isGone && book.editBarState.kind == .none }
         }
     }
@@ -398,7 +398,7 @@ final class SurfaceInputAndPopupsAppTests: AppTestCase {
         let whole = heading + "aTXTにほ仮名日本é"
         book.key("a", 0, .command)
         try await wait(for: "⌘A", within: 5) { let now = try book.input(); return now.selected == whole && now.selection == NSRange(location: 0, length: (whole as NSString).length) }
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "the heading is saved") { let isOpen = try await book.evaluate("document.querySelector('.inline-text-editor.showing') !== null", as: Bool.self); return !isOpen && book.editing.undoLabel != nil }
     }
 

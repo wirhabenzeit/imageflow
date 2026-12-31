@@ -293,9 +293,9 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         XCTAssertEqual([two.workspace.sidebarMode, two.workspace.assetsMode, two.workspace.inspectorMode], [.expanded, .expanded, .expanded])
         XCTAssertEqual([one.chrome.sidebarMode, one.sidebar.mode, two.sidebar.mode], [.compact, .compact, .expanded])
 
-        let photo = try XCTUnwrap(two.assets?.photos.first?.id)
+        let photo = try XCTUnwrap(two.assets?.photos.first?.source)
         XCTAssertTrue(two.showInAssets(.photo, photo))
-        XCTAssertEqual(two.workspace.inspectorSubject, .asset(AssetItem.key(.photo, photo)))
+        XCTAssertEqual(two.workspace.inspectorSubject, .asset(AssetKey(.photo, photo)))
         XCTAssertEqual(one.workspace.inspectorSubject, .sheet("water"))
         try choose("coast", two)
         XCTAssertEqual(two.workspace.inspectorSubject, .sheet("coast"))

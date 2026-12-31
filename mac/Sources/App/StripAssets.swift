@@ -48,17 +48,15 @@ final class StripAssets {
     private var known: (sources: BookSources, details: [String: PictureDetails], state: AssetState)?
 
     /// An asset of the last `state`, as the Inspector shows it; nil if it is gone.
-    func inspected(_ kind: AssetKind, _ id: String) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
-        guard let known, var item = known.state.items.first(where: { $0.kind == kind && $0.source == id }) else { return nil }
-        switch kind {
+    func inspected(_ key: AssetKey) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
+        guard let known, let item = known.state[key] else { return nil }
+        switch key.kind {
         case .photo:
-            guard let photo = known.sources.photos.first(where: { $0.id == id }) else { return nil }
-            item.take(photo.use)
-            return (item, .photo(.init(known.details[id], own: photo.own, resolution: known.sources.resolution)))
+            guard let photo = known.sources.photos.first(where: { $0.id == key.id }) else { return nil }
+            return (item, .photo(.init(known.details[key.id], own: photo.own, resolution: known.sources.resolution)))
         case .text:
-            guard let text = known.sources.texts.first(where: { $0.id == id }) else { return nil }
-            item.take(text.use)
-            let contents = excerpts.texts[item.id]?.contents, isCopy = text.isLinked && !item.isAvailable
+            guard let text = known.sources.texts.first(where: { $0.id == key.id }) else { return nil }
+            let contents = excerpts.texts[key]?.contents, isCopy = text.isLinked && !item.isAvailable
             let shown = await Task.detached { [dialect = text.dialect] in
                 contents.map { contents in
                     var shown = AssetInspectorModel.Text(String(decoding: contents, as: UTF8.self), dialect: dialect)
@@ -68,8 +66,6 @@ final class StripAssets {
             }.value
             return (item, .text(shown, dialect: text.dialect, program: item.isAvailable && text.isLinked && item.path.map { Obsidian.address(of: $0) != nil } == true ? "Obsidian" : nil))
         case .file:
-            guard let file = known.sources.files.first(where: { $0.id == id }) else { return nil }
-            item.take(file.use)
             return (item, .file)
         }
     }
@@ -77,32 +73,32 @@ final class StripAssets {
     /// The texts as they were read last: a strip is made anew after many an edit, and they are seldom what changed.
     private struct Excerpts {
         struct Text { let contents: Data, dialect: String?, excerpt: TextExcerpt }
-        var texts: [String: Text] = [:]
+        var texts: [AssetKey: Text] = [:]
     }
     /// Off the main thread.
     nonisolated private static func state(_ sources: BookSources, _ book: BookSnapshot, _ details: [String: PictureDetails], _ linked: [String: LinkedDocument],
                                           _ before: Excerpts) async -> (AssetState, Excerpts) {
-        var read = Excerpts(), documents: [String: AssetDocument] = [:]
-        func excerpt(_ key: String, _ contents: Data?, _ dialect: String?) -> TextExcerpt? {
+        var read = Excerpts(), documents: [AssetKey: AssetDocument] = [:]
+        func excerpt(_ key: AssetKey, _ contents: Data?, _ dialect: String?) -> TextExcerpt? {
             guard let contents else { return nil }
             let known = before.texts[key].flatMap { $0.contents == contents && $0.dialect == dialect ? $0 : nil }
             let text = known ?? .init(contents: contents, dialect: dialect, excerpt: TextExcerpt(String(decoding: contents, as: UTF8.self), dialect: dialect))
             read.texts[key] = text
             return text.excerpt
         }
-        for (kind, all) in [("markdown:", sources.texts), ("file:", sources.files)] {
+        for (kind, all) in [(AssetKind.text, sources.texts), (.file, sources.files)] {
             for source in all {
-                let key = kind + source.id, isText = kind == "markdown:"
+                let key = AssetKey(kind, source.id), isText = kind == .text
                 guard let path = source.path else {
-                    guard let own = linked[key] else { continue }
+                    guard let own = linked[key.text] else { continue }
                     // What cannot be read here is shown from the book's copy.
-                    let contents = isText ? own.contents ?? (own.state == .available ? nil : BookMirror.copy(of: key, in: book.folder)?.contents) : nil
-                    documents[key] = AssetDocument(state: own.state.rawValue, problem: own.problem, file: own.file,
+                    let contents = isText ? own.contents ?? (own.state == .available ? nil : BookMirror.copy(of: key.text, in: book.folder)?.contents) : nil
+                    documents[key] = AssetDocument(state: own.state, problem: own.problem, file: own.file,
                                                    excerpt: excerpt(key, contents, source.dialect))
                     continue
                 }
                 let contents = book.documents[path], isThere = contents != nil || book.resources[path] != nil
-                documents[key] = AssetDocument(state: isThere ? "available" : "missing", problem: isThere ? nil : "Missing book file: " + path,
+                documents[key] = AssetDocument(state: isThere ? .available : .missing, problem: isThere ? nil : "Missing book file: " + path,
                                                file: isThere ? book.url(of: path) : nil, excerpt: excerpt(key, isText ? contents : nil, source.dialect))
             }
         }

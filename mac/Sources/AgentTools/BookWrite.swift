@@ -78,7 +78,7 @@ extension BookSnapshot {
     var listed: BookSnapshot {
         let paths = Set(FileSource.all(project: project, photos: photos).filter { !$0.isLinked }.map { $0.path.lowercased() })
         func isListed(_ path: String) -> Bool { !["texts/", "photos/", "files/"].contains(where: path.hasPrefix) || paths.contains(path.lowercased()) }
-        return BookSnapshot(revision: revision, folder: folder, bookID: bookID, documents: documents.filter { isListed($0.key) }, resources: resources.filter { isListed($0.key) })
+        return with(documents: documents.filter { isListed($0.key) }, resources: resources.filter { isListed($0.key) })
     }
     func isSame(as other: BookSnapshot, but files: [String]) -> Bool {
         documents.filter { !files.contains($0.key) } == other.documents.filter { !files.contains($0.key) }

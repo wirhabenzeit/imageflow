@@ -459,7 +459,7 @@ as files. The app reads the libraries itself, one set for all its windows: see
   declined. Denied shows the same problem text as the Electron app.
 - **Previews** are in the store that the Electron app uses (`<userData>/Cache/proxies`, also for disposable copies). Those a book lacks are fetched in the
   background (status bar: "Loading previews n of m…"), and the sheets that show them are drawn again as they arrive. Retry clears failed requests.
-  Pictures whose provider is not ready show a loading state in the strip (`sourcePending`). While the user is editing
+  Pictures whose provider is not ready show a loading state in the strip (`AssetItem.isPending`). While the user is editing
   in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page tells the app, event
   `editing`), changes of pictures wait.
 - **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
@@ -602,7 +602,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 - how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
 - what the texts hold (`TextExcerpt`): from the book as it is edited, and of a linked one from its file, or from `mirror/` while that is away.
 
-`AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`assetStateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
+`AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`AssetItem.stateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
 Lightroom Classic, and a file Locate… and Locate Folder….
 
@@ -1233,9 +1233,9 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 
 `Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
 notices changes from outside (#612). See [Books as documents](#books-as-documents) for how the app uses it. What a
-command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
-whole files as bytes. Rules that keep the book in memory return their state with a change (`BookChange.rulesState`) and get it back
-with every snapshot that has the same documents, also after Undo. `BookSession` is the entry point.
+command does to a book is asked of `BookRules`, which `SwiftBookRules` is in the app and rules of their own in the tests of the store: a `BookEdit` goes in, and a `BookChange` comes back, with the new
+contents of the files, a label and an `EditReport` of what was done. Each `BookSnapshot` has the `LiveBook` of [the document core](#the-document-core) with it (`HeldBook`): the one that the edit made, also
+after Undo and Redo, or, for a state that came from the disk, one that is read when it is first asked for. `BookSession` is the entry point.
 
 The native app replaces ImageFlow 1.0 on every Mac. The store reads and finishes what 1.0 left; 1.0 cannot read what the
 store leaves on this Mac. The book folder itself stays in the format both know.
@@ -1369,8 +1369,8 @@ The questions of `session.question` are about which book a folder is; none was n
   made again after 2 s. A rename that was made although the system says it was interrupted is not made twice. A flush is never replaced by a weaker one for this.
 - Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
 
-The rules may run in an engine that hangs. A call that has not answered after 30 s (`rulesPatience`) is given up, at once when its
-task is cancelled or the book closes. Until then `save()` waits behind it, as it includes that edit. A save of the session's own does not,
+A call of the rules is given up at once when its task is cancelled or the book closes. It has no time limit: the rules compute in the app's process, and the one thing they wait for, a page that says what
+the template declares, has [a limit of its own](#the-document-core). `save()` waits behind a call, as it includes that edit. A save of the session's own does not,
 unless a change from outside is being taken in.
 
 ### State of this Mac
@@ -1768,7 +1768,7 @@ Every other operation of `src/project-operations.ts` is refused as `UNSUPPORTED_
 in JavaScript to learn what it declares.
 
 `Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
-(`BookChange.rulesState`), which the store returns with those files. Its reply to a command contains the `LiveChange` as JSON. It is given two things from outside:
+(`BookChange.held`), which stays with the snapshot. What changed between two states is a `LiveChange` of their books. It is given two things from outside:
 
 - **The template's declarations in its default format**, whatever format the book chose (`DefaultFormatDeclarations`), at the start or from a
   `TemplateDeclarationsSource`, which is asked when the book opens. The panels' `templates.info(book)` is in the book's format, and does not
@@ -1783,13 +1783,12 @@ in JavaScript to learn what it declares.
 
 **A book whose template does not load opens all the same**, as in today's app: opening checks the two files, which takes no template, and waits for none. Until there
 are declarations, edits are refused as `TEMPLATE_UNAVAILABLE`, with the error of the source if that is a `LocalizedError`. Each such edit asks the source again. When the template
-was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book need not be opened again. Three limits play a part:
+was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book need not be opened again. Two limits play a part:
 
 | | |
 | --- | --- |
 | `limitSeconds` of `TemplatePages`, 30 s | how long a template may take to load. Then its page is closed, and that is said as an error of the template. |
 | `patience` of `SwiftBookRules(template:patience:)`, 20 s | how long an edit waits for a source that is being asked. Then it is refused with "ImageFlow is still reading the template of this book"; the source goes on, and a later edit has its answer |
-| `rulesPatience` of `BookSession.open`, 30 s | how long the rules may take for an edit, that wait included. It has to be longer than `patience` |
 
 **The first edit writes the book's id.** A `project.json` without a `bookId`, or with the one of another book, gets this one with the first edit, also with an edit that else changes only
 `photos.json` (the title of a photo). `project.json` is then written as the app writes it, so one that was formatted by hand is formatted anew.

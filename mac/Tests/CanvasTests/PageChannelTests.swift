@@ -225,20 +225,36 @@ final class PageChannelTests: XCTestCase {
             return (action?["name"] as? String ?? "?") + (value.map { " " + String(format: "%.3f", $0) } ?? "")
         }
     }
-    private func pinch(_ factor: Double, _ x: Double = 0) -> [String: ParameterValue] {
-        ["factor": .number(factor), "x": .number(x), "y": .number(0)]
+    private func pinch(_ factor: Double, _ x: Double = 0) -> EditBarCommand { .zoomStep(factor: factor, x: x, y: 0) }
+
+    /// The names and values that the page reads (`editBarAction` of src/page-protocol.ts).
+    func testACommandOfTheBarGoesToThePageByItsNameAndValues() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        for command: EditBarCommand in [.turn(.right), .turn(.left), .turn(.flipHorizontal), .turn(.flipVertical), .place(.centerX, 0.25), .format(id: "bold"),
+                                        .item(id: "style", revision: 7, value: .text("a\"b")), .item(id: "again", revision: 8, value: nil), .reset] { bar.perform(command) }
+        let sent = page.sent.map { sent in
+            (try? JSONSerialization.data(withJSONObject: sent.body, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) }
+        }
+        XCTAssertEqual(sent, [
+            #"{"name":"turn","payload":{"by":90}}"#, #"{"name":"turn","payload":{"by":-90}}"#,
+            #"{"name":"turn","payload":{"by":"flip-horizontal"}}"#, #"{"name":"turn","payload":{"by":"flip-vertical"}}"#,
+            #"{"name":"place","payload":{"centerX":0.25}}"#, #"{"name":"format","payload":{"id":"bold"}}"#,
+            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"\"a\\\"b\""}}"#,
+            #"{"name":"item","payload":{"itemId":"again","revision":8}}"#, #"{"name":"reset"}"#,
+        ])
     }
 
     func testZoomsThatWaitGoWhenTheOneBeforeIsAnswered() {
         let (channel, page) = connected()
         let bar = EditBarActions(page: channel, log: { _ in })
-        for value in [1.1, 1.2, 1.3] { bar.perform("zoom", ["value": .number(value), "final": .bool(value == 1.3)]) }
+        for value in [1.1, 1.2, 1.3] { bar.perform(.zoom(value: value, final: value == 1.3)) }
         XCTAssertEqual(actions(page), ["zoom 1.100"])
         page.say("\"type\":\"reply\",\"id\":\(page.id(0))", "{\"ok\":true}")
         XCTAssertEqual(actions(page), ["zoom 1.100", "zoom 1.300"])
         // Another request does not overtake them.
-        bar.perform("zoomStep", pinch(1.5))
-        bar.perform("zoomStep", pinch(0.5))
+        bar.perform(pinch(1.5))
+        bar.perform(pinch(0.5))
         channel.send(PageAsksPing(text: "not an action")) { _ in }
         XCTAssertEqual(actions(page).suffix(3), ["zoomStep 1.500", "zoomStep 0.500", "?"])
     }
@@ -249,7 +265,7 @@ final class PageChannelTests: XCTestCase {
         var finished = 0
         channel.afterActions { finished += 1 }
         XCTAssertEqual(finished, 1, "nothing to wait for")
-        for _ in 0..<40 { bar.perform("zoomStep", pinch(1.006)) }
+        for _ in 0..<40 { bar.perform(pinch(1.006)) }
         channel.send(PageAsksPing(text: "not an action")) { _ in }
         channel.afterActions { finished += 1 }
         XCTAssertEqual(actions(page), ["zoomStep 1.006", "zoomStep \(String(format: "%.3f", pow(1.006, 39)))", "?"])
@@ -258,7 +274,7 @@ final class PageChannelTests: XCTestCase {
         page.say("\"type\":\"reply\",\"id\":\(page.id(1))", "{\"ok\":true}")
         XCTAssertEqual(finished, 2)
         // A page that goes answers nothing more, and holds nothing up.
-        bar.perform("turn", nil)
+        bar.perform(.turn(.right))
         channel.afterActions { finished += 1 }
         XCTAssertEqual(finished, 2)
         channel.pageEnded()

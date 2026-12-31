@@ -13,7 +13,7 @@ public final class AssetInspectorModel {
         public var captured: String?, isEstimated = false
         /// The pixels per inch at which the book would have it printed.
         public var resolution: Double?
-        public var rating: Int?, flag: String?, color: AssetColorLabel?, isFavorite = false
+        public var rating: Int?, flag: PhotoFlag?, color: AssetColorLabel?, isFavorite = false
         /// What the book says of it, and what its library or its file does: "title", "caption", "credit", "altText".
         public var own: [String: String] = [:], provided: [String: String] = [:]
         public init() {}
@@ -129,11 +129,11 @@ public final class AssetInspectorModel {
             if item.isAvailable || isTextCopy { actions.append((.edit, "Edit Text…")) }
             if let program, item.isAvailable { actions.append((.openInProgram, "Open in " + program)) }
         }
-        if !item.isAvailable, !item.isPending, item.repairs.contains("locate") { actions.append((.locate, "Locate…")) }
-        if item.isOutOfDate, item.provider == "lightroom" { actions.append((.refresh, "Refresh from Lightroom Classic")) }
+        if !item.isAvailable, !item.isPending, item.repairs.contains(.locate) { actions.append((.locate, "Locate…")) }
+        if item.isOutOfDate, item.provider == .lightroom { actions.append((.refresh, "Refresh from Lightroom Classic")) }
         if !item.isInBook, item.isAvailable || isTextCopy { actions.append((.copy, "Copy into Book…")) }
-        if item.isAvailable, item.provider == "lightroom" { actions.append((.showInLibrary, "Show in Lightroom Classic")) }
-        if item.isAvailable, item.provider == "photos" { actions.append((.showInLibrary, "Show in Photos")) }
+        if item.isAvailable, item.provider == .lightroom { actions.append((.showInLibrary, "Show in Lightroom Classic")) }
+        if item.isAvailable, item.provider == .photos { actions.append((.showInLibrary, "Show in Photos")) }
         return actions
     }
     public func act(_ action: Action) { if let item { onAction?(action, item) } }
@@ -221,7 +221,7 @@ public struct AssetInspectorView: View {
             }
             .frame(height: 26)
             Text(item.name).font(.headline).lineLimit(3).textSelection(.enabled).help(item.path ?? item.fileName)
-            Text(AssetFilter.sourceTitle(item.provider ?? "package") + (item.name == item.fileName ? "" : " · " + item.fileName)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(item.path ?? item.fileName)
+            Text(AssetFilter.sourceTitle(item.provider ?? .package) + (item.name == item.fileName ? "" : " · " + item.fileName)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(item.path ?? item.fileName)
             if item.isOutOfDate { note("Lightroom Classic has a newer version of this photo.", "arrow.triangle.2.circlepath", .secondary) }
             else if model.isTextCopy { note(platform.textIsCopy, "doc.on.doc", .secondary) }
             else if let problem = item.problem { note(problem, item.isPending ? "clock" : "exclamationmark.triangle", model.isProblemMild ? .secondary : .red) }
@@ -335,7 +335,7 @@ struct AssetMarks: View {
             row("Rating", "\(rating) star\(rating == 1 ? "" : "s")") { HStack(spacing: 1) { ForEach(0..<min(rating, 5), id: \.self) { _ in Image(systemName: "star.fill") } }.foregroundStyle(.yellow) }
         }
         if let flag = photo.flag {
-            row("Flag", flag == "pick" ? "Picked" : "Rejected") { Label(flag == "pick" ? "Picked" : "Rejected", systemImage: flag == "pick" ? "flag.fill" : "flag.slash.fill") }
+            row("Flag", flag == .pick ? "Picked" : "Rejected") { Label(flag == .pick ? "Picked" : "Rejected", systemImage: flag == .pick ? "flag.fill" : "flag.slash.fill") }
         }
         if let color = photo.color {
             row("Color label", color.title) { Label { Text(color.title) } icon: { Image(systemName: "circle.fill").foregroundStyle(color.color) } }

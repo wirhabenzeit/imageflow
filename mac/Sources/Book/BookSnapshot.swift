@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// Names a published state of an open book. A new one for every published state, also when Undo returns to bytes that
 /// were there before. It is the store's own and says nothing about the content; the lower-case UUID is what the render
@@ -23,18 +24,26 @@ public struct BookSnapshot: Sendable {
     public let bookID: String?
     public let documents: [String: Data]
     public let resources: [String: FileStamp]
-    /// What the rules returned with exactly these documents (`BookChange.rulesState`), if they did.
-    public let rulesState: (any Sendable)?
+    /// The book that the two manifests are.
+    public let held: HeldBook
 
-    /// The session makes them; public for tests of rules.
-    public init(revision: BookRevision, folder: URL, bookID: String? = nil, documents: [String: Data], resources: [String: FileStamp] = [:],
-                rulesState: (any Sendable)? = nil) {
+    /// `held`: books that may be this one. The first with the same manifests is taken, and without one the manifests are read when somebody asks for the book.
+    public init(revision: BookRevision, folder: URL, bookID: String? = nil, documents: [String: Data], resources: [String: FileStamp] = [:], held: [HeldBook?] = []) {
         (self.revision, self.folder, self.bookID, self.documents, self.resources) = (revision, folder, bookID, documents, resources)
-        self.rulesState = rulesState
+        let project = documents[BookPath.project] ?? Data(), photos = documents[BookPath.photos] ?? Data()
+        self.held = held.lazy.compactMap { $0 }.first { $0.isOf(project: project, photos: photos) } ?? HeldBook(project: project, photos: photos)
+    }
+    /// The same book with other files.
+    public func with(documents: [String: Data], resources: [String: FileStamp]? = nil) -> BookSnapshot {
+        BookSnapshot(revision: revision, folder: folder, bookID: bookID, documents: documents, resources: resources ?? self.resources, held: [held])
+    }
+    /// The book as `change` would leave it, which is a state of no session, under the revision of this one.
+    public func applying(_ change: BookChange) -> BookSnapshot {
+        BookSnapshot(revision: revision, folder: folder, bookID: bookID, documents: change.edits.applied(to: documents), resources: resources, held: [change.held, held])
     }
 
-    public var project: Data { documents[BookPath.project] ?? Data() }
-    public var photos: Data { documents[BookPath.photos] ?? Data() }
+    public var project: Data { held.project }
+    public var photos: Data { held.photos }
     /// Tells what the book is made of from what another one is: the same for the book that Undo returns to, unlike `revision`. The files in
     /// `resources` count as they were last seen. Of what is outside the folder it says nothing.
     public var contents: String {
@@ -127,16 +136,12 @@ package enum BookPath {
 /// The little the store must know about the manifests: that they are JSON of a book, in a format this app reads, the
 /// book's id, and which sources it lists. What else is in them is for the rules (`BookRules.validate`).
 package enum BookFormat {
-    /// What this app writes: `BookSchema.newestFormat`.
-    static let newest = 8
-    /// What books of ImageFlow 1.1 and earlier have at most. From the next one on, no path of a Mac is in the book.
-    private static let newestLegacy = 7
     /// Whether a book says itself where on this Mac its linked files are.
-    package static func isLegacy(_ documents: [String: Data]) -> Bool { version(documents).map { $0 <= newestLegacy } ?? false }
+    package static func isLegacy(_ documents: [String: Data]) -> Bool { version(documents).map { $0 <= LegacySchema.newestFormat } ?? false }
     /// `.imageflow/` in a book folder, where releases before 1.0 kept a lock, a journal and the history of saves. nil for a book in the newest format, which no such release opens: whatever is there
     /// then means nothing.
     package static func earlyFolder(in folder: String) -> String? {
-        guard let project = try? BookDisk.manifest(BookPath.project, in: folder), let version = version([BookPath.project: project]), version > newestLegacy else { return folder + "/.imageflow" }
+        guard let project = try? BookDisk.manifest(BookPath.project, in: folder), let version = version([BookPath.project: project]), version > LegacySchema.newestFormat else { return folder + "/.imageflow" }
         return nil
     }
     package static func version(_ documents: [String: Data]) -> Int? { documents[BookPath.project].flatMap(JSONObject.init)?.integer("schemaVersion") }
@@ -149,7 +154,7 @@ package enum BookFormat {
         }
         let project = try object(documents, BookPath.project)
         // First, so that the message is only the request to update.
-        if let version = project.integer("schemaVersion"), version > newest { throw BookError.newerFormat(version) }
+        if let version = project.integer("schemaVersion"), version > BookSchema.newestFormat { throw BookError.newerFormat(version) }
         guard let version = project.integer("schemaVersion"), version >= 1, project.string("title") != nil,
               project.object("template") != nil, project.isArray("spreads") else {
             throw BookError.unreadable(file: BookPath.project, reason: "It does not hold a book.")

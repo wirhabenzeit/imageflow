@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// Finds out, without changing the book, what taking in a version would do to it, and has everything ready that it takes.
 ///
@@ -41,8 +42,8 @@ package struct PullPreparation: Sendable {
         let manifests = try book.manifests(project: project, photos: photos)
         guard BookFormat.id(of: manifests.project) == bookID else { throw SyncRefusal.otherBook }
         let owned = try book.ownedFiles(manifests.project)
-        let files = Dictionary(owned.map { ($0, book.content[$0].map(ContentReading.digest) ?? .missing) }) { one, _ in one }
-        let template = book.content.filter { $0.key.hasPrefix("template/") }.mapValues(ContentReading.digest)
+        let files = Dictionary(owned.map { ($0, book.content[$0].map(FileReading.digest) ?? .missing) }) { one, _ in one }
+        let template = book.content.filter { $0.key.hasPrefix("template/") }.mapValues(FileReading.digest)
         guard try book.stateRevision(project: manifests.project, photos: manifests.photos, files: files, template: template) == version.stateRevision ?? record.bookStateRevision else {
             throw SyncRefusal.invalid("Its state revision is another one.")
         }

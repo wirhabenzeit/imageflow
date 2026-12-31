@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class SheetNamesAppTests: AppTestCase {
     func testEverySheetHasANameACaptionAndAPosition() async throws {
-        let (_, book) = try await openNamed(), ids = names(book).map(\.id), labels = try XCTUnwrap(book.sidebar.state?.labels)
+        let (_, book) = try await openNamed(), ids = names(book).map(\.id), labels = try XCTUnwrap(book.sidebar.state?.rows)
         XCTAssertTrue(labels.allSatisfy { !$0.name.isEmpty })
         XCTAssertEqual(name("coast", book), "The coast", "By its heading, and not by its layout")
         XCTAssertEqual(name("weather", book), "Changing weather")
@@ -144,8 +144,7 @@ private extension SheetNamesAppTests {
         return (document, book)
     }
     func names(_ book: BookWindowController) -> [Named] {
-        guard let state = book.sidebar.state else { return [] }
-        return zip(state.ids, state.labels ?? []).map { Named(id: $0, name: $1.name) }
+        (book.sidebar.state?.rows ?? []).map { Named(id: $0.id.text, name: $0.name) }
     }
     func name(_ id: String, _ book: BookWindowController) -> String? { names(book).first { $0.id == id }?.name }
     /// What stands above the sheet in the canvas.

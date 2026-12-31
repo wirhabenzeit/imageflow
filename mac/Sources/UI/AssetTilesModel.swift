@@ -8,11 +8,6 @@ import UniformTypeIdentifiers
 /// The tiles of the asset strip: which are in sight, which are selected, and what the strip is scrolled to. What there is to show is `AssetStripModel`'s.
 @MainActor @Observable
 public final class AssetTilesModel {
-    /// Photos, texts and files may have the same ID.
-    public struct Key: Hashable, Sendable {
-        public let kind: AssetKind, id: String
-        public init(_ kind: AssetKind, _ id: String) { (self.kind, self.id) = (kind, id) }
-    }
     public enum Content {
         case photo(AssetPhotoTileModel)
         case text(AssetTextCardModel)
@@ -28,7 +23,7 @@ public final class AssetTilesModel {
     }
     /// A tile that is made.
     public struct Shown: Identifiable {
-        public let id: Key
+        public let id: AssetKey
         /// In the whole list.
         public let index: Int
         public let place: AssetTileLayout.Tile
@@ -58,11 +53,11 @@ public final class AssetTilesModel {
     /// Any click, also beside the tiles.
     @ObservationIgnored public var onClick: (() -> Void)?
     /// What the pencil of a text does; nil for one that cannot be edited.
-    @ObservationIgnored public var editor: ((TextAsset) -> (() -> Void)?)?
+    @ObservationIgnored public var editor: ((AssetItem) -> (() -> Void)?)?
     @ObservationIgnored public var sourceIcon: ((AssetSource) -> CGImage?)?
-    @ObservationIgnored public var fileIcon: ((FileAsset) -> CGImage?)?
+    @ObservationIgnored public var fileIcon: ((AssetItem) -> CGImage?)?
 
-    @ObservationIgnored private var assets: [AssetStripModel.Asset] = []
+    @ObservationIgnored private var assets: [AssetItem] = []
     @ObservationIgnored public private(set) var viewport = CGSize.zero
     @ObservationIgnored private var scroller: CGFloat = 0
     /// How far the strip is scrolled, or is to be once it is drawn.
@@ -97,7 +92,7 @@ public final class AssetTilesModel {
         case .list, .tab:
             held = nil
             layOut()
-            let listed = Set(assets.map(\.id))
+            let listed = Set(assets.map(\.source))
             // IDs are per kind, so a tab change cannot carry a selection over.
             selection = change == .tab ? [] : selection.intersection(listed)
             // The same place of the list, unless it got shorter.
@@ -142,24 +137,24 @@ public final class AssetTilesModel {
         let span = from...(from + viewport.width + 3 * Self.step), runs = layout.runs.filter { $0.x < span.upperBound && $0.x + $0.width > span.lowerBound }
         if runs != shownRuns { shownRuns = runs }
         shown = layout.tiles(in: span).map { index in
-            let asset = assets[index], key = Key(asset.kind, asset.id), isSelected = selection.contains(asset.id)
-            return Shown(id: key, index: index, place: layout.tiles[index], content: content(of: asset, made[key], isSelected, detail))
+            let asset = assets[index], isSelected = selection.contains(asset.source)
+            return Shown(id: asset.id, index: index, place: layout.tiles[index], content: content(of: asset, made[asset.id], isSelected, detail))
         }
     }
 
-    private func content(of asset: AssetStripModel.Asset, _ made: Content?, _ isSelected: Bool, _ detail: AssetTileDetail) -> Content {
-        switch asset {
-        case .photo(let photo):
+    private func content(of asset: AssetItem, _ made: Content?, _ isSelected: Bool, _ detail: AssetTileDetail) -> Content {
+        switch asset.kind {
+        case .photo:
             let model = if case .photo(let model) = made { model } else { AssetPhotoTileModel() }
-            model.show(photo, isSelected: isSelected, detail: detail)
+            model.show(asset, isSelected: isSelected, detail: detail)
             return .photo(model)
-        case .text(let text):
+        case .text:
             let model = if case .text(let model) = made { model } else { AssetTextCardModel() }
-            model.show(text, isSelected: isSelected, showSourceBadge: detail.showSourceBadge, onEdit: editor?(text))
+            model.show(asset, isSelected: isSelected, showSourceBadge: detail.showSourceBadge, onEdit: editor?(asset))
             return .text(model)
-        case .file(let file):
+        case .file:
             let model = if case .file(let model) = made { model } else { AssetFileCardModel() }
-            model.show(file, isSelected: isSelected, showSourceBadge: detail.showSourceBadge) { [fileIcon] in fileIcon?($0) }
+            model.show(asset, isSelected: isSelected, showSourceBadge: detail.showSourceBadge) { [fileIcon] in fileIcon?($0) }
             return .file(model)
         }
     }
@@ -179,9 +174,9 @@ public final class AssetTilesModel {
     /// From the upper left corner of the strip as it is scrolled.
     public func frame(of tile: AssetTileLayout.Tile) -> CGRect { CGRect(x: tile.x - offset, y: layout.top, width: tile.width, height: layout.tileHeight) }
     /// `point`: from the upper left corner of the strip as it is scrolled.
-    public func asset(at point: CGPoint) -> AssetStripModel.Asset? { layout.tile(at: CGPoint(x: point.x + offset, y: point.y)).map { assets[$0] } }
+    public func asset(at point: CGPoint) -> AssetItem? { layout.tile(at: CGPoint(x: point.x + offset, y: point.y)).map { assets[$0] } }
     public func shows(_ id: String) -> Bool { index(of: id) != nil }
-    private func index(of id: String) -> Int? { assets.firstIndex { $0.id == id } }
+    private func index(of id: String) -> Int? { assets.firstIndex { $0.source == id } }
 
     // MARK: - What it is scrolled to
 
@@ -231,7 +226,7 @@ public final class AssetTilesModel {
     private func whatToHold() -> Held? { layout.farthest(in: viewport.width) <= 0.5 ? .start : centre.map(Held.centre) }
 
     private var centre: AssetStripCentre? {
-        let tiles = layout.tiles(in: offset...(offset + viewport.width)).map { (id: assets[$0].id, span: layout.tiles[$0].span) }
+        let tiles = layout.tiles(in: offset...(offset + viewport.width)).map { (id: assets[$0].source, span: layout.tiles[$0].span) }
         return AssetStripCentre(at: offset + viewport.width / 2, of: tiles)
     }
     /// The asset in the middle of what is shown, for checks.
@@ -246,13 +241,13 @@ public final class AssetTilesModel {
     // MARK: - What is selected
 
     /// In the order of the list.
-    public var selected: [AssetStripModel.Asset] { selection.isEmpty ? [] : assets.filter { selection.contains($0.id) } }
-    var selectedKeys: [Key] { selected.map { Key($0.kind, $0.id) } }
+    public var selected: [AssetItem] { selection.isEmpty ? [] : assets.filter { selection.contains($0.source) } }
+    var selectedKeys: [AssetKey] { selected.map { $0.id } }
 
     /// Selects those of the list with these IDs, and brings the first into view.
     public func select(_ ids: Set<String>) {
-        mark(Set(assets.lazy.map(\.id).filter(ids.contains)))
-        if let first = assets.firstIndex(where: { selection.contains($0.id) }) { reveal(first) }
+        mark(Set(assets.lazy.map(\.source).filter(ids.contains)))
+        if let first = assets.firstIndex(where: { selection.contains($0.source) }) { reveal(first) }
     }
 
     private func mark(_ ids: Set<String>) {
@@ -263,14 +258,14 @@ public final class AssetTilesModel {
 
     public func selectAll() {
         guard !assets.isEmpty else { return }
-        mark(Set(assets.map(\.id)))
+        mark(Set(assets.map(\.source)))
         onChoose?()
     }
 
     /// As a click on the heading of a group does.
     public func selectSection(_ section: Int) {
         guard list.sections.indices.contains(section) else { return }
-        mark(Set(list.sections[section].assets.map(\.id)))
+        mark(Set(list.sections[section].assets.map(\.source)))
         onChoose?()
     }
 
@@ -285,7 +280,7 @@ public final class AssetTilesModel {
             mark(selection.symmetricDifference([id]))
             reach = (id, id)
         case .extends:
-            let from = reach.flatMap { selection.contains($0.from) ? self.index(of: $0.from) : nil } ?? assets.firstIndex { selection.contains($0.id) } ?? index
+            let from = reach.flatMap { selection.contains($0.from) ? self.index(of: $0.from) : nil } ?? assets.firstIndex { selection.contains($0.source) } ?? index
             select(from: from, to: index)
         }
         onChoose?()
@@ -301,8 +296,8 @@ public final class AssetTilesModel {
     public func move(_ move: AssetListing.Move, extending: Bool) {
         // Whatever else was chosen since begins anew.
         let known = reach.flatMap { one in index(of: one.from).flatMap { from in index(of: one.to).map { (from: from, to: $0) } } }
-            .flatMap { one in Set(assets[min(one.from, one.to)...max(one.from, one.to)].map(\.id)) == selection ? one : nil }
-        let selected = assets.indices.filter { selection.contains(assets[$0].id) }, before = selection
+            .flatMap { one in Set(assets[min(one.from, one.to)...max(one.from, one.to)].map(\.source)) == selection ? one : nil }
+        let selected = assets.indices.filter { selection.contains(assets[$0].source) }, before = selection
         guard let next = AssetListing.moved(move, extending: extending, in: assets.count, selected: selected, reach: known) else { return }
         select(from: next.from, to: next.to)
         guard selection != before else { return }
@@ -310,21 +305,21 @@ public final class AssetTilesModel {
         onChoose?()
     }
     private func select(from: Int, to: Int) {
-        mark(Set(assets[min(from, to)...max(from, to)].map(\.id)))
-        reach = (assets[from].id, assets[to].id)
+        mark(Set(assets[min(from, to)...max(from, to)].map(\.source)))
+        reach = (assets[from].source, assets[to].source)
     }
 
     /// What goes along when this tile is dragged, the selection it belongs to or it alone, as in the Finder.
-    public func dragged(with key: Key) -> [Key] { selection.contains(key.id) ? selectedKeys : [key] }
+    public func dragged(with key: AssetKey) -> [AssetKey] { selection.contains(key.id) ? selectedKeys : [key] }
 }
 
 /// A tile as it is dragged: its kind and its ID, in a type of its own, so that no text field takes it.
 public struct AssetDragItem: Identifiable, Transferable {
     public static let type = "ch.wirhabenzeit.imageflow.asset"
-    public let id: AssetTilesModel.Key
+    public let id: AssetKey
     public var text: String { id.kind.rawValue + ":" + id.id }
 
-    public init(_ key: AssetTilesModel.Key) { id = key }
+    public init(_ key: AssetKey) { id = key }
     public init?(text: String) {
         let parts = text.split(separator: ":", maxSplits: 1)
         guard parts.count == 2, let kind = AssetKind(rawValue: String(parts[0])) else { return nil }

@@ -61,7 +61,7 @@ public struct ManageAssetsView: View {
             TableColumn("Name", value: \.name, comparator: .localizedStandard) { AssetNameCell(item: $0) }.width(min: 180, ideal: 300)
             TableColumn("Kind", value: \.kindTitle) { Text($0.kindTitle).foregroundStyle(.secondary) }.width(min: 46, ideal: 56, max: 90)
             TableColumn("Source", value: \.sourceTitle) { Text($0.sourceTitle).foregroundStyle(.secondary) }.width(min: 60, ideal: 120)
-            TableColumn("Used On", value: \.usage, comparator: .localizedStandard) { Text($0.usage).foregroundStyle($0.isUnused ? .tertiary : .secondary).help($0.usage) }.width(min: 70, ideal: 170)
+            TableColumn("Used On", value: \.usedOn, comparator: .localizedStandard) { Text($0.usedOn).foregroundStyle($0.isUnused ? .tertiary : .secondary).help($0.usedOn) }.width(min: 70, ideal: 170)
             TableColumn("Status", value: \.status) { item in
                 if let label = item.stateLabel {
                     Label(label, systemImage: item.isPending ? "clock" : item.isAvailable ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle.fill")
@@ -141,7 +141,8 @@ private extension View {
 
 extension AssetItem {
     var kindTitle: String { kind == .photo ? "Photo" : kind == .text ? "Text" : "File" }
-    var sourceTitle: String { AssetFilter.sourceTitle(provider ?? "package") }
+    var sourceTitle: String { AssetFilter.sourceTitle(provider ?? .package) }
+    var usedOn: String { usage.isEmpty ? "Not placed" : usage }
     /// For sorting: what needs something comes first.
     var status: String { needsAttention ? " " + (stateLabel ?? "") : stateLabel ?? "~" }
 }

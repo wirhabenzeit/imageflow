@@ -58,18 +58,18 @@ final class PictureFactsAppTests: AppTestCase {
         // The strip and the Inspector have it too.
         try await wait(for: "every picture in the strip") {
             book.showAssets()
-            return book.assets?.photos.allSatisfy { $0.sourceState == "available" && $0.thumbnailPath != nil } == true
+            return book.assets?.photos.allSatisfy { $0.state == .available && $0.thumbnailPath != nil } == true
         }
         let shown = try XCTUnwrap(photo("lr2", book)), other = try XCTUnwrap(photo("inPhotos", book))
-        XCTAssertEqual([shown.title, shown.caption, shown.captured], ["The tower", "Before the rain", "2026-06-01T09:30:00"])
-        XCTAssertEqual([shown.rating, shown.aspectRatio.map { Int(($0 * 300).rounded()) }], [4, 200])
-        XCTAssertEqual([other.favorite.map { "\($0)" }, other.caption, other.keywords?.joined(separator: " ")], ["true", "By the sea", "sea dusk"])
-        XCTAssertEqual(photo("lr0", book)?.title, "lr0", "The book's own title goes before that of the library")
+        XCTAssertEqual([shown.name, shown.photo?.caption, shown.photo?.captured], ["The tower", "Before the rain", "2026-06-01T09:30:00"])
+        XCTAssertEqual([shown.photo?.rating, shown.photo?.aspectRatio.map { Int(($0 * 300).rounded()) }], [4, 200])
+        XCTAssertEqual([other.photo.map { "\($0.isFavorite)" }, other.photo?.caption, other.photo?.keywords.joined(separator: " ")], ["true", "By the sea", "sea dusk"])
+        XCTAssertEqual(photo("lr0", book)?.name, "lr0", "The book's own title goes before that of the library")
         let strip = book.assetStrip
         strip.model.setTab(.photo)
         var stars = AssetFilter.all
         // Those from elsewhere have no stars, and a filter for them hides none of these.
-        (stars.minRating, stars.sources) = (4, ["lightroom"])
+        (stars.minRating, stars.sources) = (4, [.lightroom])
         strip.model.setFilter(stars)
         XCTAssertEqual(strip.displayedIDs, ["lr2"])
         strip.model.setFilter(.all)
@@ -101,7 +101,7 @@ final class PictureFactsAppTests: AppTestCase {
         let outside = folder.appendingPathComponent("outside.jpg")
         try TestPicture.data("#305070", width: 1600, height: 1200).write(to: outside)
         let first = try await open(place.folder)
-        first.book.importFiles(paths: [outside.path], mode: "link")
+        first.book.importFiles(paths: [outside.path], mode: .link)
         await first.book.editing.whenDone()
         try await close(first.document)
         let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { self.place($0.value) == outside.lastPathComponent }?.key)
@@ -135,10 +135,10 @@ final class PictureFactsAppTests: AppTestCase {
         // A file of the book that is taken away, and put back.
         let file = place.folder.appendingPathComponent("photos/shore.jpg"), elsewhere = folder.appendingPathComponent("shore.jpg")
         try FileManager.default.moveItem(at: file, to: elsewhere)
-        try await state("shore", "missing", book)
+        try await state("shore", .missing, book)
         XCTAssertNotNil(photo("shore", book)?.thumbnailPath, "Its thumbnail stays")
         try FileManager.default.moveItem(at: elsewhere, to: file)
-        try await state("shore", "available", book)
+        try await state("shore", .available, book)
         XCTAssertFalse(drawn(book).contains(["all"]), "The book was never loaded again")
     }
 
@@ -152,8 +152,8 @@ final class PictureFactsAppTests: AppTestCase {
         let sheet = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "weather")), contents = try XCTUnwrap(book.inspector).sections.contents
         book.select(sheet)
         try await wait(for: "the sheet in the editor", within: 60) { book.editorShowsSheet && book.active == sheet }
-        try await wait(for: "the heading in the Inspector") { contents.items.contains { $0.kind == "text" && $0.label == "Heading" } }
-        let heading = try XCTUnwrap(contents.items.first { $0.kind == "text" && $0.label == "Heading" })
+        try await wait(for: "the heading in the Inspector") { contents.items.contains { if case .marked = $0.kind { $0.label == "Heading" } else { false } } }
+        let heading = try XCTUnwrap(contents.items.first { if case .marked = $0.kind { $0.label == "Heading" } else { false } })
         var asked = 0
         try await wait(for: "the editing in the page") {
             // A page that has just come may miss the first click.
@@ -167,7 +167,7 @@ final class PictureFactsAppTests: AppTestCase {
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(drawn(book).count, heard, "Nothing is drawn while the user edits")
         XCTAssertTrue(book.isEditingInPage, "And nothing ends it")
-        book.performEditBarAction("discard", nil)
+        book.performEditBarAction(.discard)
         try await wait(for: "the end of the editing") { !book.isEditingInPage }
         let edited = try self.sheet(of: "lr1", place.folder)
         try await wait(for: "the change after it") { self.drawn(book).dropFirst(heard).contains([edited]) }
@@ -175,13 +175,13 @@ final class PictureFactsAppTests: AppTestCase {
 
     func testTheStripFollowsTheAccessToPhotosAndFetchesNothing() async throws {
         let place = try libraryBook(), photos = try FakePhotosLibrary.use([place.photo]), (_, book) = try await open(place.folder)
-        try await state("inPhotos", "available", book)
+        try await state("inPhotos", .available, book)
         try await wait(for: "its facts") { self.facts(place.folder)["inPhotos"] != nil }
         let facts = facts(place.folder)["inPhotos"], fetched = photos.imageRequests.count
         photos.setStatus("denied")
-        try await state("inPhotos", "denied", book)
+        try await state("inPhotos", .denied, book)
         photos.setStatus("authorized")
-        try await state("inPhotos", "available", book)
+        try await state("inPhotos", .available, book)
         XCTAssertEqual(photos.imageRequests.count, fetched)
 
         // Another caption is another fact, and no other picture.
@@ -191,7 +191,7 @@ final class PictureFactsAppTests: AppTestCase {
         photos.emitChange([next.local])
         try await wait(for: "the caption in the strip") {
             book.showAssets()
-            return self.photo("inPhotos", book)?.caption == "After the storm"
+            return self.photo("inPhotos", book)?.photo?.caption == "After the storm"
         }
         try await wait(for: "the caption in the book") { (self.facts(place.folder)["inPhotos"]?["provided"] as? [String: Any])?["caption"] as? String == "After the storm" }
         XCTAssertEqual(self.facts(place.folder)["inPhotos"]?["digest"] as? String, facts?["digest"] as? String)
@@ -277,11 +277,11 @@ private extension PictureFactsAppTests {
     }
     func facts(_ folder: URL) -> [String: [String: Any]] { (try? manifest(folder, "assets-meta.json"))?["assets"] as? [String: [String: Any]] ?? [:] }
     func digest(_ file: URL) throws -> String { SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined() }
-    func photo(_ id: String, _ book: BookWindowController) -> PhotoAsset? { book.assets?.photos.first { $0.id == id } }
-    func state(_ id: String, _ wanted: String, _ book: BookWindowController, line: UInt = #line) async throws {
-        try await wait(for: id + " " + wanted, line: line) {
+    func photo(_ id: String, _ book: BookWindowController) -> AssetItem? { book.assets?[AssetKey(.photo, id)] }
+    func state(_ id: String, _ wanted: PictureReport.State, _ book: BookWindowController, line: UInt = #line) async throws {
+        try await wait(for: id + " " + wanted.rawValue, line: line) {
             book.showAssets()
-            return self.photo(id, book)?.sourceState == wanted
+            return self.photo(id, book)?.state == wanted
         }
     }
 

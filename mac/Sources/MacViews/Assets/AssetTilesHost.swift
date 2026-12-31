@@ -14,7 +14,7 @@ final class AssetTilesHost: NSHostingView<AssetTilesView> {
 
     private let tiles: AssetTilesModel, source = AssetDragSource()
     /// The tile that the button went down on, which is the one that is dragged.
-    private var pressed: (key: AssetTilesModel.Key, event: NSEvent)?
+    private var pressed: (key: AssetKey, event: NSEvent)?
 
     init(_ model: AssetTilesModel) {
         tiles = model
@@ -49,7 +49,7 @@ final class AssetTilesHost: NSHostingView<AssetTilesView> {
     private func press(_ event: NSEvent) -> Bool {
         pressed = nil
         let point = place(of: event)
-        guard !event.modifierFlags.contains(.control), let asset = tiles.asset(at: point), let tile = tiles.shown.first(where: { $0.id == .init(asset.kind, asset.id) }) else { return false }
+        guard !event.modifierFlags.contains(.control), let asset = tiles.asset(at: point), let tile = tiles.shown.first(where: { $0.id == asset.id }) else { return false }
         let frame = tiles.frame(of: tile.place)
         guard !tile.isPencil(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)), !(superview.flatMap { hitTest($0.convert(event.locationInWindow, from: nil)) } is NSScroller) else { return false }
         pressed = (tile.id, event)
@@ -125,8 +125,8 @@ enum AssetAppIcons {
     }()
 
     /// Of a file, or of its kind where it is not here.
-    static func icon(of file: FileAsset) -> CGImage? {
-        let icon = file.originalPath.map { NSWorkspace.shared.icon(forFile: $0) }
+    static func icon(of file: AssetItem) -> CGImage? {
+        let icon = file.path.map { NSWorkspace.shared.icon(forFile: $0) }
             ?? NSWorkspace.shared.icon(for: UTType(filenameExtension: (file.fileName as NSString).pathExtension) ?? .data)
         return icon.pixels(192)
     }

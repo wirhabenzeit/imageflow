@@ -20,24 +20,25 @@ public struct AssetTextWords: Equatable, Sendable {
 
     public init() {}
 
-    public init(_ text: TextAsset, showSourceBadge: Bool) {
-        title = text.title.isEmpty ? text.fileName : text.title
+    public init(_ text: AssetItem, showSourceBadge: Bool) {
+        let own = text.text ?? .init()
+        title = text.name
         fileName = title == text.fileName ? "" : text.fileName
         if showSourceBadge { source = AssetSource(provider: text.provider) }
-        state = assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem)
+        state = text.stateLabel
         // A text that is not here has no words to count, unless the book kept a copy.
-        if text.words == 0, text.excerpt.isEmpty, let state = text.sourceState, state != "available" {
-            (excerpt, tone) = (state == "missing" ? "Missing file" : "The file cannot be read here", .absent)
-        } else if text.excerpt.isEmpty {
-            (excerpt, tone) = (text.words == 0 ? "No text yet" : "", .nothing)
+        if own.words == 0, own.excerpt.isEmpty, !text.isAvailable {
+            (excerpt, tone) = (text.state == .missing ? "Missing file" : "The file cannot be read here", .absent)
+        } else if own.excerpt.isEmpty {
+            (excerpt, tone) = (own.words == 0 ? "No text yet" : "", .nothing)
         } else {
-            excerpt = text.excerpt
+            excerpt = own.excerpt
         }
         // The word count first, so truncation only ever cuts the pages (C-7).
-        let isPlaced = !text.unused && !text.usage.isEmpty, usage = isPlaced ? text.usage : "Not placed"
-        line = tone == .absent ? usage : (text.words == 1 ? "1 word" : "\(text.words) words") + " · " + usage
+        let isPlaced = !text.isUnused && !text.usage.isEmpty, usage = isPlaced ? text.usage : "Not placed"
+        line = tone == .absent ? usage : (own.words == 1 ? "1 word" : "\(own.words) words") + " · " + usage
         label = title + ", " + (isPlaced ? usage : "not placed")
-        help = [title, fileName.isEmpty ? nil : fileName, usage, state.map { text.sourceProblem ?? $0 }].compactMap { $0 }.joined(separator: "\n")
+        help = [title, fileName.isEmpty ? nil : fileName, usage, state.map { text.problem ?? $0 }].compactMap { $0 }.joined(separator: "\n")
     }
 }
 
@@ -53,17 +54,17 @@ public struct AssetFileWords: Equatable, Sendable {
 
     public init() {}
 
-    public init(_ file: FileAsset, showSourceBadge: Bool) {
+    public init(_ file: AssetItem, showSourceBadge: Bool) {
         title = file.fileName
         if showSourceBadge { source = AssetSource(provider: file.provider) }
-        state = assetStateLabel(file.sourceState, isPending: false, problem: file.sourceProblem)
-        let usage = file.unused || file.usage.isEmpty ? "Not used" : file.usage
+        state = file.stateLabel
+        let usage = file.isUnused || file.usage.isEmpty ? "Not used" : file.usage
         // Electron says the folder of a linked file beside its name.
-        let folder = file.provider == "linked" ? file.originalPath.map { "in " + (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent } : nil
+        let folder = file.provider == .linked ? file.path.map { "in " + (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent } : nil
         line = [usage, folder].compactMap { $0 }.joined(separator: " · ")
-        isAbsent = file.originalPath == nil
+        isAbsent = file.path == nil
         label = [title, usage, state].compactMap { $0 }.joined(separator: ", ")
-        help = [title, usage, state.map { file.sourceProblem ?? $0 }].compactMap { $0 }.joined(separator: "\n")
+        help = [title, usage, state.map { file.problem ?? $0 }].compactMap { $0 }.joined(separator: "\n")
     }
 }
 
@@ -87,7 +88,7 @@ public final class AssetTextCardModel {
     public init() {}
 
     /// `onEdit`: the pencil's; nil while the text cannot be edited.
-    public func show(_ text: TextAsset, isSelected: Bool, showSourceBadge: Bool, onEdit: (() -> Void)?) {
+    public func show(_ text: AssetItem, isSelected: Bool, showSourceBadge: Bool, onEdit: (() -> Void)?) {
         self.onEdit = onEdit
         let words = AssetTextWords(text, showSourceBadge: showSourceBadge)
         if words != self.words { self.words = words }
@@ -117,15 +118,15 @@ public final class AssetFileCardModel {
     public init(thumbnails: AssetThumbnailCache = .shared) { self.thumbnails = thumbnails }
 
     /// `icon`: what the system shows for the file, asked for only when it is another one.
-    public func show(_ file: FileAsset, isSelected: Bool, showSourceBadge: Bool, icon: (FileAsset) -> CGImage?) {
+    public func show(_ file: AssetItem, isSelected: Bool, showSourceBadge: Bool, icon: (AssetItem) -> CGImage?) {
         let words = AssetFileWords(file, showSourceBadge: showSourceBadge)
         if words != self.words { self.words = words }
         if isSelected != self.isSelected { self.isSelected = isSelected }
-        let now = Shown(id: file.id, name: file.fileName, path: file.originalPath)
+        let now = Shown(id: file.source, name: file.fileName, path: file.path)
         guard now != shown else { return }
         shown = now
         self.icon = icon(file)
-        guard let path = file.originalPath, UTType(filenameExtension: (file.fileName as NSString).pathExtension)?.conforms(to: .image) == true else { return }
+        guard let path = file.path, UTType(filenameExtension: (file.fileName as NSString).pathExtension)?.conforms(to: .image) == true else { return }
         thumbnails.request(path: path) { [weak self] image in
             guard let self, let image, shown == now else { return }
             self.icon = image

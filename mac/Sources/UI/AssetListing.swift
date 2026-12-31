@@ -1,168 +1,51 @@
 import Foundation
+import ImageFlowBookCore
 
 // The assets of the book as the Asset panel lists them, and what it shows of them.
 
 public struct AssetState: Equatable, Sendable {
-    public let photos: [PhotoAsset]
-    public let texts: [TextAsset]
-    public var files: [FileAsset]? = nil
-    public var fileTypes: [String]? = nil
-    public var book: String? = nil
-    public var importMode: String? = nil
-    public init(
-        photos: [PhotoAsset], texts: [TextAsset], files: [FileAsset]? = nil, fileTypes: [String]? = nil, book: String? = nil,
-        importMode: String? = nil
-    ) {
+    public let photos: [AssetItem], texts: [AssetItem], files: [AssetItem]
+    /// The extensions that the template's file parameters accept.
+    public let fileTypes: [String]
+    /// The ID of the book; nil for none.
+    public let book: String?
+    /// What becomes of a file that is dropped or imported.
+    public let importMode: ImportMode
+
+    public init(photos: [AssetItem], texts: [AssetItem], files: [AssetItem] = [], fileTypes: [String] = [], book: String? = nil, importMode: ImportMode = .copy) {
         (self.photos, self.texts, self.files, self.fileTypes, self.book, self.importMode) = (photos, texts, files, fileTypes, book, importMode)
     }
-}
 
-public struct PhotoAsset: Equatable, Sendable {
-    public let id: String
-    public let title: String
-    public let fileName: String
-    public let thumbnailPath: String?
-    public let originalPath: String?
-    public let rating: Int?
-    public let flag: String?
-    public let usage: String
-    public let unused: Bool
-    public let aspectRatio: Double?
-    public var color: String? = nil
-    public var favorite: Bool? = nil
-    public var provider: String? = nil
-    public var sourceState: String? = nil
-    public var sourceProblem: String? = nil
-    public var repairs: [String]? = nil
-    public var sourcePending: Bool? = nil
-    public var sourceOutOfDate: Bool? = nil
-    public var properties: [String]? = nil
-    public var keywords: [String]? = nil
-    public var caption: String? = nil
-    public var captured: String? = nil
-    public var capturedEstimated: Bool? = nil
-    public var importIndex: Int? = nil
-    public var places: [AssetPlace]? = nil
-    public init(
-        id: String, title: String, fileName: String, thumbnailPath: String?, originalPath: String?, rating: Int?, flag: String?, usage: String,
-        unused: Bool, aspectRatio: Double?, color: String? = nil, favorite: Bool? = nil, provider: String? = nil, sourceState: String? = nil,
-        sourceProblem: String? = nil, repairs: [String]? = nil, sourcePending: Bool? = nil, sourceOutOfDate: Bool? = nil, properties: [String]? = nil,
-        keywords: [String]? = nil, caption: String? = nil, captured: String? = nil, capturedEstimated: Bool? = nil, importIndex: Int? = nil,
-        places: [AssetPlace]? = nil
-    ) {
-        (self.id, self.title, self.fileName, self.thumbnailPath, self.originalPath, self.rating) = (id, title, fileName, thumbnailPath, originalPath, rating)
-        (self.flag, self.usage, self.unused, self.aspectRatio, self.color, self.favorite) = (flag, usage, unused, aspectRatio, color, favorite)
-        (self.provider, self.sourceState, self.sourceProblem, self.repairs, self.sourcePending, self.sourceOutOfDate) = (provider, sourceState, sourceProblem, repairs, sourcePending, sourceOutOfDate)
-        (self.properties, self.keywords, self.caption, self.captured, self.capturedEstimated, self.importIndex) = (properties, keywords, caption, captured, capturedEstimated, importIndex)
-        self.places = places
-    }
-}
-
-public struct TextAsset: Equatable, Sendable {
-    public let id: String
-    public let title: String
-    public let fileName: String
-    public let excerpt: String
-    public let words: Int
-    public let originalPath: String?
-    public let usage: String
-    public let unused: Bool
-    public var provider: String? = nil
-    public var sourceState: String? = nil
-    public var sourceProblem: String? = nil
-    public var repairs: [String]? = nil
-    public var sourcePending: Bool? = nil
-    public var sourceOutOfDate: Bool? = nil
-    public var importIndex: Int? = nil
-    public var places: [AssetPlace]? = nil
-    public init(
-        id: String, title: String, fileName: String, excerpt: String, words: Int, originalPath: String?, usage: String, unused: Bool,
-        provider: String? = nil, sourceState: String? = nil, sourceProblem: String? = nil, repairs: [String]? = nil, sourcePending: Bool? = nil,
-        sourceOutOfDate: Bool? = nil, importIndex: Int? = nil, places: [AssetPlace]? = nil
-    ) {
-        (self.id, self.title, self.fileName, self.excerpt, self.words, self.originalPath) = (id, title, fileName, excerpt, words, originalPath)
-        (self.usage, self.unused, self.provider, self.sourceState, self.sourceProblem, self.repairs) = (usage, unused, provider, sourceState, sourceProblem, repairs)
-        (self.sourcePending, self.sourceOutOfDate, self.importIndex, self.places) = (sourcePending, sourceOutOfDate, importIndex, places)
-    }
-}
-
-public struct FileAsset: Equatable, Sendable {
-    public let id: String
-    public let fileName: String
-    public let originalPath: String?
-    public let usage: String
-    public let unused: Bool
-    public var provider: String? = nil
-    public var sourceState: String? = nil
-    public var sourceProblem: String? = nil
-    public var repairs: [String]? = nil
-    public var sourcePending: Bool? = nil
-    public var sourceOutOfDate: Bool? = nil
-    public var places: [AssetPlace]? = nil
-    public init(
-        id: String, fileName: String, originalPath: String?, usage: String, unused: Bool, provider: String? = nil, sourceState: String? = nil,
-        sourceProblem: String? = nil, repairs: [String]? = nil, sourcePending: Bool? = nil, sourceOutOfDate: Bool? = nil, places: [AssetPlace]? = nil
-    ) {
-        (self.id, self.fileName, self.originalPath, self.usage, self.unused, self.provider) = (id, fileName, originalPath, usage, unused, provider)
-        (self.sourceState, self.sourceProblem, self.repairs, self.sourcePending, self.sourceOutOfDate, self.places) = (sourceState, sourceProblem, repairs, sourcePending, sourceOutOfDate, places)
-    }
-}
-
-public struct AssetPlace: Equatable, Sendable {
-    public let label: String
-    public let sheet: Int
-    public init(label: String, sheet: Int) { (self.label, self.sheet) = (label, sheet) }
-}
-
-extension PhotoAsset: Identifiable {
-    /// Whether the photo's provider declares this mark kind; an asset that names none declares every kind.
-    public func declares(_ kind: String) -> Bool { properties?.contains(kind) ?? true }
-}
-
-extension TextAsset: Identifiable {}
-extension FileAsset: Identifiable {}
-
-extension AssetState {
     public static let empty = AssetState(photos: [], texts: [])
 
-    /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
-    public var importPolicy: String { importMode == "link" ? "link" : "copy" }
-
-    /// The files of the book, or none.
-    public var fileList: [FileAsset] { files ?? [] }
+    /// Every asset, the photos first.
+    public var items: [AssetItem] { photos + texts + files }
+    public func items(_ kind: AssetKind) -> [AssetItem] { switch kind { case .photo: photos; case .text: texts; case .file: files } }
+    public subscript(_ key: AssetKey) -> AssetItem? { items(key.kind).first { $0.source == key.id } }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the
     /// book already holds files (Sources.tsx `hasAssets`).
-    public var offersFiles: Bool { !(fileTypes ?? []).isEmpty || !fileList.isEmpty }
+    public var offersFiles: Bool { !fileTypes.isEmpty || !files.isEmpty }
 }
 
-// MARK: - Filter matching against protocol asset records
+// MARK: - What a filter leaves
 
 extension AssetFilter {
-    public func matches(_ photo: PhotoAsset) -> Bool {
-        guard matchesPlacement(unused: photo.unused), matchesSource(photo.provider),
-              !needsAttention || Self.needsAttention(state: photo.sourceState, isPending: photo.sourcePending == true, isOutOfDate: photo.sourceOutOfDate == true) else { return false }
-        if minRating > 0, photo.declares("stars"), (photo.rating ?? 0) < minRating { return false }
-        if photo.declares("flag") {
+    public func matches(_ asset: AssetItem) -> Bool {
+        guard matchesPlacement(unused: asset.isUnused), matchesSource(asset.provider), !needsAttention || asset.needsAttention else { return false }
+        guard let photo = asset.photo else { return true }
+        if minRating > 0, photo.marks.contains(.stars), (photo.rating ?? 0) < minRating { return false }
+        if photo.marks.contains(.flag) {
             switch flag {
             case .any: break
-            case .picked: if photo.flag != "pick" { return false }
-            case .rejected: if photo.flag != "reject" { return false }
-            case .notRejected: if photo.flag == "reject" { return false }
+            case .picked: if photo.flag != .pick { return false }
+            case .rejected: if photo.flag != .reject { return false }
+            case .notRejected: if photo.flag == .reject { return false }
             }
         }
-        if !colors.isEmpty, photo.declares("color"),
-           !(photo.color.flatMap(AssetColorLabel.init(rawValue:)).map(colors.contains) ?? false) { return false }
-        if favoritesOnly, photo.declares("heart"), photo.favorite != true { return false }
+        if !colors.isEmpty, photo.marks.contains(.color), !(photo.color.map(colors.contains) ?? false) { return false }
+        if favoritesOnly, photo.marks.contains(.heart), !photo.isFavorite { return false }
         return true
-    }
-
-    public func matches(_ text: TextAsset) -> Bool {
-        matchesPlacement(unused: text.unused) && matchesSource(text.provider) && (!needsAttention || Self.needsAttention(state: text.sourceState, isPending: false, isOutOfDate: false))
-    }
-
-    public func matches(_ file: FileAsset) -> Bool {
-        matchesPlacement(unused: file.unused) && matchesSource(file.provider) && (!needsAttention || Self.needsAttention(state: file.sourceState, isPending: false, isOutOfDate: false))
     }
 }
 
@@ -172,14 +55,14 @@ public struct AssetPhotoGroup: Equatable {
     /// `YYYY-MM-DD` for a day group, the gap's start `YYYY-MM-DDTHH:MM` for a time-gap group, or nil for
     /// the undated photos, which come last.
     public let day: String?
-    public let photos: [PhotoAsset]
+    public let photos: [AssetItem]
     /// The group's own label when the day key alone does not read as one (a gap's date and start time).
     public let customLabel: String?
     /// How many photos the day or gap holds, before the filter or search narrowed what shows — the count
     /// the heading reports as "n of total".
     public let total: Int
 
-    public init(day: String?, photos: [PhotoAsset], customLabel: String? = nil, total: Int? = nil) {
+    public init(day: String?, photos: [AssetItem], customLabel: String? = nil, total: Int? = nil) {
         self.day = day
         self.photos = photos
         self.customLabel = customLabel
@@ -212,14 +95,17 @@ struct AssetSearch {
 
     init(_ text: String) { words = text.split(whereSeparator: \.isWhitespace).map(Word.init) }
 
-    /// Its title and file name, then the caption and keywords its provider reported.
-    func matches(_ photo: PhotoAsset) -> Bool {
+    /// Its name and that of its file, then the caption and keywords that a photo's provider reported, or how a text begins.
+    func matches(_ asset: AssetItem) -> Bool {
         words.allSatisfy { word in
-            word.isIn(photo.title) || word.isIn(photo.fileName) || photo.caption.map(word.isIn) == true || photo.keywords?.contains(where: word.isIn) == true
+            if word.isIn(asset.name) || word.isIn(asset.fileName) { return true }
+            return switch asset.content {
+            case .photo(let photo): photo.caption.map(word.isIn) == true || photo.keywords.contains(where: word.isIn)
+            case .text(let text): word.isIn(text.excerpt)
+            case .file: false
+            }
         }
     }
-    func matches(_ text: TextAsset) -> Bool { words.allSatisfy { $0.isIn(text.title) || $0.isIn(text.fileName) || $0.isIn(text.excerpt) } }
-    func matches(_ file: FileAsset) -> Bool { words.allSatisfy { $0.isIn(file.fileName) } }
 
     /// Whether `word` (ASCII in lower case, not empty) is in `field`; nil if that is not all ASCII.
     private static func find(_ word: [UInt8], in field: UnsafeBufferPointer<UInt8>) -> Bool? {
@@ -236,7 +122,7 @@ struct AssetSearch {
 /// in the order its tiles appear. The comparisons follow src/photo-view.ts `orderedPhotos` and
 /// src/source-items.ts `orderedTexts`.
 public enum AssetListing {
-    public static func photos(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [PhotoAsset] {
+    public static func photos(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [AssetItem] {
         let search = AssetSearch(search)
         return sorted(state.photos, by: view.photoSort).filter { filter.matches($0) && search.matches($0) }
     }
@@ -256,67 +142,62 @@ public enum AssetListing {
         return (extending ? now?.from ?? to : to, to)
     }
 
-    public static func texts(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [TextAsset] {
+    public static func texts(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [AssetItem] {
         let search = AssetSearch(search)
         return sorted(state.texts, by: view.textSort).filter { filter.matches($0) && search.matches($0) }
     }
 
-    public static func sorted(_ texts: [TextAsset], by sort: AssetViewOptions.TextSort) -> [TextAsset] {
-        let indexed = texts.enumerated().map { ($0.offset, $0.element) }
+    public static func sorted(_ texts: [AssetItem], by sort: AssetViewOptions.TextSort) -> [AssetItem] {
+        let byImport = texts.sorted { $0.importIndex < $1.importIndex }
         switch sort {
         case .importOrder:
-            return indexed.sorted { ($0.1.importIndex ?? $0.0) < ($1.1.importIndex ?? $1.0) }.map(\.1)
+            return byImport
         case .name:
             // Finder order by file name, numbers by value; equal names keep import order.
-            return indexed.sorted {
-                let order = $0.1.fileName.localizedStandardCompare($1.1.fileName)
-                return order == .orderedSame ? ($0.1.importIndex ?? $0.0) < ($1.1.importIndex ?? $1.0) : order == .orderedAscending
-            }.map(\.1)
+            return byImport.enumerated().sorted { left, right in
+                let order = left.element.fileName.localizedStandardCompare(right.element.fileName)
+                return order == .orderedSame ? left.offset < right.offset : order == .orderedAscending
+            }.map(\.element)
         }
     }
 
     /// The Files tab's order: Finder's, by name.
-    public static func sorted(_ files: [FileAsset]) -> [FileAsset] {
+    public static func sorted(_ files: [AssetItem]) -> [AssetItem] {
         files.sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
     }
 
     /// Import order is the stable fallback of every sort, as it is in the Electron strip.
-    public static func sorted(_ photos: [PhotoAsset], by sort: AssetViewOptions.PhotoSort) -> [PhotoAsset] {
-        let indexed = photos.enumerated().map { (index: $0.element.importIndex ?? $0.offset, photo: $0.element) }
-        let byImport = indexed.sorted { $0.index < $1.index }
+    public static func sorted(_ photos: [AssetItem], by sort: AssetViewOptions.PhotoSort) -> [AssetItem] {
+        let byImport = photos.sorted { $0.importIndex < $1.importIndex }
         switch sort {
         case .importOrder:
-            return byImport.map(\.photo)
+            return byImport
         case .capture:
             // Dated photos by wall time (the strings compare in time order), undated last.
             return byImport.enumerated().sorted { left, right in
-                switch (left.element.photo.captured, right.element.photo.captured) {
+                switch (left.element.photo?.captured, right.element.photo?.captured) {
                 case let (l?, r?) where l != r: return l < r
                 case (_?, nil): return true
                 case (nil, _?): return false
                 default: return left.offset < right.offset
                 }
-            }.map(\.element.photo)
+            }.map(\.element)
         case .name:
             return byImport.enumerated().sorted { left, right in
-                let order = name(left.element.photo).localizedStandardCompare(name(right.element.photo))
+                let order = left.element.name.localizedStandardCompare(right.element.name)
                 return order == .orderedSame ? left.offset < right.offset : order == .orderedAscending
-            }.map(\.element.photo)
+            }.map(\.element)
         }
-    }
-
-    private static func name(_ photo: PhotoAsset) -> String {
-        photo.title.isEmpty ? photo.fileName : photo.title
     }
 
     /// Photos in strip order split by capture day, in order of first appearance, with the undated last
     /// (photo-view.ts `photoGroups`).
-    public static func groupedByDay(_ photos: [PhotoAsset]) -> [AssetPhotoGroup] {
+    public static func groupedByDay(_ photos: [AssetItem]) -> [AssetPhotoGroup] {
         var days: [String] = []
-        var byDay: [String: [PhotoAsset]] = [:]
-        var undated: [PhotoAsset] = []
+        var byDay: [String: [AssetItem]] = [:]
+        var undated: [AssetItem] = []
         for photo in photos {
-            guard let captured = photo.captured, captured.count >= 10 else { undated.append(photo); continue }
+            guard let captured = photo.photo?.captured, captured.count >= 10 else { undated.append(photo); continue }
             let day = String(captured.prefix(10))
             if byDay[day] == nil { days.append(day) }
             byDay[day, default: []].append(photo)
@@ -328,16 +209,16 @@ public enum AssetListing {
 
     /// Photos in strip order split where more than `minutes` passes between neighbours, each group named by
     /// its day and start time, with the undated last (photo-view.ts `photoGroups` for `group: 'gap'`).
-    public static func groupedByGap(_ photos: [PhotoAsset], minutes: Int) -> [AssetPhotoGroup] {
+    public static func groupedByGap(_ photos: [AssetItem], minutes: Int) -> [AssetPhotoGroup] {
         var starts: [String] = []
         var labels: [String: String] = [:]
-        var byStart: [String: [PhotoAsset]] = [:]
-        var undated: [PhotoAsset] = []
+        var byStart: [String: [AssetItem]] = [:]
+        var undated: [AssetItem] = []
         var previous: Date?
         var current: String?
         let gap = TimeInterval(minutes) * 60
         for photo in photos {
-            guard let captured = photo.captured, captured.count >= 19,
+            guard let captured = photo.photo?.captured, captured.count >= 19,
                   let time = wallParser.date(from: String(captured.prefix(19))) else { undated.append(photo); continue }
             if current == nil || previous == nil || abs(time.timeIntervalSince(previous!)) > gap {
                 let start = String(captured.prefix(16))
@@ -358,16 +239,16 @@ public enum AssetListing {
     /// The groups a grouped strip shows, as Electron forms them: the day or time-gap runs come from every
     /// photo in strip order (so a hidden photo still holds its place in the day and the count), and each
     /// group keeps only the photos its filter and search show. Empty groups never appear.
-    public static func groups(all: [PhotoAsset], shown: [PhotoAsset], view: AssetViewOptions) -> [AssetPhotoGroup] {
-        let visible = Set(shown.map(\.id))
+    public static func groups(all: [AssetItem], shown: [AssetItem], view: AssetViewOptions) -> [AssetPhotoGroup] {
+        let visible = Set(shown.map(\.source))
         return runs(all, by: view.grouping, gapMinutes: view.gapMinutes).map { group in
-            AssetPhotoGroup(day: group.day, photos: group.photos.filter { visible.contains($0.id) },
+            AssetPhotoGroup(day: group.day, photos: group.photos.filter { visible.contains($0.source) },
                             customLabel: group.customLabel, total: group.total)
         }.filter { !$0.photos.isEmpty }
     }
 
     /// The day or time-gap runs of photos in strip order.
-    static func runs(_ photos: [PhotoAsset], by grouping: AssetViewOptions.Grouping, gapMinutes: Int) -> [AssetPhotoGroup] {
+    static func runs(_ photos: [AssetItem], by grouping: AssetViewOptions.Grouping, gapMinutes: Int) -> [AssetPhotoGroup] {
         switch grouping {
         case .none, .day: groupedByDay(photos)
         case .gap: groupedByGap(photos, minutes: gapMinutes)

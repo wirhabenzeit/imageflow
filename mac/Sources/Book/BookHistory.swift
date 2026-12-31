@@ -16,9 +16,9 @@ public struct BookStep: Sendable {
     public internal(set) var moved: [String: String] = [:]
     /// The edits that the step took out of the book before they were saved (`BookSession.resolve`).
     var dropped: [BookCheckpoint] = []
-    /// The rules' own states on both sides of the step, for the snapshot that Undo or Redo returns to.
-    var before: RulesState?
-    var after: RulesState?
+    /// The book on both sides of the step, for the snapshot that Undo or Redo returns to, and for whoever has to know where a text was then.
+    public internal(set) var before: HeldBook?
+    public internal(set) var after: HeldBook?
     /// Edits with the same one that follow each other are one step (`EditTerms.run`).
     var run: String?
 
@@ -26,18 +26,7 @@ public struct BookStep: Sendable {
 
     /// What taking the step in `direction` does to the files.
     public func edits(_ direction: Direction) -> [String: FileEdit] { direction == .undo ? undo : redo }
-    func state(_ direction: Direction) -> RulesState? { direction == .undo ? before : after }
-}
-
-/// What the rules returned with a book, and the documents it stands for: it is no use with others.
-struct RulesState: Sendable {
-    let value: any Sendable
-    let documents: [String: Data]
-
-    init?(_ snapshot: BookSnapshot) {
-        guard let value = snapshot.rulesState else { return nil }
-        (self.value, documents) = (value, snapshot.documents)
-    }
+    func held(_ direction: Direction) -> HeldBook? { direction == .undo ? before : after }
 }
 
 /// What Undo and Redo offer.
@@ -112,8 +101,7 @@ struct BookHistory: Sendable {
                 guard let undo = converted(step.undo), let redo = converted(step.redo) else { break }
                 var own = BookStep(label: step.label, undo: undo, redo: redo)
                 (own.takesSourcesBack, own.moved, own.dropped, own.run) = (step.takesSourcesBack, step.moved, step.dropped, step.run)
-                own.before = undo == step.undo ? step.before : nil
-                own.after = redo == step.redo ? step.after : nil
+                (own.before, own.after) = (step.before, step.after)
                 kept.append(own)
             }
             return kept.reversed()

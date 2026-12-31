@@ -20,7 +20,7 @@ final class InspectorKept {
         self.book = book
         (aside, replaced) = (sections.aside, sections.replaced)
         for view in [aside, replaced] {
-            view.thumbnailPath = { [weak book] photo in book?.assets?.photos.first { $0.id == photo }?.thumbnailPath }
+            view.thumbnailPath = { [weak book] photo in book?.assets?[AssetKey(.photo, photo)]?.thumbnailPath }
             view.onPlace = { [weak self, weak view] row, target in if let self, let view { self.place(self.items(in: view)[row], target) } }
             view.onDiscard = { [weak self, weak view] row in if let self, let view { self.discard(self.items(in: view)[row]) } }
         }
@@ -58,7 +58,7 @@ final class InspectorKept {
         return "Set aside · " + [(photos, "photo"), (texts, "text")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" + ($0.0 == 1 ? "" : "s") }.joined(separator: ", ")
     }
     private func title(of source: ExactString, isPhoto: Bool) -> String {
-        (isPhoto ? book.assets?.photos.first { $0.id == source.text }?.title : book.assets?.texts.first { $0.id == source.text }?.title) ?? source.text
+        book.assets?[AssetKey(isPhoto ? .photo : .text, source.text)]?.name ?? source.text
     }
     private func name(_ item: KeptContent.Item) -> String {
         item.photosInSet.map { (item.boxLabel ?? item.box.text) + " · \($0)" } ?? title(of: item.source, isPhoto: item.isPhoto)

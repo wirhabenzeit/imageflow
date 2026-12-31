@@ -45,9 +45,9 @@ final class BookSessionTests: BookTestCase {
         let session = try await open(folder)
         let first = await session.current
         let commit = try await session.apply(command(["project.json": Self.project("After"), "texts/new/deep.md": "New\n", "texts/old.md": nil]),
-                                             basedOn: first.snapshot.revision, context: RulesContext(facts: Data("facts".utf8)))
+                                             basedOn: first.snapshot.revision, context: RulesContext(originals: ["photo": nil]))
         XCTAssertEqual(commit.paths, ["project.json", "texts/new/deep.md", "texts/old.md"])
-        XCTAssertEqual(commit.reply, Data("facts".utf8))
+        XCTAssertEqual(commit.report.messages, ["photo"], "what the rules are given, and what they answer")
         XCTAssertNotEqual(commit.snapshot.revision, first.snapshot.revision)
         XCTAssertNotNil(commit.snapshot.revision.id.range(of: "^[a-f0-9-]{36}$", options: .regularExpression), "what the render URLs accept")
         XCTAssertEqual(first.snapshot.project, Data(Self.project("Before").utf8), "an older snapshot changed")
@@ -215,36 +215,6 @@ final class BookSessionTests: BookTestCase {
                                 ("{\"k\": 5}", "{\"k\": \"v\"}")] {
             XCTAssertEqual(JSONObject(Data(before.utf8)).map { String(decoding: $0.setting("k", to: "v", after: "t"), as: UTF8.self) }, after)
         }
-    }
-
-    // MARK: - Rules that do not answer
-
-    /// No test here waits for time to pass; where one would hang if the store is wrong, it fails after a minute.
-    private func soon<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
-        try await RulesCall<T>.answer(within: 60, body)
-    }
-
-    func testRulesThatNeverAnswerAreGivenUpInTime() async throws {
-        let folder = try makeBook(), clock = ManualClock(), asked = Box(0)
-        let session = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), patience: 7, saving: clock.savingAndRules, outsideChanges: .reportedByHost)
-        try await edit(session, ["project.json": Self.project("Committed")])
-        let hanging = try command([:], hangs: true)
-        let revision = await session.current.snapshot.revision
-        let given = Task { await BookSessionTests.error { try await session.apply(hanging, basedOn: revision) } }
-        try await until("the rules are asked") { asked.value == 1 }
-        // Waits behind the edit, which it would include. After the limit what was committed is saved.
-        let save = Task { try await session.save() }
-        try await until("the save waits") { await session.waiting.edits == 1 }
-        try await clock.sleeper(for: 7)
-        clock.advance(6.9)
-        try await clock.only(0.1)
-        XCTAssertEqual(text(folder, "project.json"), Self.project("Before"), "given up too soon")
-        clock.advance(0.1)
-        let late = try await soon { await given.value }
-        XCTAssertEqual(late, .rulesSilent)
-        _ = try await soon { try await save.value }
-        XCTAssertEqual(text(folder, "project.json"), Self.project("Committed"))
-        await session.close()
     }
 
     // MARK: - Names

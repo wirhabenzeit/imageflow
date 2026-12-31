@@ -11,13 +11,10 @@ final class AssetSearchBenchmarkTests: XCTestCase {
     private static let rare = 25
 
     /// Days of 40 photos, a few minutes apart, imported in another order than they were shot.
-    private static func photos(_ count: Int, caption: String) -> [PhotoAsset] {
+    private static func photos(_ count: Int, caption: String) -> [AssetItem] {
         let photos = (0..<count).map { index in
             let day = index / 40, minute = index % 40 * 14
-            return PhotoAsset(
-                id: "photo-\(index)", title: index % (count / rare) == 0 ? "Lighthouse \(index)" : "DSC_\(10_000 + index)", fileName: "DSC_\(10_000 + index).jpg", thumbnailPath: nil, originalPath: nil,
-                rating: nil, flag: nil, usage: "", unused: index % 3 == 0, aspectRatio: 1.5, provider: "package", properties: [], caption: caption,
-                captured: String(format: "2025-%02d-%02dT%02d:%02d:00", day / 28 + 1, day % 28 + 1, 8 + minute / 60, minute % 60), importIndex: index * 7919 % count)
+            return AssetItem(.photo(.init(aspectRatio: 1.5, marks: [], caption: caption, captured: String(format: "2025-%02d-%02dT%02d:%02d:00", day / 28 + 1, day % 28 + 1, 8 + minute / 60, minute % 60))), source: "photo-\(index)", name: index % (count / rare) == 0 ? "Lighthouse \(index)" : "DSC_\(10_000 + index)", fileName: "DSC_\(10_000 + index).jpg", provider: .package, isUnused: index % 3 == 0, importIndex: index * 7919 % count)
         }
         return AssetListing.sorted(photos, by: .capture)
     }

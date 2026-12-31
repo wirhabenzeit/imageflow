@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowBookCore
 import Observation
 import SwiftUI
 
@@ -42,25 +43,26 @@ public struct AssetPhotoBadges: Equatable, Sendable {
 
     public init() {}
 
-    public init(_ photo: PhotoAsset, detail: AssetTileDetail) {
-        if let uses = photo.places?.count, uses > 0 { count = uses == 1 ? "✓" : "\(uses)×" }
+    public init(_ photo: AssetItem, detail: AssetTileDetail) {
+        let own = photo.photo ?? .init(), uses = photo.sheets.count
+        if uses > 0 { count = uses == 1 ? "✓" : "\(uses)×" }
         if detail.showSourceBadge { source = AssetSource(provider: photo.provider) }
-        state = assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true)
-        if detail.showCaptureTime, let captured = detail.timeOnly ? AssetListing.captureTimeOnly(photo.captured) : AssetListing.captureLabel(photo.captured) {
-            time = (photo.capturedEstimated == true ? "~" : "") + captured
+        state = photo.stateLabel
+        if detail.showCaptureTime, let captured = detail.timeOnly ? AssetListing.captureTimeOnly(own.captured) : AssetListing.captureLabel(own.captured) {
+            time = (own.isEstimated ? "~" : "") + captured
         }
 
-        let hidden = detail.hiddenMarks, flag = hidden.contains(.flag) ? nil : photo.flag
-        if flag == "pick" { mark = "flag.fill" }
-        else if flag == "reject" { mark = "xmark.circle.fill" }
-        else if photo.favorite == true, !hidden.contains(.heart) { mark = "heart.fill" }
-        else if let rating = photo.rating, rating > 0, !hidden.contains(.stars) { mark = rating >= 5 ? "star.fill" : "\(rating).circle.fill" }
-        if !hidden.contains(.color) { color = photo.color.flatMap(AssetColorLabel.init(rawValue:)) }
-        isDimmed = flag == "reject"
+        let hidden = detail.hiddenMarks, flag = hidden.contains(.flag) ? nil : own.flag
+        if flag == .pick { mark = "flag.fill" }
+        else if flag == .reject { mark = "xmark.circle.fill" }
+        else if own.isFavorite, !hidden.contains(.heart) { mark = "heart.fill" }
+        else if let rating = own.rating, rating > 0, !hidden.contains(.stars) { mark = rating >= 5 ? "star.fill" : "\(rating).circle.fill" }
+        if !hidden.contains(.color) { color = own.color }
+        isDimmed = flag == .reject
 
-        let isPlaced = !photo.unused && !photo.usage.isEmpty, usage = isPlaced ? photo.usage : "Not placed"
-        label = [photo.title, isPlaced ? usage : "not placed", state, time].compactMap { $0 }.joined(separator: ", ")
-        help = [photo.title, photo.fileName == photo.title ? nil : photo.fileName, usage, time, state.map { photo.sourceProblem ?? $0 }]
+        let isPlaced = !photo.isUnused && !photo.usage.isEmpty, usage = isPlaced ? photo.usage : "Not placed"
+        label = [photo.name, isPlaced ? usage : "not placed", state, time].compactMap { $0 }.joined(separator: ", ")
+        help = [photo.name, photo.fileName == photo.name ? nil : photo.fileName, usage, time, state.map { photo.problem ?? $0 }]
             .compactMap { $0 }.joined(separator: "\n")
     }
 }
@@ -78,7 +80,7 @@ public final class AssetPhotoTileModel {
     public private(set) var canPlace = false
     @ObservationIgnored private var onPlace: (() -> Void)?
 
-    @ObservationIgnored private(set) var photo: PhotoAsset?
+    @ObservationIgnored private(set) var photo: AssetItem?
     @ObservationIgnored private var isLarge = false
     /// The file whose picture is wanted now: another one that is read by then is dropped.
     @ObservationIgnored private var path: String?
@@ -87,7 +89,7 @@ public final class AssetPhotoTileModel {
 
     public init(thumbnails: AssetThumbnailCache = .shared, large: AssetThumbnailCache = .large) { (self.thumbnails, self.large) = (thumbnails, large) }
 
-    public func show(_ photo: PhotoAsset, isSelected: Bool, detail: AssetTileDetail) {
+    public func show(_ photo: AssetItem, isSelected: Bool, detail: AssetTileDetail) {
         let isOther = self.photo?.id != photo.id
         (self.photo, isLarge) = (photo, detail.isLarge)
         let badges = AssetPhotoBadges(photo, detail: detail)
@@ -111,10 +113,10 @@ public final class AssetPhotoTileModel {
 
     /// Same photo, same file: the picture stays. Same photo, new file (a refreshed preview): the old one stays until the new one is read. Another photo: a
     /// placeholder until then.
-    private func load(_ photo: PhotoAsset, isOther: Bool) {
-        path = photo.thumbnailPath ?? photo.originalPath
+    private func load(_ photo: AssetItem, isOther: Bool) {
+        path = photo.thumbnailPath ?? photo.path
         // A photo whose preview is still being fetched shows as loading, not as failed.
-        guard let path else { return set(isOther ? nil : image, photo.sourcePending == true ? .loading : .failed) }
+        guard let path else { return set(isOther ? nil : image, photo.isPending ? .loading : .failed) }
         if let image = thumbnails.cachedImage(for: path) { return set(image, .loaded) }
         if isOther { set(nil, .loading) }
         guard !thumbnails.hasFailed(path) else {
@@ -129,8 +131,8 @@ public final class AssetPhotoTileModel {
 
     /// The photo's own file over the thumbnail, which stands until that is read; true if it was read before. One that is not here (Lightroom's, Photos'), or
     /// whose format takes long, keeps the thumbnail.
-    private func sharpen(_ photo: PhotoAsset) -> Bool {
-        guard let path = photo.originalPath, photo.sourceState ?? "available" == "available",
+    private func sharpen(_ photo: AssetItem) -> Bool {
+        guard let path = photo.path, photo.isAvailable,
               ["jpg", "jpeg", "png", "heic", "webp"].contains((path as NSString).pathExtension.lowercased()) else { return false }
         if let image = large.cachedImage(for: path) {
             self.path = path
@@ -138,7 +140,7 @@ public final class AssetPhotoTileModel {
             return true
         }
         large.request(path: path) { [weak self] image in
-            guard let self, let image, self.photo?.id == photo.id, self.photo?.originalPath == path, isLarge else { return }
+            guard let self, let image, self.photo?.id == photo.id, self.photo?.path == path, isLarge else { return }
             self.path = path
             set(image, .loaded)
         }
@@ -289,7 +291,9 @@ private struct AssetCountMark: View {
 public enum AssetSource: String, Sendable {
     case package, linked, lightroom, photos, other
 
-    public init(provider: String?) { self = provider.flatMap(AssetSource.init(rawValue:)) ?? .other }
+    public init(provider: SourceProvider?) {
+        self = switch provider { case .package: .package; case .linked: .linked; case .lightroom: .lightroom; case .photos: .photos; case nil: .other }
+    }
 
     public var title: String {
         switch self {
@@ -359,18 +363,3 @@ enum AssetTileColor {
     }
 }
 
-// MARK: - What a tile says of its state
-
-/// In a word or two, as the Electron strip's label; nil for a source that is as it should be.
-public func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil, isOutOfDate: Bool = false) -> String? {
-    if isPending { return "Loading" }
-    if isOutOfDate, state == nil || state == "available" { return "Out of date" }
-    switch state {
-    case nil, "available": return nil
-    case "missing": return "Missing"
-    case "offline": return "Offline"
-    case "denied": return "No access"
-    case "unapproved": return problem == "Original on another Mac" ? "On another Mac" : "Not approved"
-    default: return "Unavailable"
-    }
-}

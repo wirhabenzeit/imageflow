@@ -70,6 +70,20 @@ public final class PageBook: Sendable {
     private let awaited: Set<String>
     let folder: URL
     let scope: String
+    /// Of what its pages are drawn from, but for how its sources are.
+    private let contents: Data
+    private let statuses: Record
+
+    /// What names the book itself in the cache of the previews.
+    public let title: String, templateID: String, templateVersion: String
+    public var folderName: String { folder.lastPathComponent }
+    /// The same for two books whose sheets look the same: of all that can change a pixel but the code of the template, without what is only of this moment, such as the addresses of the
+    /// photos and the history. Of a book for print or a check it says nothing. Not for the main thread.
+    public var contentDigest: String {
+        let looks: Set<ExactString> = ["key", "kind", "id", "name", "path", "linked", "state", "digest", "problem"]
+        let sources = statuses.entries.map { entry in Value.list([.text(entry.key), .list((entry.value.record?.entries ?? []).filter { looks.contains($0.key) }.flatMap { [.text($0.key), $0.value] })]) }
+        return BookPageServer.digest(contents + Data(JSONText.compact(.list(sources))))
+    }
 
     /// What the pages of this app do without (ADR 0016).
     private static let without = ["picker-components"]
@@ -83,7 +97,7 @@ public final class PageBook: Sendable {
         (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
         isApart = isForPrint || content.isForCheck
         (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
-        let told = manifests.forPages, project = JSONText.compact(Value(.object(told.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
+        let told = manifests.forPages, statusRecord = Record(JObject(sources.statuses)), project = JSONText.compact(Value(.object(told.project))), texts = Self.text(.record(sources.texts)), statuses = JSONText.compact(.record(statusRecord))
         let origin = origins.render, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
 
         var drawn: [String: PictureSource] = [:], photos: [(String, JSON)] = [], thumbs: [(String, JSON)] = [], keys: [(String, JSON)] = []
@@ -114,23 +128,30 @@ public final class PageBook: Sendable {
 
         let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, origin: origin, base: base))
         self.sources = Data(statuses)
+        self.statuses = statusRecord
+        (title, templateID, templateVersion) = (told.project.string("title") ?? "", told.project.object("template")?.string("id") ?? "", told.project.object("template")?.string("version") ?? "")
         data = Self.object([
             ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
             ("photos", shownPhotos), ("texts", texts), ("files", files), ("sources", statuses), ("template", shownTemplate),
         ] + (content.fixture.map { [("fixture", [UInt8]($0))] } ?? []))
-        guard !isApart else { summary = Data(); return }
+        guard !isApart else { (summary, contents) = (Data(), Data()); return }
+        let index = Self.text(.object(told.photos)), shownDates = Self.text(.record(dates)), shownSizes = Self.text(.record(sizes)), shownSheets = Self.text(.list(content.sheets.map(JSON.string)))
+        let shownFacts = Self.text(.record(provided)), shownMarks = Self.text(.record(marks))
+        // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the user trusted the book are not the ones to show after.
+        let sites = Self.text(.list(content.network.sorted().map(JSON.string)))
+        contents = Data(SHA256.hash(data: Data([project, index, shownDates, shownSizes, texts, shownSheets, shownFacts, shownMarks, sites].joined(separator: [0]))))
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
-            ("photoIndex", Self.text(.object(told.photos))), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
-            ("photoDates", Self.text(.record(dates))), ("photoSizes", Self.text(.record(sizes))), ("texts", texts), ("sources", statuses),
+            ("photoIndex", index), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
+            ("photoDates", shownDates), ("photoSizes", shownSizes), ("texts", texts), ("sources", statuses),
             // What its pages draw besides the project. Of two books with the same project and the same of this, one is drawn like the other.
             ("looks", Self.text(.string(BookPageServer.digest(Data([shownPhotos, texts, files, shownTemplate, Self.text(network)].joined(separator: [0])))))),
-            ("handle", Self.text(.string(scope))), ("network", Self.text(network)), ("sheets", Self.text(.list(content.sheets.map(JSON.string)))),
+            ("handle", Self.text(.string(scope))), ("network", Self.text(network)), ("sheets", shownSheets),
             ("history", Self.text(.record([("undo", content.undo), ("redo", content.redo)].compactMap { key, label in label.map { (key, .string($0)) } }))),
             ("followed", Self.text(.record([("revision", .string(book.revision.id)), ("order", .number(Double(content.number)))]))),
         ]
-        if !provided.isEmpty { known.append(("photoProvided", Self.text(.record(provided)))) }
-        if !marks.isEmpty { known.append(("photoExtra", Self.text(.record(marks)))) }
+        if !provided.isEmpty { known.append(("photoProvided", shownFacts)) }
+        if !marks.isEmpty { known.append(("photoExtra", shownMarks)) }
         if let hash = content.template.hash { known.append(("templateHash", Self.text(.string(hash)))) }
         summary = Self.object(known)
     }

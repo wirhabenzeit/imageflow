@@ -7,7 +7,7 @@ import ImageFlowUI
 
 /// The photo box selected on the page, for the Inspector's section about it.
 struct PhotoPlace: Equatable {
-    let page: String?
+    let page: PageSide?
     let box: String
     let attached: [String]
 }
@@ -45,7 +45,7 @@ protocol BookPanels: AnyObject {
     /// `page`: which one is meant, of a sheet whose pages have a layout each; nil: the left one.
     func layouts(of sheet: String, page: PageSide?) async throws -> PanelAnswer<LayoutsState>?
     /// What a layout is called and whether it is for a `page` or a `spread`: the picker has one tile for a whole family. nil if the template has no such layout.
-    func layout(_ id: String) async -> (label: String, span: String)?
+    func layout(_ id: String) async -> (label: String, span: Span)?
     func inspector(of sheet: String, page: PageSide?, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>?
     /// The settings of the whole book, for which it needs no sheet.
     func bookSettings() async throws -> PanelAnswer<InspectorForm>

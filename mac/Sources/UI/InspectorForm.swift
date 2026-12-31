@@ -3,38 +3,33 @@ import ImageFlowBookCore
 
 /// One photo, text, photo set or element shown in the Inspector's "On this spread" section.
 public struct InspectorContentItem: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case content(InspectorModel.Content.Kind)
+        /// A text of the layout itself, which is marked on the page: the settings it edits, and which of the places with these it is.
+        case marked(edits: [String], occurrence: Int)
+    }
     public let id: String
-    public let kind: String
+    public let kind: Kind
     public let label: String
     public let value: String
-    public var page: String?
-    public var source: String?
-    public var items: [InspectorContentItem]?
-    public var overLimit: Bool?
-    public var edits: [String]?
-    public var occurrence: Int?
+    public let page: PageSide?
+    /// The photo or text in it.
+    public let source: String?
+    /// The photos of a set.
+    public let items: [InspectorContentItem]
+    /// Whether this photo of a set is one more than the layout shows.
+    public let isOverLimit: Bool
 
-    public init(id: String, kind: String, label: String, value: String, page: String? = nil, source: String? = nil,
-                items: [InspectorContentItem]? = nil, overLimit: Bool? = nil, edits: [String]? = nil, occurrence: Int? = nil) {
-        self.id = id
-        self.kind = kind
-        self.label = label
-        self.value = value
-        self.page = page
-        self.source = source
-        self.items = items
-        self.overLimit = overLimit
-        self.edits = edits
-        self.occurrence = occurrence
+    public init(id: String, kind: Kind, label: String, value: String, page: PageSide? = nil, source: String? = nil, items: [InspectorContentItem] = [], isOverLimit: Bool = false) {
+        (self.id, self.kind, self.label, self.value) = (id, kind, label, value)
+        (self.page, self.source, self.items, self.isOverLimit) = (page, source, items, isOverLimit)
+    }
+    public init(_ content: InspectorModel.Content, page: PageSide?) {
+        self.init(id: content.id, kind: .content(content.kind), label: content.label, value: content.value, page: page, source: content.source?.text,
+                  items: content.items.map { InspectorContentItem($0, page: page) }, isOverLimit: content.isOverLimit)
     }
 
-    public var isSet: Bool { kind == "photoSet" }
-    public var isText: Bool { kind == "text" }
-
-    public init(_ content: InspectorModel.Content, page: String?) {
-        self.init(id: content.id, kind: content.kind.rawValue, label: content.label, value: content.value, page: page, source: content.source?.text,
-                  items: content.kind == .photoSet ? content.items.map { InspectorContentItem($0, page: page) } : nil, overLimit: content.isOverLimit ? true : nil)
-    }
+    public var isSet: Bool { kind == .content(.photoSet) }
 }
 
 /// One book-wide editor offered by the template (shown under Book settings).
@@ -98,7 +93,7 @@ public struct InspectorForm: Equatable, Sendable {
         public func isAccepted(_ extensions: [String]) -> Bool { extensions.contains { path.lowercased().hasSuffix($0) } }
     }
 
-    public var spreadId = "", page: String?, layout: String?
+    public var spreadId = "", page: PageSide?, layout: String?
     public var title = "", readOnly = false
     /// The settings are those of the layout before: which of them the page edits is not known yet.
     public var isHeld = false
@@ -120,13 +115,13 @@ public struct InspectorForm: Equatable, Sendable {
     /// `texts`: those marked on the page, which come before the boxes. `files`: see there.
     public init(_ model: InspectorModel, readOnly: Bool, texts: [InspectorContentItem] = [], files: [File]? = []) {
         let place = model.place
-        (spreadId, page, layout) = (place.sheet.text, place.page?.rawValue, place.layout?.text)
+        (spreadId, page, layout) = (place.sheet.text, place.page, place.layout?.text)
         (title, contentsTitle, self.readOnly, self.files) = (place.settingsTitle, place.contentsTitle, readOnly, files)
         if place.problem == .unknownLayout { notice = "This \(place.isCover ? "cover" : place.page == nil ? "spread" : "page") uses a layout the template no longer has: \(place.layout?.text ?? "")." }
         axes = model.family?.axes ?? []
         if let own = model.section("layout") { sheet = Settings(own) }
         if let own = model.section("document") { book = Settings(own) }
-        contents = texts + model.contents.map { InspectorContentItem($0, page: place.page?.rawValue) }
+        contents = texts + model.contents.map { InspectorContentItem($0, page: place.page) }
         formats = model.formats.map(FormatOptionList.init)
         documentEditors = model.documentEditors.map { DocumentEditorChoice(id: $0.id, label: $0.label) }
         selectedPhoto = model.selectedPhoto.map { photo in

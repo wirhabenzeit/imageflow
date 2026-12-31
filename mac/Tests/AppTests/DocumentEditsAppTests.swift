@@ -61,7 +61,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "the order of before") { ids(book) == before }
             assertSame(try project(of: folder), start, what)
         }
-        let movable = try XCTUnwrap(book.sidebar.state).movable
+        let movable = try XCTUnwrap(book.sidebar.state).rows.map(\.isMovable)
         try await moved("a drag down", to: sheet + 2) { book.ask(.move(after: before[sheet + 2]), sheet) }
         try await select("coast", book)
         try await moved("to the start", to: try XCTUnwrap(movable.firstIndex(of: true))) { book.ask(.moveToStart, sheet) }
@@ -79,8 +79,8 @@ final class DocumentEditsAppTests: AppTestCase {
         let (folder, document, book) = try await openBook(), start = try project(of: folder), before = try spread("arriving", folder)
         try await select("arriving", book)
         let sheet = book.requested
-        XCTAssertEqual(book.sidebar.state?.swappable[sheet], true)
-        XCTAssertEqual(book.sidebar.state?.swappable[try XCTUnwrap(ids(book).firstIndex(of: "coast"))], false, "One layout for the whole spread")
+        XCTAssertEqual(book.sidebar.state?.rows[sheet].canSwapPages, true)
+        XCTAssertEqual(book.sidebar.state?.rows[try XCTUnwrap(ids(book).firstIndex(of: "coast"))].canSwapPages, false, "One layout for the whole spread")
         try await edit("swap", document) { book.ask(.swapPages, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Pages swapped")
         let old = try XCTUnwrap(before["pages"] as? [String: Any]), new = try XCTUnwrap(spread("arriving", folder)["pages"] as? [String: Any])
@@ -152,7 +152,7 @@ final class DocumentEditsAppTests: AppTestCase {
         XCTAssertEqual(before.first, ".cover")
         try await select(".cover", book)
         for command in [.duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages] as [SpreadCommand] { XCTAssertFalse(book.allows(command), "\(command)") }
-        XCTAssertEqual(book.sidebar.state?.movable.first, false)
+        XCTAssertEqual(book.sidebar.state?.rows.first?.isMovable, false)
         _ = try await setting("frontFlapText", book)
         try await edit("flap text", document) { set("frontFlapText", .text("On the flap"), book) }
         XCTAssertEqual(document.editing.undoLabel, "Front flap text updated")
@@ -365,8 +365,8 @@ final class DocumentEditsAppTests: AppTestCase {
         try await wait(for: "where the boxes are") { book.livePlaces["coast"]?.places.contains { $0.id == "hero" } == true }
         try await openCrop(book)
         let number = await document.session.current.number
-        book.performEditBarAction("zoomStep", ["factor": .number(1.3)])
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.zoomStep(factor: 1.3, x: 400, y: 300))
+        book.performEditBarAction(.done)
         // The book has the zoom, and the photo comes at once: before the page knows that, or has the book with it.
         try await wait(for: "the zoom is in the book") { await document.session.current.number > number }
         try await edit("a drop after the zoom", document) {
@@ -386,18 +386,18 @@ final class DocumentEditsAppTests: AppTestCase {
         try await select("coast", book)
         try await openCrop(book)
         XCTAssertEqual(book.editBarState.box, "hero")
-        book.performEditBarAction("zoomStep", ["factor": .number(1.3)])
+        book.performEditBarAction(.zoomStep(factor: 1.3, x: 400, y: 300))
         try await save(document)
         XCTAssertNotNil(try hero()["crops"], "Saved as it is open")
         try await wait(for: "the crop is an edit") { document.editing.canUndo }
-        if book.pageHasEditor { book.performEditBarAction("done", nil) }
+        if book.pageHasEditor { book.performEditBarAction(.done) }
         try await wait(for: "the crop is closed") { !book.pageHasEditor }
         try await edit("undo of the crop", document) { document.undo() }
         assertSame(try project(of: folder), start, "Undo")
 
         // The second turn goes on from the first, and the window closes before the page has told of either.
         try await openCrop(book)
-        for _ in 0..<2 { book.performEditBarAction("turn", ["by": .number(90)]) }
+        for _ in 0..<2 { book.performEditBarAction(.turn(.right)) }
         try await close(document)
         XCTAssertEqual(try hero()["rotation"] as? Double, 180)
     }
@@ -416,7 +416,7 @@ final class DocumentEditsAppTests: AppTestCase {
         assertSame(try project(of: folder), start, "Undo")
         try await wait(for: "the page is at rest") { !book.pageHasEdits }
         if !book.pageHasEditor { try await openCrop(book) }
-        try await edit("no photo", document) { book.performEditBarAction("remove", nil) }
+        try await edit("no photo", document) { book.performEditBarAction(.remove) }
         XCTAssertNil(try photo())
         XCTAssertTrue(document.editing.undoLabel?.hasPrefix("Photo removed from ") == true, document.editing.undoLabel ?? "")
         try await edit("undo of the removal", document) { document.undo() }
@@ -523,7 +523,7 @@ private extension DocumentEditsAppTests {
     /// A setting of the sheet, as its control in the Inspector enters it.
     func set(_ key: String, _ value: Value, _ book: BookWindowController) {
         let form = book.inspector.sections.parameters
-        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page.flatMap(PageSide.init), key: ExactString(key)), value, form.basis)
+        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page, key: ExactString(key)), value, form.basis)
     }
     /// Does something that is one edit, or one step of Undo, and waits until the book has it, is saved, and the panels show it.
     func edit(_ what: String, _ document: BookDocument, _ act: () -> Void) async throws {
@@ -553,8 +553,9 @@ private extension DocumentEditsAppTests {
     /// Opens the editor of a text of the selected sheet by its row in the Inspector.
     func openEditor(of key: String, _ book: BookWindowController) async throws {
         let contents = book.inspector.sections.contents
-        try await wait(for: "the row of " + key) { contents.items.contains { $0.edits?.contains { $0.hasSuffix(key) } == true } }
-        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.edits?.contains { $0.hasSuffix(key) } == true }))
+        func isRow(_ item: InspectorContentItem) -> Bool { if case .marked(let edits, _) = item.kind { edits.contains { $0.hasSuffix(key) } } else { false } }
+        try await wait(for: "the row of " + key) { contents.items.contains(where: isRow) }
+        contents.onSelect?(try XCTUnwrap(contents.items.first(where: isRow)))
         try await wait(for: "the text is open") { book.editBarState.kind == .text && book.pageTyping }
         // A click on the text, which this stands for, gives the page the keyboard.
         book.bookWindow.makeFirstResponder(book.browser)
@@ -562,8 +563,8 @@ private extension DocumentEditsAppTests {
     /// Opens the crop of the first photo of the selected sheet by its row in the Inspector.
     func openCrop(_ book: BookWindowController) async throws {
         let contents = book.inspector.sections.contents
-        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == "photo" } }
-        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == "photo" }))
+        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == .content(.photo) } }
+        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == .content(.photo) }))
         try await wait(for: "the crop is open") { book.editBarState.kind == .crop }
     }
 

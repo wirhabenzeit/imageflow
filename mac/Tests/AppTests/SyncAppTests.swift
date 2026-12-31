@@ -543,10 +543,10 @@ final class SyncAppTests: AppTestCase {
         let pier = outside.appendingPathComponent("pier.jpg"), note = outside.appendingPathComponent("Note.md")
         try files.copyItem(at: Self.repository.appendingPathComponent("sample/shared/photos/segla.jpg"), to: pier)
         try Data("We left ==early==.\n".utf8).write(to: note)
-        book.importFiles(paths: [pier.path, note.path], mode: "link")
+        book.importFiles(paths: [pier.path, note.path], mode: .link)
         try await wait(for: "both are linked") { book.assetOperations.question(of: nil).keys.count == 2 }
         try files.moveItem(at: pier, to: trash().appendingPathComponent("pier.jpg"))
-        try await wait(for: "the photo is missing") { book.assets?.photos.contains { $0.sourceState == "missing" } == true }
+        try await wait(for: "the photo is missing") { book.assets?.photos.contains { $0.state == .missing } == true }
 
         book.assetOperations.copyIntoBook(nil)
         try await wait(for: "what cannot be read") { window.attachedSheet?.sheetState(UnreachableCopiesState.self) != nil }

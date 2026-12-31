@@ -158,7 +158,7 @@ final class DocumentTestControl {
                 }
                 let address = command["scope"] as? String == "document"
                     ? ParameterAddress(sheet: nil, key: ExactString(key))
-                    : ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page.flatMap(PageSide.init), key: ExactString(key))
+                    : ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page, key: ExactString(key))
                 form.onChangeParameter?(address, value, form.basis)
             case "state", nil:
                 book.refreshInspector()

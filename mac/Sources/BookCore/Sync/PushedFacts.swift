@@ -1,17 +1,16 @@
 import Foundation
 
 /// What a library shows of the marks of a photo now (ADR 0014): the keys of `extra` that are marks there, with the values of those it has.
-public struct PhotoMarks: @unchecked Sendable {
-    // Unchecked, since the record is an object. It is a copy that nobody else has, and is only read.
+public struct PhotoMarks: Sendable {
     /// Of the marks, as `SyncedCommit.localMarks` has it.
     public let digest: String
-    let keys: [String], values: JObject
-    public init(digest: String, keys: [String], values: JObject) { self.digest = digest; self.keys = keys; self.values = values.clone() }
+    let keys: [String], values: Record
+    public init(digest: String, keys: [String], values: JObject) { self.digest = digest; self.keys = keys; self.values = Record(values) }
 
     /// `withDeclaredExtra`: the fact with these marks in place of its own.
     func applied(to fact: JObject) -> JObject {
         let copy = fact.shallowCopy(), extra = fact.object("extra")?.shallowCopy() ?? JObject()
-        for key in keys { extra[key] = values[key] }
+        for key in keys { extra[key] = values[ExactString(key)]?.json }
         copy["extra"] = extra.isEmpty ? nil : .object(extra)
         return copy
     }

@@ -13,7 +13,7 @@ final class UITests: XCTestCase {
         controller.onCommand = { commands.append($0) }
 
         // Crop mode: zoom slider tracks log scale and ignores echoed zoom while dragging.
-        controller.apply(EditBarSnapshot(
+        controller.apply(EditBarState(
             kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0,
             ppi: 260, resolutionStatus: .warn, canReset: true, canTurn: true, canRemove: true
         ))
@@ -22,12 +22,12 @@ final class UITests: XCTestCase {
 
         controller.zoomEditingChanged(true)
         controller.zoomChanged(log(3.0))
-        controller.apply(EditBarSnapshot(kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0))
+        controller.apply(EditBarState(kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0))
         XCTAssertEqual(controller.sliderLogZoom, log(3.0), accuracy: 0.001, "incoming echo must not overwrite active drag")
         // Leaving crop mode while slider is held must clear `isTrackingZoom` so later crops follow editor zoom.
         controller.apply(.none)
         XCTAssertFalse(controller.isTrackingZoom)
-        controller.apply(EditBarSnapshot(kind: .crop, label: "Second photo", zoom: 1.5, minZoom: 1.0, maxZoom: 4.0))
+        controller.apply(EditBarState(kind: .crop, label: "Second photo", zoom: 1.5, minZoom: 1.0, maxZoom: 4.0))
         XCTAssertEqual(controller.sliderLogZoom, log(1.5), accuracy: 0.001, "later crop must follow editor zoom")
         controller.zoomEditingChanged(false)
         controller.turn(.left)
@@ -88,7 +88,7 @@ final class UITests: XCTestCase {
         """
         let bar = try! XCTUnwrap(EditBarDescription(json))
         controller.availableWidth = 900
-        controller.apply(EditBarSnapshot(kind: .element, bar: bar))
+        controller.apply(EditBarState(kind: .element, bar: bar))
         XCTAssertEqual(controller.inRowFields.count, 2)
         XCTAssertNil(controller.moreSettings)
         XCTAssertEqual(controller.titles, ["Style  Topo", "Show Track", "Zoom Level", "Recenter"])
@@ -117,15 +117,15 @@ final class UITests: XCTestCase {
         ])
     }
 
-    private func photo(_ id: String, unused: Bool, provider: String) -> PhotoAsset {
-        PhotoAsset(id: id, title: id, fileName: id + ".jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: unused, aspectRatio: nil, provider: provider)
+    private func photo(_ id: String, unused: Bool, provider: SourceProvider) -> AssetItem {
+        AssetItem(.photo(.init()), source: id, name: id, fileName: id + ".jpg", provider: provider, isUnused: unused)
     }
 
     func testAssetHeaderStateResponsiveFitTabsAndChips() {
         let list = AssetStripModel(), state = AssetHeaderState(list)
-        list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? "package" : "photos") },
-                              texts: (0..<3).map { TextAsset(id: "t\($0)", title: "", fileName: "", excerpt: "", words: 0, originalPath: nil, usage: "", unused: false) },
-                              files: (0..<4).map { FileAsset(id: "f\($0)", fileName: "", originalPath: nil, usage: "", unused: false) }))
+        list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? .package : .photos) },
+                              texts: (0..<3).map { AssetItem(.text(.init(excerpt: "", words: 0)), source: "t\($0)", name: "", fileName: "", provider: .package, isUnused: false) },
+                              files: (0..<4).map { AssetItem(.file, source: "f\($0)", name: "", fileName: "", provider: .package, isUnused: false) }))
         list.setFilter(.unused)
 
         state.barWidth = 1000

@@ -1,3 +1,4 @@
+import ImageFlowBookCore
 import CoreGraphics
 import ImageIO
 @testable import ImageFlowUI
@@ -15,8 +16,8 @@ final class AssetPhotoTileTests: XCTestCase {
     }
     override func tearDown() async throws { try FileManager.default.removeItem(at: folder) }
 
-    private func photo(_ id: String, thumbnail: String? = nil, original: String? = nil, rating: Int? = nil, flag: String? = nil, usage: String = "Page 3", unused: Bool = false) -> PhotoAsset {
-        PhotoAsset(id: id, title: "Harbour", fileName: "\(id).jpg", thumbnailPath: thumbnail, originalPath: original, rating: rating, flag: flag, usage: usage, unused: unused, aspectRatio: 1.5)
+    private func photo(_ id: String, thumbnail: String? = nil, original: String? = nil, rating: Int? = nil, flag: PhotoFlag? = nil, usage: String = "Page 3", unused: Bool = false) -> AssetItem {
+        AssetItem(.photo(.init(aspectRatio: 1.5, rating: rating, flag: flag)), source: id, name: "Harbour", fileName: "\(id).jpg", provider: .package, usage: usage, isUnused: unused, thumbnailPath: thumbnail, path: original)
     }
     /// A picture as wide as said, by which the tests tell them apart.
     private func file(_ name: String, width: Int) throws -> String {
@@ -34,9 +35,8 @@ final class AssetPhotoTileTests: XCTestCase {
     }
 
     func testBadgesFollowThePhotoAndTheViewSettings() {
-        var one = photo("a", rating: 4, flag: "pick")
-        (one.favorite, one.color, one.captured, one.capturedEstimated, one.provider) = (true, "red", "2025-08-02T09:05:00", true, "linked")
-        one.places = [AssetPlace(label: "Page 3", sheet: 1)]
+        let one = AssetItem(.photo(.init(rating: 4, flag: .pick, color: .red, isFavorite: true, captured: "2025-08-02T09:05:00", isEstimated: true)), source: "a", name: "Harbour", fileName: "a.jpg",
+                            provider: .linked, usage: "Page 3", places: [.init("Page 3", sheet: 1), .init("Book settings", sheet: nil)], isUnused: false)
         let bare = AssetPhotoBadges(one, detail: AssetTileDetail())
         XCTAssertEqual([bare.count, bare.time, bare.state, bare.mark], ["✓", nil, nil, "flag.fill"])
         XCTAssertNil(bare.source)
@@ -59,24 +59,24 @@ final class AssetPhotoTileTests: XCTestCase {
     /// A mark in one colour with what it lies on is a blank dot: then these look alike.
     func testEveryMarkLooksDifferent() throws {
         var seen: [String: Data] = [:]
-        let photos = (1...5).map { (stars: Int) in photo("\(stars)", rating: stars) } + [photo("pick", flag: "pick"), photo("reject", flag: "reject")]
+        let photos = (1...5).map { (stars: Int) in photo("\(stars)", rating: stars) } + [photo("pick", flag: .pick), photo("reject", flag: .reject)]
         for photo in photos {
             let renderer = ImageRenderer(content: AssetMarkChip(symbol: try XCTUnwrap(AssetPhotoBadges(photo, detail: AssetTileDetail()).mark), color: nil).frame(width: 30, height: 20))
             renderer.scale = 2
             let pixels = try XCTUnwrap(renderer.cgImage?.dataProvider?.data as Data?)
-            for (other, theirs) in seen { XCTAssertNotEqual(pixels, theirs, "\(photo.id) and \(other)") }
-            seen[photo.id] = pixels
+            for (other, theirs) in seen { XCTAssertNotEqual(pixels, theirs, "\(photo.source) and \(other)") }
+            seen[photo.source] = pixels
         }
     }
 
     func testARejectedPhotoIsDimmedWhileItsFlagShows() {
-        XCTAssertTrue(AssetPhotoBadges(photo("a", flag: "reject"), detail: AssetTileDetail()).isDimmed)
-        XCTAssertFalse(AssetPhotoBadges(photo("a", flag: "reject"), detail: AssetTileDetail(hiddenMarks: [.flag])).isDimmed)
+        XCTAssertTrue(AssetPhotoBadges(photo("a", flag: .reject), detail: AssetTileDetail()).isDimmed)
+        XCTAssertFalse(AssetPhotoBadges(photo("a", flag: .reject), detail: AssetTileDetail(hiddenMarks: [.flag])).isDimmed)
     }
 
     func testTheTooltipHasTheWholeReason() {
         var gone = photo("a", usage: "", unused: true)
-        (gone.sourceState, gone.sourceProblem) = ("missing", "The file is not there")
+        (gone.state, gone.problem) = (.missing, "The file is not there")
         let badges = AssetPhotoBadges(gone, detail: AssetTileDetail())
         XCTAssertEqual(badges.state, "Missing")
         XCTAssertEqual(badges.label, "Harbour, not placed, Missing")
@@ -111,7 +111,7 @@ final class AssetPhotoTileTests: XCTestCase {
         tile.show(photo("a"), isSelected: false, detail: AssetTileDetail())
         XCTAssertEqual(tile.loadState, .failed)
         var pending = photo("b")
-        pending.sourcePending = true
+        pending.state = .pending
         tile.show(pending, isSelected: false, detail: AssetTileDetail())
         XCTAssertEqual(tile.loadState, .loading)
         tile.show(photo("c", thumbnail: folder.appending(path: "none.png").path), isSelected: false, detail: AssetTileDetail())

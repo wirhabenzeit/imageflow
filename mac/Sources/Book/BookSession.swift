@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowLocations
 
 public enum BookAccess: Sendable { case edit, readOnly }
@@ -56,13 +57,12 @@ public struct BookState: Sendable {
 
 /// What an edit, Undo or Redo left.
 public struct BookCommit: Sendable {
-    /// The book before and after. With `rulesState` in both, the rules can say what changed also for Undo, Redo and Revert,
-    /// which the session does without them.
+    /// The book before and after. Whoever has to know what changed compares the two, also for Undo, Redo and Revert, which the session does without the rules.
     public let before: BookSnapshot
     public let snapshot: BookSnapshot
     /// The documents it changed; empty when the book was that way already, and then the revision is the old one.
     public let paths: [String]
-    public let reply: Data?
+    public let report: EditReport
     /// What Undo and Redo offered right after it.
     public let history: BookHistoryState
     /// Which of the session's states it left (`BookUpdate.number`).
@@ -73,13 +73,13 @@ public struct BookCommit: Sendable {
 
 /// Who asks for an edit, and whether it is still wanted when the rules have answered.
 public struct EditTerms: Sendable {
-    /// Asked with the reply of the rules, before anything is changed, also when the edit changes nothing. Says who the edit is by; what it throws refuses the edit.
-    public var origin: @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin
+    /// Asked with what the rules say of the edit, before anything is changed, also when the edit changes nothing. Says who the edit is by; what it throws refuses the edit.
+    public var origin: @Sendable (_ report: EditReport) async throws -> BookCheckpoint.Origin
     /// The last word: nothing comes between its return and the commit. What it throws refuses the edit.
     public var mayCommit: @Sendable () throws -> Void
     /// Edits of the same documents with the same run, with none of another between them, are one step of Undo: what is typed is saved many times.
     public var run: String?
-    public init(origin: @escaping @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin = { _ in .app }, mayCommit: @escaping @Sendable () throws -> Void = {}, run: String? = nil) {
+    public init(origin: @escaping @Sendable (_ report: EditReport) async throws -> BookCheckpoint.Origin = { _ in .app }, mayCommit: @escaping @Sendable () throws -> Void = {}, run: String? = nil) {
         (self.origin, self.mayCommit, self.run) = (origin, mayCommit, run)
     }
 }
@@ -113,7 +113,6 @@ public actor BookSession {
     let rules: any BookRules
     let access: BookAccess
     public nonisolated var isReadOnly: Bool { access == .readOnly }
-    private let rulesPatience: TimeInterval
     private let saving: BookSaving
     /// What opening the book did or found that the user may want to know.
     public nonisolated let openNotices: [BookNotice]
@@ -259,16 +258,16 @@ public actor BookSession {
     /// folder has the book's state from then on. Tell them before that the folder at the old place, if it comes back, is a copy that is not finished, and does
     /// not open by itself. Without such a pull it does nothing.
     ///
-    /// `rulesPatience` is how long a call of the rules may take before it is given up. `saving` is when edits are saved.
+    /// `saving` is when edits are saved.
     ///
     /// `outsideChanges`: who tells the session that another program changed the folder.
     public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, outsideChanges: OutsideChanges, access: BookAccess = .edit, finishingSyncHere: Bool = false,
-                            rulesPatience: TimeInterval = 30, saving: BookSaving = BookSaving()) async throws -> BookSession {
+                            saving: BookSaving = BookSaving()) async throws -> BookSession {
         let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere, rules.stagedStates) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
-        try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
-        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, rulesPatience, saving)
+        try await rules.validate(snapshot)
+        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, saving)
         if access == .edit {
             LiveSessions.shared.add(session)
             // `openNotices` has them.
@@ -358,13 +357,13 @@ public actor BookSession {
     }
 
     private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ outsideChanges: OutsideChanges, _ access: BookAccess, _ locations: BookLocations,
-                 _ rulesPatience: TimeInterval, _ saving: BookSaving) {
+                 _ saving: BookSaving) {
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         acrossApps = opened.acrossApps
         (openNotices, approvals, identity, self.locations, self.outsideChanges) = (opened.notices, opened.allowed.approvals, opened.identity, locations, outsideChanges)
         sourceLocations = Self.sourceLocations(opened.allowed, of: snapshot.documents)
         (question, bookID) = (opened.home?.question, opened.bookID)
-        (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
+        (self.snapshot, self.rules, self.access) = (snapshot, rules, access)
         (self.opened, self.saving, durable) = (snapshot.documents, saving, snapshot.revision)
         shown = BookDurability(current: snapshot.revision, durable: snapshot.revision, writing: nil, pending: [], hasUnsavedEdits: false, problem: nil)
         (durabilityReport, folderModified) = (Listeners([shown]), opened.disk.modified)
@@ -425,26 +424,18 @@ public actor BookSession {
 
     // MARK: - Editing
 
-    /// Has the rules carry out `commands` and commits what they return as a new revision, in memory. `revision` is the one
+    /// Has the rules carry out `edit` and commits what they return as a new revision, in memory. `revision` is the one
     /// the caller chose the edit against: if the book has moved on by the time it is the edit's turn, it is refused.
     ///
     /// Returns when the edit is committed, whatever the disk does; the session saves it later.
-    public func apply(_ commands: Data, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
-        try await apply(basedOn: revision, terms) { rules, book in try await rules.apply(commands, to: book, context: context) }
-    }
-    /// The same with commands that the rules may take as they are.
-    public func apply(_ commands: any RulesInput, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
-        try await apply(basedOn: revision, terms) { rules, book in try await rules.apply(commands, to: book, context: context) }
-    }
-
-    private func apply(basedOn revision: BookRevision, _ terms: EditTerms, _ change: @escaping @Sendable (any BookRules, BookSnapshot) async throws -> BookChange) async throws -> BookCommit {
+    public func apply(_ edit: BookEdit, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
         try await converted()
         return try await editing {
             guard isCurrent(revision) else { throw BookError.staleRevision }
             let (rules, snapshot) = (self.rules, self.snapshot)
             let (change, origin) = try await ask {
-                let change = try await change(rules, snapshot)
-                return (change, try await terms.origin(change.reply))
+                let change = try await rules.apply(edit, to: snapshot, context: context)
+                return (change, try await terms.origin(change.report))
             }
             try terms.mayCommit()
             return try commit(change, origin: origin) { history, step in
@@ -467,8 +458,8 @@ public actor BookSession {
             guard revision.map(isCurrent) != false else { throw BookError.staleRevision }
             guard var step = history.next(direction) else { return nil }
             let left = step.edits(direction == .undo ? .redo : .undo)
-            let target = Self.applying(step.edits(direction), to: snapshot.documents)
-            step.moved = places.moves(in: target, from: Self.applying(left, to: snapshot.documents)) { path in
+            let target = step.edits(direction).applied(to: snapshot.documents)
+            step.moved = places.moves(in: target, from: left.applied(to: snapshot.documents)) { path in
                 path.hasPrefix("/") || target[path] != nil || snapshot.resources[path] != nil && !leaving.contains(path)
             }
             // The step may be from before the book had its id, which stays.
@@ -482,7 +473,7 @@ public actor BookSession {
             let change = untouched && !unlists && step.moved.isEmpty ? BookChange(edits: step.edits(direction), label: step.label)
                 : try await replay(step, direction, context)
             let name = (direction == .undo ? "Undo " : "Redo ") + step.label
-            return try commit(change, taking: true, returning: step.state(direction), recordedAs: name) { history, _ in
+            return try commit(change, taking: true, returning: step.held(direction), recordedAs: name) { history, _ in
                 history.move(direction)
                 if direction == .undo { bringBack(step.dropped) } else { drop(step.dropped) }
             }
@@ -492,12 +483,6 @@ public actor BookSession {
     private func replay(_ step: BookStep, _ direction: BookStep.Direction, _ context: RulesContext) async throws -> BookChange {
         let (rules, snapshot) = (self.rules, self.snapshot)
         return try await ask { try await rules.replay(step, direction, on: snapshot, context: context) }
-    }
-
-    private static func applying(_ edits: [String: FileEdit], to documents: [String: Data]) -> [String: Data] {
-        edits.reduce(into: documents) { result, edit in
-            if case .write(let bytes) = edit.value { result[edit.key] = bytes } else { result[edit.key] = nil }
-        }
     }
 
     public enum Version: Sendable { case saved, opened }
@@ -521,6 +506,7 @@ public actor BookSession {
                 Dictionary(uniqueKeysWithValues: paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) })
             }
             var step = BookStep(label: version == .saved ? "Revert to Saved" : "Revert to Last Opened", undo: edits(target), redo: edits(snapshot.documents))
+            step.after = snapshot.held
             // On disk the sources are where the book there says.
             if version == .opened { step.moved = places.moves(in: target, from: nil) { _ in false } }
             let change = version == .saved ? BookChange(edits: step.undo, label: step.label) : try await replay(step, .undo, context)
@@ -528,9 +514,9 @@ public actor BookSession {
         }
     }
 
-    /// `returning`: what the rules had for the book a step of Undo leads back to.
+    /// `returning`: the book a step of Undo leads back to, if nothing else has changed since.
     /// `recordedAs`: the name in the history of saves, if it is another than the step's.
-    private func commit(_ change: BookChange, taking: Bool = false, returning: RulesState? = nil, origin: BookCheckpoint.Origin = .app, recordedAs name: String? = nil,
+    private func commit(_ change: BookChange, taking: Bool = false, returning: HeldBook? = nil, origin: BookCheckpoint.Origin = .app, recordedAs name: String? = nil,
                         _ remember: (inout BookHistory, BookStep) -> Void) throws -> BookCommit {
         // Legacy manifests came from outside after `converted` had looked.
         guard !(converts && isLegacy) else { throw BookError.staleRevision }
@@ -553,12 +539,8 @@ public actor BookSession {
         try checkNames(redo.keys.filter { before.documents[$0] == nil }, in: documents)
         if !redo.isEmpty {
             documents[BookPath.project] = documents[BookPath.project].map(keepingID)
-            // The rules' state is of the book they returned: not of one that the session gave its id.
-            var state: (any Sendable)?
-            if let returned = change.rulesState, Self.applying(change.edits, to: before.documents) == documents { state = returned }
-            if state == nil, let returning, returning.documents == documents { state = returning.value }
             let wasLegacy = isLegacy
-            publish(documents, before.resources, state)
+            publish(documents, before.resources, [change.held, returning])
             // The rules write no older format than they are given.
             if !wasLegacy { format = (snapshot.revision, false) }
             if !change.undoable { places.moved(from: before.documents, to: documents) }
@@ -566,7 +548,7 @@ public actor BookSession {
         // Undo and Redo are taken even if the book is that way already.
         if taking || !redo.isEmpty {
             var step = BookStep(label: String(change.label.prefix(160)), undo: undo, redo: redo)
-            (step.before, step.after) = (RulesState(before), RulesState(snapshot))
+            (step.before, step.after) = (before.held, snapshot.held)
             step.takesSourcesBack = change.takesSourcesBack
             remember(&history, step)
         }
@@ -579,12 +561,12 @@ public actor BookSession {
         // The edit may have ended a conflict.
         if !redo.isEmpty, let outside { reconcile(outside.found, outside.change.problem) }
         changed(edited: !redo.isEmpty)
-        return committed(before, redo.keys.sorted(), change.reply, checkpoint: checkpoint?.id)
+        return committed(before, redo.keys.sorted(), change.report, checkpoint: checkpoint?.id)
     }
 
     /// After `changed`, which counts the state.
-    private func committed(_ before: BookSnapshot, _ paths: [String], _ reply: Data? = nil, checkpoint: String? = nil) -> BookCommit {
-        BookCommit(before: before, snapshot: snapshot, paths: paths, reply: reply, history: history.state, number: updateReport.number, checkpoint: checkpoint)
+    private func committed(_ before: BookSnapshot, _ paths: [String], _ report: EditReport = EditReport(), checkpoint: String? = nil) -> BookCommit {
+        BookCommit(before: before, snapshot: snapshot, paths: paths, report: report, history: history.state, number: updateReport.number, checkpoint: checkpoint)
     }
 
     /// The `bookId` is not the rules' to change, nor Undo's, nor another program's while the book is open: the state on
@@ -637,12 +619,16 @@ public actor BookSession {
     }
 
     /// Whoever calls this calls `changed` before anybody else gets a turn of the actor.
-    func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ rulesState: (any Sendable)? = nil) {
+    /// `held`: books that these documents may be. That of the present book and the one that was read last to look at a change are tried, too.
+    func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ held: [HeldBook?] = []) {
         let paths = Self.differing(documents, snapshot.documents).union(Self.differing(resources, snapshot.resources))
         untold = (untold?.before ?? snapshot, paths.union(untold?.paths ?? []))
         if !paths.isDisjoint(with: BookPath.manifests) { places.follow(documents) }
-        snapshot = BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: documents, resources: resources, rulesState: rulesState)
+        snapshot = BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: documents, resources: resources, held: held + [snapshot.held, validated])
+        validated = nil
     }
+    /// The book that was found valid last, to be taken in.
+    private var validated: HeldBook?
     private var places = SourcePlaces()
 
 
@@ -1741,9 +1727,9 @@ public actor BookSession {
             let edits = paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             let undo = paths.map { ($0, before.documents[$0].map(FileEdit.write) ?? .remove) }
             var step = BookStep(label: "Use the Version on Disk", undo: Dictionary(uniqueKeysWithValues: undo), redo: Dictionary(uniqueKeysWithValues: edits))
-            (step.before, step.dropped) = (RulesState(before), dropped)
-            history.record(step)
             publish(documents, snapshot.resources)
+            (step.before, step.after, step.dropped) = (before.held, snapshot.held, dropped)
+            history.record(step)
             changed(edited: true)
             return committed(before, paths)
         }
@@ -1762,8 +1748,7 @@ public actor BookSession {
 
     /// The same book at another place.
     private func settled(at folder: URL, _ resources: [String: FileStamp]) {
-        snapshot = BookSnapshot(revision: snapshot.revision, folder: folder, bookID: snapshot.bookID, documents: snapshot.documents, resources: resources,
-                                rulesState: snapshot.rulesState)
+        snapshot = BookSnapshot(revision: snapshot.revision, folder: folder, bookID: snapshot.bookID, documents: snapshot.documents, resources: resources, held: [snapshot.held])
         updateReport.moved(snapshot)
         say(.moved(folder))
         watch()
@@ -1949,7 +1934,7 @@ public actor BookSession {
         let shown = taken.intersection(unlike).union(files)
         if !shown.isEmpty {
             history.forget(taken.intersection(unlike))
-            publish(documents, found.resources, documents == snapshot.documents ? snapshot.rulesState : nil)
+            publish(documents, found.resources)
             say(.reloaded(snapshot.revision, paths: shown.sorted()))
         }
 
@@ -1988,10 +1973,8 @@ public actor BookSession {
             let (rules, book) = (self.rules, BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: found.documents,
                                                           resources: found.resources))
             try await ask(forEdit: false) { try await rules.validate(book) }
+            validated = book.held
             return nil
-        } catch BookError.rulesSilent {
-            // Says nothing about the book.
-            throw BookError.rulesSilent
         } catch BookError.closed {
             throw BookError.closed
         } catch {
@@ -2131,6 +2114,7 @@ public actor BookSession {
             try BookFormat.check(documents)
             let (rules, book) = (self.rules, BookSnapshot(revision: .next(), folder: folder, bookID: bookID, documents: documents, resources: seen.resources))
             try await ask(forEdit: false) { try await rules.validate(book) }
+            validated = book.held
         } catch {
             try Task.checkCancellation()
             return refuse(error)
@@ -2203,7 +2187,7 @@ public actor BookSession {
         (disk.resources, folderModified) = (resources, modified)
         if !paths.isEmpty {
             if !texts.isEmpty { history.forget(texts) }
-            publish(documents, resources, texts.isEmpty ? snapshot.rulesState : nil)
+            publish(documents, resources)
             say(.reloaded(snapshot.revision, paths: paths))
         }
         changed()
@@ -2344,7 +2328,7 @@ public actor BookSession {
         let (id, call) = (UUID(), RulesCall<Answer>())
         calls[id] = (forEdit, { call.end(.failure($0)) })
         defer { calls[id] = nil }
-        let answer = try await call.run(within: rulesPatience, timer: saving.rulesTimer, question)
+        let answer = try await call.run(question)
         guard !closed else { throw BookError.closed }
         return answer
     }

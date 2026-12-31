@@ -49,17 +49,17 @@ public struct SpreadContentsView: View {
         PanelSection(title: model.title, hasHeading: !isCompact, isOpen: $fold.isOpen) {
             if isCompact {
                 // A set shows its first photo, and selects it.
-                VStack(spacing: 2) { ForEach(model.items) { item in ContentButton(model: model, item: item.isSet ? item.items?.first ?? item : item, name: item, isCompact: true) } }
+                VStack(spacing: 2) { ForEach(model.items) { item in ContentButton(model: model, item: item.isSet ? item.items.first ?? item : item, name: item, isCompact: true) } }
                     .frame(maxWidth: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(model.items) { item in
                         ContentButton(model: model, item: item, name: item, isCompact: false)
                         if item.isSet, model.isOpen(item) {
-                            ForEach(item.items ?? []) { photo in
+                            ForEach(item.items) { photo in
                                 HStack(spacing: 4) {
                                     ContentButton(model: model, item: photo, name: photo, isCompact: false)
-                                    if photo.overLimit == true, let remove = model.onRemove {
+                                    if photo.isOverLimit, let remove = model.onRemove {
                                         Button("Remove") { remove(photo, item) }.looksLikeLink().font(.caption).fixedSize().disabled(!model.isEnabled)
                                             .help("This layout has no place for the photo. It stays in the book’s assets.").accessibilityLabel("Remove " + photo.label)
                                     }
@@ -87,12 +87,12 @@ private struct ContentButton: View {
     var body: some View {
         Button { model.press(item) } label: {
             HStack(spacing: 8) {
-                ContentThumbnail(model: model, photo: item.source ?? item.items?.first?.source, symbol: symbol, isWarning: item.overLimit == true)
+                ContentThumbnail(model: model, photo: item.source ?? item.items.first?.source, symbol: symbol, isWarning: item.isOverLimit)
                 if !isCompact {
                     VStack(alignment: .leading, spacing: 1) {
                         PanelLabel(item.label).font(.subheadline)
                         if !item.value.isEmpty {
-                            Text(item.value).font(.caption).lineLimit(1).truncationMode(.tail).foregroundStyle(item.overLimit == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            Text(item.value).font(.caption).lineLimit(1).truncationMode(.tail).foregroundStyle(item.isOverLimit ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         }
                     }
                     Spacer(minLength: 0)
@@ -107,15 +107,15 @@ private struct ContentButton: View {
         .buttonStyle(PanelRowStyle(isHovered: isHovered))
         .onHover { isHovered = $0 }
         .help(name.value.isEmpty ? name.label : name.label + " · " + name.value)
-        .accessibilityLabel(item.isSet ? "\(item.label), \(item.items?.count ?? 0) photos" : "Edit " + name.label)
+        .accessibilityLabel(item.isSet ? "\(item.label), \(item.items.count) photos" : "Edit " + name.label)
     }
     private var symbol: String {
         switch item.kind {
-        case "text": "textformat"
-        case "photo": item.source == nil ? "photo.badge.plus" : "photo"
-        case "markdown": "doc.text"
-        case "photoSet": "photo.on.rectangle.angled"
-        default: "gearshape"
+        case .marked: "textformat"
+        case .content(.photo): item.source == nil ? "photo.badge.plus" : "photo"
+        case .content(.markdown): "doc.text"
+        case .content(.photoSet): "photo.on.rectangle.angled"
+        case .content(.element): "gearshape"
         }
     }
 }

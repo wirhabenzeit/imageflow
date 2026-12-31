@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// What the asset strip shows: the project's photos, its text clips, or the files of file parameters.
 public enum AssetKind: String, Codable, Equatable, Sendable {
@@ -37,12 +38,12 @@ public struct AssetFilter: Equatable, Codable, Sendable {
     public var colors: Set<AssetColorLabel>
     public var favoritesOnly: Bool
     /// Providers whose assets show; empty shows all.
-    public var sources: Set<String>
+    public var sources: Set<SourceProvider>
     /// Only those that cannot be had, or are not as their library has them.
     public var needsAttention = false
 
     public init(placement: Placement = .all, minRating: Int = 0, flag: Flag = .any,
-                colors: Set<AssetColorLabel> = [], favoritesOnly: Bool = false, sources: Set<String> = []) {
+                colors: Set<AssetColorLabel> = [], favoritesOnly: Bool = false, sources: Set<SourceProvider> = []) {
         (self.placement, self.minRating, self.flag, self.colors, self.favoritesOnly, self.sources) =
             (placement, minRating, flag, colors, favoritesOnly, sources)
     }
@@ -62,27 +63,22 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         }
     }
 
-    public func matchesSource(_ provider: String?) -> Bool {
-        sources.isEmpty || sources.contains(provider ?? "")
+    public func matchesSource(_ provider: SourceProvider?) -> Bool {
+        sources.isEmpty || provider.map(sources.contains) == true
     }
 
     /// The source names the Electron filter's pills use.
-    public static func sourceTitle(_ source: String) -> String {
+    public static func sourceTitle(_ source: SourceProvider) -> String {
         switch source {
-        case "package": "In Book"
-        case "linked": "Linked"
-        case "lightroom": "Lightroom Classic"
-        case "photos": "Apple Photos"
-        default: "Other"
+        case .package: "In Book"
+        case .linked: "Linked"
+        case .lightroom: "Lightroom Classic"
+        case .photos: "Apple Photos"
         }
     }
 
-    /// The distinct sources among `providers`, in the Electron pills' order (photo-filter.ts `orderedSources`).
-    public static func orderedSources(_ providers: [String?]) -> [String] {
-        let order = ["package", "linked", "lightroom", "photos"]
-        let rank = { (source: String) in order.firstIndex(of: source) ?? order.count }
-        return Set(providers.compactMap { $0 }).sorted { (rank($0), $0) < (rank($1), $1) }
-    }
+    /// In the Electron pills' order (photo-filter.ts `orderedSources`).
+    public static func orderedSources(_ sources: Set<SourceProvider>) -> [SourceProvider] { SourceProvider.allCases.filter(sources.contains) }
 
     /// A short description of what is in effect, for the Filter button's tooltip and accessibility value.
     public func summary(for kind: AssetKind) -> String {
@@ -93,7 +89,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         case .placed: parts.append("Used")
         }
         if needsAttention { parts.append("Needs Attention") }
-        if !sources.isEmpty { parts.append(Self.orderedSources(Array(sources)).map(Self.sourceTitle).joined(separator: ", ")) }
+        if !sources.isEmpty { parts.append(Self.orderedSources(sources).map(Self.sourceTitle).joined(separator: ", ")) }
         if kind == .photo {
             if minRating > 0 { parts.append(String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : "")) }
             switch flag {
@@ -117,9 +113,9 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         public let label: String
         public let title: String
         /// The sources the chip's mark belongs to, for the leading badges; nil for the chip itself.
-        public let origins: [String]?
+        public let origins: [SourceProvider]?
         public let remove: AssetFilter
-        public init(key: String, label: String, title: String, origins: [String]?, remove: AssetFilter) {
+        public init(key: String, label: String, title: String, origins: [SourceProvider]?, remove: AssetFilter) {
             (self.key, self.label, self.title, self.origins, self.remove) = (key, label, title, origins, remove)
         }
     }
@@ -127,7 +123,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
     /// The chips of this filter, in the popover's order (photo-filter.ts `filterChips`).
     public func chips(for kind: AssetKind) -> [Chip] {
         var chips: [Chip] = []
-        func add(_ key: String, _ label: String, _ title: String, origins: [String]? = nil, _ change: (inout AssetFilter) -> Void) {
+        func add(_ key: String, _ label: String, _ title: String, origins: [SourceProvider]? = nil, _ change: (inout AssetFilter) -> Void) {
             var rest = self
             change(&rest)
             chips.append(Chip(key: key, label: label, title: title, origins: origins, remove: rest))
@@ -139,7 +135,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         }
         if needsAttention { add("attention", "Needs Attention", "Only \(kind.nounPlural) that are missing, cannot be reached or are out of date") { $0.needsAttention = false } }
         if !sources.isEmpty {
-            let ordered = Self.orderedSources(Array(sources)), names = ordered.map(Self.sourceTitle).joined(separator: ", ")
+            let ordered = Self.orderedSources(sources), names = ordered.map(Self.sourceTitle).joined(separator: ", ")
             add("sources", names, "Only \(kind.nounPlural) from " + names, origins: ordered) { $0.sources = [] }
         }
         if kind == .photo {

@@ -138,7 +138,7 @@ final class InspectorViewsTests: XCTestCase {
         var paths: [String: String] = [:]
         contents.thumbnailPath = { paths[$0] }
         var form = InspectorForm.empty
-        form.contents = [InspectorContentItem(id: "main", kind: "photo", label: "Main", value: "a", source: "a")]
+        form.contents = [InspectorContentItem(id: "main", kind: .content(.photo), label: "Main", value: "a", source: "a")]
         contents.apply(form)
         let view = show(SpreadContentsView(model: contents, isCompact: true), width: 88, height: 60)
         XCTAssertEqual(try colors(view).red, 0)
@@ -149,7 +149,7 @@ final class InspectorViewsTests: XCTestCase {
 
     func testTheInspectorOfAnAssetShowsItsPhoto() throws {
         let model = AssetInspectorModel()
-        var item = AssetItem(kind: .photo, source: "a", name: "a", fileName: "a.png", provider: "package")
+        var item = AssetItem(.photo(.init()), source: "a", name: "a", fileName: "a.png", provider: .package)
         item.thumbnailPath = try picture("a.png", 480, 320)
         model.show(item, .photo(.init()))
         let view = show(AssetInspectorView(model: model), height: 800)
@@ -185,7 +185,7 @@ final class InspectorViewsTests: XCTestCase {
 
     func testTheMenuForFilesComesWithItsAction() {
         let list = AssetStripModel(), state = AssetHeaderState(list)
-        list.apply(AssetState(photos: [], texts: [], files: [FileAsset(id: "f", fileName: "track.gpx", originalPath: nil, usage: "", unused: true)]))
+        list.apply(AssetState(photos: [], texts: [], files: [AssetItem(.file, source: "f", name: "track.gpx", fileName: "track.gpx", provider: .package)]))
         list.setTab(.file)
         XCTAssertFalse(state.showsFilesMenu)
         func changes(_ change: () -> Void) -> Bool {

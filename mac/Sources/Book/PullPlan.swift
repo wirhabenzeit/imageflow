@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageFlowBookCore
 
 /// What taking in a synced version does to the book folder, written down before the first file changes.
 ///
@@ -200,7 +201,7 @@ extension BookPath {
 /// The files that a snapshot of the book counts, as they are on disk at one time (`captureBookState`, desktop/revisions.ts).
 package struct BookContent: Sendable {
     /// By path: the texts and files that the book has in its folder, and every file of the template.
-    package private(set) var files: [String: ContentReading] = [:], template: [String: ContentReading] = [:]
+    package private(set) var files: [String: FileReading] = [:], template: [String: FileReading] = [:]
     /// Of each of them, and of the manifests, when it was read; nil for one that was not there.
     private var stamps: [String: FileStamp?] = [:]
 
@@ -250,7 +251,7 @@ package struct BookContent: Sendable {
         return found
     }
 
-    private static func reading(_ root: String, _ real: String, _ path: String) throws -> ContentReading {
+    private static func reading(_ root: String, _ real: String, _ path: String) throws -> FileReading {
         let place = root + "/" + path
         guard let own = try BookFiles.infoIfPresent(place) else { return .missing }
         guard let info = try BookFiles.infoIfPresent(place, following: true) else { return own.st_mode & S_IFMT == S_IFLNK ? .danglingLink : .missing }

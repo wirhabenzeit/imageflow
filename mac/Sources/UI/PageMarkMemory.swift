@@ -6,9 +6,9 @@ import ImageFlowPageChannel
 /// are on the sheet it shows. The page says it once a sheet is drawn with the layout it has. Until then a layout has what it had the last time (as `editedOnPage` of src/Inspector.tsx).
 public struct PageMarkMemory: Sendable {
     public struct Place: Hashable, Sendable {
-        public let sheet: String, page: String?
+        public let sheet: String, page: PageSide?
 
-        public init(sheet: String, page: String?) {
+        public init(sheet: String, page: PageSide?) {
             self.sheet = sheet
             self.page = page
         }
@@ -28,7 +28,7 @@ public struct PageMarkMemory: Sendable {
         // Only the sheet on show can be drawn otherwise without a word about it.
         shown = shown.filter { $0.key.sheet == marks.spread }
         for place in marks.places {
-            let key = Place(sheet: marks.spread, page: place.page), layout = Layout(template: template, id: place.layout)
+            let key = Place(sheet: marks.spread, page: place.page.flatMap(PageSide.init)), layout = Layout(template: template, id: place.layout)
             isNews = isNews || seen[layout] != place.targets || shown[key].map { $0.layout != place.layout || $0.targets != place.targets } ?? true
             shown[key] = Shown(layout: place.layout, targets: place.targets)
             seen[layout] = place.targets
@@ -55,13 +55,12 @@ public struct PageMarkMemory: Sendable {
 
 extension InspectorContentItem {
     /// The row of a marked text: named by the settings it edits, with what the first of them holds.
-    public init?(_ text: PageMark, fields: [InspectorModel.Field], page: String?) {
+    public init?(_ text: PageMark, fields: [InspectorModel.Field], page: PageSide?) {
         let own = text.edits.compactMap { path in fields.first { $0.target.editPath == path } }
         guard let first = own.first else { return nil }
         // As a reader sees it: without the marks of inline Markdown, and on one line.
         let words = first.parameter.plainText(first.value.words).split(whereSeparator: \.isNewline).joined(separator: " ")
         let key = text.edits.joined(separator: " ")
-        self.init(id: "field:" + key + (page.map { "@" + $0 } ?? ""), kind: "text", label: own.map(\.label).joined(separator: ", "), value: words.isEmpty ? "Empty" : words,
-                  page: page, edits: text.edits, occurrence: text.occurrence)
+        self.init(id: "field:" + key + (page.map { "@" + $0.rawValue } ?? ""), kind: .marked(edits: text.edits, occurrence: text.occurrence), label: own.map(\.label).joined(separator: ", "), value: words.isEmpty ? "Empty" : words, page: page)
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowPageChannel
 
 /// The edit bar's actions on their way to the page. All of them reach it, however slow it is: a finished, discarded or
@@ -10,60 +11,10 @@ import ImageFlowPageChannel
 /// editor waits until they are done (`PageChannel.afterActions`).
 @MainActor
 public final class EditBarActions {
-    enum Zoom: Equatable {
-        /// To a zoom, about the middle of the frame: the slider. `final` when it was let go.
-        case to(Double, final: Bool)
-        /// By a factor, about a point of the page: a pinch.
-        case by(Double, x: Double, y: Double)
-
-        init?(_ name: String, _ payload: [String: ParameterValue]?) {
-            func number(_ key: String) -> Double? {
-                guard case .number(let value)? = payload?[key] else { return nil }
-                return value
-            }
-            switch name {
-            case "zoom":
-                guard let value = number("value") else { return nil }
-                self = .to(value, final: payload?["final"] == .bool(true))
-            case "zoomStep":
-                guard let factor = number("factor"), factor > 0, let x = number("x"), let y = number("y") else { return nil }
-                self = .by(factor, x: x, y: y)
-            default: return nil
-            }
-        }
-
-        var action: PageAsksEditBarAction {
-            switch self {
-            case .to(let value, let final):
-                return PageAsksEditBarAction(name: "zoom", payload: ["value": .number(value), "final": .bool(final)])
-            case .by(let factor, let x, let y):
-                return PageAsksEditBarAction(name: "zoomStep", payload: ["factor": .number(factor), "x": .number(x), "y": .number(y)])
-            }
-        }
-
-        /// The one zoom that does what this and then `next` do, if there is one.
-        func followed(by next: Zoom) -> Zoom? {
-            switch (self, next) {
-            // A slider let go is one step to undo; the next drag of it is another.
-            case (.to(_, final: true), .to): return nil
-            case (.to, .to): return next
-            case (.by(let first, let x1, let y1), .by(let second, let x2, let y2)):
-                // In and out again is not one zoom: the page stops each at its limit.
-                guard (first >= 1) == (second >= 1) else { return nil }
-                let factor = first * second
-                guard abs(1 - factor) > 1e-9 else { return .by(factor, x: x2, y: y2) }
-                // Two zooms about two points are one about a point between them.
-                let share = second * (1 - first) / (1 - factor)
-                return .by(factor, x: x1 * share + x2 * (1 - share), y: y1 * share + y2 * (1 - share))
-            default: return nil
-            }
-        }
-    }
-
     private weak var page: PageChannel?
     private let log: (String) -> Void
     private var zoomsInFlight = 0
-    private(set) var waiting: [Zoom] = []
+    private(set) var waiting: [EditBarCommand] = []
 
     public init(page: PageChannel, log: @escaping (String) -> Void = { fputs("Edit bar: \($0)\n", stderr) }) {
         self.page = page
@@ -71,19 +22,19 @@ public final class EditBarActions {
         page.beforeRequest = { [weak self] in self?.flush() }
     }
 
-    public func perform(_ name: String, _ payload: [String: ParameterValue]?) {
-        guard let zoom = Zoom(name, payload) else { return send(PageAsksEditBarAction(name: name, payload: payload)) { _ in } }
-        guard zoomsInFlight > 0 else { return send(zoom) }
-        if let last = waiting.last, let both = last.followed(by: zoom) { waiting[waiting.count - 1] = both } else { waiting.append(zoom) }
+    public func perform(_ command: EditBarCommand) {
+        guard command.isZoom else { return send(command.action) { _ in } }
+        guard zoomsInFlight > 0 else { return send(zoom: command) }
+        if let last = waiting.last, let both = last.followed(by: command) { waiting[waiting.count - 1] = both } else { waiting.append(command) }
     }
 
     private func flush() {
         let zooms = waiting
         waiting = []
-        for zoom in zooms { send(zoom) }
+        for zoom in zooms { send(zoom: zoom) }
     }
 
-    private func send(_ zoom: Zoom) {
+    private func send(zoom: EditBarCommand) {
         zoomsInFlight += 1
         send(zoom.action) { [weak self] failure in
             guard let self else { return }
@@ -107,6 +58,55 @@ public final class EditBarActions {
             // After a timeout the page still has it, and does it when it comes to it.
             if failure.code != .pageGone, failure.code != .closed { log("\(action.name) was not answered: \(failure.message)") }
             done(failure.code)
+        }
+    }
+}
+
+extension EditBarCommand {
+    var isZoom: Bool {
+        switch self {
+        case .zoom, .zoomStep: true
+        default: false
+        }
+    }
+
+    /// The one zoom that does what this and then `next` do, if there is one.
+    func followed(by next: EditBarCommand) -> EditBarCommand? {
+        switch (self, next) {
+        // A slider let go is one step to undo; the next drag of it is another.
+        case (.zoom(_, final: true), .zoom): return nil
+        case (.zoom, .zoom): return next
+        case (.zoomStep(let first, let x1, let y1), .zoomStep(let second, let x2, let y2)):
+            // In and out again is not one zoom: the page stops each at its limit. And it takes no factor that is not above 0.
+            guard first > 0, second > 0, (first >= 1) == (second >= 1) else { return nil }
+            let factor = first * second
+            guard abs(1 - factor) > 1e-9 else { return .zoomStep(factor: factor, x: x2, y: y2) }
+            // Two zooms about two points are one about a point between them.
+            let share = second * (1 - first) / (1 - factor)
+            return .zoomStep(factor: factor, x: x1 * share + x2 * (1 - share), y: y1 * share + y2 * (1 - share))
+        default: return nil
+        }
+    }
+
+    /// As the page takes it (`editBarAction` of src/page-protocol.ts): the only place where a command is a name and its values.
+    var action: PageAsksEditBarAction {
+        switch self {
+        case .zoom(let value, let final): .init(name: "zoom", payload: ["value": .number(value), "final": .bool(final)])
+        case .zoomStep(let factor, let x, let y): .init(name: "zoomStep", payload: ["factor": .number(factor), "x": .number(x), "y": .number(y)])
+        case .reset: .init(name: "reset")
+        case .turn(.right): .init(name: "turn", payload: ["by": .number(90)])
+        case .turn(.left): .init(name: "turn", payload: ["by": .number(-90)])
+        case .turn(let flip): .init(name: "turn", payload: ["by": .string(flip.rawValue)])
+        case .place(let key, let value): .init(name: "place", payload: [key.rawValue: .number(value)])
+        case .caption: .init(name: "caption")
+        case .remove: .init(name: "remove")
+        case .format(let id): .init(name: "format", payload: ["id": .string(id)])
+        case .item(let id, let revision, let value?):
+            .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision)), "value": .string(String(decoding: JSONText.compact(value), as: UTF8.self))])
+        case .item(let id, let revision, nil): .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision))])
+        case .done: .init(name: "done")
+        case .cancel: .init(name: "cancel")
+        case .discard: .init(name: "discard")
         }
     }
 }

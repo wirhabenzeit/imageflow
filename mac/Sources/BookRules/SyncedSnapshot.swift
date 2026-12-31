@@ -5,9 +5,8 @@ import ImageFlowBookCore
 /// A snapshot, from a remote or a merge, as `BookSession.takeIn` takes it: the document core's answers to what the store asks about it.
 ///
 /// One of the newest format is written as it is, and converts a book that is not. An older one goes into a converted book in the newest format, too: no version takes a book back to an older one.
-public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
-    // Unchecked, since the core's records are objects. These are copies that nobody else has, and are only read.
-    private let version: BookVersion
+public struct SyncedSnapshot: SyncedBook {
+    private let project: Record, photos: Record, files: Record
     public let content: [String: String]
     private let keepsOrder: Bool
 
@@ -15,14 +14,14 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
     /// `keepsOrder`: whether what is new goes into the order of this Mac's files (`MemberOrder`). Electron does not: a pull that it began ends with the bytes it wrote down.
     public init(_ version: BookVersion, keepsOrder: Bool = true) throws {
         self.keepsOrder = keepsOrder
-        self.version = BookVersion(project: version.project.clone(), photos: version.photos.clone(), content: version.content.clone())
+        (project, photos, files) = (Record(version.project), Record(version.photos), Record(version.content))
         let entries = version.content.entries.map { ($0.key, $0.value.string ?? "") }
         content = Dictionary(entries) { one, _ in one }
         if content.count != entries.count { throw SyncRefusal.invalid("Two of its files have the same name.") }
     }
 
     public func manifests(project here: Data, photos herePhotos: Data) throws -> (project: Data, photos: Data) {
-        let isLegacy = try Self.isLegacy(here)
+        let isLegacy = try Self.isLegacy(here), version = BookVersion(project: project.object, photos: photos.object, content: files.object)
         guard isLegacy, version.isLegacy else {
             // The members of a book that was just converted are in the order they had, too.
             let old = try BookSchema.load(project: Array(here), photos: Array(herePhotos)), made = version.converted()
@@ -47,24 +46,17 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
     }
     private static func isLegacy(_ project: Data) throws -> Bool { BookVersion.isLegacy(try JSONParser.parse(Array(project))) }
 
-    public func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+    public func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
         try Self.stateRevision(project: project, photos: photos, files: files, template: template)
     }
-    static func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
-        func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
-            Dictionary(files.map { (ExactString($0.key), $0.value.reading) }) { one, _ in one }
-        }
-        return try SyncState.read(project: Array(project), photos: Array(photos), files: readings(files), template: readings(template)).revision
+    static func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
+        try state(project: project, photos: photos, files: files, template: template).revision
     }
-}
-
-extension ContentReading {
-    fileprivate var reading: FileReading {
-        switch self {
-        case .digest(let digest): return .digest(digest)
-        case .missing: return .missing
-        case .danglingLink: return .danglingLink
-        case .unreadable: return .unreadable
+    /// The state of a book whose files gave this. Of two paths that differ only in how an accent is composed one counts, as they are one to the store.
+    public static func state(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> SyncState {
+        func readings(_ files: [String: FileReading]) -> [ExactString: FileReading] {
+            Dictionary(files.map { (ExactString($0.key), $0.value) }) { one, _ in one }
         }
+        return try SyncState.read(project: Array(project), photos: Array(photos), files: readings(files), template: readings(template))
     }
 }

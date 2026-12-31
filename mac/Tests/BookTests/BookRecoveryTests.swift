@@ -200,7 +200,7 @@ final class BookRecoveryTests: BookTestCase {
             let opening = BookFiles.$fault.withValue({ call, path in
                 if call == .open && path == folder.path { asked.value += 1 }
                 return nil
-            }) { Task { [locations] in try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .watched, access: access, rulesPatience: 30, saving: .onRequest) } }
+            }) { Task { [locations] in try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .watched, access: access, saving: .onRequest) } }
             // It is at the book, and now waits for its turn. If it did not, it would find no manifest and fail.
             try await until("it opens the folder") { asked.value > 0 }
             try await Task.sleep(nanoseconds: 100_000_000)

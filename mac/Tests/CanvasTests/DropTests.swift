@@ -41,8 +41,8 @@ final class DropTests: XCTestCase {
         XCTAssertEqual([mixed.accepted, mixed.files.count], [2, 3], "the import says what it skips")
         XCTAssertEqual(mixed.kinds, ["photo", "markdown"])
         XCTAssertEqual(read([folder])?.accepted, 1, "a folder")
-        XCTAssertEqual(mixed.operation([.copy, .link], mode: "link"), .link)
-        XCTAssertEqual(mixed.operation([.copy], mode: "link"), .copy)
+        XCTAssertEqual(mixed.operation([.copy, .link], mode: .link), .link)
+        XCTAssertEqual(mixed.operation([.copy], mode: .link), .copy)
     }
 
     /// Another app's answer comes on the queue of the drop, not on the main thread.

@@ -267,9 +267,9 @@ private struct HeldRules: BookRules {
     }
     func validate(_ book: BookSnapshot) async throws { report.yield(book) }
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+    func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await offMain { try computing.probe(.checked) }
-        return try await TestRules().apply(commands, to: book, context: context)
+        return try await TestRules().apply(edit, to: book, context: context)
     }
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         BookChange(edits: step.edits(direction), label: step.label)

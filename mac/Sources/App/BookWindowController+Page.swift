@@ -57,7 +57,7 @@ extension BookWindowController {
     func showPageOutline() { editorBridge.showPageOutline() }
     func advance() { editorBridge.advance() }
     func pageToCommand() -> PageChannel? { editorBridge.pageToCommand() }
-    func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) { editorBridge.performEditBarAction(name, payload) }
+    func performEditBarAction(_ command: EditBarCommand) { editorBridge.performEditBarAction(command) }
     func endDragOfPage() { editorBridge.endDragOfPage() }
 
     // MARK: Arrow keys
@@ -153,7 +153,7 @@ extension BookWindowController: EditorHost {
     func isSheetDirty(_ id: String) -> Bool { sidebar.dirtyIDs.contains(id) }
     func isPreviewOwed(_ index: Int) -> Bool { sidebar.isPreviewOwed(index) }
     func markPreviewOwed(_ index: Int) { sidebar.previewOwed(index) }
-    func thumbnailPath(forPhoto id: String) -> String? { assets?.photos.first { $0.id == id }?.thumbnailPath }
+    func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
     func resetDraftsSeeded() { draftsSeeded = nil }
 
     func editorCoordinatorDidChange() {
@@ -210,7 +210,7 @@ extension BookWindowController: EditorHost {
     func startPresentation(from spread: String) -> Bool { present(from: spread) }
     func perform(_ command: SpreadCommand, on sheet: String) { sidebar.perform(command, on: [sheet]) }
     func switchLayout(of spread: String, page: String?, to layout: String) {
-        switchLayout(of: spread, page: page, to: layout, shown: nil, ifStale: .applyBeside)
+        switchLayout(of: spread, page: page.flatMap(PageSide.init), to: layout, shown: nil, ifStale: .applyBeside)
     }
     func stepSheet(_ key: String) -> Bool { step(key) }
     func beginCarriedDrag() { isDraggingInList = true }
@@ -229,7 +229,7 @@ extension BookWindowController: EditorHost {
         case "show-photos": showInPhotos([ask.id]); return nil
         default: break
         }
-        let path = isPhoto ? assets?.photos.first { $0.id == ask.id }.map { $0.originalPath ?? $0.thumbnailPath ?? "" } : assets?.texts.first { $0.id == ask.id }.map { $0.originalPath ?? "" }
+        let asset = assets?[AssetKey(isPhoto ? .photo : .text, ask.id)], path = asset.map { $0.shownPath ?? "" }
         guard let path else { return "The book has no such " + ask.kind + " any more." }
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return isPhoto ? "The photo’s original is not available." : "The text’s file is missing." }
         if BookJobs.automated { filesOpened.append(ask.action + " " + (path as NSString).lastPathComponent) }
@@ -238,7 +238,7 @@ extension BookWindowController: EditorHost {
             if assetStrip.model.activeTab != (isPhoto ? .photo : .text) { assetStrip.model.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
         case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-        case "open-app": return assets?.texts.first { $0.id == ask.id }.flatMap(openText)
+        case "open-app": return isPhoto ? nil : asset.flatMap(openText)
         case "open": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         default: return "Not available in the native editor yet."
         }
@@ -247,7 +247,7 @@ extension BookWindowController: EditorHost {
 
     func importFile(_ path: String, for ask: AppAsksChooseFiles) {
         guard let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return }
-        let place = SheetPlace(kind: ask.kind == "photo" ? "photo" : "markdown", id: ask.box, page: ask.page, x: 0, y: 0, width: 1, height: 1), mode = assets?.importPolicy ?? "copy"
+        let place = SheetPlace(kind: ask.kind == "photo" ? "photo" : "markdown", id: ask.box, page: ask.page, x: 0, y: 0, width: 1, height: 1), mode = assets?.importMode ?? .copy
         report("Importing files…")
         assetOperations.changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: ask.spread, half: ask.page.flatMap(PageSide.init) ?? .left, place: place)).words }
     }

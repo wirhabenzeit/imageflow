@@ -23,10 +23,9 @@ final class AssetTilesTests: XCTestCase {
 
     private func fill(_ count: Int, grouping: AssetViewOptions.Grouping = .none) {
         strip.model.apply(AssetState(photos: (0..<count).map { n in
-            PhotoAsset(id: "p\(n)", title: "p\(n)", fileName: "p\(n).jpg", thumbnailPath: nil, originalPath: "/nowhere/p\(n).jpg", rating: nil, flag: nil, usage: "", unused: true, aspectRatio: [1.5, 0.67, 1.78, 1][n % 4],
-                       captured: String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60))
-        }, texts: (0..<3).map { TextAsset(id: "t\($0)", title: "A text", fileName: "t\($0).md", excerpt: "It begins", words: 12, originalPath: "/nowhere/t\($0).md", usage: "", unused: true) },
-            files: (0..<3).map { FileAsset(id: "f\($0)", fileName: "f\($0).gpx", originalPath: nil, usage: "", unused: true) }))
+            AssetItem(.photo(.init(aspectRatio: [1.5, 0.67, 1.78, 1][n % 4], captured: String(format: "2024-07-%02dT10:%02d:00", 8 + n / 12, n % 60))), source: "p\(n)", name: "p\(n)", fileName: "p\(n).jpg", provider: .package, path: "/nowhere/p\(n).jpg")
+        }, texts: (0..<3).map { AssetItem(.text(.init(excerpt: "It begins", words: 12)), source: "t\($0)", name: "A text", fileName: "t\($0).md", provider: .package, path: "/nowhere/t\($0).md") },
+            files: (0..<3).map { AssetItem(.file, source: "f\($0)", name: "f\($0).gpx", fileName: "f\($0).gpx", provider: .package) }))
         strip.model.updateView { $0.grouping = grouping }
         settle()
     }
@@ -161,7 +160,7 @@ final class AssetTilesTests: XCTestCase {
         strip.model.setTab(.text)
         settle()
         var edited: [String] = []
-        strip.onEditText = { edited.append($0.id) }
+        strip.onEditText = { edited.append($0.source) }
         let tile = strip.tileFrames[1], pencil = try XCTUnwrap(strip.cardParts["t1"]?.first { $0.name == "edit" }?.frame).offsetBy(dx: tile.minX, dy: tile.minY)
         click(NSPoint(x: pencil.midX, y: pencil.midY))
         XCTAssertEqual(edited, ["t1"])
@@ -287,7 +286,7 @@ final class AssetTilesTests: XCTestCase {
 
     func testTheRingOfASelectedTile() throws {
         let model = AssetPhotoTileModel()
-        model.show(PhotoAsset(id: "p", title: "p", fileName: "p.jpg", thumbnailPath: nil, originalPath: nil, rating: nil, flag: nil, usage: "", unused: true, aspectRatio: nil), isSelected: true, detail: AssetTileDetail())
+        model.show(AssetItem(.photo(.init()), source: "p", name: "p", fileName: "p.jpg", provider: .package), isSelected: true, detail: AssetTileDetail())
         for look in [NSAppearance.Name.aqua, .darkAqua] {
             // Both captured alike, as a capture has the colour space of the display.
             func edge(_ content: some View) throws -> NSColor {

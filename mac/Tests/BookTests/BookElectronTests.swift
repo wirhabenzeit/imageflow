@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowBook
 @testable import ImageFlowLegacyImport
 
@@ -312,7 +313,7 @@ final class BookElectronTests: BookTestCase {
         func state(_ bytes: Data, digest: String) throws -> any StagedState { asked(); throw Hopeless() }
         func check(project: Data, photos: Data) throws {}
         func ownedFiles(_ project: Data) throws -> [String] { [] }
-        func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String { throw Hopeless() }
+        func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String { throw Hopeless() }
     }
     /// A pull that Electron marked and did not finish, whose staged state is there.
     private func leavePull(_ folder: URL) throws -> URL {

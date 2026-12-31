@@ -233,10 +233,10 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     private func asked(aboutThePDF place: URL, as file: URL) async throws -> (book: BookWindowController, question: ExportQuestionState) {
         let (_, book) = try await open(place), jobs = book.jobs
         try await drawn(book)
-        let photo = try XCTUnwrap(book.assets?.photos.first { $0.places?.isEmpty == false }?.id)
+        let photo = try XCTUnwrap(book.assets?.photos.first { !$0.sheets.isEmpty }?.source)
         let listed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: place.appendingPathComponent("photos.json"))) as? [String: [String: Any]])
         try FileManager.default.removeItem(at: place.appendingPathComponent(XCTUnwrap(listed[photo]?["path"] as? String)))
-        try await wait(for: "the photo is missed") { book.assets?.photos.first { $0.id == photo }.map { $0.sourceState != nil && $0.sourceState != "available" } == true }
+        try await wait(for: "the photo is missed") { book.assets?[AssetKey(.photo, photo)]?.isAvailable == false }
         // An export ends when the book changes under it: a check that knows of the loss has run to its end first.
         jobs.runCheck()
         try await wait(for: "the Book check", within: 120) { jobs.report != nil && !jobs.checking && jobs.findings.contains { $0.code == "source-unavailable" } }

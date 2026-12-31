@@ -14,17 +14,17 @@ extension BookEditing {
         public init(errorDescription: String?) { self.errorDescription = errorDescription }
     }
 
-    /// Imports `paths`, which are files, folders and photos dragged out of Photos (`dragged`), as one step of Undo. `mode` is "copy" or "link". Returns what came of it, in words.
+    /// Imports `paths`, which are files, folders and photos dragged out of Photos (`dragged`), as one step of Undo. Returns what came of it, in words.
     ///
     /// Undo takes them off the book's lists; what was copied stays in the folder, for Redo, as the Electron app leaves it.
     ///
     /// `place`: a box, or a photo set, of a sheet, which gets the first of them that fits; a set gets all photos. That is the same step of Undo.
-    public func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, sources: [String], isPlaced: Bool) {
+    public func importFiles(_ paths: [String], mode: ImportMode, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, sources: [String], isPlaced: Bool) {
         let (words, _, sources, isPlaced) = try await take(paths, mode: mode, dragged: dragged, onto: place)
         return (words, sources, isPlaced)
     }
     /// The ID of the parameter file at `path` in the book, which gets it if it has not.
-    public func importFile(_ path: String, mode: String) async throws -> String {
+    public func importFile(_ path: String, mode: ImportMode) async throws -> String {
         let (words, files, _, _) = try await take([path], mode: mode, dragged: [])
         if let new = files.first(where: { $0.kind == .file }) { return new.id }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
@@ -32,13 +32,13 @@ extension BookEditing {
         guard let known = sources.files.first(where: { ($0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } ?? places.path(of: "file:" + $0.id)) == real }) else { throw SourceFailure(errorDescription: words) }
         return known.id
     }
-    private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
+    private func take(_ paths: [String], mode: ImportMode, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settleForSources()
         try await readyToEdit()
         let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
         let (sources, book) = try await queue.sources()
-        let found = await pictures.looking(at: files, links: mode == "link", isExplicit: mode != sources.importMode, accept: sources.fileTypes, in: book)
+        let found = await pictures.looking(at: files, links: mode == .link, isExplicit: mode != sources.importMode, accept: sources.fileTypes, in: book)
         // Links are approved before the book refers to them.
         try await session.approve(found.files.filter(\.isLinked).map { SourceGrant(key: $0.key, path: $0.path, accept: $0.kind == .file ? sources.fileTypes : nil) })
         let copies = found.files.filter { !$0.isLinked }.map { FileToCopy(original: $0.original, path: $0.path) }
@@ -73,7 +73,7 @@ extension BookEditing {
 
     func copied(_ done: Int, of total: Int) { if isCopying { tellCopied((done, total, copying == nil ? .importing : .copying)) } }
     /// Has files that are imported from now on copied into the book, or left where they are.
-    public func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? "copy" : "link"), label: "Import policy changed") }
+    public func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? .copy : .link), label: "Import policy changed") }
 
     /// The original of the source with this key, as `photo:<id>`, is the file at `path` now. This is no step of Undo.
     public func locate(_ key: String, at path: String) async throws -> String {

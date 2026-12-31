@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowLocations
 
 /// What the user said to saving a book of ImageFlow 1.1 in the newest format. It is about the book, on this Mac: it holds also when older manifests come back into the folder later.
@@ -33,7 +34,7 @@ extension BookSession {
         let size = Int64(snapshot.documents.values.reduce(0) { $0 + $1.count }) + snapshot.resources.values.reduce(0) { $0 + Int64($1.size) }
         return try await offMain {
             let clones = try folder.resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning == true
-            return BookToConvert(format: version, writes: BookFormat.newest, copy: try Self.copy(of: folder), copySize: clones ? nil : size, isDeclined: decision == .declined, isAccepted: decision == .accepted)
+            return BookToConvert(format: version, writes: BookSchema.newestFormat, copy: try Self.copy(of: folder), copySize: clones ? nil : size, isDeclined: decision == .declined, isAccepted: decision == .accepted)
         }
     }
     /// Whether the user has said that the book is not to be edited.
@@ -166,7 +167,7 @@ extension BookSession {
         history.convert(before.documents, to: converted)
         publish(converted, before.resources)
         format = (snapshot.revision, false)
-        let (after, line) = (snapshot, BookCheckpoint("Convert to format \(BookFormat.newest)", .app, before: before, after: snapshot, digest: digest))
+        let (after, line) = (snapshot, BookCheckpoint("Convert to format \(BookSchema.newestFormat)", .app, before: before, after: snapshot, digest: digest))
         unrecorded.append(line)
         conversionStep = (before.revision, after.revision)
         edits.end()

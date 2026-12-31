@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 // What a sync engine asks of an open book, beside `BookSession.takeIn`: the book as it is saved, the record of its sync on this Mac, and what is needed to go on
 // with a pull whose staged files are lost. The engine is `SyncEngine` of `ImageFlowSync`.
@@ -8,7 +9,7 @@ public struct SavedBook: Sendable {
     public let folder: URL
     public let project: Data, photos: Data
     /// The texts and files that `project.json` has in the book's folder, and every file of the template.
-    public let files: [String: ContentReading], template: [String: ContentReading]
+    public let files: [String: FileReading], template: [String: FileReading]
     /// `assets-meta.json` and `mirror.json`; nil where they are not there, or cannot be read. They are derived.
     public let facts: Data?, mirror: Data?
     /// Which state of the session this is, where a session read it; nil when the disk has none of its states.

@@ -1,8 +1,9 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowBookPages
+import ImageFlowPageChannel
 
-/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves (src/export-errors.ts). Findings are the page's own
-/// (`Issue` of src/desktop.ts), as a JSON list.
+/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves (src/export-errors.ts).
 public enum ExportReport {
     /// The question names the first few errors; Book check lists them all.
     private static let mostErrors = 8
@@ -11,9 +12,9 @@ public enum ExportReport {
 
     /// What the question before an export lists. Originals that cannot be had are summed up by their cause, with one line for all the photos of a Lightroom Classic that is not
     /// running, say; the other errors are listed as they are.
-    public static func exportErrors(_ errors: Data) throws -> String {
+    public static func exportErrors(_ errors: [PrintPlan.Finding]) -> String {
         var causes: [(cause: ExactString, issues: [Issue])] = [], other: [Issue] = []
-        for issue in try issues(errors) {
+        for issue in errors.map(Issue.init) {
             guard issue.code == "source-unavailable" else { other.append(issue); continue }
             let cause = ExactString((issue["problem"].map(Value.written) ?? issue.message).withoutStops)
             if let known = causes.firstIndex(where: { $0.cause == cause }) { causes[known].issues.append(issue) } else { causes.append((cause, [issue])) }
@@ -30,9 +31,9 @@ public enum ExportReport {
     }
 
     /// What is said of one that was saved, with a count of its own of what prints from previews: Book check counts those originals nowhere.
-    public static func exportFound(errors: Data, warnings: Data, isProof: Bool) throws -> String {
-        let all = try issues(warnings), omitted = all.filter { $0.code == proofCoverUnavailable }
-        let found = AwayNote.take(from: try issues(errors), all.filter { $0.code != proofCoverUnavailable })
+    public static func exportFound(_ all: PrintedBook.Finished, isProof: Bool) -> String {
+        let (errors, warnings) = (all.errors.map(Issue.init), all.warnings.map(Issue.init)), omitted = warnings.filter { $0.code == proofCoverUnavailable }
+        let found = AwayNote.take(from: errors, warnings.filter { $0.code != proofCoverUnavailable })
         let counts = [(found.errors.count, "error"), (found.warnings.count, "warning")].filter { $0.0 > 0 }.map { counted($0.0, $0.1) }.joined(separator: ", ")
         // Texts and files printed from their copy in the book are whole: no page of theirs is marked.
         let previews = Set(found.notes.filter { $0.reason != .mirror }.flatMap { $0.placed.map(\.source) }).count
@@ -42,13 +43,43 @@ public enum ExportReport {
             + omitted.map { " " + $0.message.withStop }.joined()
     }
 
-    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics` and `panel`, both JSON. `book`: what was drawn, as the page takes it, which can be
-    /// megabytes long: this does not run on the caller's actor.
-    public static func exportCheck(errors: Data, warnings: Data, book: Data) async throws -> (diagnostics: Data, panel: Data) {
-        let errors = try issues(errors), warnings = try issues(warnings)
+    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics` and `panel`. `book`: what was drawn, which nobody keeps but in the bytes that the page
+    /// takes (`PageBook.data`). They can be megabytes long: this does not run on the caller's actor.
+    public static func exportCheck(_ found: PrintedBook.Finished, book: Data) async throws -> (findings: [CheckFinding], rows: [BookCheckRow]) {
+        let errors = found.errors.map(Issue.init), warnings = found.warnings.map(Issue.init)
         guard let book = try Value(JSONParser.parse(book)).record else { throw AgentFailure("AUTHORING_FAILED", "What the export found could not be read.") }
-        return (Value.list(RenderFindings.all(errors, warnings)).data, Value.list(CheckPanel(book: book).rows(errors, warnings)).data)
+        return (RenderFindings.all(errors, warnings).compactMap(\.record).map(CheckFinding.init), CheckPanel(book: book).rows(errors, warnings))
     }
+}
 
-    private static func issues(_ list: Data) throws -> [Issue] { Issue.all(Value(try JSONParser.parse(list))) }
+extension Issue {
+    /// One of a page that drew the book for print, with all that it says.
+    init(_ finding: PrintPlan.Finding) {
+        func text(_ value: String?) -> Value? { value.map(Value.string) }
+        let details = finding.details.map { AgentFailure.record($0.map { key, detail in
+            switch detail {
+            case .text(let text): return (ExactString(key), .string(text))
+            case .number(let number): return (ExactString(key), .number(number))
+            }
+        }) }
+        self.init(Record(["message": .string(finding.message), "code": text(finding.code), "spread": text(finding.spread), "where": text(finding.where), "cover": finding.cover.map(Value.bool),
+                          "box": text(finding.box), "element": text(finding.element), "source": text(finding.source), "parameter": text(finding.parameter), "page": text(finding.page),
+                          "details": details.map(Value.record), "suggestion": text(finding.suggestion), "sourceKind": text(finding.sourceKind), "state": text(finding.state),
+                          "problem": text(finding.problem), "away": text(finding.away)]))
+    }
+}
+
+private extension CheckFinding {
+    /// What an agent is told of it, as the app has it.
+    init(_ diagnostic: Record) {
+        self.init(code: diagnostic.string("code"), stage: diagnostic.string("stage"), severity: diagnostic.string("severity") ?? "", message: diagnostic.string("message") ?? "",
+                  suggestion: diagnostic.string("suggestion"), location: diagnostic["location"]?.record.map(FindingPlace.init),
+                  occurrences: diagnostic["occurrences"]?.list.map { $0.compactMap(\.record).map(FindingPlace.init) },
+                  needsPermission: diagnostic.record("details").string("networkPending")?.isEmpty == false ? true : nil)
+    }
+}
+private extension FindingPlace {
+    init(_ place: Record) {
+        self.init(spread: place.string("spread"), cover: place["cover"].map(\.isTrue), page: place.string("page"), box: place.string("box"), place: place.string("where"))
+    }
 }

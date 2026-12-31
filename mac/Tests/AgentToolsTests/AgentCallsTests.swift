@@ -137,13 +137,13 @@ final class AgentCallsTests: AgentToolsTestCase {
 
     /// The limits of `checkpointLine`: Electron takes no line above 64 KiB.
     func testAnUnusuallyLargeChangeIsRecordedShortened() throws {
-        func report(_ count: Int, _ length: Int) throws -> EditReport {
+        func report(_ count: Int, _ length: Int) -> EditReport {
             let words = String(repeating: "\u{1}", count: length)
-            return EditReport(try JSONSerialization.data(withJSONObject: ["messages": Array(repeating: words, count: count), "affectedSpreads": (0..<count).map { "spread-\($0)" }]))
+            return EditReport(messages: Array(repeating: words, count: count), affectedSpreads: (0..<count).map { "spread-\($0)" })
         }
         let request = RequestRecord(.applyBookChanges, key: "k", .record(Record()), Self.caller)
         for (count, length, kept) in [(3, 400, 3), (201, 10, 200), (200, 300, 25)] {
-            let line = request.saved(try report(count, length)), saved = try XCTUnwrap(JSONParser.parse(line).object)
+            let line = request.saved(report(count, length)), saved = try XCTUnwrap(JSONParser.parse(line).object)
             XCTAssertLessThanOrEqual(line.count, 62 << 10)
             XCTAssertEqual(saved.array("changes")?.items.count, kept)
             XCTAssertEqual(saved.array("changes")?.items.first?.string?.count, min(length, 300))

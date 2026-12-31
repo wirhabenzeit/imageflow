@@ -1,3 +1,6 @@
+import ImageFlowBookCore
+import ImageFlowPictures
+
 // Which commands a book takes for an asset or a spread, and for which of those that are chosen. Every menu, toolbar, key and accessibility action asks here twice: as it offers a
 // command, and again as the command is chosen, since the book may be another one by then.
 
@@ -25,37 +28,31 @@ public enum AssetCommand: Hashable, Sendable {
 /// What the rules have to know of an asset, wherever it is listed.
 public struct AssetSubject: Equatable, Sendable {
     public let kind: AssetKind, id: String
-    /// `package`, `linked`, `lightroom` or `photos`
-    public var provider: String?
-    /// Nil while it is not known, else as `PictureReport.State` has it.
-    public var state: String?
-    /// It is being fetched. Its state is no failure then, whatever it says.
-    public var isPending = false
-    /// What its provider offers while it cannot be had: "locate", "locate-folder", "launch", "allow".
-    public var repairs: [String] = []
+    /// Nil for one this version does not know.
+    public var provider: SourceProvider?
+    /// Nil while it is not known.
+    public var state: PictureReport.State?
+    /// What its provider offers while it cannot be had.
+    public var repairs: [AssetRepair] = []
     /// There is a file on this device to look at.
     public var hasFile = false
     /// The sheets that have it.
     public var sheets: [Int] = []
 
-    public init(kind: AssetKind, id: String, provider: String? = nil, state: String? = nil, isPending: Bool = false, repairs: [String] = [], hasFile: Bool = false, sheets: [Int] = []) {
+    public init(kind: AssetKind, id: String, provider: SourceProvider? = nil, state: PictureReport.State? = nil, repairs: [AssetRepair] = [], hasFile: Bool = false, sheets: [Int] = []) {
         (self.kind, self.id, self.provider, self.state) = (kind, id, provider, state)
-        (self.isPending, self.repairs, self.hasFile, self.sheets) = (isPending, repairs, hasFile, sheets)
+        (self.repairs, self.hasFile, self.sheets) = (repairs, hasFile, sheets)
     }
-    public init(_ item: AssetItem) {
-        self.init(kind: item.kind, id: item.source, provider: item.provider, state: item.state, isPending: item.isPending, repairs: item.repairs, hasFile: item.path != nil,
-                  sheets: item.places.compactMap(\.sheet))
+    /// `hasFile`: the strip looks at the preview of a photo whose original is not here, the window that manages the assets does not.
+    public init(_ item: AssetItem, hasFile: Bool) {
+        self.init(kind: item.kind, id: item.source, provider: item.provider, state: item.state, repairs: item.repairs, hasFile: hasFile, sheets: item.sheets.map(\.sheet))
     }
-    public init(_ asset: AssetStripModel.Asset) {
-        let isPending = if case .photo(let photo) = asset { photo.sourcePending == true } else { false }
-        self.init(kind: asset.kind, id: asset.id, provider: asset.provider, state: asset.sourceState, isPending: isPending, repairs: asset.repairs ?? ["locate", "locate-folder"],
-                  hasFile: asset.path != nil, sheets: asset.places.map(\.sheet))
-    }
+    public var key: AssetKey { AssetKey(kind, id) }
 
-    public var isInBook: Bool { provider == nil || provider == "package" }
-    public var isAvailable: Bool { state == nil || state == "available" }
-    /// It was looked for and cannot be had. Only then is there something to repair.
-    public var isBroken: Bool { !isAvailable && !isPending }
+    public var isInBook: Bool { provider == nil || provider == .package }
+    public var isAvailable: Bool { state == nil || state == .available }
+    /// It was looked for and cannot be had. Only then is there something to repair: one that is still being fetched is not broken.
+    public var isBroken: Bool { !isAvailable && state != .pending }
 }
 
 /// What the book and its window can do now.
@@ -84,11 +81,11 @@ public enum AssetCommandRules {
         func offer(_ subjects: [AssetSubject], if isPossible: Bool = true) -> Offer? {
             subjects.isEmpty ? nil : Offer(subjects: subjects, isEnabled: isPossible && (context.acceptsEdits || !command.isEdit))
         }
-        func from(_ provider: String) -> [AssetSubject] { chosen.filter { $0.provider == provider } }
-        func broken(_ repair: String) -> [AssetSubject] { chosen.filter { $0.isBroken && $0.repairs.contains(repair) } }
+        func from(_ provider: SourceProvider) -> [AssetSubject] { chosen.filter { $0.provider == provider } }
+        func broken(_ repair: AssetRepair) -> [AssetSubject] { chosen.filter { $0.isBroken && $0.repairs.contains(repair) } }
 
         switch command {
-        case .edit: return isOne && first.kind == .text ? offer(chosen, if: first.hasFile || first.provider == "linked") : nil
+        case .edit: return isOne && first.kind == .text ? offer(chosen, if: first.hasFile || first.provider == .linked) : nil
         case .quickLook: return offer(chosen, if: chosen.contains(where: \.hasFile))
         case .placeOnCurrentSpread: return first.kind == .file ? nil : offer(chosen.filter { $0.kind == first.kind }, if: context.canPlace)
         // A linked original keeps its name.
@@ -99,15 +96,15 @@ public enum AssetCommandRules {
         case .goTo(let sheet): return isOne && first.sheets.contains(sheet) ? offer(chosen) : nil
         case .showInLightroom:
             // Lightroom can show one while its catalog can be reached and still holds it.
-            return context.supportsLightroom ? offer(from("lightroom"), if: from("lightroom").contains { $0.state != "offline" && $0.state != "missing" }) : nil
-        case .refreshLightroom: return context.supportsLightroom ? offer(from("lightroom").filter(\.isAvailable)) : nil
-        case .showInPhotos: return offer(from("photos"), if: from("photos").contains { $0.state != "denied" && $0.state != "missing" })
-        case .launchLightroom: return context.supportsLightroom ? offer(broken("launch")) : nil
-        case .allowPhotos: return offer(broken("allow"))
+            return context.supportsLightroom ? offer(from(.lightroom), if: from(.lightroom).contains { $0.state != .offline && $0.state != .missing }) : nil
+        case .refreshLightroom: return context.supportsLightroom ? offer(from(.lightroom).filter(\.isAvailable)) : nil
+        case .showInPhotos: return offer(from(.photos), if: from(.photos).contains { $0.state != .denied && $0.state != .missing })
+        case .launchLightroom: return context.supportsLightroom ? offer(broken(.launch)) : nil
+        case .allowPhotos: return offer(broken(.allow))
         // Where no provider offers anything better.
-        case .retry: return broken("locate").isEmpty && broken("locate-folder").isEmpty ? offer(chosen.filter(\.isBroken)) : nil
-        case .locate: return isOne ? offer(broken("locate")) : nil
-        case .locateFolder: return offer(broken("locate-folder"))
+        case .retry: return broken(.locate).isEmpty && broken(.locateFolder).isEmpty ? offer(chosen.filter(\.isBroken)) : nil
+        case .locate: return isOne ? offer(broken(.locate)) : nil
+        case .locateFolder: return offer(broken(.locateFolder))
         case .remove: return offer(chosen)
         }
     }
@@ -130,12 +127,12 @@ public enum SpreadCommand: Hashable, Sendable {
 
 /// The book as its window has it now.
 public struct SpreadCommandContext {
-    public let state: SidebarState?
+    public let state: SheetList?
     public let acceptsEdits: Bool
     /// What several spreads can do together (`SidebarModel.groupActions`).
-    public let groupActions: ((Set<String>) -> SidebarSheetActions)?
+    public let groupActions: ((Set<String>) -> SheetList.Actions)?
 
-    public init(_ state: SidebarState?, acceptsEdits: Bool, groupActions: ((Set<String>) -> SidebarSheetActions)? = nil) {
+    public init(_ state: SheetList?, acceptsEdits: Bool, groupActions: ((Set<String>) -> SheetList.Actions)? = nil) {
         (self.state, self.acceptsEdits, self.groupActions) = (state, acceptsEdits, groupActions)
     }
 }
@@ -154,9 +151,9 @@ public enum SpreadCommandRules {
 
         switch command {
         case .move(let other): return self.place(of: sheets[0], after: other, in: state.ids).map { canMove(from: place, to: $0, state) } ?? false
-        case .swapPages: return state.swappable.indices.contains(place) && state.swappable[place]
-        case .chooseLayout(let layout): return state.layouts(at: place).choices.contains { $0.id == layout }
-        default: return allows(command, state.actions(at: place))
+        case .swapPages: return state.rows[place].canSwapPages
+        case .chooseLayout(let layout): return state.rows[place].layoutChoices.contains { $0.id == layout }
+        default: return allows(command, state.rows[place].actions)
         }
     }
 
@@ -172,7 +169,7 @@ public enum SpreadCommandRules {
         return other == sheet ? nil : ids.firstIndex(of: other).map { $0 < from ? $0 + 1 : $0 }
     }
 
-    private static func allows(_ command: SpreadCommand, _ actions: SidebarSheetActions) -> Bool {
+    private static func allows(_ command: SpreadCommand, _ actions: SheetList.Actions) -> Bool {
         switch command {
         case .newSpread: actions.add
         case .duplicate: actions.duplicate
@@ -186,10 +183,10 @@ public enum SpreadCommandRules {
     }
 
     /// None that has to stay where it is may be in the way.
-    private static func canMove(from place: Int, to target: Int, _ state: SidebarState) -> Bool {
-        guard state.ids.indices.contains(target), target != place else { return false }
-        if target == place - 1, state.actions(at: place).up { return true }
-        if target == place + 1, state.actions(at: place).down { return true }
-        return (min(place, target)...max(place, target)).allSatisfy { state.movable.indices.contains($0) && state.movable[$0] }
+    private static func canMove(from place: Int, to target: Int, _ state: SheetList) -> Bool {
+        guard state.rows.indices.contains(target), target != place else { return false }
+        if target == place - 1, state.rows[place].actions.up { return true }
+        if target == place + 1, state.rows[place].actions.down { return true }
+        return (min(place, target)...max(place, target)).allSatisfy { state.rows[$0].isMovable }
     }
 }
