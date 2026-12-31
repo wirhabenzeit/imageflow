@@ -113,7 +113,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
     // MARK: The panes
 
     func testTheSidePanesKeepTheirWidthsThroughTheRailAndHidden() async throws {
-        let (_, book) = try await open(starterBook()), window = book.bookWindow, shell = book.sidebar.split
+        let (_, book) = try await open(starterBook()), window = book.bookWindow, shell = book.shell!
         defer { showAll(book) }
         showAll(book)
         window.setContentSize(NSSize(width: 1300, height: 800))

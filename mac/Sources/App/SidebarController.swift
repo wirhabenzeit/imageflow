@@ -11,9 +11,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     let list = ThumbnailSidebar(frame: .zero)
     var model: SidebarModel { list.model }
     var sheets: SheetListModel { list.model.list }
-    /// The panes of the window: this one, the canvas and the inspector's.
-    let split: WorkspaceShell
-    private var pane: SidePane { split.sidebar }
+    /// Its place in the window.
+    private var pane: SidePane!
     private(set) var state: SheetList? {
         didSet {
             book.workspace.show(sheetIDs: state?.ids ?? [])
@@ -26,20 +25,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
-        split = WorkspaceShell(book: book, sidebar: list, content: book.canvasColumn, statusBar: book.statusBar, inspector: book.inspector.pane)
         super.init()
-        pane.willChange = { [weak self] next in
-            guard let self, next == .hidden, self.hasFocus else { return }
-            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
-        }
-        pane.onMode = { [weak self] next in
-            self?.model.isCompact = next == .compact
-            self?.book.refreshChrome()
-        }
-        pane.onSettled = { [weak self] in self?.book.panelsResized() }
-        split.onDrag = { [weak self] in self?.book.panelsResized() }
-        book.inspector.join(split.inspector)
-
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
             // The list may still show one that is gone.
@@ -107,6 +93,19 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     }
 
     // MARK: - Modes
+
+    func join(_ pane: SidePane) {
+        self.pane = pane
+        pane.willChange = { [weak self] next in
+            guard let self, next == .hidden, self.hasFocus else { return }
+            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
+        }
+        pane.onMode = { [weak self] next in
+            self?.model.isCompact = next == .compact
+            self?.book.refreshChrome()
+        }
+        pane.onSettled = { [weak self] in self?.book.panelsResized() }
+    }
 
     var mode: PanelMode { pane.mode }
     var isRail: Bool { pane.isRail }

@@ -890,7 +890,7 @@ extension BookWindowController {
     /// Everything the toolbar and the status bar show about the book, recomputed.
     func refreshChrome() {
         endFocusIfBroken()
-        windowToolbar.refreshState()
+        shell.refreshState()
         statusBar.refreshState(from: self)
         check.refresh()
         canvasShows.refresh()

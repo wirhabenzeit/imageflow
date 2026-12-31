@@ -173,8 +173,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     lazy var statusBar = StatusBarView(chrome: chrome)
     /// The status text the window currently displays.
     var statusText: String { chrome.displayedStatus }
-    /// The SwiftUI workspace shell (`NavigationSplitView`, `.inspector`, `.toolbar`) hosting the panes.
-    var windowToolbar: WorkspaceShell { sidebar.split }
+    /// The panes of the window, the status bar below them and the toolbar.
+    private(set) var shell: WorkspaceShell!
     /// The print export and the book check, which run beside the editor.
     lazy var jobs = BookJobs(book: self)
     lazy var check = BookCheckController(book: self)
@@ -240,9 +240,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         buildCanvasColumn()
         connectAssetStrip()
         connectEditBar()
-        // The inspector comes first: the sidebar's controller makes the window's panes, and its pane is one of them.
         inspector = InspectorController(self)
         sidebar = SidebarController(self)
+        shell = WorkspaceShell(book: self, sidebar: sidebar.list, content: canvasColumn, statusBar: statusBar, inspector: inspector.pane)
+        shell.onDrag = { [weak self] in self?.panelsResized() }
+        sidebar.join(shell.sidebar)
+        inspector.join(shell.inspector)
         sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         connectEditing()
     }
@@ -381,9 +384,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func chooseCanvasColumns(_ sender: NSMenuItem) { canvasShows.chooseColumns(sender) }
     @objc func toggleCanvasGuides(_ sender: Any?) { canvasShows.toggleGuides(sender) }
     @objc func toggleCanvasCover(_ sender: Any?) { canvasShows.toggleCover(sender) }
-    @objc func zoomInAction(_ sender: Any?) { windowToolbar.zoomIn() }
-    @objc func zoomOutAction(_ sender: Any?) { windowToolbar.zoomOut() }
-    @objc func zoomActualSizeAction(_ sender: Any?) { windowToolbar.zoomActualSize() }
+    @objc func zoomInAction(_ sender: Any?) { shell.zoomIn() }
+    @objc func zoomOutAction(_ sender: Any?) { shell.zoomOut() }
+    @objc func zoomActualSizeAction(_ sender: Any?) { shell.zoomActualSize() }
 
     /// An alert as a sheet on the book window, with optional detail and buttons that do more than
     /// dismiss; errors and the Lightroom questions both read here.
@@ -404,12 +407,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func show(present: Bool = true) {
         bookWindow.isReleasedWhenClosed = false
         bookWindow.title = "ImageFlow"
-        let split = sidebar.split
-        bookWindow.minSize = NSSize(width: split.minimumWidth, height: 440)
+        bookWindow.minSize = NSSize(width: shell.minimumWidth, height: 440)
         if present { restoreWindowSize() }
         bookWindow.delegate = self
         statusBar.begin(of: self)
-        split.attach(to: bookWindow)
+        shell.attach(to: bookWindow)
         // It opens as the last one was arranged, sized against the window's real width. One that macOS opens again gets its own layout next (`restore`).
         bookWindow.contentView?.layoutSubtreeIfNeeded()
         show(PanelPreferences.layout)
@@ -719,7 +721,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
              #selector(toggleCanvasGuides(_:)), #selector(toggleCanvasCover(_:)):
             return canvasShows.validateMenuItem(menuItem)
         case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)):
-            return windowToolbar.validateMenuItem(menuItem)
+            return shell.validateMenuItem(menuItem)
         default: break
         }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
