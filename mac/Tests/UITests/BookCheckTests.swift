@@ -1,3 +1,4 @@
+import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest
 

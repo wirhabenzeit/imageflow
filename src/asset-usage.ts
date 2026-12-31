@@ -1,20 +1,8 @@
 import { coverInstance, storedBoxes, storedStates } from './project';
 import type { Project, ProjectFiles } from './project';
-import type { Parameters } from './parameters';
 import type { SourcePlace, SourcePlaces, SourceUsage } from './editing';
 import type { LayoutBoxes } from './layouts';
 import { sourceUsage } from './editing';
-import type { ProjectSummary } from './desktop';
-
-export const assetPageLabels = (summary: ProjectSummary) => summary.project.spreads.map(({ id }, i) => summary.pageLabels?.[id] ?? 'Spread ' + (i + 1));
-
-// A usage's place as people read it: "Page 4", "Pages 4–5", or a name such as "Book settings".
-export const usageLabel = (pages: string) => /^\d/.test(pages) ? (pages.includes('–') ? 'Pages ' : 'Page ') + pages : pages;
-// Where a source that no page shows is set aside: "set aside on page 39".
-export const asideText = (places: readonly SourcePlace[] | undefined) => places?.length
-  ? 'set aside on ' + places.map(({ pages }) => asidePlace(pages)).join(', ') : undefined;
-/** A place in running text: "page 39", "the cover". */
-export const asidePlace = (pages: string) => pages === 'Cover' ? 'the cover' : usageLabel(pages).replace(/^P/, 'p');
 
 // Every set of saved parameter values in the book: document settings, then, for each spread, the parameters of each
 // state it stores (its own and its pages'), of their elements, and of every box it stores, replaced content included.
@@ -47,10 +35,6 @@ export function assetUsage(files: ProjectFiles, pages: string[], coverBoxIds?: r
   return { ...usage, aside };
 }
 
-/** Assets as the editor last published them in the summary: a placed source is one its layout shows, once that is known. */
-export const shownAssetUsage = (summary: ProjectSummary) => summary.layoutBoxes
-  ? assetUsage(summary, assetPageLabels(summary), summary.coverBoxIds ?? null, summary.layoutBoxes) : assetUsage(summary, assetPageLabels(summary));
-
 function countUsage({ project, photoIndex }: ProjectFiles, pages: string[], coverBoxIds?: readonly string[] | null, layouts?: Record<string, LayoutBoxes>): SourceUsage & { file: Record<string, SourcePlace[]> } {
   const cover = project.cover;
   if (cover && coverBoxIds !== undefined) {
@@ -71,32 +55,4 @@ function countUsage({ project, photoIndex }: ProjectFiles, pages: string[], cove
   labels.set(coverInstance, 'Cover');
   for (const { values, spread } of parameterValues(project)) for (const value of Object.values(values)) for (const item of held(value)) record(item, spread, spread ? labels.get(spread)! : 'Book settings');
   return usage;
-}
-
-// Whether any saved value assigns the file, at any scope.
-export const fileAssigned = (project: Project, id: string) =>
-  parameterValues(project).some(({ values }) => Object.values(values).some((value) => held(value).includes(id)));
-
-// Takes the files out of every saved assignment, in place: a parameter holding one goes back to its default, and a
-// list item's field holding one takes its default again. The caller removes the registry entries.
-export function clearFileAssignments(project: Project, ids: readonly string[]) {
-  const gone = new Set(ids);
-  for (const { values } of parameterValues(project)) for (const [key, value] of Object.entries(values)) {
-    if (typeof value === 'string' && gone.has(value)) delete values[key];
-    else if (Array.isArray(value)) for (const item of value) if (item && typeof item === 'object') {
-      for (const [field, assigned] of Object.entries(item)) if (field !== 'id' && typeof assigned === 'string' && gone.has(assigned)) delete (item as Record<string, unknown>)[field];
-    }
-  }
-}
-
-// The extensions the template's file parameters accept, including list item fields. Files with other extensions
-// are not guessed into a type: only these can be imported as files.
-type FileLayout = { parameters: Parameters; boxes: Record<string, { parameters: Parameters }>; elements: Record<string, { parameters: Parameters }> };
-type FileTemplate = { parameters: Parameters; spreads: Record<string, FileLayout>; coverLayouts?: Record<string, FileLayout> };
-export function fileExtensions(template: FileTemplate | undefined) {
-  const layouts = template ? [...Object.values(template.spreads), ...Object.values(template.coverLayouts ?? {})] : [];
-  const groups = template ? [template.parameters, ...layouts.flatMap((spread) => [spread.parameters,
-    ...Object.values(spread.boxes).map((box) => box.parameters), ...Object.values(spread.elements).map((element) => element.parameters)])] : [];
-  return [...new Set(groups.flatMap((group) => Object.values(group).flatMap((param) =>
-    param.type === 'list' ? Object.values(param.item) : [param]).flatMap((param) => param.type === 'file' ? param.accept : [])))];
 }

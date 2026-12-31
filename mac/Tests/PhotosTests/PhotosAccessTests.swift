@@ -1,6 +1,7 @@
 import ImageIO
 import Photos
 import XCTest
+@testable import ImageFlowPhotosFake
 @testable import ImageFlowPhotosLibrary
 
 /// What the user allowed, and what may be read then.

@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBookPages
 import ImageFlowPageChannel
-import ImageFlowUI
 
 /// The Book check and the print of a book that the app edits, each in a hidden page of its own that draws the whole book.
 extension SwiftPages {

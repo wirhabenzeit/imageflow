@@ -4,11 +4,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { mm, pageSequence, printFormat, resolveFormat, spanAllowedAt } from '../src/format';
 import { boundGeometry } from '../src/geometry';
-import { firstSpreadLayouts, readEdit, resolveEditPath, writeEdit } from '../src/editing';
+import { readEdit, resolveEditPath, writeEdit } from '../src/editing';
 import { changedValues, editingContext, queuedEditorSave } from '../src/editor-session';
 import { saveInlineText } from '../src/inline-text';
-import { insertionProblem, spreadOrder } from '../src/spread-order';
-import { editorLayoutTarget, familyProblems, layoutChoices, layoutFootprint, switchLayout } from '../src/layouts';
+import { editorLayoutTarget, familyProblems, layoutFootprint } from '../src/layouts';
 import { projectSchema, scopeSpread } from '../src/project';
 import type { RenderProject, SpreadState } from '../src/project';
 import { p } from '../src/parameters';
@@ -87,25 +86,6 @@ test('text flow keys identical box IDs by page and orders the left page first', 
   assert.equal(positions['s:right:story'].partCount, 2);
 });
 
-test('page layouts occupy ordinary opening and closing units with side restrictions', () => {
-  const ends = { ...format, structure: { ...format.structure, ends: 'single-pages' as const } };
-  const sequence = pageSequence([{ span: 'page', sides: ['right'] }, 'spread', { span: 'page', sides: ['left'] }], ends);
-  assert.deepEqual(sequence.issues, []);
-  assert.deepEqual(sequence.spreads.map(({ page }) => page), [{ left: undefined, right: 1 }, { left: 2, right: 3 }, { left: 4, right: undefined }]);
-  assert.equal(spanAllowedAt('page', 0, 3, ends, ['left']), false);
-  assert.equal(spanAllowedAt('page', 1, 3, ends), false);
-  const layouts = { ...template.spreads, right: { ...template.spreads.page, sides: ['right' as const] }, left: { ...template.spreads.page, sides: ['left' as const] } };
-  const info = { ...templateInfo(template), spreads: layouts, format: ends };
-  assert.deepEqual(firstSpreadLayouts(layouts, ends), ['page', 'right']);
-  assert.ok(layoutChoices(layouts, 'full', ends, { index: 0, count: 3 }).includes('right'));
-  assert.ok(!layoutChoices(layouts, 'full', ends, { index: 0, count: 3 }).includes('left'));
-  assert.equal(insertionProblem([], 0, 'page', info, ['right']), undefined);
-  assert.ok(insertionProblem([], 0, 'page', info, ['left']));
-  const units = ['right', 'full', 'left'].map((definition, i) => ({ ...structuredClone(split), split: undefined, pages: undefined, id: 's' + i, definition }));
-  assert.equal(spreadOrder(units, 's0', 1, info), undefined);
-  assert.ok(familyProblems({ a: { ...layouts.left, family: 'f' }, b: { ...layouts.right, family: 'f' } }, { f: { label: 'Family' } }).length);
-});
-
 test('page text saves and element editor saves change only the selected state and reject stale drafts', () => {
   const project = book().project;
   const before = structuredClone(project.spreads[0]);
@@ -133,7 +113,6 @@ test('page text saves and element editor saves change only the selected state an
   assert.equal(saveInlineText(project, textInfo, 's', 'page', field, 'Custom', 'Hidden edit'), false);
 });
 
-
 test('a split sheet draws its pages even if its remembered spread layout was removed', () => {
   const spread = structuredClone(split);
   spread.definition = 'removed';
@@ -149,18 +128,4 @@ test('shown pages, rather than the hidden spread layout, supply the book index',
   assert.deepEqual(index.spreads?.[0].photos, []);
   assert.equal(index.spreads?.[0].pages?.left?.layout, 'page');
   assert.equal(index.spreads?.[0].pages?.right?.layout, 'page');
-});
-
-
-test('choosing the remembered page layout merges a split unit after switching to a non-facing format', () => {
-  const spread = structuredClone(split);
-  spread.definition = 'page';
-  const single = printFormat({ label: 'Single', trim: { width: mm(200), height: mm(240) }, facingPages: false,
-    bleed: mm(3), safe: mm(10), pageCount: { min: 1, max: 100, step: 1 } });
-  const info = { ...templateInfo(template), format: single };
-  const merged = structuredClone(spread) as SpreadState;
-  switchLayout(merged, editorLayoutTarget(info.spreads, 'page', single, { index: 0, count: 1 }), info.spreads);
-  assert.equal(merged.split, undefined);
-  assert.equal(merged.params.heading, 'Left');
-  assert.equal(merged.pages?.right?.params.heading, 'Right');
 });

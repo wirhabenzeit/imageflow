@@ -406,12 +406,8 @@ test('layout families: multi-axis choices pick the variant by every axis tag', a
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: { choices: axes } }).map(({ tag }) => tag), ['size', 'style']);
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: { label: 'Grid size', choice: axes[0] } }).map(({ label, tag }) => [label, tag]), [['Grid size', 'size']]);
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: {} }), []);
-  // A component beside the axes: the axes stay (they are the fallback), but the desktop app draws the component.
-  const { drawsAxes } = await import('../src/layouts');
+  // A component beside the axes: the axes stay.
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: { component: true, choices: axes } }).map(({ tag }) => tag), ['size', 'style']);
-  assert.deepEqual([{ choices: axes }, { choice: axes[0] }, { component: true, choices: axes }, { component: true }, {}].map((picker) => drawsAxes({ label: 'Photo', picker })),
-    [true, true, false, false, false]);
-  assert.equal(drawsAxes(undefined), false);
   // Choosing a value of one axis keeps the other's current value; without such a variant, the closest.
   const layouts = Object.fromEntries(Object.entries(all).map(([id, layout]) => [id, { ...layout, span: 'spread' as const, boxes: {}, elements: {}, parameters: {} }]));
   assert.equal(resolveVariant(layouts as never, 'photo', 'sp', 'size', 'l'), 'lp');
@@ -630,8 +626,8 @@ test('a component beside choices loads on a 1.0 build, and a component beside a 
   assert.equal(loads({ choice }), picker10.safeParse({ choice }).success);
 });
 
-test('a picker with a component and choices is drawn as the component, and reports the axes', async () => {
-  const { drawsAxes, pickerAxes } = await import('../src/layouts');
+test('a picker with a component and choices loads, and reports both', async () => {
+  const { pickerAxes } = await import('../src/layouts');
   const render = () => null;
   const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
   const axis = { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } };
@@ -640,8 +636,6 @@ test('a picker with a component and choices is drawn as the component, and repor
   assert.ok(parsed.success, parsed.success ? '' : parsed.error.issues.map(({ message }) => message).join('\n'));
   const family = templateInfo(parsed.data as never).layoutFamilies?.photo;
   assert.deepEqual(family?.picker, { component: true, choices: [axis] });
-  // The desktop app draws the component; the axes beside it are for a host without components.
-  assert.equal(drawsAxes(family), false);
   assert.deepEqual(pickerAxes(family), [axis]);
 });
 

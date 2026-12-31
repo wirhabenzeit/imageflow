@@ -23,7 +23,7 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 | `.imageflow` books and templates | imported types, `Alternate` | exported types, `Owner`, with the document icons of the Electron app |
 | Commands of checks, the stand-in for Photos, `IMAGEFLOW_…` variables, `--work`, `--settings`, `--state`, `--copies`, Chromium's switches | yes | not compiled in, or without effect (`CheckMode.swift`). `--user-data` and `--book` remain |
 
-`mac/identity.mjs` writes this; what both apps share is in `scripts/mac-identity.mjs`. In Xcode, **Release** is the release build and **Profile** an optimized development build.
+The ID and the versions are build settings of Xcode (`mac/Config`, with `Version.xcconfig` generated from `package.json` by `scripts/generate-version.mjs`); `mac/identity.mjs` holds the build to them and writes the rest: the documents, the icons, the key of the updates, and the property lists of the helpers. What both apps share is in `scripts/mac-identity.mjs`. In Xcode, **Release** is the release build and **Profile** an optimized development build.
 
 **Do not build Release in Xcode on a Mac where ImageFlow is used.** Xcode registers what it builds with Launch Services, so macOS may open books with it. `mac/build.sh --release` builds with `xcodebuild` too, in `.build/xcode`, and takes the registration back, so it leaves nothing registered. Launching its app does, as does unpacking the ZIP.
 

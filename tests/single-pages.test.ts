@@ -3,11 +3,10 @@ import { test } from 'node:test';
 import type { TemplateInfo } from '../src/desktop';
 import { declarationWarnings } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
-import { fixtureFits, planFixtures, fixtureRequestSchema } from '../src/fixtures';
+import { fixtureRequestSchema } from '../src/fixtures';
 import { formatSchema, hasSingleEnds, mm, pageCountShortfall, pageLabel, pageSequence, pagesText, printFormat, resolveFormat, sheetPages, spanAllowedAt, trimBox } from '../src/format';
 import type { FacingFormat, ResolvedFormat, SinglePageFormat } from '../src/format';
 import { boundGeometry, design, lenientFormat, page, spread } from '../src/geometry';
-import { layoutChoices } from '../src/layouts';
 import { coverSequenceFindings, sequenceFindings } from '../src/sequence-findings';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 
@@ -225,39 +224,8 @@ const mixed = templateSchema.parse(declare({ formats: { calendar, book },
   spreads: { month: layout('page'), year: layout('page'), body: layout('spread'), other: layout('spread') } }));
 const info = (format: string): TemplateInfo => templateInfo(chooseFormat(mixed, format));
 
-test('layout choices follow the chosen format, and a mismatched layout may switch to one that fits', () => {
-  const single = info('calendar').format, facing = info('book').format;
-  assert.deepEqual(layoutChoices(mixed.spreads, 'month', single), ['month', 'year']);
-  assert.deepEqual(layoutChoices(mixed.spreads, 'body', facing), ['body', 'other']);
-  assert.deepEqual(layoutChoices(mixed.spreads, 'body', single), ['month', 'year', 'body']);
-  assert.deepEqual(layoutChoices(mixed.spreads, 'month', facing), ['month', 'body', 'other']);
-  assert.deepEqual(Object.fromEntries(Object.entries(info('calendar').structures!).map(([id, { facingPages }]) => [id, facingPages !== false])),
-    { calendar: false, book: true });
-});
-
-test('fixtures render each layout only in the formats it fits', () => {
-  const template = info('calendar');
-  assert.equal(fixtureFits(template, 'month', 'calendar'), true);
-  assert.equal(fixtureFits(template, 'month', 'book'), true);
-  const plan = planFixtures(template, fixtureRequestSchema.parse({ layouts: ['month', 'body'], cases: ['typical'] }));
-  assert.deepEqual(plan.layouts, ['month']);
-  assert.match(plan.skipped.find(({ layout }) => layout === 'body')!.reason, /needs a format with facing pages/);
-  const all = planFixtures(template, fixtureRequestSchema.parse({ layouts: ['month', 'body'], cases: ['typical'], formats: 'all' }));
-  assert.deepEqual(all.layouts, ['month', 'body']);
-  assert.deepEqual(all.skipped.filter(({ format }) => format).map(({ layout, format }) => [layout, format]), [['body', 'calendar']]);
-});
-
-test('a fixture preview in a format shows the layouts that fit it, however many others come first', () => {
-  const spreads = Object.fromEntries([...Array.from({ length: 12 }, (_, i) => ['wide' + i, layout('spread')]), ['month', layout('page')]]);
-  const declared = templateSchema.parse(declare({ formats: { book, calendar }, spreads }));
-  const template = templateInfo(chooseFormat(declared, 'book'));
-  const plan = planFixtures(template, fixtureRequestSchema.parse({ formats: 'all', cases: ['typical'], preview: { printFormat: 'calendar' } }));
-  assert.deepEqual(plan.preview?.cells.map(({ layout }) => layout), ['month']);
-});
-
 // Keep the narrowed types in use, so a change to the union shows up here at compile time.
 export const kinds: [SinglePageFormat['structure']['facingPages'], ResolvedFormat['facingPages']] = [false, true];
-
 
 test('an unsplit page layout in the middle retains the full-spread footprint until repaired', () => {
   const sequence = pageSequence(['page', 'page', 'spread', 'page'], book);

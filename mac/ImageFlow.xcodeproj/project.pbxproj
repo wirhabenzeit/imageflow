@@ -150,6 +150,11 @@
 			path = Editor;
 			sourceTree = "<group>";
 		};
+		1F10000000000000000000A8 /* PhotosFake */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PhotosFake;
+			sourceTree = "<group>";
+		};
 		1F1000000000000000000078 /* AppTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			name = AppTests;
@@ -232,6 +237,7 @@
 			children = (
 				1F1000000000000000000001 /* App */,
 				1F1000000000000000000004 /* Editor */,
+				1F10000000000000000000A8 /* PhotosFake */,
 				1F1000000000000000000093 /* ThumbnailExtension */,
 			);
 			name = "App sources";
@@ -273,6 +279,7 @@
 			fileSystemSynchronizedGroups = (
 				1F1000000000000000000001 /* App */,
 				1F1000000000000000000004 /* Editor */,
+				1F10000000000000000000A8 /* PhotosFake */,
 			);
 			name = ImageFlow;
 			packageProductDependencies = (

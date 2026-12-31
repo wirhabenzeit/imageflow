@@ -3,6 +3,7 @@ import ImageFlowAgentLink
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowOpenBook
+import ImageFlowPhotosLibrary
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -51,6 +52,7 @@ private func yieldToOtherInstance() {
 CheckMode.isRelease = true
 #else
 UpdateFixture.begin()
+PhotosLibraries.standIn = FakePhotosLibrary.chosen
 #endif
 
 // Writing to a helper that has ended must fail, not kill the app: a broken pipe raises SIGPIPE by default, so ignore

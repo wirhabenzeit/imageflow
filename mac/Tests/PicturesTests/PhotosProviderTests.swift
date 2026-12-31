@@ -1,4 +1,5 @@
 import XCTest
+@testable import ImageFlowPhotosFake
 @testable import ImageFlowPhotosLibrary
 @testable import ImageFlowPictures
 

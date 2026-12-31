@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bookFormatOf, projectSchema } from '../src/project';
-import { relocatedReference, sourceLinked, sourcePath, textDialectId, withTextDialect } from '../src/source-locations';
-import { computeBookStateRevision } from '../src/book-revision';
-import { portableManifests, projectManifests } from '../src/sync-snapshot';
+import { sourceLinked, sourcePath, textDialectId } from '../src/source-locations';
 import { textDialect } from '../src/dialects';
 
 const book = (texts: Record<string, unknown>) => projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 't', version: '1' }, spreads: [], texts });
@@ -23,36 +21,4 @@ test('a text reference may name a dialect, linked or in the book, and such a boo
   assert.equal(sourceLinked(written.texts.b), true);
   // A file parameter has no dialect: its reference is a path or a link.
   assert.throws(() => projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 't', version: '1' }, spreads: [], files: { f: { path: 'files/f.gpx', dialect: 'obsidian' } } }));
-});
-
-test('setting a dialect keeps the file and the link, and plain Markdown in the book is a path again', () => {
-  assert.deepEqual(withTextDialect('texts/a.md', 'obsidian'), { path: 'texts/a.md', dialect: 'obsidian' });
-  assert.equal(withTextDialect({ path: 'texts/a.md', dialect: 'obsidian' }, undefined), 'texts/a.md');
-  assert.deepEqual(withTextDialect({ path: '/Vault/b.md', linked: true }, 'obsidian'), { path: '/Vault/b.md', linked: true, dialect: 'obsidian' });
-  assert.deepEqual(withTextDialect({ path: '/Vault/b.md', linked: true, dialect: 'obsidian' }, undefined), { path: '/Vault/b.md', linked: true });
-  assert.equal(textDialectId({ path: 'texts/a.md', dialect: '' }), undefined);
-  assert.equal(textDialectId('texts/a.md'), undefined);
-});
-
-test('a text keeps its dialect when its file is located elsewhere or copied into the book', () => {
-  const linked = { path: '/Vault/Old.md', linked: true, dialect: 'obsidian' };
-  assert.deepEqual(relocatedReference(linked, '/Vault/New.md', true), { path: '/Vault/New.md', linked: true, dialect: 'obsidian' });
-  assert.deepEqual(relocatedReference(linked, 'texts/tx-1-New.md', false), { path: 'texts/tx-1-New.md', dialect: 'obsidian' });
-  assert.equal(relocatedReference({ path: '/Notes/Plain.md', linked: true }, 'texts/tx-2-Plain.md', false), 'texts/tx-2-Plain.md');
-  assert.deepEqual(relocatedReference('files/fl-1-Route.gpx', '/Tracks/Route.gpx', true), { path: '/Tracks/Route.gpx', linked: true });
-});
-
-test('the dialect counts in the book-state revision, a linked text\'s path does not', async () => {
-  const revision = (texts: Record<string, unknown>) => computeBookStateRevision({ project: book(texts), photos: {}, contentDigests: {} });
-  const here = await revision({ b: { path: '/Users/a/Vault/b.md', linked: true, dialect: 'obsidian' } });
-  assert.equal(await revision({ b: { path: '/Users/b/Notes/b.md', linked: true, dialect: 'obsidian' } }), here);
-  assert.notEqual(await revision({ b: { path: '/Users/a/Vault/b.md', linked: true } }), here);
-});
-
-test('a dialect set on one Mac reaches another, which keeps its own path to the linked text', () => {
-  // A snapshot carries the dialect and the file's name, never the folder; a pull keeps this Mac's own path.
-  const shared = portableManifests(book({ b: { path: '/Users/a/Vault/b.md', linked: true, dialect: 'obsidian' } }), {});
-  assert.deepEqual((shared.project.texts as Record<string, unknown>).b, { path: 'b.md', linked: true, dialect: 'obsidian' });
-  const pulled = projectManifests({ project: shared.project, photos: shared.photos }, { project: book({ b: { path: '/Users/b/Notes/b.md', linked: true } }), photos: {} });
-  assert.deepEqual((pulled.project as { texts: Record<string, unknown> }).texts.b, { path: '/Users/b/Notes/b.md', linked: true, dialect: 'obsidian' });
 });

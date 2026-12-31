@@ -1,4 +1,5 @@
 import XCTest
+@testable import ImageFlowPhotosFake
 @testable import ImageFlowPhotosLibrary
 
 /// Photos dragged out of Photos, which come as files inside its library.

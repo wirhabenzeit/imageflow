@@ -125,40 +125,6 @@ export function takePhotoOut(state: ItemsState, key: string) {
   if (!removeSetItem(state, key) && state.boxes[key]) state.boxes[key] = boxBase(state.boxes[key]);
 }
 
-/** How many more items set `setId` of a state takes: its `max` less every item it stores, those beyond `max` included,
- * so a set already over the limit takes none. Unlimited without a `max`. */
-export function setRoom(declared: { max?: number } | undefined, state: WithSets | undefined, setId: string) {
-  return declared?.max === undefined ? Infinity : Math.max(0, declared.max - (own(state?.sets ?? {}, setId)?.length ?? 0));
-}
-
-/**
- * Appends items to set `setId` of a state, in place, each an ordinary photo box state (`content`: the photo, and the
- * focus and orientation a moved photo brings), under a new key (`newSetItemKey`, against `layouts` and every state of
- * `spread`, which holds `state`). Returns the new keys in order. The caller has checked the room (`setRoom`).
- */
-export function appendSetItems(state: ItemsState, setId: string, content: readonly (Partial<BoxState> & { photo: string })[],
-  layouts: KeyLayouts, spread: KeySpread): string[] {
-  const keys: string[] = [];
-  for (const item of content) {
-    const key = newSetItemKey(setId, layouts, spread, keys);
-    state.boxes[key] = { params: {}, ...item };
-    keys.push(key);
-  }
-  if (keys.length) (state.sets ??= {})[setId] = [...(state.sets[setId] ?? []), ...keys];
-  return keys;
-}
-
-/** Swaps two items of one set in its order, in place; their box states, parameters and crops included, stay with their
- * keys. Returns false, changing nothing, unless both are items of the same set of the state. */
-export function swapSetItems(state: WithSets & { sets?: Record<string, string[]> }, a: string, b: string) {
-  const set = itemSet(state, a);
-  if (set === undefined || a === b || itemSet(state, b) !== set) return false;
-  const order = [...state.sets![set]], i = order.indexOf(a), j = order.indexOf(b);
-  [order[i], order[j]] = [order[j], order[i]];
-  state.sets![set] = order;
-  return true;
-}
-
 /**
  * The Book check's findings about the photo sets of a layout in a state: a set with fewer items than its `min`, or more
  * than its `max`, counting the items beyond `max` that it keeps but does not show (as rejected values are kept). A set

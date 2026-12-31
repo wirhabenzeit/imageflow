@@ -262,6 +262,11 @@ final class BookFileSourcesTests: PicturesTestCase {
             XCTAssertEqual(try XCTUnwrap(facts.longitude), 7.25, accuracy: 1e-6)
         }
         XCTAssertNil(try written([:]).captured)
+        // A location out of range or of a void fix is none, never a guessed one.
+        let fix: [CFString: Any] = [kCGImagePropertyGPSLatitude: 44.5, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 7.25, kCGImagePropertyGPSLongitudeRef: "E"]
+        for gps in [fix.merging([kCGImagePropertyGPSLatitude: 95.0]) { _, new in new }, fix.merging([kCGImagePropertyGPSStatus: "V"]) { _, new in new }] {
+            XCTAssertNil(try written([kCGImagePropertyGPSDictionary: gps]).latitude, "\(gps)")
+        }
         XCTAssertEqual(["0000:00:00 00:00:00", "2026:02:29 10:00:00", "2024:02:29 10:00:00", "2024:02:29 24:00:00", ""].map(PhotoFile.dateTime), [nil, nil, "2024-02-29T10:00:00", nil, nil])
         XCTAssertEqual(["+14:00", "+14:30", "-12:00", "-13:00", "-00:00", "02:00"].map(PhotoFile.offset), ["+14:00", nil, "-12:00", nil, "+00:00", nil])
     }

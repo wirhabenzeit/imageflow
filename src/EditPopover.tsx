@@ -9,44 +9,22 @@ import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { EditOperations, TemplateInfo } from './desktop';
-import { readEdit, resolveEditPath, writeEdit } from './editing';
+import { resolveEditPath } from './editing';
 import type { Edit } from './editing';
 import type { EditTarget } from './editing';
-import { Field, ParamControl } from './Fields';
+import { ParamControl } from './Fields';
 import { isParameterValue, sameValue } from './parameters';
 import type { ParameterValue } from './parameters';
-import { coverInstance, scopeSpread } from './project';
+import { scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
-import { editBlocks, editorOwns, fieldPath, fieldsOf, parameterAddress, plainFields, withDrafts, writeField } from './inspector-model';
+import { editBlocks, editorOwns, fieldPath, fieldsOf, withDrafts, writeField } from './inspector-model';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import { usePanelModel } from './panel-model';
 import type { FinishRef } from './editor-session';
 
 type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
-
-type MarkedOn = { page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[] };
-
-const addressOn = (on: Pick<MarkedOn, 'page' | 'spread'>, target: EditTarget) =>
-  parameterAddress({ id: on.spread.id, page: on.page, cover: on.spread.id === coverInstance }, target);
-const markedTargets = ({ spread, template, edits, page }: MarkedOn) =>
-  edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget => !!target);
-
-// Parameters marked on a node, as plain fields for places that show them beside another editor (the selected photo's
-// Inspector and toolbar). Not drawn from the model's `marked` section: that leaves out a parameter an element editor owns
-// and puts another box's or element's parameters in a section of its own, in its `controls` order and with its labels,
-// whereas every path named here is one plain field, which is what these have always shown.
-export const markedNodes = (on: MarkedOn) => plainFields(markedTargets(on).map((target) => ({ param: target.param,
-  target: addressOn(on, target),
-  value: readEdit(on.project, on.spread, target) as ParameterValue })));
-
-// Those fields in a panel, saved as each is applied.
-export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, notice: string, operations: EditOperations) => void }) {
-  return markedTargets(on).map((target) => <Field key={target.path} param={target.param} value={readEdit(on.project, on.spread, target)}
-    change={(value) => edit(({ project: files }) => writeEdit(files, on.spread.id, target, value), target.param.label + ' updated',
-      [{ op: 'set_parameter', ...addressOn(on, target), value }])} />);
-}
 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`

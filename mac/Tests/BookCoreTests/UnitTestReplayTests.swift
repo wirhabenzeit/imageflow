@@ -42,7 +42,7 @@ final class UnitTestReplayTests: XCTestCase {
         }
     }
 
-    /// A merged book goes to the other Macs under the revision that they work out when they read it, for each kind of source, in both versions of the sync format. (tests/sync-revision.test.ts)
+    /// A merged book goes to the other Macs under the revision that they work out when they read it, for each kind of source, in both versions of the sync format.
     func testAMergedBookIsReadBackAtItsRevision() throws {
         var checked = 0
         for name in try names("merges") where name.contains("sync-revision") {

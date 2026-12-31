@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, scopeState, spreadSchema, unsupportedBookMessage } from '../src/project';
+import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, scopeState, spreadSchema, withBookFormat } from '../src/project';
 
 // Book format 2 adds page states (ADR 0009). A book is written in the lowest format that holds it. Every reference
 // consumer reads page states and replaced content (phase 2), so books that store them open; until pages are drawn
@@ -43,15 +43,6 @@ test('content a layout change replaced is set aside with where it came from', ()
   // Only content is set aside; a replaced parameter value is simply replaced, as an edit would replace it.
   assert.equal(spreadSchema.safeParse({ ...spread, displaced: [{ from: 'left', box: 'hero', state: { params: { tilt: 2 } } }] }).success, false);
   assert.equal(spreadSchema.safeParse({ ...spread, displaced: [{ from: 'middle', box: 'hero', state: { photo: 'b' } }] }).success, false);
-});
-
-test('books with stored page states, replaced content and shown pages open as format 2', () => {
-  for (const stored of [{ ...spread, pages: { left } }, { ...spread, displaced }, { ...spread, pages: { left }, split: true }]) {
-    assert.equal(unsupportedBookMessage(book([spread, { ...stored, id: 'two' }], 2)), undefined);
-    assert.equal(projectSchema.parse(book([stored], 1)).schemaVersion, 2);
-  }
-  assert.equal(unsupportedBookMessage(book([spread], 2)), undefined);
-  assert.match(unsupportedBookMessage(book([spread], 8))!, /book format 8/);
 });
 
 test('a newer format than 7 is refused as a book ImageFlow 1.2 saved', () => {
@@ -145,4 +136,12 @@ test('unknown keys of a linked text or file reference survive a parse', () => {
   const parsed = projectSchema.parse({ ...withUnknown(), texts: { note: linked }, files: { route: { ...linked, path: '/Users/a/r.gpx' } } }) as Record<string, any>;
   assert.deepEqual(parsed.texts.note, linked);
   assert.equal(parsed.files.route.futureKey.nested, 1);
+});
+
+test('a save writes the format that holds the project together with its photo index', () => {
+  const project = projectSchema.parse(book([spread]));
+  const files = photoIndexSchema.parse({ a: { path: 'photos/a.jpg' } });
+  const photos = photoIndexSchema.parse({ a: { photos: { cloud: 'B84E8479-475C-4727-A4A4-B77AA9980897:001:AXnx7cJ7Ra' } } });
+  assert.equal(withBookFormat(project, files), project);
+  assert.equal(withBookFormat(project, photos).schemaVersion, 4);
 });

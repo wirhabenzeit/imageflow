@@ -6,7 +6,3 @@
 import type { RenderMode } from './rendered-image';
 
 export const pictureTimeoutMs: Record<RenderMode, number> = { preview: 60_000, check: 60_000, export: 120_000 };
-// Loading the book, laying out spreads and decoding photos, before and after the pictures.
-export const renderSetupMs = 60_000;
-/** How long a waiting job allows a frame to go without progress before it reports a timeout. */
-export const renderIdleMs = (mode: RenderMode) => pictureTimeoutMs[mode] + renderSetupMs;

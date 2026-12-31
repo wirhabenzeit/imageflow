@@ -205,6 +205,8 @@ Phases 1 and 2 carry most of the risk and land before any visible feature.
 - **The Inspector** still lists and places only content kept in the spread's own state; content on pages and replaced content is listed with its location in phase 5.
 - **Tests.** `tests/page-changes.test.ts` checks the worked examples of §4, and 300 random templates with 40 random edits, changes and page swaps each against the invariants: content is conserved, the facing page is unchanged, results are deterministic and leave the input as it was (so Undo's snapshot restores every state), rule 1 shows what a replaced layout showed (a value over an empty box or default, the selected side's first), rules 2 and 3 fill the rest from memory, and no change shows a value nobody stored. `tests/page-references.test.ts` seeds books whose sources are referenced only from page states, page parameters and replaced content.
 
+  *Since then (noted 2026-12-31):* the planner runs in Swift only, and `tests/page-changes.test.ts` went with its TypeScript. `mac/Tests/BookCoreTests/LayoutPlanTests.swift` changes layouts at random and checks that no content is lost and the facing page is unchanged; the checks of where each shown value comes from (rules 1 to 3) are not repeated there.
+
 ### Phase 3 as implemented
 
 - **Page API.** The `spreads` callback receives `page()` alongside `spread()`. It sets `span: 'page'`; page layouts accept optional `sides`, checked against their family and the side drawn. `<Page>` is exported by the runtime and authoring SDK. The page builder infers parameters and box IDs as the spread builder does, and gives `ctx.side` a definite `left`, `right` or `page` value. The contract capability decision remains in phase 6.

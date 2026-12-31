@@ -5,8 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { coverPhotoSets, declarationWarnings, loadIssues } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { resolveEditPath } from '../src/editing';
-import { fixtureSpread } from '../src/fixtures';
-import type { FixtureCase, FixtureCell, FixtureSourceIds } from '../src/fixtures';
+import type { FixtureCase } from '../src/fixtures';
 import { mm, pageSequence, printFormat, resolveFormat } from '../src/format';
 import { declarationConflicts, declaredInTemplate, layoutFootprint } from '../src/layouts';
 import { p } from '../src/parameters';
@@ -237,24 +236,6 @@ test('content saved for a set’s items is declared wherever some layout declare
   assert.equal(declared.param('box phones', 'caption'), true, 'an item’s parameters are its set’s');
   const plainOnly = declaredInTemplate({ plain: templateInfo(template).spreads.plain });
   assert.equal(plainOnly.box('phones-a', 'photo', state), false);
-});
-
-test('fixtures give a declared set sample items that satisfy the saved-state rules', () => {
-  const ids: FixtureSourceIds = { photo: { landscape: 'land', portrait: 'port' }, file: (extension) => 'bad' + extension };
-  const cell = (fixture: FixtureCase): FixtureCell => ({ layout: 'days', case: fixture, spread: 'f-' + fixture, label: fixture });
-  const info = templateInfo(template).spreads;
-  const typical = fixtureSpread(cell('typical'), info.days, ids, 'text');
-  assert.deepEqual(typical.sets, { phones: ['phones-fixture1', 'phones-fixture2'] }, 'three where max allows; here max is 2');
-  assert.deepEqual(typical.boxes['phones-fixture1'], { params: { caption: 'None' }, photo: 'land' });
-  assert.equal(spreadSchema.safeParse(typical).success, true);
-  assert.deepEqual(fixtureSpread(cell('portrait-photos'), info.days, ids, 'text').boxes['phones-fixture2'].photo, 'port');
-  const empty = fixtureSpread(cell('empty'), info.days, ids, 'text');
-  assert.equal('sets' in empty, false, 'an empty set stores no entry');
-  assert.deepEqual(Object.keys(empty.boxes), ['hero']);
-  assert.equal(spreadSchema.safeParse(empty).success, true);
-  const many = { ...info.single, boxes: { phones: { type: 'photoSet' as const, label: 'Phones', parameters: {}, min: 5 } } };
-  assert.equal(fixtureSpread(cell('typical'), many, ids, 'text').sets?.phones.length, 5, 'at least min');
-  assert.equal(fixtureSpread(cell('typical'), info.single, ids, 'text').sets?.phones.length, 3);
 });
 
 test('photo sets are part of the contract-1 baseline', () => {

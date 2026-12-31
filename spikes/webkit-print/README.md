@@ -11,7 +11,7 @@ out/effects effects && out/effects remedies    # out/PAGE.pdf, out/PAGE-screen.p
 
 ## Whole books
 
-`bench cef|webkit BOOK print FOLDER [pdf|parallel|undecoded]` ([`spikes/ipad-webkit/engines`](../ipad-webkit/engines)) prints a book with the app's own export (`SwiftPages.printed`, `PrintedBook.finish`), over either engine, and says what the time is made of. WebKit makes each page with `WKWebView.pdf(configuration:)`. Three sample books, medians of three runs, M4 Pro:
+`bench cef|webkit BOOK print FOLDER [pdf|parallel|undecoded]` (`spikes/ipad-webkit/engines`, [removed since](../ipad-webkit/README.md)) prints a book with the app's own export (`SwiftPages.printed`, `PrintedBook.finish`), over either engine, and says what the time is made of. WebKit makes each page with `WKWebView.pdf(configuration:)`. Three sample books, medians of three runs, M4 Pro:
 
 | | `starter`, 32 pages: Chromium | WebKit | `calendar`, 13 pages: Chromium | WebKit | `typography`, 14 pages: Chromium | WebKit |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -61,5 +61,5 @@ Tried in the bench with `GAP=…` in the environment, on an Apple M6 with 16 GB 
 - Not tried: several web views at once, one `createPDF` for all pages (it cuts a rectangle taller than 14 400 points), a PNG of 1 × 256 pixels as a cheaper remedy for the gradient, real books, an iPad.
 
 ```sh
-open -n -W --env GAP=sync,merge,small,far --stdout OUT.json out/Bench.app --args webkit starter print FOLDER undecoded    # in ../ipad-webkit/engines
+open -n -W --env GAP=sync,merge,small,far --stdout OUT.json out/Bench.app --args webkit starter print FOLDER undecoded    # in ../ipad-webkit/engines, as it was
 ```

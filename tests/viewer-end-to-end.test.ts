@@ -213,7 +213,8 @@ test('the web viewer lists the books of an iCloud account and shows each one', {
 
           await page.locator('.vw-book-card').filter({ has: page.getByText(book.title, { exact: true }) }).click();
           const opening = page.locator('.present-wait');
-          await until(`“${book.title}” is still opening`, async () => !await opening.count() || /could not be opened/.test(await opening.innerText()));
+          // Read in one step: between a count and a text of its own the book may open, and the text of what is gone is waited for in vain.
+          await until(`“${book.title}” is still opening`, async () => { const said = await opening.allInnerTexts(); return !said.length || said.some((text) => /could not be opened/.test(text)); });
           assert.equal(await opening.count(), 0, 'The book could not be opened: ' + await opening.allInnerTexts());
           // The book opens at its cover, which the sample leaves empty. Page 1 is the sheet `title`, with a heading from
           // project.json and a photo, whose preview the frame gets from iCloud through the service worker and the viewer.

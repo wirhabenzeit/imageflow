@@ -1,4 +1,3 @@
-import { getCrop } from './spread';
 import type { Dimensions, Placement } from './spread';
 
 /**
@@ -29,37 +28,10 @@ export function renderedPrint(ppi: string | undefined, photo: Dimensions | undef
     : { ppi: null, measured: false, placement, boxMm };
 }
 
-/**
- * A reply's print of a box: as measured, or estimated from the photo's known size like the render measures it, the
- * smaller of the crop's pixels per inch across and down of the box's own (unrotated) size.
- */
-export function estimatedPrint(print: PhotoPrint, size: Dimensions | undefined): PhotoPrint {
-  const { placement, boxMm: box, ...rest } = print;
-  if (rest.measured) return rest;
-  if (!size?.width || !size.height || !placement || !box || !(box.width > 0 && box.height > 0)) return { ppi: null, measured: false };
-  const crop = getCrop(size, placement, box.width / box.height);
-  const ppi = Math.min(size.width * crop.width / (box.width / 25.4), size.height * crop.height / (box.height / 25.4));
-  return { widthPx: size.width, heightPx: size.height, ppi: Math.round(ppi), measured: false };
-}
-
-/** An inspection as a reply: each photo box's print as measured, or estimated by the photo's size (`sizeOf`). */
-export function inspectionPrints<T extends { items: { print?: PhotoPrint; source?: string }[] }>(
-  inspection: T, sizeOf: (id: string) => Dimensions | undefined): T {
-  return { ...inspection, items: inspection.items.map((item) => item.print
-    ? { ...item, print: estimatedPrint(item.print, item.print.measured || !item.source ? undefined : sizeOf(item.source)) } : item) };
-}
-
 /** Counts a box that holds a photo. `ppi` is undefined where the photo is not drawn. */
 export function countResolution(resolution: PhotoResolution, ppi: number | undefined, place: Omit<NonNullable<PhotoResolution['lowest']>, 'ppi'>) {
   if (ppi === undefined || !Number.isFinite(ppi)) { resolution.notMeasured++; return; }
   resolution.measured++;
   const rounded = Math.round(ppi);
   if (!resolution.lowest || rounded < resolution.lowest.ppi) resolution.lowest = { ppi: rounded, ...place };
-}
-
-/** The interior's and the cover's together. */
-export function mergeResolution(a: PhotoResolution | undefined, b: PhotoResolution | undefined): PhotoResolution | undefined {
-  if (!a || !b) return a ?? b;
-  const lowest = [a.lowest, b.lowest].filter((found) => found !== undefined).sort((x, y) => x.ppi - y.ppi)[0];
-  return { minimumPpi: a.minimumPpi ?? b.minimumPpi, measured: a.measured + b.measured, notMeasured: a.notMeasured + b.notMeasured, ...(lowest ? { lowest } : {}) };
 }

@@ -4,7 +4,7 @@ import ImageFlowPageChannel
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.
 // `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
-// desktop/native/photos.mm) and a fake for tests (FakePhotosLibrary.swift) are interchangeable.
+// desktop/native/photos.mm) and a fake for tests (Sources/PhotosFake) are interchangeable.
 
 /// The access to the library, by the names of desktop/photos-library.ts.
 public enum PhotosAccess {
@@ -39,11 +39,13 @@ public final class PhotosSubscription: @unchecked Sendable {
 }
 
 /// The subscribers of a library, shared by the real library and the fake.
-final class PhotosSubscribers: @unchecked Sendable {
+public final class PhotosSubscribers: @unchecked Sendable {
     private let lock = NSLock()
     private var listeners: [UUID: @Sendable (PhotosEvent) -> Void] = [:]
 
-    func add(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription {
+    public init() {}
+
+    public func add(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription {
         let id = UUID()
         lock.lock()
         listeners[id] = listener
@@ -55,7 +57,7 @@ final class PhotosSubscribers: @unchecked Sendable {
         }
     }
 
-    func send(_ event: PhotosEvent) {
+    public func send(_ event: PhotosEvent) {
         lock.lock()
         let current = Array(listeners.values)
         lock.unlock()
@@ -64,25 +66,29 @@ final class PhotosSubscribers: @unchecked Sendable {
 }
 
 public struct PhotosFact: Equatable, Sendable {
-    let width: Int
-    let height: Int
-    var created: Double? = nil
-    var latitude: Double? = nil
-    var longitude: Double? = nil
-    var offsetMinutes: Double? = nil
-    var offsetGuessed: Bool? = nil
-    var adjusted: Double? = nil
-    var base: String? = nil
-    var caption: String? = nil
-    var keywords: [String]? = nil
-    var filename: String? = nil
-    var type: String? = nil
-    var favorite: Bool? = nil
+    public let width: Int
+    public let height: Int
+    public var created: Double? = nil
+    public var latitude: Double? = nil
+    public var longitude: Double? = nil
+    public var offsetMinutes: Double? = nil
+    public var offsetGuessed: Bool? = nil
+    public var adjusted: Double? = nil
+    public var base: String? = nil
+    public var caption: String? = nil
+    public var keywords: [String]? = nil
+    public var filename: String? = nil
+    public var type: String? = nil
+    public var favorite: Bool? = nil
+
+    public init(width: Int, height: Int) { (self.width, self.height) = (width, height) }
 }
 
 public struct PhotosImageResult: Equatable, Sendable {
-    let width: Int
-    let height: Int
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) { (self.width, self.height) = (width, height) }
 }
 
 /// The Photos library as the app needs it (the methods of `PhotosLibrary` in
@@ -110,31 +116,18 @@ public protocol PhotosLibraryPort: AnyObject, Sendable {
 
 extension AppFailure {
     /// A failure of the Photos library with its code.
-    static func photos(_ message: String, domain: String, code: Int, underlying: String? = nil) -> AppFailure {
+    public static func photos(_ message: String, domain: String, code: Int, underlying: String? = nil) -> AppFailure {
         AppFailure(message: message, code: "\(domain):\(code)", underlying: underlying)
     }
 
-    static let photosCancelled = AppFailure.photos("Cancelled.", domain: "ImageFlowPhotos", code: 3072)
-    static let photosNoAccess = AppFailure.photos("ImageFlow may not read the Photos library.", domain: "ImageFlowPhotos", code: 3311)
-    static let photosGone = AppFailure.photos("The photo is no longer in the Photos library.", domain: "PHPhotosErrorDomain", code: 3201)
+    public static let photosCancelled = AppFailure.photos("Cancelled.", domain: "ImageFlowPhotos", code: 3072)
+    public static let photosNoAccess = AppFailure.photos("ImageFlow may not read the Photos library.", domain: "ImageFlowPhotos", code: 3311)
+    public static let photosGone = AppFailure.photos("The photo is no longer in the Photos library.", domain: "PHPhotosErrorDomain", code: 3201)
 }
 
-/// The library the app uses, one for the whole app: every window reads the same. A test run (`IMAGEFLOW_TEST_CONTROL=1`) with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture gets the fake and
-/// never touches PhotoKit, not even for its status; nothing else can select it.
+/// The library the app uses, one for the whole app: every window reads the same.
 public enum PhotosLibraries {
-    @MainActor public static let shared: PhotosLibraryPort = make(CheckMode.environment)
-
-    static func make(_ environment: [String: String]) -> PhotosLibraryPort {
-        #if !IMAGEFLOW_RELEASE
-        if environment["IMAGEFLOW_TEST_CONTROL"] == "1", let path = environment["IMAGEFLOW_FAKE_PHOTOS"], !path.isEmpty {
-            do { return try FakePhotosLibrary(fixture: URL(fileURLWithPath: path)) }
-            catch {
-                fputs("ImageFlow could not read the fake Photos library \(path): \(error.localizedDescription)\n", stderr)
-                // Never the user's in its place.
-                return FakePhotosLibrary(status: "unsupported-build", assets: [])
-            }
-        }
-        #endif
-        return PhotoKitLibrary()
-    }
+    /// What a check has in place of the user's library: the app sets it before anything asks, and a release has none to set. With one, PhotoKit is not touched at all, not even for its status.
+    @MainActor public static var standIn: (([String: String]) -> PhotosLibraryPort?)?
+    @MainActor public static let shared: PhotosLibraryPort = standIn?(CheckMode.environment) ?? PhotoKitLibrary()
 }

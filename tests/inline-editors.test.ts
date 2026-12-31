@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mm } from '../src/format';
 import type { BookGeometry } from '../src/desktop';
-import { anchoredTarget, clickWithin, editedPlace, hiddenOccurrence, inlineFits, inlinePlacement, presentationFor } from '../src/inline-editors';
+import { clickWithin, editedPlace, hiddenOccurrence, inlineFits, inlinePlacement, presentationFor } from '../src/inline-editors';
 import type { OpenEditor } from '../src/inline-editors';
 import { p } from '../src/parameters';
 import { capabilities, contract1Capabilities } from '../src/runtime-exports';
@@ -99,18 +99,6 @@ test('what is edited is told in parts of its sheet, without what is off the shee
   assert.deepEqual(editedPlace(sheets, 'two', { x: 480, y: 40, width: 440, height: 420, page: 'right' }), { x: .5, y: 0, width: .5, height: 1 });
   assert.equal(editedPlace(sheets, 'two', { x: 112, y: 62, width: 0, height: 0, hidden: true }), undefined);
   assert.equal(editedPlace(sheets, undefined, { x: 300, y: 150, width: 200, height: 100 }), undefined);
-});
-
-test('an inline document editor sits on the marked node it was opened from, and follows it', () => {
-  const days: OpenEditor = { kind: 'document', spread: 's1', layout: 'month', editor: 'days', presentation: 'inline', at: 's1|document.marked|1' };
-  const target = anchoredTarget(geometry, days)!;
-  assert.equal(target.occurrence, 1);
-  assert.deepEqual(inlinePlacement(geometry, days, target), { x: 100, y: 60, width: 40, height: 300, zoom: .5 });
-  assert.deepEqual(hiddenOccurrence(days, target), { spread: 's1', edits: 'document.marked', occurrence: 1 });
-  // A re-render that renumbers the nodes keeps the editor on the node nearest to where it was.
-  const anchor = { spread: 's1', edits: 'document.marked', x: (120 - 32) / 800, y: (210 - 40) / 400 };
-  const renumbered = { ...geometry, targets: [{ ...geometry.targets[1], occurrence: 0 }, { ...geometry.targets[0], occurrence: 1 }] };
-  assert.equal(anchoredTarget(renumbered, days, anchor)?.x, 100);
 });
 
 test('the opening click is kept relative to the node it hit', () => {

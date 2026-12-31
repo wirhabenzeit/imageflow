@@ -7,8 +7,6 @@ import type { PrintFormat } from './format';
 
 /** The image types a template preview may use, by lowercase file extension. */
 export const previewTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-/** The largest preview file the library shows. Tiles are at most a few hundred pixels wide. */
-export const previewMaxBytes = 2 * 1024 * 1024;
 /** How far a preview's width-to-height ratio may differ from the default format's, relative to it, before a warning. */
 export const previewAspectTolerance = 0.05;
 

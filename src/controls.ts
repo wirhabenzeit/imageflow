@@ -142,11 +142,7 @@ export function matches(when: Condition | undefined, values: Values) {
     (Array.isArray(expected) ? expected : [expected]).some((value) => value === values[key]));
 }
 
-export type ControlNode =
-  | { kind: 'field'; key: string; param: Parameter; label: string; description?: string }
-  | { kind: 'group'; label: string; description?: string; children: ControlNode[] };
-
-// The controls of a scope as declared, before any value decides what shows: `controlLayout` without applying conditions.
+// The controls of a scope as declared, before any value decides what shows.
 // Each node keeps its `when`, so a caller can re-evaluate it as values change (`visibleControls`) or hand it to a host
 // that does. Parameters in `exclude` are left out. A group none of whose controls can ever show is left out; one whose
 // controls are only hidden for now stays.
@@ -181,17 +177,3 @@ export function visibleControls<N extends Conditional>(nodes: readonly N[], valu
     return children.length ? [{ ...node, children }] : [];
   });
 }
-
-// The controls to show now, in order: the declared `controls` with conditions applied to the resolved values, or
-// one control per parameter in declaration order. Parameters in `exclude` (owned by a custom editor, or shown
-// elsewhere) never appear. Groups with nothing to show are left out.
-export function controlLayout(parameters: Parameters, controls: ControlItem[] | undefined, values: Values, exclude: readonly string[] = []): ControlNode[] {
-  const plain = (node: ControlTree): ControlNode => node.kind === 'field'
-    ? { kind: 'field', key: node.key, param: node.param, label: node.label, ...(node.description ? { description: node.description } : {}) }
-    : { kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children: node.children.map(plain) };
-  return visibleControls(controlTree(parameters, controls, exclude), values).map(plain);
-}
-
-// The fields of a layout, flattened, for callers that only need to know what is editable.
-export const layoutFields = (nodes: ControlNode[]): Extract<ControlNode, { kind: 'field' }>[] =>
-  nodes.flatMap((node) => node.kind === 'field' ? [node] : layoutFields(node.children));

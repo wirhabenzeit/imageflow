@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
-import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
+import { buildNumber, helperId, helperSuffixes, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey, updatePublicKey } from '../update-key.mjs';
 import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
@@ -39,7 +39,7 @@ async function rehearsal(source, name, opensNone = false, { uiElement = true } =
   const app = join(work, name, 'ImageFlow.app');
   await mkdir(join(work, name));
   await cp(source, app, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
-  const { CFBundleDocumentTypes, UTImportedTypeDeclarations } = plist('mac/Info.plist');
+  const { CFBundleDocumentTypes, UTImportedTypeDeclarations } = identity('development', version);
   // One for each: a release build does not start beside another app with its ID.
   const id = testId + '.' + name;
   setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, ...(uiElement ? { LSUIElement: true } : {}),

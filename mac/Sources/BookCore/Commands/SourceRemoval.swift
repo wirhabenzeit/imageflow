@@ -1,5 +1,4 @@
-// Taking photos, texts and files out of the book with every use of them: `removeFromBook` of src/source-removal.ts, and
-// `clearFileAssignments` of src/asset-usage.ts.
+// Taking photos, texts and files out of the book with every use of them.
 
 extension CommandRun {
     /// Takes photos or texts off the list and out of every box, shown or not: a photo with its crops, focus and orientation,

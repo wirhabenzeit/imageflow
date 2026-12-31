@@ -11,35 +11,11 @@ import type { LayoutBoxes, Layouts } from './layouts';
 /** An edit of the book's files, in place. */
 export type Edit = (files: ProjectFiles) => void;
 
-export function newSpread(definition: string): SpreadState {
-  return { id: crypto.randomUUID(), definition, params: {}, boxes: {}, elements: {} };
-}
-
 export type OpeningPageInput = { layout?: string; params?: Values };
 export type OpeningSpreadInput = { layout: string; params?: Values } | { pages: Partial<Record<PageSide, OpeningPageInput>> };
-/** Materialize the template's starting units, with independent records and fresh sheet IDs. */
-export function openingSpreadStates(template: { openingSpreads?: readonly OpeningSpreadInput[]; spreads: Layouts }): SpreadState[] {
-  return (template.openingSpreads ?? []).map((entry) => {
-    if ('layout' in entry) return { ...newSpread(entry.layout), params: structuredClone(entry.params ?? {}) };
-    // A sheet shown as pages still needs a declared layout as its own `definition`, as `newEditorSpread` gives it.
-    // It is not shown; it only names the state a later merge starts from, so a sheet of two blank pages takes the
-    // template's first layout rather than an ID the template may not declare (or may declare for something else).
-    const definition = entry.pages.left?.layout ?? entry.pages.right?.layout ?? Object.keys(template.spreads)[0];
-    const pages = Object.fromEntries(Object.entries(entry.pages).map(([side, page]) => [side, {
-      ...(page.layout ? { definition: page.layout } : {}), params: structuredClone(page.params ?? {}), boxes: {}, elements: {},
-    }]));
-    return { ...newSpread(definition), split: true, pages };
-  });
-}
-
-/** The layouts that can be the first spread of an empty book: facing pages, or a single right page where the format allows one. */
-export function firstSpreadLayouts(layouts: Layouts, format: PrintFormat) {
-  // Counted as the first of several, so a closing left page is not offered as the start of a book.
-  return Object.entries(layouts).filter(([, layout]) => spanAllowedAt(layout.span ?? 'spread', 0, 2, format, layout.sides)).map(([id]) => id);
-}
 
 // Editor insertion can compose two page designs into a sheet, so a facing template needs no dummy spread
-// layout just to create a book. Commands keep their narrower `firstSpreadLayouts`/insert_spread contract.
+// layout just to create a book.
 export function editorLayoutsAt(layouts: Layouts, format: PrintFormat, position: { index: number; count: number }) {
   const required = spanRequiredAt(position.index, position.count, format);
   return Object.keys(layouts).filter((id) => {
@@ -52,51 +28,6 @@ export function editorLayoutsAt(layouts: Layouts, format: PrintFormat, position:
 }
 
 export const firstEditorLayouts = (layouts: Layouts, format: PrintFormat) => editorLayoutsAt(layouts, format, { index: 0, count: 2 });
-
-/** A fresh editor unit at this position. Page designs on full sheets start on their first allowed side, facing a
- * blank page; end pages and formats without facing pages keep the ordinary, unsplit single-page representation. */
-export function newEditorSpread(definition: string, layouts: Layouts, format: PrintFormat,
-  position: { index: number; count: number }): SpreadState | undefined {
-  if (!Object.hasOwn(layouts, definition) || !editorLayoutsAt(layouts, format, position).includes(definition)) return;
-  const sheet = newSpread(definition);
-  if (hasFacingPages(format) && spanRequiredAt(position.index, position.count, format) === 'spread' && layouts[definition].span === 'page') {
-    const side = !layouts[definition].sides || layouts[definition].sides.includes('left') ? 'left' : 'right';
-    sheet.split = true;
-    sheet.pages = { [side]: { definition, params: {}, boxes: {}, elements: {} } };
-  }
-  return sheet;
-}
-
-/**
- * A new, empty sheet after `previous` that continues it, as New Spread makes: the same spread layout, or on a sheet
- * shown as two pages the same page layouts, so a sequence such as a route page beside its story goes on. Undefined
- * when that does not fit at `position`, and after a single opening or closing page, which a book has only once; the
- * caller then takes the first layout that fits.
- */
-export function continuedSpread(previous: SpreadState, layouts: Layouts, format: PrintFormat,
-  position: { index: number; count: number }): SpreadState | undefined {
-  const required = spanRequiredAt(position.index, position.count, format);
-  const declared = (id: string | undefined): id is string => id !== undefined && Object.hasOwn(layouts, id);
-  if (!previous.split) {
-    if (!declared(previous.definition)) return;
-    const span = layouts[previous.definition].span ?? 'spread';
-    // A page design in a full sheet continues as one; a single end page is not repeated in the middle of the book.
-    if (hasFacingPages(format) && span !== 'spread' && required === 'spread') return;
-    return newEditorSpread(previous.definition, layouts, format, position);
-  }
-  if (!hasFacingPages(format) || required !== 'spread') return;
-  const pages: NonNullable<SpreadState['pages']> = {};
-  for (const side of ['left', 'right'] as const) {
-    const definition = previous.pages?.[side]?.definition;
-    if (!declared(definition) || layouts[definition].span !== 'page') continue;
-    if (layouts[definition].sides && !layouts[definition].sides.includes(side)) continue;
-    pages[side] = { definition, params: {}, boxes: {}, elements: {} };
-  }
-  const first = pages.left?.definition ?? pages.right?.definition;
-  if (!first) return;
-  // As for opening sheets: the sheet's own definition names the state a later merge starts from, never shown here.
-  return { ...newSpread(first), split: true, pages };
-}
 
 // The boxes a spread shows: its own layout's, or its pages' when it is shown as pages. Without the template (still
 // loading), every box the spread stores counts, on its pages and among replaced content too.

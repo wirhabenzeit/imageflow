@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keptOutside, shownBoxes } from '../src/layouts';
+import { shownBoxes } from '../src/layouts';
 import type { Layout, Layouts } from '../src/layouts';
 import { boxDeclaration, expandedBoxes, itemSet, newSetItemKey, removeSetItem } from '../src/photo-sets';
 import { bookFormatOf, projectSchema, spreadSchema } from '../src/project';
 import type { SpreadState } from '../src/project';
-import { removeFromBook } from '../src/source-removal';
 
 // Photo sets (issue 423, step 1): a layout's `photoSet` box holds an ordered list of photos. A state keeps each set's
 // items in `sets` and each item as an ordinary box state in `boxes`; an item always holds a photo, and a set without
@@ -87,14 +86,6 @@ test('boxDeclaration finds a fixed box or an item, never a set ID or an item of 
   assert.equal(itemSet(state, 'hero'), undefined);
 });
 
-test('a layout shows the items of its sets up to max; the rest and sets it lacks are kept', () => {
-  const state = spreadSchema.parse(spread()) as SpreadState;
-  assert.deepEqual(shownBoxes(state, days), ['hero', 'phones-a', 'phones-b']);
-  assert.deepEqual(shownBoxes(state, plain), ['hero']);
-  assert.deepEqual(keptOutside(state, layouts).map(({ id }) => id), ['phones-c']);
-  assert.deepEqual(keptOutside({ ...state, definition: 'plain' }, layouts).map(({ id }) => id), ['phones-a', 'phones-b', 'phones-c']);
-});
-
 test('a new item key collides with no declared box and no key of any state of the spread', () => {
   const state = { ...spreadSchema.parse(spread()), pages: { left: { params: {}, elements: {}, boxes: { 'phones-p': item('p') } } },
     displaced: [{ from: 'spread' as const, box: 'phones-d', state: item('d') }] };
@@ -129,18 +120,4 @@ test('removing an item drops its box state, its key, an emptied set and an empti
   assert.equal('sets' in state, false);
   assert.deepEqual(Object.keys(state.boxes), ['hero']);
   assert.equal(spreadSchema.safeParse(state).success, true);
-});
-
-test('removing a photo from the book removes the items that held it', () => {
-  const parsed = spreadSchema.parse({ ...spread(), pages: { left: { definition: 'days', boxes: { 'phones-x': item('b') }, sets: { phones: ['phones-x'] } } } });
-  const files = { project: { ...projectSchema.parse(book([])), spreads: [parsed] }, photoIndex: { a: { path: 'a.jpg' }, b: { path: 'b.jpg' }, h: { path: 'h.jpg' } } };
-  removeFromBook(files, [{ kind: 'photo', id: 'b' }, { kind: 'photo', id: 'h' }]);
-  const [after] = files.project.spreads;
-  assert.deepEqual(after.sets, { phones: ['phones-a', 'phones-c'] });
-  assert.deepEqual(Object.keys(after.boxes), ['hero', 'phones-a', 'phones-c']);
-  // A fixed box is emptied as before; a page whose only item went has no sets left.
-  assert.deepEqual(after.boxes.hero, { params: {} });
-  assert.equal('sets' in after.pages!.left!, false);
-  assert.deepEqual(after.pages!.left!.boxes, {});
-  assert.equal(spreadSchema.safeParse(after).success, true);
 });

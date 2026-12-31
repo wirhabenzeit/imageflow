@@ -10,8 +10,8 @@ import { editorChanges } from '../src/editor-changes';
 import { changedValues } from '../src/editor-session';
 import { capabilities } from '../src/runtime-exports';
 import { fileErrors } from '../src/file-findings';
-import { fixtureRequestSchema, fixtureSpread, planFixtures } from '../src/fixtures';
-import type { FixtureCase, FixtureCell, FixtureSourceIds } from '../src/fixtures';
+import { fixtureRequestSchema } from '../src/fixtures';
+import type { FixtureCase } from '../src/fixtures';
 import type { ListItem } from '../src/parameters';
 import type { RenderProject } from '../src/project';
 
@@ -159,18 +159,4 @@ test('the Book check reports a missing or wrong file per list item', () => {
     { code: 'file-type', message: 'Map · Tracks 3 · GPX track: notes.txt is not a .gpx file. Choose another file.', parameter: 'tracks', source: 'notes' },
   ]);
   assert.match(findings[0].suggestion!, /\(item b, field track\)/);
-});
-
-test('fixtures fill list items, including a malformed file and long text', () => {
-  const ids: FixtureSourceIds = { photo: { landscape: 'land', portrait: 'port' }, file: (extension) => 'bad' + extension };
-  const definition = template.spreads.map;
-  const cell = (fixture: FixtureCase) => ({ layout: 'map', case: fixture, spread: 'f-' + fixture }) as FixtureCell;
-  const items = (fixture: FixtureCase) => fixtureSpread(cell(fixture), definition, ids, 'text').elements.map.params.tracks as ListItem[];
-  assert.deepEqual(items('malformed-files'), [{ id: 'fixture1', track: 'bad.gpx', label: '' }]);
-  assert.equal((items('long-text')[0].label as string).length, 10);
-  assert.deepEqual(items('empty'), []);
-  assert.equal(items('typical').length, 1);
-  // The map's list makes the malformed-files and long-text cases applicable.
-  const plan = planFixtures({ ...template, spreads: { map: definition } }, fixtureRequestSchema.parse({}));
-  assert.ok(!plan.skipped.some(({ layout, case: fixture }) => layout === 'map' && (fixture === 'malformed-files' || fixture === 'long-text')), JSON.stringify(plan.skipped));
 });

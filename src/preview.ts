@@ -11,7 +11,7 @@ const owner = identifier.refine((id) => id.length <= 256);
 const paddingMm = z.number().min(0).max(20).default(2).describe('Margin around the box or element, in millimetres.');
 // `spread` validates the spread target. Draft checks also accept `$alias` batch references, resolved before rendering.
 export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
-  // An ID may be given by its start (spreadByPrefix); commands need the exact ID.
+  // An ID may be given by its start; commands need the exact ID.
   const spreadId = spread.describe('Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.');
   return z.strictObject({
     target: z.union([
@@ -45,7 +45,6 @@ export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
 };
 export const previewRequestSchema = makePreviewRequestSchema(identifier.refine((id) => id.length <= 256));
 
-export type PreviewRequest = z.input<typeof previewRequestSchema>;
 export type PagePreviewMetadata = {
   width: number;
   height: number;
@@ -109,15 +108,6 @@ export function parsePreviewRequest(value: unknown) {
     throw new PreviewError('invalid-preview-request', 'Invalid preview request' + (path ? ' (' + path + ')' : '') + '. ' + issue.message);
   }
   return parsed.data;
-}
-
-/** The spread an ID names: itself, or the only one that starts with it, at least six characters long (API-023). */
-export function spreadByPrefix(ids: readonly string[], id: string) {
-  if (ids.includes(id)) return id;
-  const matches = id.length >= 6 ? ids.filter((candidate) => candidate.startsWith(id)) : [];
-  if (matches.length === 1) return matches[0];
-  throw new PreviewError('spread-not-found', matches.length ? 'Several spreads start with ' + id + ': ' + matches.slice(0, 5).join(', ') + '.'
-    : 'Spread ' + id + ' does not exist in this book. List spreads with inspect_book view spreads.');
 }
 
 export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: ReturnType<typeof pageSequence>,

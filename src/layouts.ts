@@ -1,10 +1,9 @@
 import { isParameterValue } from './parameters';
 import type { Parameter, Parameters } from './parameters';
-import { boxBase, pageSides, scopeSpread, scopeState, storedBoxes } from './project';
+import { pageSides, scopeSpread, scopeState, storedBoxes } from './project';
 import type { LayoutState, PageSide, PageState, SpreadState, StateLocation, Values } from './project';
-import { hasFacingPages, spanFits, spanRequiredAt } from './format';
-import { appendSetItems, boxDeclaration, itemSet, newSetItemKey, removeSetItem, setRoom, swapSetItems } from './photo-sets';
-import type { KeyLayouts, KeySpread } from './photo-sets';
+import { hasFacingPages, spanRequiredAt } from './format';
+import { boxDeclaration, itemSet, newSetItemKey, removeSetItem } from './photo-sets';
 import type { PrintFormat, Span } from './format';
 
 // Switching layouts. A spread keeps one state for all its layouts, keyed by the IDs the template declares: a box,
@@ -75,33 +74,6 @@ export function declarationConflicts(layouts: Record<string, Pick<Layout, 'label
     for (const [id, element] of Object.entries(elements)) check('element ' + id, element.parameters, label);
   }
   return problems;
-}
-
-// The layouts a spread can switch to: those with the same page footprint. Changing between a full spread and a
-// single page changes the book's pagination and is not a layout switch. A spread whose layout the template no
-// longer has may choose any. With the book's format, layouts that do not fit it are left out, and a spread whose
-// layout does not fit (the book switched to a format of the other kind) may choose any layout that does: a page
-// layout without facing pages, a spread layout with them. With its position in the book as well, a spread whose
-// layout is not the kind the format requires there (a full spread at the start of a book that must open on a single
-// right page) may choose a page layout that allows the required side. The current layout is always a choice.
-export function layoutChoices(layouts: Layouts, current: string, format?: Pick<PrintFormat, 'structure'>, position?: { index: number; count: number }) {
-  const span = own(layouts, current)?.span;
-  const required = format && position ? spanRequiredAt(position.index, position.count, format) : undefined;
-  const fits = (id: string) => !format || spanFits(layouts[id].span, format);
-  const end = required === 'left' || required === 'right' ? required : undefined;
-  return Object.keys(layouts).filter((id) => {
-    if (id === current) return true;
-    const next = layouts[id];
-    if (!fits(id)) return false;
-    // On facing pages a page layout is a choice only at a book end, on a side it allows.
-    if (next.span === 'page' && format && hasFacingPages(format)) return !!end && (!next.sides || next.sides.includes(end));
-    if (!span) return true;
-    // A spread layout in a format without facing pages may choose a page layout.
-    if (format && !spanFits(span, format)) return next.span === 'page';
-    // A page layout on facing pages, without being shown as pages, may choose a spread layout between the ends.
-    if (span === 'page' && format && hasFacingPages(format)) return !end && next.span === 'spread';
-    return next.span === span;
-  });
 }
 
 /** The name of what a sheet shows: its layout's label, or both pages' labels when it is shown as pages. A split
@@ -271,28 +243,6 @@ function axisProblems(layouts: Layouts, family: string, ids: string[], picker: F
   return problems;
 }
 
-// The layouts the sidebar previews for a spread, from those it can switch to (`layoutChoices`), in declaration
-// order. A family with a picker shows one preview: the spread's own layout when it is a variant, else the first
-// variant. Other families keep a preview per variant, moved together to where the family first appears.
-export function layoutPreviews(layouts: Layouts, current: string, families: LayoutFamilies = {}, format?: Pick<PrintFormat, 'structure'>,
-  position?: { index: number; count: number }) {
-  const choices = layoutChoices(layouts, current, format, position);
-  const shown: string[] = [];
-  const done = new Set<string>();
-  for (const id of choices) {
-    const family = layouts[id].family;
-    if (family === undefined || !Object.hasOwn(families, family)) {
-      shown.push(id);
-      continue;
-    }
-    if (done.has(family)) continue;
-    done.add(family);
-    const variants = choices.filter((choice) => layouts[choice].family === family);
-    shown.push(...(families[family].picker ? [variants.includes(current) ? current : variants[0]] : variants));
-  }
-  return shown;
-}
-
 // The editor's layout browser groups the current page's family just as the spread browser does. Filter the
 // ordinary family presentation through the editor's side-aware choices instead of the old footprint restriction.
 export function editorLayoutPreviews(layouts: Layouts, sheet: SpreadState, families: LayoutFamilies = {},
@@ -345,33 +295,6 @@ export function shownBoxes(state: Pick<LayoutState, 'boxes' | 'sets'>, layout: L
   return Object.entries(state.boxes).filter(([id, box]) => kindOf(box) && kindOf(box) === boxKind(layout, state, id)).map(([id]) => id);
 }
 
-// The states a spread shows: its pages when it is shown as pages, else its own.
-const shownStates = (spread: SpreadState): StateLocation[] => spread.split ? pageSides.filter((side) => spread.pages?.[side]) : ['spread'];
-
-export type KeptContent = { id: string; kind: Kind; source: string; location: StateLocation; replaced?: true };
-// Content the spread stores that no shown layout shows: in a state's boxes its layout does not show, in a state that is
-// not shown at all (the spread's own while it is shown as pages, a page's while it is not), and content set aside as
-// replaced, which never shows by itself.
-export function keptOutside(spread: SpreadState, layouts: Layouts): KeptContent[] {
-  const outside = isKeptOutside(spread, layouts);
-  return storedBoxes(spread).flatMap((stored) => {
-    const kind = kindOf(stored.state);
-    if (!kind || !outside(stored)) return [];
-    const { location, box: id, state, displaced } = stored;
-    return [{ id, kind, source: state.photo ?? state.text!, location, ...(displaced !== undefined ? { replaced: true as const } : {}) }];
-  });
-}
-/** Whether a stored box of the spread (`storedBoxes`) holds content that no shown layout shows, as `keptOutside` counts it. */
-export function isKeptOutside(spread: SpreadState, layouts: Layouts) {
-  const shown = shownStates(spread);
-  return ({ location, box: id, state, displaced }: ReturnType<typeof storedBoxes>[number]) => {
-    if (!kindOf(state)) return false;
-    if (displaced !== undefined || !shown.includes(location)) return true;
-    const stored = scopeState(spread, location === 'spread' ? undefined : location)!;
-    return kindOf(state) !== boxKind(stateLayout(layouts, stored.definition), stored, id);
-  };
-}
-
 export type Counts = Record<Kind, number>;
 /** A layout change (ADR 0009 §3): the layout `definition` for the spread, or for one of its pages with `page` (no
  * `definition` there gives the page ImageFlow's blank page). `side` is the selected side when a spread layout merges a
@@ -381,7 +304,7 @@ export type LayoutTarget = { definition?: string; page?: PageSide; side?: PageSi
 // A photo set is a unit of its own (`set`), keyed by its ID like a box: its items travel with it (issue 423).
 type Unit = { key: string; kind: 'box' | 'set' | 'param' | 'element'; id: string; param?: string; label: string };
 export type LayoutChange = {
-  // The spread after the change. Planning changes nothing; `switchLayout` applies it.
+  // The spread after the change. Planning changes nothing.
   spread: SpreadState;
   carried: Counts; restored: Counts; kept: Counts;
   // Labels of stored parameter values the target layout's declarations reject; it uses their defaults instead.
@@ -417,7 +340,6 @@ function hasValue(state: LayoutState | undefined, unit: Unit) {
   if (unit.kind === 'param') return Object.hasOwn(state.params, unit.id);
   return Object.hasOwn(own(state.elements, unit.id)?.params ?? {}, unit.param!);
 }
-const where = (location: StateLocation) => location === 'spread' ? 'the spread' : 'the ' + location + ' page';
 const opposite = (side: PageSide): PageSide => side === 'left' ? 'right' : 'left';
 
 /**
@@ -625,46 +547,6 @@ function rejected(was: Parameter | undefined, param: Parameter | undefined, valu
   return param && !isParameterValue(param, value) && (!was || isParameterValue(was, value)) ? [param.label] : [];
 }
 
-// A one-line summary such as "Hero and Title move to the left page · Story kept on the spread · right page becomes
-// blank", or, within one state, "2 photos set aside · Title will reset".
-export function describeLayoutChange(change: LayoutChange) {
-  const amount = (counts: Counts) => [
-    counts.photo && counts.photo + (counts.photo === 1 ? ' photo' : ' photos'),
-    counts.text && counts.text + (counts.text === 1 ? ' text' : ' texts'),
-  ].filter(Boolean).join(', ');
-  const list = (labels: string[]) => labels.length < 2 ? labels.join('') : labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1];
-  const grouped = <T extends { label: string }>(items: T[], key: (item: T) => string) => [...new Set(items.map(key))]
-    .map((group) => ({ group, labels: [...new Set(items.filter((item) => key(item) === group).map(({ label }) => label))] }));
-  const parts = [
-    ...grouped(change.moves, ({ to }) => to).map(({ group, labels }) => list(labels) + (labels.length === 1 ? ' moves' : ' move') + ' to ' + where(group as StateLocation)),
-    // Content kept in a state that still has a layout is counted; content left in a state no longer shown is named.
-    !change.keptIn.length && amount(change.kept) && amount(change.kept) + ' set aside',
-    ...grouped(change.keptIn, ({ location }) => location).map(({ group, labels }) => list(labels) + ' kept on ' + where(group as StateLocation)),
-    change.blank && change.blank + ' page becomes blank',
-    ...grouped(change.replaced, ({ location }) => location).map(({ group, labels }) => list(labels) + ' on ' + where(group as StateLocation) + ' replaced'),
-    ...change.fallbacks.map((label) => label + ' will reset'),
-  ].filter(Boolean) as string[];
-  return parts.join(' · ');
-}
-
-/** Applies a layout change to `spread` in place (see planLayoutChange) and returns what it did. */
-export function switchLayout(spread: SpreadState, target: string | LayoutTarget, layouts: Layouts) {
-  const change = planLayoutChange(spread, target, layouts);
-  for (const key of Object.keys(spread) as (keyof SpreadState)[]) delete spread[key];
-  Object.assign(spread, change.spread);
-  return change;
-}
-
-/** Exchanges the two page states of a spread shown as pages, layouts included (ADR 0009 §5). The caller offers it only
- * when each page's layout is allowed on the other side. */
-export function swapPages(spread: SpreadState) {
-  if (!spread.split || !spread.pages) throw new Error('Only a spread shown as pages has pages to swap.');
-  const { left, right } = spread.pages;
-  spread.pages = { ...(right ? { left: right } : {}), ...(left ? { right: left } : {}) };
-  // Replaced content belongs to the page state it came from, so it moves with that state.
-  for (const item of spread.displaced ?? []) if (item.from !== 'spread') item.from = opposite(item.from);
-}
-
 // Whether any layout of the template declares this box (for its content type), element, or parameter. State the
 // current layout does not show but another declares is kept quietly; state no layout declares is reported. A photo
 // set's item is declared when `state.sets` makes it an item of a set some layout declares, and its parameters are the
@@ -701,97 +583,6 @@ export function declaredInTemplate(layouts: Layouts) {
   };
 }
 
-// A box's content: the assignment, the crop focus and how the photo is turned. Box parameters belong to the box ID
-// and stay put; per-layout crops were made for this box's frames, so they do not travel with the content.
-function content(box: BoxState | undefined): Partial<BoxState> {
-  if (!box?.photo && !box?.text) return {};
-  return box.photo ? { photo: box.photo, ...(box.focus ? { focus: box.focus } : {}), ...(box.rotation ? { rotation: box.rotation } : {}), ...(box.mirror ? { mirror: box.mirror } : {}) } : { text: box.text };
-}
-
-// Swaps the content of two boxes, on one spread or two; an empty box takes the content and leaves the other empty.
-// Returns what was in box `to`, if anything.
-export function swapContent(from: LayoutState, fromBox: string, to: LayoutState, toBox: string) {
-  if (from === to && fromBox === toBox) return;
-  const moving = content(from.boxes[fromBox]);
-  if (!moving.photo && !moving.text) throw new Error('There is no content in box ' + fromBox + '.');
-  const displaced = content(to.boxes[toBox]);
-  to.boxes[toBox] = { ...boxBase(to.boxes[toBox]), ...moving };
-  from.boxes[fromBox] = { ...boxBase(from.boxes[fromBox]), ...displaced };
-  return displaced.photo ?? displaced.text;
-}
-
-/** Where dragged content lands: a box key (fixed or a set item) or a photo set's own target, by set ID. */
-export type DragTarget = { box: string } | { set: string };
-/** What a drag of a photo did: `swapped` names the content it exchanged, `full` the set that had no room (nothing moved). */
-export type DragResult = { swapped?: string; full?: string };
-/**
- * Moves dragged content between boxes with photo sets in mind (issue 423); without set items it is `swapContent`.
- * `toLayout` is the layout the target state shows, `layouts` and `toSpread` give new item keys.
- * - Onto another item of the same set (or that set's target): the item changes place in the set's order (onto the
- *   target: to its end); box states, parameters and crops, stay with their keys.
- * - An item onto a filled fixed box, or onto an item of another set: the two swap content, as boxes do.
- * - An item onto an empty fixed box: the box takes its photo, focus and orientation, and the item is removed.
- * - Onto a set from anywhere else (a fixed box's photo onto an item or the target, an item onto another set's target):
- *   the photo is appended to the set as a new item and leaves where it was, a move, while the set has room.
- */
-export function dragContent(from: LayoutState, fromBox: string, to: LayoutState, target: DragTarget, toLayout: LayoutBoxes | undefined,
-  layouts: KeyLayouts, toSpread: KeySpread): DragResult {
-  const fromSet = itemSet(from, fromBox);
-  const toSet = 'set' in target ? target.set : itemSet(to, target.box);
-  // One state also as two views of one page (scopeSpread copies the page's state, but shares its boxes).
-  if ((from === to || from.boxes === to.boxes) && fromSet !== undefined && fromSet === toSet) {
-    if ('box' in target) swapSetItems(to, fromBox, target.box);
-    // Onto its own set's target: to the end of the order.
-    else to.sets![toSet] = [...to.sets![toSet].filter((key) => key !== fromBox), fromBox];
-    return {};
-  }
-  if (toSet === undefined && 'box' in target) {
-    const filled = !!content(to.boxes[target.box]).photo;
-    const swapped = swapContent(from, fromBox, to, target.box);
-    if (fromSet !== undefined && !filled) removeSetItem(from, fromBox);
-    return swapped ? { swapped } : {};
-  }
-  // Items of two different sets swap content.
-  if (fromSet !== undefined && 'box' in target) {
-    const swapped = swapContent(from, fromBox, to, target.box);
-    return swapped ? { swapped } : {};
-  }
-  const declared = toLayout && own(toLayout.boxes, toSet!);
-  if (!declared || declared.type !== 'photoSet') throw new Error('The layout shows no photo set ' + toSet + '.');
-  if (!setRoom(declared, to, toSet!)) return { full: toSet };
-  const moving = content(from.boxes[fromBox]);
-  if (!moving.photo) throw new Error('There is no photo in box ' + fromBox + '.');
-  appendSetItems(to, toSet!, [moving as typeof moving & { photo: string }], layouts, toSpread);
-  if (!removeSetItem(from, fromBox)) from.boxes[fromBox] = boxBase(from.boxes[fromBox]);
-  return {};
-}
-
-// Moves kept content into box `to`. Content already there moves to `from`, so nothing is lost: the two swap.
-// Returns what was swapped out, if anything. The moved content is no longer kept, so it cannot come back twice.
-export function moveContent(spread: SpreadState, from: string, to: string) {
-  if (!content(spread.boxes[from]).photo && !content(spread.boxes[from]).text) throw new Error('There is no content saved for box ' + from + '.');
-  return swapContent(spread, from, spread, to);
-}
-
-// Removes kept content from the spread; the source stays in the project.
-export function discardContent(spread: LayoutState, id: string) {
-  const box = spread.boxes[id];
-  if (box) spread.boxes[id] = boxBase(box);
-}
-
-// Element settings the spread keeps for other layouts, by element ID.
-export function keptElements(spread: SpreadState, layouts: Layouts) {
-  const layout = own(layouts, spread.definition);
-  return Object.entries(spread.elements).filter(([id, element]) => Object.keys(element.params).length && !(layout && own(layout.elements, id)))
-    .map(([id]) => id);
-}
-
-// A readable name for a box ID: its label in the first layout that declares it.
-export function boxLabel(layouts: Layouts, id: string) {
-  const layout = Object.values(layouts).find((item) => own(item.boxes, id));
-  return layout ? { box: layout.boxes[id].label, layout: layout.label } : undefined;
-}
-
 /** The sheet's footprint, independent of the spread layout a split spread remembers. */
 export function layoutFootprint(spread: Pick<SpreadState, 'definition' | 'split'>, layouts: Layouts) {
   const layout = own(layouts, spread.definition);
@@ -813,14 +604,6 @@ export function pickerAxes(family: PickedFamily): VariantAxis[] {
   if (!picker) return [];
   if (picker.choices?.length) return picker.choices.map((axis) => ({ ...axis }));
   return picker.choice ? [{ ...picker.choice, label: picker.label ?? family!.label }] : [];
-}
-
-// Whether the desktop app draws the family's picker from its axes: it has them and no component. A component, with axes
-// beside it as the fallback for a host that cannot run it, is what the desktop app draws (ADR 0016). A host without
-// `picker-components` (the test run without template frames) draws the axes whenever it has them; with none, a component
-// -only picker shows nothing there.
-export function drawsAxes(family: PickedFamily, without: readonly string[] = []) {
-  return (!family?.picker?.component || without.includes('picker-components')) && pickerAxes(family).length > 0;
 }
 
 // What one axis's segmented control shows for the variant `current`: an option per axis value, each the variant choosing it
