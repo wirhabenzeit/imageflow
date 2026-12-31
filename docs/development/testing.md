@@ -14,7 +14,7 @@ The Electron app is tested on its own branch, `maintenance/1.1`, with the smoke 
 
 ## Flaky tests
 
-One Swift test is known to fail now and then on a hosted Mac, and so can stop the build of a release: `BookTests.BookDurabilityContractTests.testAConflictIsNoRevisionOnTheDiskUntilOneIsChosen`. It is not turned off, as it guards a user's data. If it alone failed, rerun the failed job ([Test tags and retries](../releasing.md#test-tags-and-retries)).
+No test is known to fail now and then. One that does is fixed at its cause, or removed if it tests nothing that ships; it is not rerun until it passes. When the Swift tests fail, the log says what each failed test said (`scripts/mac-suites.mjs`), also on a hosted Mac, where the result bundle is gone with the runner.
 
 ## Environment variables
 

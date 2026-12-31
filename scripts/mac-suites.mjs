@@ -1,7 +1,7 @@
 // The tests that need a Mac. This is the only list of their steps: the version commits (packaged.yml), the releases (release.yml) and `npm run test:pr`
 // (scripts/local-mac-tests.mjs) all run it.
 //
-//   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves dist/ and .build/mac/ImageFlow.app
+//   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves dist/, .build/mac/ImageFlow.app and, but on a hosted Mac, the release build
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,6 +20,8 @@ export const suites = {
     'swift test --package-path mac/AgentHelper',
     // The app with the optimizer that a release is built with.
     'bash mac/build.sh',
+    // The app as users get it compiles other code (`IMAGEFLOW_RELEASE`), which nothing else builds before a tag. A release and a version commit on a hosted Mac have built it already.
+    '[ -n "$GITHUB_ACTIONS" ] || bash mac/build.sh --release',
   ] },
 };
 
