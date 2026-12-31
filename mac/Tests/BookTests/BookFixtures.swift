@@ -122,8 +122,8 @@ class BookTestCase: XCTestCase {
     }
 
     func open(_ folder: URL, access: BookAccess = .edit, rules: any BookRules = TestRules(), patience: TimeInterval = 30,
-              saving: BookSaving = .onRequest) async throws -> BookSession {
-        let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience, saving: saving)
+              saving: BookSaving = .onRequest, outsideChanges: OutsideChanges = .watched) async throws -> BookSession {
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, outsideChanges: outsideChanges, access: access, rulesPatience: patience, saving: saving)
         sessions.value.append(session)
         said.value[ObjectIdentifier(session)] = session.events
         return session

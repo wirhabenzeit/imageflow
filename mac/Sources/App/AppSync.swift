@@ -287,7 +287,7 @@ private enum ClosedBook {
     static func open(_ folder: URL, _ engine: any HiddenPageProviding, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?) async throws -> SyncableBook {
         // What the template declares is only asked for by edits, of which there are none here.
         let parts = BookParts(engine), place = BookPlace.canonical(folder)
-        let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules)
+        let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules, outsideChanges: .watched)
         // The template's pages go when the session has ended, not before: a version that is taken in is checked with them.
         Task {
             for await _ in session.events {}

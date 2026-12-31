@@ -55,7 +55,7 @@ final class BookSaveTests: BookTestCase {
                 for (path, bytes) in raw { XCTAssertTrue(bytes == old[path] || bytes == new[path], "\(there): \(path)") }
                 sawMixture = sawMixture || (!isGap && raw != old && raw != new)
 
-                let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
+                let reopened = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched)
                 let documents = await reopened.current.snapshot.documents
                 XCTAssertEqual(reopened.openNotices, [], there)
                 await reopened.close()
@@ -202,12 +202,12 @@ final class BookSaveTests: BookTestCase {
         try await session.save()
         await session.close()
         let (copy, places) = crash.value!
-        let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
+        let reopened = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched)
         XCTAssertEqual(text(copy, "project.json"), files["project.json"]!)
         guard case .kept("project.json", let url)? = reopened.openNotices.first else { return XCTFail("\(reopened.openNotices)") }
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Theirs")
         await reopened.close()
-        try await BookSession.open(copy, locations: places, rules: TestRules()).close()
+        try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched).close()
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "swept")
     }
 
@@ -267,7 +267,7 @@ final class BookSaveTests: BookTestCase {
         await session.close()
         XCTAssertEqual(crashes.value.count, 4)
         for (copy, places) in crashes.value {
-            let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
+            let reopened = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched)
             XCTAssertEqual(text(copy, "project.json"), Self.project("After"))
             XCTAssertEqual(text(copy, "photos.json"), "{ \"two\": {} }\n")
             await reopened.close()

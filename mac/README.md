@@ -1467,7 +1467,8 @@ pictures are not in memory, and it returns which are lacking.
 #### What the Electron app left
 
 `ImageFlowLegacyImport` (`Sources/LegacyImport`) is the only code that reads it (#803). The store has no word of Electron: it asks `FormerApp` and `FormerBook`, which
-`BookLocations` carries, and `DocumentLaunch` gets those from `LegacyImport.locations`. The module is to leave the app whole (ADR 0018).
+`BookLocations` carries, and the app puts them there (`Sources/App/DocumentLaunch+Legacy.swift`, from `LegacyImport.locations`). No portable module knows of the import, and `DocumentLaunch`
+only asks whoever puts the app together for these locations. The module is to leave the app whole (ADR 0018).
 
 **Once, at the start.** `DocumentAppDelegate` calls `LegacyImport.atLaunch`, the one call there is: the settings and the recent books at once, then in the background each book folder
 that `persistence/`, `source-access/` or `source-cache/books/` has something of. **The record** is `<books>/legacy-import/`, one small file per item (`settings.json`,
@@ -1518,7 +1519,9 @@ are in the sync store (1.0's `copiedFrom`, `SyncRecord.CopySource`), and nothing
 
 ### Changes from outside, and Undo
 
-FSEvents says that something changed; the store then reads the folder and compares, so its own
+Whoever opens a book says who tells the session that something changed (`OutsideChanges`, without a default). On the Mac that is `.watched`: the session watches the folder with FSEvents.
+With `.reportedByHost` it watches nothing, and the host calls `checkOutside()`: once when it has begun to listen, for each change it hears of, as from an `NSFilePresenter`, and when the app
+comes to the front. Off the Mac there is only the latter, so that a host for the iPad cannot leave it out unnoticed. The store then reads the folder and compares, so its own
 saves need no bookkeeping. A changed file without unsaved edits is taken in. One with unsaved edits is a conflict, which blocks saving until
 `resolve` keeps one side; the two manifests count as one file here. Taking the version on disk is a step of Undo. Manifests that cannot be
 read or that the rules refuse are reported and the last good book stays. A renamed book is followed.

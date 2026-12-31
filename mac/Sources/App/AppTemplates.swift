@@ -117,7 +117,7 @@ final class AppTemplates {
         let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(),
                                                         cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         guard let drawn = await Task.detached(operation: { PageTemplate(file: compiled) }).value else { return nil }
-        let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, access: .readOnly)
+        let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, outsideChanges: .watched, access: .readOnly)
         let book = await session.current.snapshot
         struct Project: Decodable { struct Spread: Decodable { let id: String }; let spreads: [Spread] }
         let sheets = try JSONDecoder().decode(Project.self, from: book.project).spreads.map(\.id)

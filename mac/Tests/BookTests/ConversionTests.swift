@@ -217,7 +217,7 @@ final class ConversionTests: BookTestCase {
         XCTAssertGreaterThan(crashes.value.count, 6)
         var formats: Set<Int> = []
         for (step, copy, places) in crashes.value {
-            let again = try await BookSession.open(copy, locations: places, rules: Rules(), saving: .onRequest), book = await again.current.snapshot, known = await again.sourceLocations
+            let again = try await BookSession.open(copy, locations: places, rules: Rules(), outsideChanges: .watched, saving: .onRequest), book = await again.current.snapshot, known = await again.sourceLocations
             let format = try XCTUnwrap(BookFormat.version(book.documents)), expected = format == 8 ? after : before
             formats.insert(format)
             XCTAssertEqual(book.documents.mapValues(BookFiles.digest), expected.filter { book.documents[$0.key] != nil }, "\(step)")

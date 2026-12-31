@@ -9,7 +9,7 @@ final class BookDurabilityTests: BookTestCase {
 
     func testAnEditIsShownWhileASaveIsHeldUp() async throws {
         let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let states = Listener(session.durability), gate = Gate { $0 == .recorded }
         await session.setProbe(gate.probe)
         let opened = await session.current.snapshot
@@ -65,7 +65,7 @@ final class BookDurabilityTests: BookTestCase {
         for seed in 1...8 as ClosedRange<UInt64> {
             var dice = Dice(state: seed)
             let folder = try makeBook("\(seed).imageflow")
-            let session = try await open(folder, saving: ManualClock().timed(.onRequest))
+            let session = try await open(folder, saving: ManualClock().timed(.onRequest), outsideChanges: .reportedByHost)
             let gate = Gate(), states = Listener(session.durability)
             // Half of the books are on a volume that cannot exchange two files.
             if seed % 2 == 0 { await session.setWay(.aside) }
@@ -149,7 +149,7 @@ final class BookDurabilityTests: BookTestCase {
                                  (EIO, .saveFailed("Writing x: Input/output error"))] {
             try? FileManager.default.removeItem(at: work.appendingPathComponent("Book.imageflow"))
             let folder = try makeBook(), clock = ManualClock(), before = try contents(folder)
-            let session = try await open(folder, saving: clock.saving)
+            let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
             let states = Listener(session.durability), events = Listener(session.events), attempts = Box(0)
             await session.setProbe { step in
                 if step == .checked { attempts.value += 1 }
@@ -199,7 +199,7 @@ final class BookDurabilityTests: BookTestCase {
     /// A save that can neither end nor be taken back is not safe, and the next one makes it so.
     func testAnInterruptedSaveIsFinishedByTheNextOfItsOwn() async throws {
         let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let states = Listener(session.durability), events = Listener(session.events)
         let opened = await session.current.snapshot.revision
         await session.setProbe { step in
@@ -236,7 +236,7 @@ final class BookDurabilityTests: BookTestCase {
         let source = try makeBook(), folder = URL(fileURLWithPath: try BookFiles.realPath(disk.mount) + "/Book.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: source, to: folder)
         let clock = ManualClock(), before = try contents(folder)
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let states = Listener(session.durability), events = Listener(session.events)
         // Everything but a little.
         let filler = disk.mount + "/filler"
@@ -265,7 +265,7 @@ final class BookDurabilityTests: BookTestCase {
             let source = try makeBook("\(UUID().uuidString).imageflow"), folder = URL(fileURLWithPath: try BookFiles.realPath(disk.mount) + "/Book.imageflow", isDirectory: true)
             try FileManager.default.copyItem(at: source, to: folder)
             let clock = ManualClock()
-            let session = try await open(folder, saving: clock.saving)
+            let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
             let states = Listener(session.durability), events = Listener(session.events), gate = Gate { $0 == step }
             await session.setProbe(gate.probe)
             let edited = try await edit(session, ["project.json": Self.project("Pulled"), "photos.json": "{}"])
@@ -295,7 +295,7 @@ final class BookDurabilityTests: BookTestCase {
 
     func testClosingSavesWhatIsPending() async throws {
         let folder = try makeBook()
-        let session = try await open(folder, saving: ManualClock().saving)
+        let session = try await open(folder, saving: ManualClock().saving, outsideChanges: .reportedByHost)
         let edited = try await edit(session, ["project.json": Self.project("Last"), "texts/intro.md": "Last"])
         let result = await session.close()
         XCTAssertEqual(result, .closed)
@@ -308,7 +308,7 @@ final class BookDurabilityTests: BookTestCase {
 
     func testABookThatCannotBeSavedStaysOpen() async throws {
         let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         await session.setProbe { if $0 == .checked { throw noSpace } }
         try await edit(session, ["texts/intro.md": "Last"])
         var result = await session.close()
@@ -334,7 +334,7 @@ final class BookDurabilityTests: BookTestCase {
 
     func testClosingDoesNotWaitForeverForTheDisk() async throws {
         let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let gate = Gate { $0 == .replaced("photos.json") }, states = Listener(session.durability)
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["project.json": Self.project("Slow"), "photos.json": "{}"])
@@ -363,7 +363,7 @@ final class BookDurabilityTests: BookTestCase {
     /// The user says to drop the edits, or the app has to go. A save that has begun still ends as a whole, and until then nobody else gets the book.
     func testAbandoningABookWhoseDiskDoesNotAnswer() async throws {
         let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let gate = Gate { $0 == .replaced("photos.json") }, states = Listener(session.durability)
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["project.json": Self.project("Begun"), "photos.json": "{}"])

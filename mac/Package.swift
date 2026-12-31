@@ -14,17 +14,18 @@ let package = Package(
             "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowSyncConnection",
             "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowMacViews",
             "ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowWebPages", "ImageFlowLegacyImport"]),
-        // What a future iPad app would share, to build for the iOS simulator as a whole. The list is that of mac/check-ios.mjs.
+        // What a future iPad app would share, to build for the iOS simulator as a whole. This is the list of the portable modules, and the only one:
+        // mac/check-ios.mjs reads it and builds the scheme of this name. Nothing of the Electron app is in it: the Mac adds that (mac/Sources/App/DocumentLaunch+Legacy.swift).
         .library(name: "ImageFlowPortable", targets: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowBookRules", "ImageFlowBookDocument",
             "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
-            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary", "ImageFlowWebPages", "ImageFlowLegacyImport"]),
+            "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPhotosLibrary", "ImageFlowWebPages"]),
     ],
     targets: [
         .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookDocument", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
             "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler", "ImageFlowUI"], path: "Sources/OpenBook"),
         // The pages of a book in WebKit: an iPad has no other engine, and the Mac app shows books with it where the user asks for it.
         .target(name: "ImageFlowWebPages", dependencies: ["ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Sources/WebPages"),
-        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
+        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),
@@ -43,7 +44,7 @@ let package = Package(
         // All that reads what the Electron app left on a Mac. It goes from the app whole (#803).
         .target(name: "ImageFlowLegacyImport", dependencies: ["ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup"], path: "Sources/LegacyImport"),
         .target(name: "ImageFlowBookRules", dependencies: ["ImageFlowBook", "ImageFlowBookCore"], path: "Sources/BookRules"),
-        .target(name: "ImageFlowBookDocument", dependencies: ["ImageFlowBook", "ImageFlowLegacyImport"], path: "Sources/BookDocument"),
+        .target(name: "ImageFlowBookDocument", dependencies: ["ImageFlowBook"], path: "Sources/BookDocument"),
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
         .target(name: "ImageFlowTemplateCompiler", dependencies: ["ImageFlowBookCore"], path: "Sources/TemplateCompiler"),
         .target(name: "ImageFlowBookTemplate", dependencies: ["ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Sources/BookTemplate"),
@@ -52,7 +53,7 @@ let package = Package(
         .target(name: "ImageFlowSync", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Sync", exclude: ["CloudKit"]),
         .target(name: "ImageFlowSyncCloudKit", dependencies: ["ImageFlowSync"], path: "Sources/Sync/CloudKit"),
         .target(name: "ImageFlowSyncSchedule", dependencies: ["ImageFlowSync", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/SyncSchedule"),
-        .target(name: "ImageFlowSyncSetup", dependencies: ["ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowBook"], path: "Sources/SyncSetup"),
+        .target(name: "ImageFlowSyncSetup", dependencies: ["ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowBook", "ImageFlowBookCore"], path: "Sources/SyncSetup"),
         // The one place that chooses iCloud: the settings, their views and the agents' tools are without CloudKit.
         .target(name: "ImageFlowSyncConnection", dependencies: ["ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/SyncConnection"),
         // File by file: a bundle for iOS with a folder of the name Resources cannot be signed.

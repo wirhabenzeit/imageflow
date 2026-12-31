@@ -31,7 +31,7 @@ final class PrecompiledTemplateTests: XCTestCase {
         try Data(#"{"schemaVersion":7,"title":"T","template":{"id":"t","version":"1"},"spreads":[]}"#.utf8).write(to: book.appendingPathComponent("project.json"))
         try Data("{}".utf8).write(to: book.appendingPathComponent("photos.json"))
         try Data("one".utf8).write(to: template.appendingPathComponent("index.tsx"))
-        session = try await BookSession.open(book, locations: BookLocations(books: work.appendingPathComponent("state")), rules: Rules())
+        session = try await BookSession.open(book, locations: BookLocations(books: work.appendingPathComponent("state")), rules: Rules(), outsideChanges: .watched)
     }
     override func tearDown() async throws {
         await session.abandon(within: 5)

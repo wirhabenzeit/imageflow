@@ -16,6 +16,8 @@ export const suites = {
     // One build of the app, of its in-app tests, which sit behind `#if canImport(ImageFlow)`, and of the package's tests, which are then run, several classes at once.
     xcodebuild('ImageFlowApp', '-quiet build-for-testing'),
     xcodebuild('ImageFlow', 'test-without-building'),
+    // What a future iPad app would share still builds without AppKit.
+    'node mac/check-ios.mjs',
     // The helper that agents start is a package of its own, so that the app's package needs no MCP SDK.
     'swift test --package-path mac/AgentHelper',
     // The app with the optimizer that a release is built with.

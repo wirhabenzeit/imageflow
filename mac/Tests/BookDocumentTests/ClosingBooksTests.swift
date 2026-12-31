@@ -206,7 +206,7 @@ final class ClosingBooksTests: XCTestCase {
         try Data(#"{"schemaVersion":1,"title":"Book","template":{"id":"test","version":"1"},"texts":{"a":"texts/a.md"},"spreads":[]}"#.utf8).write(to: book.appendingPathComponent("project.json"))
         try Data("{}".utf8).write(to: book.appendingPathComponent("photos.json"))
         try Data("before".utf8).write(to: book.appendingPathComponent("texts/a.md"))
-        let session = try await BookSession.open(book, locations: BookLocations(books: work.appendingPathComponent("state")), rules: Rules(), saving: .onRequest)
+        let session = try await BookSession.open(book, locations: BookLocations(books: work.appendingPathComponent("state")), rules: Rules(), outsideChanges: .watched, saving: .onRequest)
         do { try await body(book, session) } catch { await session.abandon(); throw error }
         await session.abandon()
     }

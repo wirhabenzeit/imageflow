@@ -11,7 +11,7 @@ final class BookBackgroundTests: BookTestCase {
     func testACrashAtAnyStepOfASaveOfItsOwnLeavesAWholeRevision() async throws {
         for index in BookSaveTests.edits.indices where isFullRun || [2, 4].contains(index) {
             let folder = try makeBook("\(index).imageflow"), id = Self.id, clock = ManualClock()
-            let session = try await open(folder, saving: clock.saving)
+            let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
             let states = Listener(session.durability)
             let crashes = Box<[(save: Int, step: SaveStep, URL, BookLocations)]>([]), saves = Box(0)
             let afterACrash = afterACrash
@@ -47,7 +47,7 @@ final class BookBackgroundTests: BookTestCase {
             XCTAssertGreaterThan(crashes.value.count, 20)
             for (save, step, copy, places) in crashes.value {
                 let there = "\(BookSaveTests.edits[index].name), save \(save), \(step)"
-                let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
+                let reopened = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched)
                 let state = await reopened.current
                 XCTAssertEqual(reopened.openNotices, [], there)
                 let isBefore: Bool
@@ -70,7 +70,7 @@ final class BookBackgroundTests: BookTestCase {
     /// The process ends again while the next launch finishes the save.
     func testACrashWhileASaveIsFinished() async throws {
         let folder = try makeBook(), id = Self.id, clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
+        let session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         let crash = Box<(URL, BookLocations)?>(nil)
         await session.setProbe { [afterACrash] in if $0 == .replaced("texts/intro.md") { crash.value = try afterACrash(of: folder, id: id, number: 0) } }
         let edited = try await edit(session, BookSaveTests.edits[2].files)
@@ -94,7 +94,7 @@ final class BookBackgroundTests: BookTestCase {
         XCTAssertEqual(try saver.recover(), [])
         XCTAssertGreaterThan(again.value.count, 6)
         for (step, copy, places) in again.value {
-            let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
+            let reopened = try await BookSession.open(copy, locations: places, rules: TestRules(), outsideChanges: .watched)
             let documents = await reopened.current.snapshot.documents
             XCTAssertEqual(documents, edited.snapshot.documents, "\(step)")
             await reopened.close()
@@ -105,7 +105,7 @@ final class BookBackgroundTests: BookTestCase {
 
     private struct Race { let session: BookSession, clock: ManualClock, states: Listener<BookDurability>, events: Listener<BookEvent> }
     private func race(_ folder: URL) async throws -> Race {
-        let clock = ManualClock(), session = try await open(folder, saving: clock.saving)
+        let clock = ManualClock(), session = try await open(folder, saving: clock.saving, outsideChanges: .reportedByHost)
         return Race(session: session, clock: clock, states: Listener(session.durability), events: Listener(session.events))
     }
     private func rest(_ race: Race) async throws {
@@ -235,7 +235,7 @@ final class BookBackgroundTests: BookTestCase {
     /// An edit is computed on the book it was made for, although a change from outside is found meanwhile.
     func testAnEditBeingComputedIsNotMixedWithAnOutsideChange() async throws {
         let folder = try makeBook(), rules = HeldRules()
-        let session = try await open(folder, rules: rules, saving: ManualClock().timed(.onRequest))
+        let session = try await open(folder, rules: rules, saving: ManualClock().timed(.onRequest), outsideChanges: .reportedByHost)
         let opened = await session.current.snapshot
         let command = try command([:], append: ["texts/intro.md": "Mine"]), edit = Task { try await session.apply(command, basedOn: opened.revision) }
         _ = try await rules.computing.next()

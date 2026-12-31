@@ -510,7 +510,7 @@ final class FormatTransitionTests: EngineTestCase {
     }
     /// What this Mac knows of the places of a book beside the one it syncs.
     private func places(_ folder: URL, on mac: Mac) async throws -> SourceLocations {
-        let session = try await BookSession.open(folder, locations: mac.locations, rules: mac.rules, saving: .onRequest), known = await session.sourceLocations
+        let session = try await BookSession.open(folder, locations: mac.locations, rules: mac.rules, outsideChanges: .watched, saving: .onRequest), known = await session.sourceLocations
         await session.abandon()
         return known
     }

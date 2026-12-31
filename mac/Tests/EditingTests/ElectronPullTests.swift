@@ -53,10 +53,8 @@ final class ElectronPullTests: XCTestCase {
         func lock() throws -> FolderLock { try FolderLock(FolderIdentity(folder.path), locations) }
         var ownWork: [String] { get throws { (try? FileManager.default.contentsOfDirectory(atPath: locations.books.path).filter { $0.hasPrefix("electron-pull-") }) ?? [] } }
         func open(_ access: BookAccess = .edit, _ rules: (any BookRules)? = nil, here: Bool = false) async throws -> BookSession {
-            var saving = BookSaving.onRequest
-            saving.watches = false
             let rules = try rules ?? SwiftBookRules(template: EditGolden("everything").declarations)
-            return try await BookSession.open(folder, locations: locations, rules: rules, access: access, finishingSyncHere: here, saving: saving)
+            return try await BookSession.open(folder, locations: locations, rules: rules, outsideChanges: .reportedByHost, access: access, finishingSyncHere: here, saving: .onRequest)
         }
     }
 

@@ -281,9 +281,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let copy = work.appendingPathComponent("Unseen/Coast.imageflow", isDirectory: true)
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: one.folder, to: copy)
-        var saving = BookSaving.onRequest
-        saving.watches = false
-        let session = try await BookSession.open(copy, locations: BookLocations(books: work.appendingPathComponent("Unseen/state")), rules: one.rules, saving: saving)
+        let session = try await BookSession.open(copy, locations: BookLocations(books: work.appendingPathComponent("Unseen/state")), rules: one.rules, outsideChanges: .reportedByHost, saving: .onRequest)
         let opening = await app.scheduler.willOpen(copy)
         let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: nil))
         guard case .question(let question)? = await app.scheduler.status(of: id)?.state else { return XCTFail("no question") }
