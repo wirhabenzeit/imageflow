@@ -128,7 +128,7 @@ extension BookWindowController: CanvasDropTarget {
                 guard let planned = try await plan(editing), await editing.commit(planned) else { return }
                 self?.report(planned.label + ".")
                 self?.show(place, unlessLeft: before)
-            } catch is PlacementProblem { editing.refuse("What you dropped was not placed: there is no room for it any more.") } catch { editing.refuse(error.localizedDescription) }
+            } catch let problem as PlacementProblem { editing.refuse(problem.localizedDescription) } catch { editing.refuse(error.localizedDescription) }
         }
     }
     private func show(_ place: DropPlace, unlessLeft before: Int) {

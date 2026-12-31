@@ -67,6 +67,16 @@ extension LiveBook {
         guard let state = destinationState(on: place.sheet, page: page) else { return nil }
         return DestinationSnapshot(sheet: place.sheet, page: page, scope: .wholePage(state))
     }
+    /// Why nothing goes where `expected` was taken; nil if it is as it was.
+    func problem(with expected: DestinationSnapshot) -> PlacementProblem? {
+        if matches(expected) { return nil }
+        let isThere = switch expected.scope {
+        case .wholePage: destinationState(on: expected.sheet, page: expected.page) != nil
+        case .box(let key, _, _): boxContent(of: key, on: expected.sheet, page: expected.page) != nil
+        case .photoSet(let setID, _, _): photoSetItems(of: setID, on: expected.sheet, page: expected.page) != nil
+        }
+        return isThere ? .changed : .noPlace
+    }
     func matches(_ expected: DestinationSnapshot) -> Bool {
         switch expected.scope {
         case .wholePage(let state):
@@ -112,6 +122,8 @@ public enum PlacementProblem: LocalizedError, Equatable {
     case sourcesGone
     /// The book has no such spread any more, or it shows no layout or box there that takes the sources.
     case noPlace
+    /// The place is there, but not as it was when the gesture began: something was entered there since, if only what the page had open.
+    case changed
     /// Why no box and no set has room, without the full stop.
     case noRoom(String)
 
@@ -119,6 +131,7 @@ public enum PlacementProblem: LocalizedError, Equatable {
         switch self {
         case .sourcesGone: "What you wanted to place is no longer there. The book was not changed."
         case .noPlace: "There is no place for this on the spread any more. The book was not changed."
+        case .changed: "Nothing was placed: the place changed just then. Try again."
         case .noRoom(let words): words + "."
         }
     }
@@ -139,7 +152,7 @@ extension BookEditing {
         guard let expected = expecting ?? before.destinationSnapshot(at: destination, sourceCount: sources.count) else { throw PlacementProblem.noPlace }
         if await settlePages() != nil { return nil }
         let (book, snapshot) = try await queue.book()
-        guard book.matches(expected) else { throw PlacementProblem.noPlace }
+        if let problem = book.problem(with: expected) { throw problem }
         guard sources.allSatisfy({ book.lists($0) }) else { throw PlacementProblem.sourcesGone }
         guard let first = sources.first else { throw PlacementProblem.sourcesGone }
         let page = destination.page(in: book)
@@ -162,7 +175,8 @@ extension BookEditing {
         if await settlePages() != nil { return nil }
         let (book, snapshot) = try await queue.book()
         guard book.matches(sourceExpected), book.content(of: ExactString(box), on: from, page: side).source == source.id else { throw PlacementProblem.sourcesGone }
-        guard book.matches(expected), let target = destination.box, book.sheet(destination.sheet) != nil else { throw PlacementProblem.noPlace }
+        if let problem = book.problem(with: expected) { throw problem }
+        guard let target = destination.box, book.sheet(destination.sheet) != nil else { throw PlacementProblem.noPlace }
         let page = destination.page(in: book), there = book.content(of: ExactString(target.id), on: destination.sheet, page: page), isSet = target.kind == .set
         let other = isSet ? nil : there.source.map { title(DroppedSource($0, isPhoto: source.isPhoto)) }
         return PlannedPlacement(destination: destination, revision: snapshot.revision,
@@ -177,7 +191,7 @@ extension BookEditing {
         do {
             let current = try await queue.book().book
             if let sourceExpected = placement.sourceExpected, !current.matches(sourceExpected) { throw PlacementProblem.sourcesGone }
-            guard current.matches(placement.expected) else { throw PlacementProblem.noPlace }
+            if let problem = current.problem(with: placement.expected) { throw problem }
         } catch {
             refuse(error.localizedDescription)
             return false
