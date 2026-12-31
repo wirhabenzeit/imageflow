@@ -7,6 +7,8 @@ import { renderAt, viewerAt } from './origins';
 
 export const editorURL = viewerAt + '/';
 export const renderOrigin = renderAt;
+// What a message to a render frame is addressed to: with the app's, no frame of this page would get any, and a book would never be shown.
+export const renderTarget = renderAt;
 export const thumbsOrigin = renderAt;
 export const renderOrigins: readonly string[] = [renderAt];
 export const isRenderOrigin = (origin: string) => origin === renderAt;
