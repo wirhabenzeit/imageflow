@@ -486,6 +486,25 @@ final class CanvasAndZoomAppTests: AppTestCase {
         await renderer.close()
     }
 
+    /// The cover has other proportions than the spreads, which are known only once it is drawn: until then it stands there like one of them.
+    func testTheCoverStandsInItsOwnProportionsOnceItIsDrawn() async throws {
+        let book = try await settledBook(), document = book.canvas.document
+        func check(_ what: String) throws {
+            for (item, frame) in zip(document.sheets, document.sheetFrames) { XCTAssertEqual(frame.width / frame.height, item.aspectRatio, accuracy: 0.01, what) }
+            XCTAssertEqual(book.editorContainer?.frame, try book.expectedEditorFrame(for: XCTUnwrap(book.active)), what)
+        }
+        try check("Opened")
+        // As a cover whose preview in the cache is out of date. This one is nearly like a spread, unlike one with flaps.
+        document.sheets[0] = SheetItem(url: document.sheets[0].url, placeholderSize: CGSize(width: 2400, height: 800))
+        book.canvas.updateDocumentLayout(preservingViewport: true)
+        XCTAssertEqual(document.sheetFrames[0].width / document.sheetFrames[0].height, 3, accuracy: 0.01)
+        let middle = document.visibleRect.midY - document.sheetFrames[1].minY
+        try book.beginPreviewPass(book.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
+        try await wait(for: "the cover") { document.sheets[0].isReadable && book.previewTask == nil }
+        try check("Drawn")
+        XCTAssertEqual(document.visibleRect.midY - document.sheetFrames[1].minY, middle, accuracy: 2, "What is looked at stays where it is")
+    }
+
     /// Twice the print size is far more than 4 times the fit in a small window, and only a small part of the sheet is in view.
     func testTheLiveSheetIsPaintedAtTheLargestZoomOfASmallWindow() async throws {
         let book = try await settledBook()
