@@ -1,9 +1,8 @@
 import { resolve } from 'node:path';
 
-export function macBuildOptions({ env = process.env, arch = process.arch, hostArch = process.arch, release = false } = {}) {
+/** What the variables of docs/signing.md say, for mac/sign.mjs and mac/release.mjs. The app is for Apple silicon alone (mac/Config/Base.xcconfig). */
+export function macBuildOptions({ env = process.env, release = false } = {}) {
   const value = (name) => env[name]?.trim() || undefined;
-  if (!['arm64', 'x64'].includes(arch)) throw new Error('Supported Mac architectures are arm64 and x64.');
-  if (arch !== hostArch) throw new Error('Build on a ' + arch + ' Mac so esbuild and sharp match the target architecture.');
   const identity = value('APPLE_SIGNING_IDENTITY');
   if (identity && !identity.startsWith('Developer ID Application:')) {
     throw new Error('APPLE_SIGNING_IDENTITY must name a Developer ID Application certificate.');
@@ -24,5 +23,5 @@ export function macBuildOptions({ env = process.env, arch = process.arch, hostAr
   // The Developer ID provisioning profile that lets the app use iCloud (#292); optional, and only with an identity.
   const provisioningProfile = value('APPLE_PROVISIONING_PROFILE');
   if (provisioningProfile && !identity) throw new Error('APPLE_PROVISIONING_PROFILE needs APPLE_SIGNING_IDENTITY: an ad-hoc build cannot use iCloud.');
-  return { arch, identity, keychain: value('APPLE_SIGNING_KEYCHAIN'), ...(provisioningProfile ? { provisioningProfile: resolve(provisioningProfile) } : {}), notarization };
+  return { identity, keychain: value('APPLE_SIGNING_KEYCHAIN'), ...(provisioningProfile ? { provisioningProfile: resolve(provisioningProfile) } : {}), notarization };
 }

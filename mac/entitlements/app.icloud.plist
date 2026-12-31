@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The app itself in a build with the Developer ID provisioning profile embedded (docs/signing.md): as app.plist, plus iCloud (CloudKit, Production) and push for sync, as
-  resources/entitlements.icloud.mac.plist has them for the Electron app. Only with the profile: a Developer ID app that claims these without one is killed at launch.
+  The app itself in a build with the Developer ID provisioning profile embedded (docs/signing.md): as app.plist, plus iCloud (CloudKit, Production) and push for sync.
+  mac/sign.mjs (`expectedEntitlements`) expects exactly these. Only with the profile: a Developer ID app that claims these without one is killed at launch.
 -->
 <plist version="1.0">
   <dict>

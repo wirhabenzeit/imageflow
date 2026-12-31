@@ -36,7 +36,7 @@ test('a pull request needs the Swift tests exactly when the Swift package, or wh
   }
   assert.equal(swiftRelevant(['src/main.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   // The job compiles the app too, which these decide.
-  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/check-ios.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
+  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/check-ios.mjs', 'mac/web/build.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
 });
 
@@ -65,6 +65,18 @@ test('hosted Macs test a version commit, or what is started by hand, and nothing
   assert.deepEqual(Object.keys(on), ['push', 'workflow_dispatch']);
   // One Mac for a version commit.
   assert.deepEqual(Object.entries(jobs).map(([name, job]) => [name, (job as { 'runs-on': string })['runs-on']]), [['version', 'ubuntu-latest'], ['packaged', 'macos-latest']]);
+});
+
+test('a cache has only folders that something builds into', async () => {
+  // Of mac/bundle.sh, and of `swift test` in scripts/mac-suites.mjs. Xcode builds the package and the app in .build/xcode, never in mac/.build.
+  const built = ['.build/cef', '.build/sparkle', '.build/mac-agent-helper', 'mac/AgentHelper/.build'], bundle = await readFile('mac/bundle.sh', 'utf8'), suites = await readFile('scripts/mac-suites.mjs', 'utf8');
+  for (const folder of built.slice(0, 3)) assert.ok(bundle.includes(folder), folder);
+  assert.ok(suites.includes('swift test --package-path mac/AgentHelper'));
+  for (const file of await readdir('.github/workflows')) {
+    for (const job of Object.values(parse(await readFile('.github/workflows/' + file, 'utf8')).jobs) as { steps?: { uses?: string; with?: { path: string } }[] }[]) {
+      for (const { with: options } of (job.steps ?? []).filter(({ uses }) => uses?.startsWith('actions/cache@'))) for (const path of options!.path.trim().split('\n')) assert.ok(built.includes(path), file + ': ' + path);
+    }
+  }
 });
 
 test('the packaged app is built for a push that changes the version, and when that cannot be told', async () => {

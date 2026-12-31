@@ -7,6 +7,8 @@ out/
 .imageflow-sdk/
 site/.vitepress/dist/
 site/.vitepress/cache/
-mac/web/presentation-bridge.generated.*
-mac/web/sheet-editor.generated.*
 xcuserdata/
+# What builds up to 1.2.0 left here. Nothing writes them any more, but a checkout may still have them.
+mac/web/presentation-bridge.generated.js
+mac/web/sheet-editor.generated.js
+mac/web/sheet-editor.generated.css

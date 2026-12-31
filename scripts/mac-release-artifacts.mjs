@@ -7,25 +7,24 @@ import { createMacDmg } from './mac-dmg.mjs';
 import { run, verifyMacVersion, verifyNotarization } from './verify-mac-signing.mjs';
 
 export async function prepareMacRelease({ root, notarization, paths }) {
-  // Clear stale release names before a rebuild or notarization attempt can fail.
+  // Clear stale release names before an attempt to notarize can fail.
   await Promise.all(Object.values(paths).map((path) => rm(path, { force: true })));
   if (!notarization.keychainProfile) await access(notarization.appleApiKey, constants.R_OK);
   await Promise.all([mkdir(join(root, 'out'), { recursive: true }), mkdir(join(root, '.build'), { recursive: true })]);
   return { ...paths, work: await mkdtemp(join(root, '.build/dmg-')) };
 }
 
-/** `notarize`, `verify` and `paths` are those of mac/release.mjs. */
-export async function notarizeMacRelease({ verify, ...options }, build) {
-  const { identity, version, notarize, notarization } = options;
+/** `app` is signed already. `notarize`, `verify` and `paths` are those of mac/release.mjs. */
+export async function notarizeMacRelease({ verify, ...options }) {
+  const { app, identity, version, notarize, notarization } = options;
   const prepared = await prepareMacRelease(options);
   try {
-    const app = build ? await build() : options.app;
     await verifyMacVersion(app, version);
     await verify(app, identity);
     console.log('Submitting the signed app for notarization…');
     await notarize({ appPath: app, ...notarization });
     await verifyNotarization(app, true);
-    return await macReleaseArtifacts({ ...options, app }, prepared);
+    return await macReleaseArtifacts(options, prepared);
   } finally {
     await rm(prepared.work, { recursive: true, force: true });
   }

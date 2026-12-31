@@ -29,17 +29,16 @@ jobs:
           node-version: '22.x'
           cache: npm
       - run: npm ci
-      - name: Cache the Swift build
+      # As mac/bundle.sh builds it for the app, which the tests need whole. Xcode has the rest in .build/xcode, which is not kept: it builds anew after a checkout.
+      - name: Cache the agent helper
         uses: actions/cache@v5
         with:
-          path: |
-            mac/.build
-            mac/AgentHelper/.build
-          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          path: .build/mac-agent-helper
+          key: ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
           # Also the build of another version of the packages: SwiftPM builds again what differs.
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
-            ${{ runner.os }}-${{ runner.arch }}-swift-
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-
       - name: Cache CEF and Sparkle
         uses: actions/cache@v5
         with:

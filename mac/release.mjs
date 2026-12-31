@@ -1,6 +1,6 @@
 // Makes the disk image and the ZIP of the signed release app (mac/build.sh --release, then mac/sign.mjs), with the names by which the feed of the native app
 // (src/update-feed.ts) finds them. mac/sign-update.mjs then signs the ZIP for updates.
-//   node mac/release.mjs              notarizes the app and the image, and writes both files into out/. Needs the variables of the Electron release: APPLE_SIGNING_IDENTITY, and
+//   node mac/release.mjs              notarizes the app and the image, and writes both files into out/. Needs APPLE_SIGNING_IDENTITY, and
 //                                     APPLE_NOTARY_PROFILE or APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER (docs/signing.md)
 //   node mac/release.mjs --rehearsal  neither notarizes nor sends anything: all of the app as it is, into .build/mac-release/rehearsal/
 // It uses Node and the tools of macOS and Xcode, and no npm package: the job that has the credentials installs none (tests/sign-update.test.ts).
@@ -60,7 +60,7 @@ if (values.rehearsal) {
   signForUpdates(join(place, 'out'));
   console.log('Not notarized, for trying only:\n' + zip + '\n' + dmg);
 } else {
-  const options = macBuildOptions({ release: true, arch: 'arm64' });
+  const options = macBuildOptions({ release: true });
   // Before anything is sent to Apple: with another key the release is of no use.
   const publicKey = (await run('plutil', ['-extract', 'SUPublicEDKey', 'raw', join(releaseApp, 'Contents/Info.plist')])).stdout.trim();
   if (key.SPARKLE_ED_PRIVATE_KEY && publicKeyOf(updatePrivateKey(key)) !== publicKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');

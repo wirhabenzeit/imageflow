@@ -13,17 +13,20 @@ case "${1:-}" in
 esac
 xcode="$PWD/.build/xcode"
 mkdir -p "$xcode" "$out"
-# One build at a time, to the last step: a second one waits, and then finds the bundle whole. The script phases fill it anew each time.
+# One build of a kind at a time, to the last step: a second one waits, and then finds the bundle whole. The script phases fill it anew each time. The two kinds may be built at the
+# same time: each has its own DerivedData, with the pages and the key that go into its bundle, and mac/bundle.sh has locks for what they share.
 if [[ -z "${IMAGEFLOW_BUILD_LOCKED:-}" ]]; then
-  IMAGEFLOW_BUILD_LOCKED=1 exec /usr/bin/lockf -k "$xcode/build.lock" bash mac/build.sh "$@"
+  IMAGEFLOW_BUILD_LOCKED=1 exec /usr/bin/lockf -k "$xcode/build-$kind.lock" bash mac/build.sh "$@"
 fi
 node mac/update-key.mjs check "$kind"
 # Each configuration has a folder of its own: in one, Xcode removes the modules of the other with every change of configuration.
 derived="$xcode/$kind" log="$xcode/build-$kind.log"
-# SPARKLE_ED_PUBLIC_KEY is a throwaway key of a rehearsal (mac/update-key.mjs). The script phases read it from a file, and only for the time of this build: as a build setting
-# it would compile every module anew whenever it changes.
-trap 'rm -f "$xcode/update-key"' EXIT
-if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then printf %s "$SPARKLE_ED_PUBLIC_KEY" > "$xcode/update-key"; else rm -f "$xcode/update-key"; fi
+# SPARKLE_ED_PUBLIC_KEY is a throwaway key of a rehearsal (mac/update-key.mjs). The script phase reads it from a file of this DerivedData and configuration, which no other build
+# reads, and only for the time of this build: as a build setting it would compile every module anew whenever it changes.
+key="$derived/update-key-$configuration"
+mkdir -p "$derived"
+trap 'rm -f "$key"' EXIT
+if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then printf %s "$SPARKLE_ED_PUBLIC_KEY" > "$key"; else rm -f "$key"; fi
 # IMAGEFLOW_RELEASE: the project sets it for the app's own sources, and this for the package's modules too, whose code for checks (the fake Photos library) a release is
 # without; mac/checks/release.mjs looks for it in the program.
 # ARCHS: the project's own setting does not reach the package, whose modules would be compiled for Intel too.

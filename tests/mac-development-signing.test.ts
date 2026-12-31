@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { developmentDocuments, developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, signatureKind, signatureLine, verifyDocuments } = await load('mac/sign.mjs');
+const { developmentDocuments, developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, expectedEntitlements, signatureKind, signatureLine, verifyDocuments, verifyIdentity, verifyUpdateKeys } = await load('mac/sign.mjs');
+const { identity } = await load('mac/identity.mjs');
+const { releasePublicKey, throwawayKey } = await load('mac/update-key.mjs');
 const { macBuildOptions } = await load('scripts/mac-build-options.mjs');
 const { withMacCredentials } = await load('scripts/mac-credentials.mjs');
 
@@ -46,13 +48,49 @@ test('only the app claims iCloud, and only an ad-hoc signature turns off library
   assert.deepEqual([await entitlementsFor(service, { isAdHoc: true }), await entitlementsFor(tool, { isAdHoc: true })], [{ [library]: true }, {}]);
 });
 
+test('an entitlement that is added, lost or changed in mac/entitlements stops the signing and the verification', async () => {
+  const files = (await readdir(resolve('mac/entitlements'))).map((name) => name.replace(/\.plist$/, ''));
+  assert.deepEqual(files.sort(), Object.keys(expectedEntitlements).sort());
+  for (const name of files) assert.deepEqual(await readPlist(resolve('mac/entitlements', name + '.plist')), expectedEntitlements[name], name);
+  const icloud = expectedEntitlements['app.icloud'], { [push]: _, ...lost } = icloud;
+  for (const wrong of [{ ...icloud, 'com.apple.security.cs.allow-jit': true }, lost, { ...icloud, [environment]: 'Development' }, { ...icloud, 'com.apple.application-identifier': 'DX96FWY9AX.other' }]) {
+    await assert.rejects(entitlementsWith(app, { icloud: true }, async () => wrong), /does not have exactly the entitlements/);
+  }
+  await assert.rejects(entitlementsWith({ entitlements: 'jit' }, {}, async () => ({})), /jit\.plist/);
+});
+
+test('a release is ImageFlow of its own team, and all that is in it belongs to it', async () => {
+  const version = '1.2.0', info = { ...identity('release', version), NSPhotoLibraryUsageDescription: 'x' }, own = 'DX96FWY9AX';
+  const part = (name: string, wanted: string, changes: object = {}, signedAs = wanted) => ({ name, wanted, signedAs, info: { CFBundleIdentifier: wanted, CFBundleShortVersionString: version, CFBundleVersion: info.CFBundleVersion, ...changes } });
+  const parts = [part('the app', bundleId), part('a helper', bundleId + '.helper')], check = (changes: object = {}, as: object = {}) => verifyIdentity({ info, parts, ...changes }, { kind: 'release', team: own, ...as });
+  check();
+  assert.throws(() => check({}, { team }), /signed by the team DX96FWY9AX, not by TEAM123456/);
+  for (const changes of [{ CFBundleIdentifier: bundleId + '.native' }, { CFBundleVersion: '1' }, { CFBundleDocumentTypes: undefined }, { UTImportedTypeDeclarations: [] }]) assert.throws(() => check({ info: { ...info, ...changes }, parts: [] }), /Not what a release/);
+  for (const kind of ['release', 'development', 'adhoc']) {
+    assert.throws(() => check({ parts: [part('a helper', bundleId + '.helper', { CFBundleIdentifier: 'other.helper' })] }, { kind }), /Another bundle ID/);
+    assert.throws(() => check({ parts: [part('a helper', bundleId + '.helper', {}, 'other')] }, { kind }), /Signed under another ID/);
+    assert.throws(() => check({ parts: [part('a helper', bundleId + '.helper', { CFBundleVersion: '9' })] }, { kind }), /Another version/);
+  }
+});
+
+test('a release has the key of the updates that is committed, and no app one that is no key', () => {
+  const settings = { SURequireSignedFeed: true, SUSignedFeedFailureExpirationInterval: 0, SURequireFeedBundleIdentifier: true, SUVerifyUpdateBeforeExtraction: true, SUAllowsKeyRotationBeforeExtraction: false,
+    SUEnableAutomaticChecks: false, SUAllowsAutomaticUpdates: false, SUAllowsPackageUpdates: false };
+  const throwaway = { ...settings, SUPublicEDKey: throwawayKey().publicKey };
+  verifyUpdateKeys({ ...settings, SUPublicEDKey: releasePublicKey }, true);
+  verifyUpdateKeys(throwaway, false);
+  assert.throws(() => verifyUpdateKeys(throwaway, true), /another public key/);
+  assert.throws(() => verifyUpdateKeys({ ...settings, SUPublicEDKey: 'c2hvcnQ=' }, false), /5 bytes/);
+  assert.throws(() => verifyUpdateKeys({ ...throwaway, SURequireSignedFeed: false }, false), /settings of Sparkle/);
+});
+
 test('each mode takes only its own kind of certificate, and development needs the profile', () => {
   const env = { APPLE_SIGNING_IDENTITY: development, APPLE_PROVISIONING_PROFILE: '/p.provisionprofile' };
   assert.deepEqual(developmentOptions(env), { identity: development, keychain: undefined, provisioningProfile: '/p.provisionprofile', development: true });
   assert.throws(() => developmentOptions({ ...env, APPLE_SIGNING_IDENTITY: release }), /Apple Development certificate/);
   assert.throws(() => developmentOptions({}), /Apple Development certificate/);
   assert.throws(() => developmentOptions({ ...env, APPLE_PROVISIONING_PROFILE: ' ' }), /APPLE_PROVISIONING_PROFILE/);
-  assert.throws(() => macBuildOptions({ env, arch: 'arm64', hostArch: 'arm64' }), /Developer ID Application/);
+  assert.throws(() => macBuildOptions({ env }), /Developer ID Application/);
 });
 
 // As `codesign --display --verbose=4` prints it.

@@ -17,7 +17,7 @@ ImageFlow includes Photobook, Wall calendar and Typography templates. Each `.ima
 
 ## Install
 
-ImageFlow runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
+ImageFlow 1.2 runs on Macs with Apple silicon and macOS 15 or later. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**. On macOS 13 or 14, use [ImageFlow 1.1](https://github.com/wirhabenzeit/imageflow/releases/tag/v1.1.0), the last version for them.
 
 See [Getting started](https://imageflow.uk/guide/getting-started) for your first book and [updates](https://imageflow.uk/guide/getting-started#updates) for automatic updates and Stable/Beta channels. Open only books and templates you trust: templates run code.
 
@@ -27,7 +27,7 @@ Use Node.js 22.20+ or 24.12+ on macOS.
 
 ```sh
 npm ci
-npm run build          # the pages the app embeds, and the type checks of the app, the templates and the API examples
+npm run build          # the type checks of the pages the app embeds, of the app, the templates and the API examples
 npm run start:mac      # builds the app and opens it with a copy of the Photobook starter
 ```
 

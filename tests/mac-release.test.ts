@@ -41,11 +41,9 @@ test('a release prepares its workspace on a clean checkout and removes only stal
     await assert.rejects(access(zip), { code: 'ENOENT' });
     await assert.rejects(access(dmg), { code: 'ENOENT' });
     await rm(prepared.work, { recursive: true });
-    let builds = 0;
-    await assert.rejects(notarizeMacRelease({ root, version: '1.2.3', paths: { zip, dmg }, notarization: { appleApiKey: key } }, async () => {
-      builds++; throw new Error('test build failed');
-    }), /test build failed/);
-    assert.equal(builds, 1);
+    // Without an app nothing is sent to Apple, and no workspace is left.
+    await assert.rejects(notarizeMacRelease({ root, app: join(root, 'None.app'), version: '1.2.3', paths: { zip, dmg }, notarization: { appleApiKey: key },
+      verify: () => assert.fail('verified'), notarize: () => assert.fail('notarized') }), (error) => error.code !== 'ERR_ASSERTION');
     assert.deepEqual(await readdir(join(root, '.build')), []);
   } finally { await rm(root, { recursive: true, force: true }); }
 `));

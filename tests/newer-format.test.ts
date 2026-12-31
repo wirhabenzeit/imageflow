@@ -7,7 +7,7 @@ import { NewerSyncFormatError } from '../src/sync-snapshot';
 import { unsupportedBookMessage } from '../src/project';
 
 // What ImageFlow 1.1 says of a book that 1.2 saved or synced (issue 802). 1.1 is the last release for macOS 13 and 14
-// and for Intel Macs, so "Update ImageFlow" is right only where 1.2 runs. These are the texts a user reads; a change
+// (and was published for Apple silicon alone), so "Update ImageFlow" is right only where 1.2 runs. These are the texts a user reads; a change
 // to one of them is a change to the bridge, which cannot be reworded on a Mac once it is the last release there.
 const needs = 'which needs macOS 15 or later on a Mac with Apple silicon';
 

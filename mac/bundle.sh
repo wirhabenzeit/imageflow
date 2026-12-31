@@ -22,12 +22,14 @@ generated() {
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 }
-# What the editor page runs (mac/web). Of `bundle` and not of `sdk`: only the app's own target has IMAGEFLOW_CONFIGURATION, and a release has no handle for checks in the page.
-web_code() {
+# All that the pages load (mac/web/build.mjs), into the scratch folder, which is of this target and configuration alone: a build that runs at the same time, or `npm run build`, has its own.
+# Of `bundle` and not of `sdk`: only the app's own target has IMAGEFLOW_CONFIGURATION, and a release has no handle for checks in the page.
+web_pages() {
+  # $1 scratch folder
   local options=()
   if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then options=(--release); fi
-  if [[ ! -d node_modules/esbuild ]]; then lacks "mac/bundle.sh: the code of the editor page is not built anew (no node_modules/esbuild; run npm ci)"; return; fi
-  node mac/web/build.mjs ${options[@]+"${options[@]}"}
+  if [[ ! -d node_modules/esbuild || ! -d node_modules/vite ]]; then rm -rf "$1/editor"; lacks "mac/bundle.sh: the pages of the app are not built (no node_modules; run npm ci)"; return; fi
+  node mac/web/build.mjs --out "$1/editor" ${options[@]+"${options[@]}"}
 }
 # The program that compiles templates (mac/Sources/TemplateCompiler), as npm ci installed it: the binary the Electron app ships too.
 # The Swift side speaks the protocol of one version of it, so another one is not put into the app.
@@ -62,17 +64,13 @@ type_checker() {
   # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateCompiler/AuthoringSDK.swift).
   for folder in @types/react csstype; do cp -R "node_modules/$folder/" "$types/${folder##*/}"; done
 }
-# The render frames and the presentation (src/main.tsx), in which the app runs templates (mac/Sources/OpenBook/TemplatePages.swift). A copy, so that the app has it wherever it is.
+# The render frames and the presentation (src/main.tsx), in which the app runs templates (mac/Sources/OpenBook/TemplatePages.swift), the page of the sheet that is edited, and what connects
+# the presentation to the app (mac/Sources/BookPages/EditorPage.swift). Exactly what `web_pages` made, in a copy, so that the app has it wherever it is.
 editor_app() {
-  # $1 Contents folder
+  # $1 Contents folder, $2 scratch folder
   rm -rf "$1/Resources/editor"
-  if [[ ! -f dist/index.html ]]; then lacks "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)"; return; fi
-  mkdir -p "$1/Resources/editor"
-  cp -R dist/index.html dist/assets "$1/Resources/editor"
-  # The page of the sheet that is edited, and what connects the presentation to the app (mac/Sources/BookPages/EditorPage.swift).
-  cp mac/web/sheet-editor.generated.js "$1/Resources/editor/sheet-editor.js"
-  cp mac/web/sheet-editor.generated.css "$1/Resources/editor/sheet-editor.css"
-  cp mac/web/presentation-bridge.generated.js "$1/Resources/editor/presentation-bridge.js"
+  if [[ ! -f "$2/editor/index.html" ]]; then lacks "mac/bundle.sh: the app has no editor"; return; fi
+  cp -R "$2/editor" "$1/Resources/editor"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/OpenBook/BookSites.swift).
 own_templates() {
@@ -269,11 +267,12 @@ bundle() {
   template_compiler "$1"
   type_checker "$1"
   lightroom_plugin "$1"
-  web_code
-  editor_app "$1"
+  web_pages "$2"
+  editor_app "$1" "$2"
   own_templates "$1"
   starters "$1"
-  agent_helper "$1"
+  # Its package is built in one folder for all configurations, as it is the same program in each: one build at a time, until what the app gets is copied.
+  /usr/bin/lockf -k .build/agent-helper.lock bash mac/bundle.sh agent-helper "$1"
   sparkle_framework "$1" "$2"
   acknowledgements "$1"
   helpers "$1" "$2" "$3"
@@ -287,8 +286,12 @@ bundle() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if ! command -v node >/dev/null; then echo "mac/bundle.sh: no node in $PATH. Install it with Homebrew or nvm, or add its folder to PATH in ~/.zprofile" >&2; exit 1; fi
   case "${1:-}" in
-    sdk) generated; cef_sdk; sparkle_sdk ;;
-    bundle) bundle "$2" "$3" "$4" ;;
+    # One at a time: builds of several configurations share what is downloaded, and none may find it half unpacked.
+    sdk) generated; mkdir -p .build; /usr/bin/lockf -k .build/sdks.lock bash mac/bundle.sh fetch-sdks ;;
+    bundle) mkdir -p .build; bundle "$2" "$3" "$4" ;;
+    # For this script alone, which holds the lock.
+    fetch-sdks) cef_sdk; sparkle_sdk ;;
+    agent-helper) agent_helper "$2" ;;
     *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH HELPER" >&2; exit 2 ;;
   esac
 fi

@@ -5,7 +5,7 @@
 //                                       with an Apple Development certificate and iCloud's Development environment, for trying sync on the Macs that the provisioning
 //                                       profile lists (docs/development/icloud-sync-test.md). Never for users: mac/release.mjs refuses such an app. APP may be the
 //                                       development build (.build/mac/ImageFlow.app), which has an ID and a profile of its own and keeps its documents
-// The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE as for the Electron app (scripts/mac-build-options.mjs).
+// The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE (scripts/mac-build-options.mjs).
 // It has to be a Developer ID, or with --development an Apple Development one, which then needs the profile too: neither is taken for the other.
 // Without it the signature is ad hoc: for trying the hardened runtime on this Mac, never for users. No identity is looked for.
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { bundleId } from '../scripts/mac-identity.mjs';
 import { findIdentity } from '../scripts/mac-signing-identity.mjs';
-import { helperSuffixes, setKeys, developmentId } from './identity.mjs';
+import { developmentId, helperId, helperSuffixes, identity as identityOf, setKeys, thumbnailExtension, thumbnailExtensionId } from './identity.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -27,6 +27,32 @@ export const releaseApp = join(root, '.build/mac-release/ImageFlow.app');
 const framework = 'Contents/Frameworks/Chromium Embedded Framework.framework';
 const plist = (name) => join(root, 'mac/entitlements', name + '.plist');
 const libraryValidation = 'com.apple.security.cs.disable-library-validation';
+
+/** The team of the App ID: that of every released ImageFlow. Squirrel and Sparkle take no update of another one, and iCloud's container is this team's. */
+export const releaseTeam = 'DX96FWY9AX';
+/**
+ * All that each file of mac/entitlements says, a second time and on purpose: signing and verifying read the files, so an entitlement that is added, lost or changed there would
+ * otherwise go unnoticed. With another ID the app would be killed at launch, or see another container; the app itself compiles nothing at run time, so it has no JIT.
+ */
+export const expectedEntitlements = {
+  app: { 'com.apple.security.personal-information.photos-library': true },
+  'app.icloud': {
+    'com.apple.security.personal-information.photos-library': true,
+    'com.apple.application-identifier': releaseTeam + '.' + bundleId, 'com.apple.developer.team-identifier': releaseTeam,
+    'com.apple.developer.icloud-container-identifiers': ['iCloud.' + bundleId], 'com.apple.developer.icloud-services': ['CloudKit'],
+    'com.apple.developer.icloud-container-environment': 'Production', 'com.apple.developer.aps-environment': 'production',
+  },
+  jit: { 'com.apple.security.cs.allow-jit': true },
+  'thumbnail-extension': { 'com.apple.security.app-sandbox': true },
+};
+/** Throws unless every file of mac/entitlements says what is expected of it, whether this app gets it or not. */
+const verifyEntitlementFiles = () => Promise.all(Object.keys(expectedEntitlements).map((name) => entitlementFile(name)));
+/** What a file of mac/entitlements says. Throws unless that is what is expected of it. */
+export async function entitlementFile(name, read = plistIn) {
+  const found = await read(plist(name));
+  assert.deepEqual(found, expectedEntitlements[name], 'mac/entitlements/' + name + '.plist does not have exactly the entitlements that mac/sign.mjs expects.');
+  return found;
+}
 
 /** Every program and library of the bundle by what it is: its entitlements, and why. A Mach-O file that is not here fails the signing, so none is added without a decision. */
 const known = [
@@ -92,8 +118,8 @@ export const developmentEntitlements = (release, id = bundleId) => ({
 
 
 /** Those that a program gets. No get-task-allow for development either: it only lets a debugger attach, and CloudKit works without. `read`: tests run where there is no plutil. */
-export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development, id } = {}, read = entitlementsIn) {
-  let own = entitlements ? await read(plist(entitlements === 'app' && icloud ? 'app.icloud' : entitlements)) : {};
+export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development, id } = {}, read = plistIn) {
+  let own = entitlements ? await entitlementFile(entitlements === 'app' && icloud ? 'app.icloud' : entitlements, read) : {};
   if (entitlements === 'app' && development) own = developmentEntitlements(own, id);
   // An ad-hoc signature has no team, so the hardened runtime takes the framework for a stranger's. With a certificate, of either kind, both have the same one.
   return isAdHoc && loadsChromium ? { ...own, [libraryValidation]: true } : own;
@@ -145,25 +171,48 @@ export function developmentProfileProblem(profile, entitlements, { team, bundleI
   return missing.length ? 'The provisioning profile does not grant ' + missing.map((key) => key + ' = ' + list(entitlements[key]).join(', ')).join('; ') + '.' : undefined;
 }
 
+/**
+ * Throws unless the app and all that is in it say to be one app: its helpers and its extension have IDs of its own, its version, and the ID that their signature names. One with a
+ * Developer ID has to be ImageFlow, of its team, with all that a release says of itself. `parts`: `{ name, info, wanted, signedAs }` of each bundle.
+ */
+export function verifyIdentity({ info, parts }, { kind, team }) {
+  for (const { name, info: own, wanted, signedAs } of parts) {
+    assert.equal(own.CFBundleIdentifier, wanted, 'Another bundle ID than belongs to the app: ' + name);
+    assert.equal(signedAs, wanted, 'Signed under another ID: ' + name);
+    assert.deepEqual([own.CFBundleShortVersionString, own.CFBundleVersion], [info.CFBundleShortVersionString, info.CFBundleVersion], 'Another version than the app: ' + name);
+  }
+  if (kind !== 'release') return;
+  assert.equal(team, releaseTeam, 'A release is signed by the team ' + releaseTeam + ', not by ' + team + '.');
+  for (const [key, value] of Object.entries(identityOf('release', info.CFBundleShortVersionString))) assert.deepEqual(info[key], value, 'Not what a release of ImageFlow has in Info.plist: ' + key);
+}
+async function identityParts(app, info) {
+  const id = info.CFBundleIdentifier, bundles = [['', id], ...helperSuffixes.map((suffix) => ['Contents/Frameworks/ImageFlow Helper' + suffix + '.app', helperId(id, suffix)]), ['Contents/' + thumbnailExtension, thumbnailExtensionId(id)]];
+  return Promise.all(bundles.map(async ([name, wanted]) => ({ name: name || 'the app', wanted, info: await plistIn(join(app, name, 'Contents/Info.plist')),
+    signedAs: /^Identifier=(.+)$/m.exec((await run('codesign', ['--display', '--verbose=4', join(app, name)])).stderr)?.[1] })));
+}
+
+/** All programs and entitlements are checked before anything of the app is changed or signed. */
 export async function signApp(app, { identity, keychain, provisioningProfile, development } = {}) {
-  const signer = identity ? await findIdentity(identity, keychain) : '-';
+  const signer = identity ? await findIdentity(identity, keychain) : '-', profile = identity ? provisioningProfile : undefined;
+  await verifyEntitlementFiles();
+  const plistFile = join(app, 'Contents/Info.plist'), about = await plistIn(plistFile), id = about.CFBundleIdentifier, plan = [];
+  for (const one of await programs(app)) plan.push({ target: one.target, wanted: await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development, id }) });
   const work = await mkdtemp(join(tmpdir(), 'imageflow-sign-')), embedded = join(app, 'Contents/embedded.provisionprofile');
   try {
     await rm(embedded, { force: true });
-    const profile = identity ? provisioningProfile : undefined;
     if (profile) await copyFile(profile, embedded);
-    const plistFile = join(app, 'Contents/Info.plist'), about = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', plistFile])).stdout), id = about.CFBundleIdentifier;
     if (development && id !== developmentId) setKeys(plistFile, developmentDocuments(about));
-    for (const one of await programs(app)) {
-      const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development, id }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
+    for (const { target, wanted } of plan) {
+      const file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
       if (file) await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify(wanted) });
       // Only what Apple notarizes needs a timestamp from its server.
       await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity && !development ? '--timestamp' : '--timestamp=none',
-        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), one.target]);
+        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), target]);
     }
   } finally { await rm(work, { recursive: true, force: true }); }
 }
-const entitlementsIn = async (file) => JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout);
+/** What a property list has. */
+const plistIn = async (file) => JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout);
 /** Those of a signed file; none is {}. */
 export async function entitlementsOf(target) {
   const { stdout } = await run('codesign', ['--display', '--entitlements', '-', '--xml', target]);
@@ -175,6 +224,7 @@ export async function entitlementsOf(target) {
  * `development` says that one is wanted, so nothing that releases an app takes it. Returns a line for each program.
  */
 export async function verifyApp(app, { identity, icloud, development } = {}) {
+  await verifyEntitlementFiles();
   await run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   const details = async (path) => (await run('codesign', ['--display', '--verbose=4', path])).stderr;
   const main = await details(app), kind = signatureKind(main, development), isAdHoc = kind === 'adhoc', team = isAdHoc ? undefined : /^TeamIdentifier=(.+)$/m.exec(main)?.[1];
@@ -199,6 +249,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
     report.push({ name: one.name, entitlements: Object.keys(has), why: one.library ? 'a library' : one.why });
   }
   const { stdout } = await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]), info = JSON.parse(stdout);
+  verifyIdentity({ info, parts: await identityParts(app, info) }, { kind, team });
   // One signed for development never looks for updates (`UpdateLocation.team`), so any key will do.
   verifyUpdateKeys(info, kind === 'release');
   verifyDocuments(info, development);
@@ -223,10 +274,11 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
 }
 
 /** Throws unless Sparkle takes only feeds and archives that the key of the updates has signed. With a Developer ID that has to be the owner's: an app with another one never gets an update. */
-function verifyUpdateKeys(info, isRelease) {
+export function verifyUpdateKeys(info, isRelease) {
   assert.deepEqual([info.SURequireSignedFeed, info.SUSignedFeedFailureExpirationInterval, info.SURequireFeedBundleIdentifier, info.SUVerifyUpdateBeforeExtraction, info.SUAllowsKeyRotationBeforeExtraction,
     info.SUEnableAutomaticChecks, info.SUAllowsAutomaticUpdates, info.SUAllowsPackageUpdates, info.SUFeedURL], [true, 0, true, true, false, false, false, false, undefined], 'The settings of Sparkle in Info.plist are not those of mac/Info.plist.');
   assert.ok(info.SUPublicEDKey, 'The app has no public key of the updates.');
+  updatePublicKey('release', { SPARKLE_ED_PUBLIC_KEY: info.SUPublicEDKey });
   if (isRelease) assert.equal(info.SUPublicEDKey, updatePublicKey('release', {}), 'The app has another public key of the updates than mac/update-key.mjs.');
 }
 
@@ -253,7 +305,7 @@ async function assessment(app) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.platform !== 'darwin') throw new Error('Run Mac signing on a Mac.');
   const { values, positionals } = parseArgs({ options: { verify: { type: 'boolean', default: false }, development: { type: 'boolean', default: false } }, allowPositionals: true });
-  const app = resolve(positionals[0] ?? releaseApp), options = values.development ? developmentOptions() : macBuildOptions({ arch: 'arm64' }), { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const app = resolve(positionals[0] ?? releaseApp), options = values.development ? developmentOptions() : macBuildOptions(), { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   await access(app, constants.R_OK).catch(() => { throw new Error('No app at ' + app + '. Build it first: bash mac/build.sh --release'); });
   await verifyMacVersion(app, version);
   if (options.identity) {
