@@ -80,7 +80,7 @@ public struct AgentApps: Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = [(program as NSString).deletingLastPathComponent, environment["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         let output = try await ProgramRun().output(of: program, arguments, environment, within: timeout)
-        guard output.status == 0 else {
+        guard output.succeeded else {
             let words = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
             throw AgentAppFailure(words.isEmpty ? (program as NSString).lastPathComponent + " failed." : words)
         }

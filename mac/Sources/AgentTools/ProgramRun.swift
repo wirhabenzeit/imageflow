@@ -8,7 +8,8 @@ import Foundation
 ///
 /// The actor runs on a queue of its own, which is also that of the sources below: they enter it without a hop.
 actor ProgramRun {
-    struct Output { let status: Int32, text: String }
+    /// Whether it ended by itself, in time and with status 0, and what it printed until then.
+    struct Output { let succeeded: Bool, text: String }
 
     private let queue = DispatchSerialQueue(label: "ch.wirhabenzeit.imageflow.program", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -20,8 +21,14 @@ actor ProgramRun {
     private let process = Process(), pipe = Pipe()
     private var reading: DispatchSourceRead?
     private var printed = Data()
+    /// Its time was up while it ran. Whatever status it ends with then, it did not do what it was asked: a program may end with 0 when it is told to stop.
+    private var isLate = false
+    /// How long the output is still read once the run has ended.
+    private let lingering: TimeInterval
     /// Whoever waits for the end; nil once it was told.
     private var waiting: CheckedContinuation<Output, any Error>?
+
+    init(lingering: TimeInterval = 5) { self.lingering = lingering }
 
     /// Once for each run.
     func output(of program: String, _ arguments: [String], _ environment: [String: String], within timeout: TimeInterval) async throws -> Output {
@@ -41,8 +48,7 @@ actor ProgramRun {
         _ = fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK)
         do { try process.run() } catch { return continuation.resume(throwing: error) }
         waiting = continuation
-        // Until nobody has the other end any more, also after the end of the run: whatever the program left running would be stopped by its next line otherwise. It takes no thread. The pipe is the
-        // source's as long.
+        // Until nobody has the other end any more, or for a while after the end of the run (`end`). It takes no thread. The pipe is the source's as long.
         let reading = DispatchSource.makeReadSource(fileDescriptor: output, queue: queue)
         reading.setEventHandler { self.assumeIsolated { _ = $0.take() } }
         reading.setCancelHandler { [pipe] in try? pipe.fileHandleForReading.close() }
@@ -61,25 +67,33 @@ actor ProgramRun {
         if count < 0, errno == EAGAIN { return false }
         guard count > 0 else {
             // Nobody has the other end.
-            reading.cancel()
-            self.reading = nil
+            close()
             return false
         }
         if waiting != nil { printed.append(contentsOf: buffer.prefix(min(count, Self.longest - printed.count))) }
         return printed.count < Self.longest
     }
 
+    private func close() {
+        reading?.cancel()
+        reading = nil
+    }
+
     private func ended() {
         // What it printed last. It has an end also while something else goes on printing.
         while waiting != nil, take() {}
-        end(.success(Output(status: process.terminationStatus, text: String(decoding: printed, as: UTF8.self))))
+        end(.success(Output(succeeded: !isLate && process.terminationStatus == 0, text: text)))
     }
+
+    private var text: String { String(decoding: printed, as: UTF8.self) }
 
     /// Its time is up. It counts as failed, with what it printed, once it has ended; also if it does not even let itself be killed.
     private func stop() {
-        guard waiting != nil else { return }
+        // One that has just ended was in time: `ended` is on its way.
+        guard waiting != nil, process.isRunning else { return }
+        isLate = true
         terminate()
-        queue.asyncAfter(deadline: .now() + 2 * Self.grace) { self.assumeIsolated { $0.end(.failure(AgentAppFailure("The program did not end."))) } }
+        queue.asyncAfter(deadline: .now() + 2 * Self.grace) { self.assumeIsolated { $0.end(.success(Output(succeeded: false, text: $0.text))) } }
     }
 
     private func giveUp() {
@@ -100,10 +114,15 @@ actor ProgramRun {
     }
 
     /// The first counts.
+    ///
+    /// What the program left running may still print for a while, as the last lines of a start or an installation are. Then its pipe is closed, and its next line stops it unless it ignores SIGPIPE:
+    /// otherwise each run of a shell that starts something would leave us a pipe, and the work of reading it, for as long as that runs.
     private func end(_ result: Result<Output, any Error>) {
-        waiting?.resume(with: result)
-        waiting = nil
+        guard let waiting else { return }
+        waiting.resume(with: result)
+        self.waiting = nil
         printed = Data()
+        if reading != nil { queue.asyncAfter(deadline: .now() + lingering) { self.assumeIsolated { $0.close() } } }
     }
 }
 #endif

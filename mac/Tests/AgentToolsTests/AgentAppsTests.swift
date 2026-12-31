@@ -121,6 +121,34 @@ final class AgentAppsTests: XCTestCase {
         XCTAssertFalse(try isRunning("pid"))
     }
 
+    func testAProgramWhoseTimeIsUpHasFailedWhateverItSaysOfItself() async throws {
+        do {
+            _ = try await shell("trap 'exit 0' TERM; echo begun; while :; do sleep 0.05; done", timeout: 0.5)
+            XCTFail("Its time was up")
+        } catch {
+            // The shell may add that its `sleep` was stopped.
+            XCTAssertTrue(error.localizedDescription.hasPrefix("begun"), "\(error.localizedDescription)")
+        }
+    }
+
+    func testRunsLeaveNoPipeBehindWhileWhatTheyStartedGoesOn() async throws {
+        func pipes() -> Int {
+            let open = (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd"))?.compactMap { Int32($0) } ?? []
+            return open.count { var file = stat(); return fstat($0, &file) == 0 && file.st_mode & S_IFMT == S_IFIFO }
+        }
+        let before = pipes()
+        var left: [pid_t] = []
+        defer { for one in left { kill(one, SIGKILL) } }
+        for _ in 0..<15 {
+            let output = try await ProgramRun(lingering: 0.3).output(of: "/bin/sh", ["-c", "sleep 60 & echo $!"], [:], within: 20)
+            XCTAssertTrue(output.succeeded)
+            left.append(try XCTUnwrap(pid_t(output.text.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+        for _ in 0..<1000 where pipes() > before { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertLessThanOrEqual(pipes(), before)
+        XCTAssertTrue(left.allSatisfy { kill($0, 0) == 0 }, "they still run")
+    }
+
     func testWhoGivesUpDoesNotWaitForTheProgram() async throws {
         let script = "echo $$ > '\(home.path)/pid'; exec sleep 60"
         let run = Task { try await AgentApps.run("/bin/sh", ["-c", script], timeout: 60) }
