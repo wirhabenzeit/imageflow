@@ -13,7 +13,7 @@ final class PageEditSettlementAppTests: AppTestCase {
     func testAnEditWhoseReplyIsLostIsInTheBookOnce() async throws {
         let (folder, document, book) = try await opened(), number = await document.session.current.number
         try await edits(.unanswered, book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the page does not know") { book.pageUnconfirmed == "Photo rotated right" }
         XCTAssertTrue(book.pageHasEdits)
         XCTAssertTrue(book.isUserAtWork)
@@ -40,7 +40,7 @@ final class PageEditSettlementAppTests: AppTestCase {
         let (folder, document, book) = try await opened(), user = Answers()
         user.button = .alertThirdButtonReturn
         try await edits(.lost, book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the page does not know") { book.pageUnconfirmed != nil }
         try await user.whileAsked {
             for times in 1...2 {
@@ -63,7 +63,7 @@ final class PageEditSettlementAppTests: AppTestCase {
     func testABookIsClosedWithoutAnEditThatTheUserGivesUp() async throws {
         let (folder, document, book) = try await opened(), user = Answers()
         try await edits(.lost, book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the page does not know") { book.pageUnconfirmed != nil }
         user.button = .alertSecondButtonReturn
         try await user.whileAsked {
@@ -81,7 +81,7 @@ final class PageEditSettlementAppTests: AppTestCase {
     func testAPageThatDoesNotAnswerIsReplaced() async throws {
         let (_, document, book) = try await opened(), page = try XCTUnwrap(book.page)
         try await edits(.lost, book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the page does not know") { book.pageUnconfirmed != nil }
         _ = try await evaluate("(setTimeout(() => { for (const end = Date.now() + 12000; Date.now() < end;); }, 0), 'true')", book)
         book.editorBridge.discardEdits()
@@ -89,7 +89,7 @@ final class PageEditSettlementAppTests: AppTestCase {
         XCTAssertFalse(book.pageHasEdits)
         XCTAssertNil(book.pageUnconfirmed)
         try await openCrop(book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the new page edits") { document.editing.canUndo }
     }
 
@@ -97,7 +97,7 @@ final class PageEditSettlementAppTests: AppTestCase {
     func testAPageThatEndsWithAnEditOnItsWayIsSaidAndHoldsUpNothing() async throws {
         let (_, document, book) = try await opened(), page = try XCTUnwrap(book.page)
         try await edits(.lost, book)
-        book.performEditBarAction("turn", ["by": .number(90)])
+        book.performEditBarAction(.turn(.right))
         try await wait(for: "the page does not know") { book.pageUnconfirmed != nil }
         page.pageEnded()
         XCTAssertFalse(book.pageHasEdits)

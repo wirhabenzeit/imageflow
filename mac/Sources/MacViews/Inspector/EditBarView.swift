@@ -5,12 +5,12 @@ import ImageFlowUI
 import SwiftUI
 
 /// Thin macOS host for the cross-platform SwiftUI `EditBarContentView`.
-/// Keeps the floating pill shadow, `availableWidth`, `onAction` protocol bridge, Escape handling,
+/// Keeps the floating pill shadow, `availableWidth`, `onAction`, Escape handling,
 /// and test control surface (`settings`, `pressDone()`).
 @MainActor
 public final class EditBarView: NSView {
-    /// Called with an action name and its payload whenever a control is used.
-    public var onAction: ((String, [String: ParameterValue]?) -> Void)?
+    /// Called whenever a control is used.
+    public var onAction: ((EditBarCommand) -> Void)?
 
     /// Cross-platform observable controller owning the bar's state and schema-driven settings.
     public let settings = EditBarController()
@@ -62,42 +62,13 @@ public final class EditBarView: NSView {
             self?.invalidateIntrinsicContentSize()
         }
         settings.onCommand = { [weak self] command in
-            self?.dispatch(command)
-        }
-    }
-
-    private func dispatch(_ command: EditBarCommand) {
-        switch command {
-        case .zoom(let value, let final):
-            onAction?("zoom", ["value": .number(value), "final": .bool(final)])
-        case .reset:
-            onAction?("reset", nil)
-        case .turn(let by):
-            onAction?("turn", ["by": by == .right ? .number(90) : by == .left ? .number(-90) : .string(by.rawValue)])
-        case .place(let key, let value):
-            onAction?("place", [key: .number(value)])
-        case .caption:
-            onAction?("caption", nil)
-        case .remove:
-            onAction?("remove", nil)
-        case .format(let id):
-            onAction?("format", ["id": .string(id)])
-        case .item(let id, let revision, let value):
-            var payload: [String: ParameterValue] = ["itemId": .string(id), "revision": .number(Double(revision))]
-            if let value {
-                payload["value"] = .string(String(decoding: JSONText.compact(value), as: UTF8.self))
-            }
-            onAction?("item", payload)
-        case .done:
-            onAction?("done", nil)
-        case .cancel:
-            onAction?("cancel", nil)
+            self?.onAction?(command)
         }
     }
 
     /// Shows `newState`: hidden for no editor, else crop, text, or schema-driven controls.
     public func apply(_ newState: EditBarState) {
-        settings.apply(newState.uiSnapshot)
+        settings.apply(newState)
         isEmpty = newState.kind == .none
         updateHidden()
     }

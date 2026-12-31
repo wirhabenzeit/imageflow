@@ -1,95 +1,36 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowPageChannel
 import Observation
 import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
 
-// MARK: - Platform-independent Edit Bar model
-
-public enum EditBarKind: String, Equatable, Sendable {
-    case none
-    case crop
-    case text
-    case element
-    case popover
-}
-
-public enum EditBarResolutionStatus: String, Equatable, Sendable {
-    case ok
-    case warn
-    case low
-}
-
-public struct EditBarFormatButton: Equatable, Identifiable, Sendable {
-    public let id: String
-    public let label: String
-    public let symbol: String?
-    public let active: Bool
-    public let isDisabled: Bool
-
-    public init(id: String, label: String, symbol: String?, active: Bool, isDisabled: Bool) {
-        self.id = id
-        self.label = label
-        self.symbol = symbol
-        self.active = active
-        self.isDisabled = isDisabled
-    }
-}
-
-public struct EditBarSnapshot: Equatable, Sendable {
-    public var kind: EditBarKind
-    public var label: String
-    public var zoom: Double
-    public var minZoom: Double
-    public var maxZoom: Double
-    /// The middle of the part that shows, in parts of the photo; nil from a page that does not say it.
-    public var center: CGPoint?
-    public var ppi: Int?
-    public var resolutionStatus: EditBarResolutionStatus
-    public var canReset: Bool
-    public var canTurn: Bool
-    public var canRemove: Bool
-    public var buttons: [EditBarFormatButton]
-    public var bar: EditBarDescription?
-
-    public init(kind: EditBarKind = .none, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
-                center: CGPoint? = nil, ppi: Int? = nil, resolutionStatus: EditBarResolutionStatus = .ok, canReset: Bool = false,
-                canTurn: Bool = false, canRemove: Bool = false, buttons: [EditBarFormatButton] = [],
-                bar: EditBarDescription? = nil) {
-        self.kind = kind
-        self.label = label
-        self.zoom = zoom
-        self.minZoom = minZoom
-        self.maxZoom = maxZoom
-        self.center = center
-        self.ppi = ppi
-        self.resolutionStatus = resolutionStatus
-        self.canReset = canReset
-        self.canTurn = canTurn
-        self.canRemove = canRemove
-        self.buttons = buttons
-        self.bar = bar
-    }
-
-    public static let none = EditBarSnapshot()
-}
+// MARK: - What the bar asks for
 
 public enum EditBarTurn: String, Sendable { case left, right, flipHorizontal = "flip-horizontal", flipVertical = "flip-vertical" }
 
-public enum EditBarCommand: Equatable {
+/// One of the numbers that say which part of a photo shows, as the page calls it.
+public enum CropValue: String, Sendable { case centerX, centerY, zoom }
+
+/// What the open editor is asked to do. It stays this until it goes to the page (`EditBarActions`).
+public enum EditBarCommand: Equatable, Sendable {
+    /// To a zoom, about the middle of the frame: the slider. `final` when it was let go.
     case zoom(value: Double, final: Bool)
+    /// By a factor, about a point of the page: a pinch.
+    case zoomStep(factor: Double, x: Double, y: Double)
     case reset
     case turn(EditBarTurn)
-    /// The part of the photo that shows, as `centerX`, `centerY` or `zoom`.
-    case place(String, Double)
+    case place(CropValue, Double)
     case caption
     case remove
     case format(id: String)
     case item(id: String, revision: Int, value: Value?)
     case done
     case cancel
+    /// Closes the editor without what it has not saved.
+    case discard
 }
 
 // MARK: - Observable controller
@@ -104,28 +45,6 @@ public final class EditBarController {
         public let settings: SettingsModel
     }
 
-    public struct LabelItem: Identifiable, Equatable {
-        public let id: String
-        public let text: String
-        public let tone: String?
-        public let hint: String?
-    }
-
-    public struct MenuItemModel: Identifiable, Equatable {
-        public let id: String
-        public let label: String
-        public let isEnabled: Bool
-        public let hint: String?
-        public let options: [EditBarDescription.Option]
-    }
-
-    public struct ButtonItemModel: Identifiable, Equatable {
-        public let id: String
-        public let label: String
-        public let isEnabled: Bool
-        public let hint: String?
-    }
-
     private struct SettingsPlan: Equatable {
         let owner: String
         let kinds: [String]
@@ -133,12 +52,12 @@ public final class EditBarController {
         let more: [SettingsModel.Plan]
     }
 
-    public private(set) var snapshot: EditBarSnapshot = .none
-    public private(set) var labels: [LabelItem] = []
-    public private(set) var menus: [MenuItemModel] = []
+    public private(set) var snapshot: EditBarState = .none
+    public private(set) var labels: [EditBarDescription.Label] = []
+    public private(set) var menus: [EditBarDescription.Menu] = []
     public private(set) var inRowFields: [InlineField] = []
     public private(set) var moreSettings: SettingsModel?
-    public private(set) var actionButtons: [ButtonItemModel] = []
+    public private(set) var actionButtons: [EditBarDescription.Button] = []
 
     /// Current log(zoom) tracked by the slider; incoming echoes are ignored while dragging.
     public var sliderLogZoom: Double = 0
@@ -168,17 +87,17 @@ public final class EditBarController {
     }
     /// The crop as numbers.
     @ObservationIgnored public private(set) lazy var cropValues: SettingsModel = {
-        let model = SettingsModel(Self.cropFields(EditBarSnapshot()))
-        model.onCommit = { [weak self] state, value in if let number = value.number { self?.onCommand?(.place(state.field.target.key.text, number)) } }
+        let model = SettingsModel(Self.cropFields(.none))
+        model.onCommit = { [weak self] state, value in if let number = value.number, let place = CropValue(rawValue: state.field.target.key.text) { self?.onCommand?(.place(place, number)) } }
         return model
     }()
-    static func cropFields(_ snapshot: EditBarSnapshot) -> [InspectorModel.Item] {
-        let numbers: [(key: String, label: String, standard: Double, least: Double, most: Double, value: Double?)] = [
-            ("centerX", "Horizontal", 0.5, 0, 1, snapshot.center.map { Double($0.x) }), ("centerY", "Vertical", 0.5, 0, 1, snapshot.center.map { Double($0.y) }), ("zoom", "Zoom", 1, 1, 20, snapshot.zoom)]
+    static func cropFields(_ snapshot: EditBarState) -> [InspectorModel.Item] {
+        let numbers: [(key: CropValue, label: String, standard: Double, least: Double, most: Double, value: Double?)] = [
+            (.centerX, "Horizontal", 0.5, 0, 1, snapshot.center.map { Double($0.x) }), (.centerY, "Vertical", 0.5, 0, 1, snapshot.center.map { Double($0.y) }), (.zoom, "Zoom", 1, 1, 20, snapshot.zoom)]
         return numbers.compactMap { key, label, standard, least, most, value in
             let declared: [(String, JSON)] = [("type", .string("number")), ("label", .string(label)), ("default", .number(standard)), ("min", .number(least)), ("max", .number(most)), ("step", .number(0.01))]
             guard let parameter = try? Parameter(.record(declared)) else { return nil }
-            return .field(.init(target: ParameterAddress(sheet: nil, key: ExactString(key)), parameter: parameter, label: label, description: nil, value: .number(value ?? standard)))
+            return .field(.init(target: ParameterAddress(sheet: nil, key: ExactString(key.rawValue)), parameter: parameter, label: label, description: nil, value: .number(value ?? standard)))
         }
     }
 
@@ -208,7 +127,7 @@ public final class EditBarController {
     public var minLogZoom: Double { log(max(snapshot.minZoom, 0.01)) }
     public var maxLogZoom: Double { max(log(max(snapshot.maxZoom, 0.01)), minLogZoom + 0.001) }
 
-    public func apply(_ next: EditBarSnapshot) {
+    public func apply(_ next: EditBarState) {
         let previous = snapshot
         snapshot = next
         if next.kind != .crop || previous.kind != .crop || previous.label != next.label {
@@ -381,12 +300,12 @@ public final class EditBarController {
         var fixedWidths: [CGFloat] = []
         for item in bar.items {
             switch item {
-            case .label(_, let text, _, _):
-                fixedWidths.append(min(220, CGFloat(text.count) * 7.2 + 8))
-            case .menu(_, let label, _, _, _):
-                fixedWidths.append(min(220, CGFloat(label.count) * 7.2 + 44))
-            case .button(let id, let label, _, _) where id != "done":
-                fixedWidths.append(CGFloat(label.count) * 7.2 + 28)
+            case .label(let label):
+                fixedWidths.append(min(220, CGFloat(label.text.count) * 7.2 + 8))
+            case .menu(let menu):
+                fixedWidths.append(min(220, CGFloat(menu.label.count) * 7.2 + 44))
+            case .button(let button) where button.id != "done":
+                fixedWidths.append(CGFloat(button.label.count) * 7.2 + 28)
             default:
                 break
             }
@@ -421,9 +340,9 @@ public final class EditBarController {
 
     private static func kindKey(_ item: EditBarDescription.Item) -> String? {
         switch item {
-        case .label(let id, _, _, _): "label " + id
-        case .button(let id, let label, _, _): "button " + id + label
-        case .menu(let id, _, _, _, _): "menu " + id
+        case .label(let label): "label " + label.id
+        case .button(let button): "button " + button.id + button.label
+        case .menu(let menu): "menu " + menu.id
         default: nil
         }
     }
@@ -473,17 +392,16 @@ public final class EditBarController {
     }
 
     private func updateSettings(_ next: EditBarDescription) {
-        var nextLabels: [LabelItem] = []
-        var nextMenus: [MenuItemModel] = []
-        var nextButtons: [ButtonItemModel] = []
+        var nextLabels: [EditBarDescription.Label] = []
+        var nextMenus: [EditBarDescription.Menu] = []
+        var nextButtons: [EditBarDescription.Button] = []
         for (index, item) in next.items.enumerated() {
             switch item {
-            case .label(let id, let text, let tone, let hint):
-                nextLabels.append(LabelItem(id: id.isEmpty ? "label-\(index)" : id, text: text, tone: tone, hint: hint))
-            case .menu(let id, let label, let isEnabled, let hint, let options):
-                nextMenus.append(MenuItemModel(id: id, label: label, isEnabled: isEnabled, hint: hint, options: options))
-            case .button(let id, let label, let isEnabled, let hint) where id != "done":
-                nextButtons.append(ButtonItemModel(id: id, label: label, isEnabled: isEnabled, hint: hint))
+            case .label(var label):
+                if label.id.isEmpty { label.id = "label-\(index)" }
+                nextLabels.append(label)
+            case .menu(let menu): nextMenus.append(menu)
+            case .button(let button) where button.id != "done": nextButtons.append(button)
             default:
                 break
             }
@@ -677,7 +595,7 @@ public struct EditBarContentView: View {
         HStack(spacing: 12) {
             ForEach(controller.labels) { item in
                 Text(item.text)
-                    .font(.callout.weight(item.tone == "title" ? .semibold : .regular))
+                    .font(.callout.weight(item.tone == .title ? .semibold : .regular))
                     .foregroundStyle(labelColor(for: item.tone))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -748,11 +666,11 @@ public struct EditBarContentView: View {
         .padding(.trailing, 4)
     }
 
-    private func labelColor(for tone: String?) -> Color {
+    private func labelColor(for tone: EditBarDescription.Label.Tone?) -> Color {
         switch tone {
-        case "error": .red
-        case "title": .primary
-        default: .secondary
+        case .error: .red
+        case .title: .primary
+        case .warning, nil: .secondary
         }
     }
 }
@@ -806,7 +724,7 @@ private struct BoxSettings: View {
 }
 
 private struct FormatToggleButton: View {
-    let button: EditBarFormatButton
+    let button: EditBarButton
     let action: () -> Void
 
     var body: some View {
@@ -843,7 +761,7 @@ private struct FormatToggleButton: View {
 
 private struct ResolutionBadgeView: View {
     let ppi: Int
-    let status: EditBarResolutionStatus
+    let status: EditBarState.ResolutionStatus
 
     var body: some View {
         Text("\(ppi) ppi")

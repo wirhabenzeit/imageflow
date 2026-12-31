@@ -167,7 +167,7 @@ final class PictureFactsAppTests: AppTestCase {
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(drawn(book).count, heard, "Nothing is drawn while the user edits")
         XCTAssertTrue(book.isEditingInPage, "And nothing ends it")
-        book.performEditBarAction("discard", nil)
+        book.performEditBarAction(.discard)
         try await wait(for: "the end of the editing") { !book.isEditingInPage }
         let edited = try self.sheet(of: "lr1", place.folder)
         try await wait(for: "the change after it") { self.drawn(book).dropFirst(heard).contains([edited]) }

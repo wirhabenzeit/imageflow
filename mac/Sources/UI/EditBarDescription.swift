@@ -33,10 +33,33 @@ public struct EditBarDescription: Equatable, Sendable {
         }
     }
 
+    public struct Label: Identifiable, Equatable, Sendable {
+        public enum Tone: String, Sendable { case title, warning, error }
+        public var id: String
+        public let text: String
+        public let tone: Tone?
+        public let hint: String?
+    }
+
+    public struct Button: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let isEnabled: Bool
+        public let hint: String?
+    }
+
+    public struct Menu: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let isEnabled: Bool
+        public let hint: String?
+        public let options: [Option]
+    }
+
     public indirect enum Item: Equatable, Sendable {
-        case label(id: String, String, tone: String?, hint: String?)
-        case button(id: String, String, isEnabled: Bool, hint: String?)
-        case menu(id: String, String, isEnabled: Bool, hint: String?, [Option])
+        case label(Label)
+        case button(Button)
+        case menu(Menu)
         case flyout([Item])
         case field(Field)
         case group(String, description: String?, [Item])
@@ -73,10 +96,11 @@ public struct EditBarDescription: Equatable, Sendable {
                 // What is said about a setting stands under it.
                 if id.hasPrefix("note:"), case .field(let last)? = items.last {
                     items[items.count - 1] = .field(Field(id: last.id, isEnabled: last.isEnabled, field: last.field.described(label)))
-                } else { items.append(.label(id: id, label, tone: one.string("tone"), hint: hint)) }
-            case "button", "toggle": items.append(.button(id: id, label, isEnabled: isEnabled, hint: hint))
+                } else { items.append(.label(Label(id: id, text: label, tone: one.string("tone").flatMap(Label.Tone.init), hint: hint))) }
+            case "button", "toggle": items.append(.button(Button(id: id, label: label, isEnabled: isEnabled, hint: hint)))
             case "menu":
-                items.append(.menu(id: id, [label, one.string("detail")].compactMap { $0 }.joined(separator: "  "), isEnabled: isEnabled, hint: hint, options(one.array("options")) ?? []))
+                items.append(.menu(Menu(id: id, label: [label, one.string("detail")].compactMap { $0 }.joined(separator: "  "), isEnabled: isEnabled, hint: hint,
+                                        options: options(one.array("options")) ?? [])))
             case "flyout": items.append(.flyout(self.items(one.array("items"))))
             case "group": items.append(.group(label, description: one.string("description"), self.items(one.array("items"))))
             case "parameter": if let field = field(one) { items.append(.field(Field(id: id, isEnabled: isEnabled, field: field))) }

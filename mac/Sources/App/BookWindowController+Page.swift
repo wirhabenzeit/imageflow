@@ -57,7 +57,7 @@ extension BookWindowController {
     func showPageOutline() { editorBridge.showPageOutline() }
     func advance() { editorBridge.advance() }
     func pageToCommand() -> PageChannel? { editorBridge.pageToCommand() }
-    func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) { editorBridge.performEditBarAction(name, payload) }
+    func performEditBarAction(_ command: EditBarCommand) { editorBridge.performEditBarAction(command) }
     func endDragOfPage() { editorBridge.endDragOfPage() }
 
     // MARK: Arrow keys

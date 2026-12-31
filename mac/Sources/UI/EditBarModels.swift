@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowPageChannel
 
 /// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
@@ -6,7 +7,7 @@ import ImageFlowPageChannel
 ///
 /// `version` only ever increases, and changes whenever anything else does, so a new state can be told from the one
 /// already applied.
-public struct EditBarState: Decodable, Equatable, Sendable {
+public struct EditBarState: Equatable, Sendable {
     public enum Kind: String, Equatable, Sendable {
         case none
         case crop
@@ -44,7 +45,7 @@ public struct EditBarState: Decodable, Equatable, Sendable {
     /// Crop: the box's identity for the native Inspector's selected-photo section: the sheet's spread ID, its page
     /// (on a split sheet), the box key, and the marked edit paths attached to its box node.
     public var spread: String?
-    public var page: String?
+    public var page: PageSide?
     public var box: String?
     public var attached: [String]
     /// Text: the formatting buttons.
@@ -55,15 +56,16 @@ public struct EditBarState: Decodable, Equatable, Sendable {
     public var bar: EditBarDescription?
 
     public init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
-         ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
-         canRemove: Bool = false, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil,
-         attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil) {
+         center: CGPoint? = nil, ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
+         canRemove: Bool = false, frame: EditBarRect? = nil, spread: String? = nil, page: PageSide? = nil, box: String? = nil,
+         attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil, bar: EditBarDescription? = nil) {
         self.kind = kind
         self.version = version
         self.label = label
         self.zoom = zoom
         self.minZoom = minZoom
         self.maxZoom = maxZoom
+        self.center = center
         self.ppi = ppi
         self.resolutionStatus = resolutionStatus
         self.canReset = canReset
@@ -76,6 +78,7 @@ public struct EditBarState: Decodable, Equatable, Sendable {
         self.attached = attached
         self.buttons = buttons
         self.draft = draft
+        self.bar = bar
     }
 
     /// Only `kind` and `version` are always there; each editor sends the fields it has. A kind this build does not know
@@ -85,50 +88,15 @@ public struct EditBarState: Decodable, Equatable, Sendable {
                   zoom: report.zoom ?? 1, minZoom: report.minZoom ?? 1, maxZoom: report.maxZoom ?? 1, ppi: report.ppi,
                   resolutionStatus: report.resolutionStatus.flatMap(ResolutionStatus.init) ?? .ok,
                   canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
-                  frame: report.frame, spread: report.spread, page: report.page, box: report.box,
-                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft)
+                  frame: report.frame, spread: report.spread, page: report.page.flatMap(PageSide.init), box: report.box,
+                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft, bar: report.bar.flatMap(EditBarDescription.init))
         if let x = report.centerX, let y = report.centerY { center = CGPoint(x: x, y: y) }
-        bar = report.bar.flatMap(EditBarDescription.init)
         // Controls this build cannot read are no bar.
         if bar == nil, kind == .element || kind == .popover { kind = .none }
     }
 
-    public init(from decoder: Decoder) throws { self.init(try EditBarReport(from: decoder)) }
-
     /// No editor is open: the bar is hidden.
     public static let none = EditBarState()
-
-    public var uiSnapshot: EditBarSnapshot {
-        let mappedKind: EditBarKind = switch kind {
-        case .none: .none
-        case .crop: .crop
-        case .text: .text
-        case .element: .element
-        case .popover: .popover
-        }
-        let mappedStatus: EditBarResolutionStatus = switch resolutionStatus {
-        case .ok: .ok
-        case .warn: .warn
-        case .low: .low
-        }
-        return EditBarSnapshot(
-            kind: mappedKind,
-            label: label,
-            zoom: zoom,
-            minZoom: minZoom,
-            maxZoom: maxZoom,
-            center: center,
-            ppi: ppi,
-            resolutionStatus: mappedStatus,
-            canReset: canReset,
-            canTurn: canTurn,
-            canRemove: canRemove,
-            buttons: buttons.map {
-                EditBarFormatButton(id: $0.id, label: $0.label, symbol: $0.symbol, active: $0.active, isDisabled: $0.isDisabled)
-            },
-            bar: bar
-        )
-    }
 }
 
 extension EditBarButton: Identifiable {

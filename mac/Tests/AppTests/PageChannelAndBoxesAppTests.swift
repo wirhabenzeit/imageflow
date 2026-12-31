@@ -91,11 +91,11 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
         let book = try await settled(starterBook()).book
         try await show("headlands", in: book)
         var before = try await heroZoom(book)
-        func zoom(by factor: Double, _ steps: Int) { for _ in 0..<steps { book.performEditBarAction("zoomStep", ["factor": .number(factor), "x": .number(400), "y": .number(300)]) } }
+        func zoom(by factor: Double, _ steps: Int) { for _ in 0..<steps { book.performEditBarAction(.zoomStep(factor: factor, x: 400, y: 300)) } }
         try await openHero(book)
         try await stick(book)
         zoom(by: 1.006, 100)
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "Done closes the crop") { book.editBarState.kind == .none }
         try await wait(for: "the zoom is saved") { try await self.heroZoom(book) > before }
         let after = try await heroZoom(book)

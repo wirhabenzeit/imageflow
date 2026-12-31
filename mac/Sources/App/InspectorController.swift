@@ -92,7 +92,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.editBar.settings.photo = sections.photo
         sections.contents.onRemove = { [weak self] photo, set in self?.remove(photo, from: set) }
         sections.parameters.onReset = { [weak self] in self?.reset($0) }
-        sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
+        sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction(.caption) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
@@ -228,7 +228,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let next: PhotoSelection?
         if state.kind == .crop, let spread = state.spread, !spread.isEmpty,
            let box = state.box, !box.isEmpty {
-            next = PhotoSelection(spread: spread, page: state.page.flatMap(PageSide.init), box: box, attached: state.attached)
+            next = PhotoSelection(spread: spread, page: state.page, box: box, attached: state.attached)
         } else {
             next = nil
         }

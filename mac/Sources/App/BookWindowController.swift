@@ -306,7 +306,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func connectEditBar() {
-        editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
+        editBar.onAction = { [weak self] in self?.performEditBarAction($0) }
         editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
         editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
     }

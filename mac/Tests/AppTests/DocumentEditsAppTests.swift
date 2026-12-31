@@ -365,8 +365,8 @@ final class DocumentEditsAppTests: AppTestCase {
         try await wait(for: "where the boxes are") { book.livePlaces["coast"]?.places.contains { $0.id == "hero" } == true }
         try await openCrop(book)
         let number = await document.session.current.number
-        book.performEditBarAction("zoomStep", ["factor": .number(1.3)])
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.zoomStep(factor: 1.3, x: 400, y: 300))
+        book.performEditBarAction(.done)
         // The book has the zoom, and the photo comes at once: before the page knows that, or has the book with it.
         try await wait(for: "the zoom is in the book") { await document.session.current.number > number }
         try await edit("a drop after the zoom", document) {
@@ -386,18 +386,18 @@ final class DocumentEditsAppTests: AppTestCase {
         try await select("coast", book)
         try await openCrop(book)
         XCTAssertEqual(book.editBarState.box, "hero")
-        book.performEditBarAction("zoomStep", ["factor": .number(1.3)])
+        book.performEditBarAction(.zoomStep(factor: 1.3, x: 400, y: 300))
         try await save(document)
         XCTAssertNotNil(try hero()["crops"], "Saved as it is open")
         try await wait(for: "the crop is an edit") { document.editing.canUndo }
-        if book.pageHasEditor { book.performEditBarAction("done", nil) }
+        if book.pageHasEditor { book.performEditBarAction(.done) }
         try await wait(for: "the crop is closed") { !book.pageHasEditor }
         try await edit("undo of the crop", document) { document.undo() }
         assertSame(try project(of: folder), start, "Undo")
 
         // The second turn goes on from the first, and the window closes before the page has told of either.
         try await openCrop(book)
-        for _ in 0..<2 { book.performEditBarAction("turn", ["by": .number(90)]) }
+        for _ in 0..<2 { book.performEditBarAction(.turn(.right)) }
         try await close(document)
         XCTAssertEqual(try hero()["rotation"] as? Double, 180)
     }
@@ -416,7 +416,7 @@ final class DocumentEditsAppTests: AppTestCase {
         assertSame(try project(of: folder), start, "Undo")
         try await wait(for: "the page is at rest") { !book.pageHasEdits }
         if !book.pageHasEditor { try await openCrop(book) }
-        try await edit("no photo", document) { book.performEditBarAction("remove", nil) }
+        try await edit("no photo", document) { book.performEditBarAction(.remove) }
         XCTAssertNil(try photo())
         XCTAssertTrue(document.editing.undoLabel?.hasPrefix("Photo removed from ") == true, document.editing.undoLabel ?? "")
         try await edit("undo of the removal", document) { document.undo() }

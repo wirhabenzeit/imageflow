@@ -256,7 +256,7 @@ final class AgentsAppTests: AppTestCase {
         let still = try await draft()
         XCTAssertTrue(still.contains("typed "), still)
 
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "the typing is saved") { try headings(document)["title"]?.contains("typed ") == true && !book.pageTyping }
         XCTAssertEqual(try headings(document)["weather"], "Beside the typing")
         XCTAssertEqual(book.editing.refusals.count, refusals)

@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageFlowPageChannel
 @testable import ImageFlowUI
 import SwiftUI
 import XCTest
@@ -64,8 +65,8 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
     /// The bar has one height, which its host gives it, too.
     func testEveryBarHasTheHeightOfABar() {
         let crop = EditBarController(), text = EditBarController()
-        crop.apply(EditBarSnapshot(kind: .crop, label: "Harbour", zoom: 1.4, minZoom: 1, maxZoom: 4, ppi: 240, resolutionStatus: .warn, canReset: true, canTurn: true, canRemove: true))
-        text.apply(EditBarSnapshot(kind: .text, label: "Body", buttons: ["bold", "italic", "strike"].map { EditBarFormatButton(id: $0, label: $0, symbol: "B", active: $0 == "bold", isDisabled: false) }))
+        crop.apply(EditBarState(kind: .crop, label: "Harbour", zoom: 1.4, minZoom: 1, maxZoom: 4, ppi: 240, resolutionStatus: .warn, canReset: true, canTurn: true, canRemove: true))
+        text.apply(EditBarState(kind: .text, label: "Body", buttons: ["bold", "italic", "strike"].map { EditBarButton(id: $0, label: $0, symbol: "B", active: $0 == "bold") }))
         for bar in [crop, text] {
             XCTAssertEqual(size(EditBarContentView(controller: bar)).height, EditBarContentView.barHeight)
         }

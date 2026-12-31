@@ -668,13 +668,12 @@ final class EditorBridge {
 
     // MARK: - Edit bar
 
-    /// Runs one of the open crop or text editor's edit-bar actions (`zoom`, `reset`, `turn`, `remove`, `caption`,
-    /// `format`, `done`, `discard`) in the page. The selected-photo inspector's Caption button uses the same
+    /// Runs one of the open crop or text editor's edit-bar actions in the page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
-    func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
+    func performEditBarAction(_ command: EditBarCommand) {
         guard pageToCommand() != nil else { return }
         // What it changed comes back as the bar's next state.
-        editBarActions?.perform(name, payload)
+        editBarActions?.perform(command)
     }
 
     private func startEditBar() {
@@ -823,8 +822,7 @@ final class EditorBridge {
     }
 
     private func zoomActiveCropPhoto(factor: CGFloat, at point: CGPoint) {
-        performEditBarAction("zoomStep", ["factor": .number(Double(factor)), "x": .number(Double(point.x)),
-                                          "y": .number(Double(point.y))])
+        performEditBarAction(.zoomStep(factor: Double(factor), x: Double(point.x), y: Double(point.y)))
     }
 
     /// Takes down the monitors of the wheel, the pinch and what is carried out of a box.

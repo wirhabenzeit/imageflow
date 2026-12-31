@@ -122,7 +122,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         book.inspector.setMode(.expanded)
         book.scroll(to: 1)
         try await wait(for: "the bar is back with its sheet") { book.isSelectionVisible && !book.editBar.isHidden && book.isBoxOpen && book.requested == 1 }
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "the heading is closed") { book.editBar.isHidden && !book.isBoxOpen }
 
         book.scroll(to: 6)
@@ -152,7 +152,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         XCTAssertNil(book.editing.undoLabel, "And does not move it")
         press(left)
         try await wait(for: "the next one moves it") { book.editing.undoLabel == "Crop updated" }
-        book.performEditBarAction("done", nil)
+        book.performEditBarAction(.done)
         try await wait(for: "nothing is open") { book.editBar.isHidden && !book.isBoxOpen && book.pageHasKeys }
         // The crop covers the sheet until the frame below has its photo again, and so long the page takes no key for the sheet.
         try await wait(for: "the crop is off the sheet") { try await book.evaluate("document.querySelector('.crop-editor') === null", as: Bool.self) }
