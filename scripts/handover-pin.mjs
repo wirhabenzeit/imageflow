@@ -7,7 +7,7 @@
 //
 // `null`: nothing to hand over to in this channel. To move a pin, publish the release first, try it, and then change this file: the website is published from `main`.
 // The release has to take over what the Electron app left (`legacyImport` in its JSON), which tests/handover-pin.test.ts and the generator both hold it to.
-export const pinnedReleases = { stable: null, beta: '1.2.0-beta.2' };
+export const pinnedReleases = { stable: null, beta: '1.2.0-beta.4' };
 
 /** The one native release that is published without signed appcasts, and that says nothing of the import: it takes a book over when the book is opened. */
 export const firstNativeRelease = '1.2.0-beta.1';
