@@ -41,7 +41,7 @@ function siteLink(page: string, href: string): string | undefined {
     return id ? '/template-api/' + id + hash : '/templates/';
   }
   if (rel === 'docs/template-api') return '/templates/';
-  if (rel.startsWith('docs/') && /\.(md|png|jpe?g|svg|webp|gif)$/i.test(rel) && !/^docs\/(benchmarks|performance)\//.test(rel)) return undefined;
+  if (rel.startsWith('docs/') && /\.(md|png|jpe?g|svg|webp|gif)$/i.test(rel)) return undefined;
   if (rel.startsWith('..')) return undefined;
   const kind = existsSync(target) && statSync(target).isDirectory() ? 'tree' : 'blob';
   return repo + '/' + kind + '/main/' + rel + hash;
@@ -146,8 +146,7 @@ export default defineConfig({
   title: 'ImageFlow',
   description: 'Designed in code. Composed by eye. Design photobooks and calendars on macOS from photos, Markdown and editable templates.',
   srcDir: '../docs',
-  // Raw measurements (benchmarks/, performance/) stay on GitHub; links to them from site pages go there.
-  srcExclude: ['template-api.md', 'benchmarks/**', 'performance/**', 'README.md'],
+  srcExclude: ['template-api.md', 'README.md'],
   base,
   cleanUrls: true,
   lastUpdated: true,
