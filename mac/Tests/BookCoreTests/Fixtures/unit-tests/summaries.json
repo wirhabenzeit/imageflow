@@ -1,0 +1,5 @@
+{
+"cases": [
+{"test":"isAncestor walks commit parents and formatMergeConflicts summarises conflicts cleanly","conflicts":[["book-field",["a"],"remote","1","A","A","1","2"],["book-field",["b"],"remote","2","B","B","1","2"],["book-field",["c"],"remote","3","C","C","1","2"],["book-field",["d"],"remote","4","D","D","1","2"]],"maxShown":2,"summary":"A; B; and 2 more"}
+]
+}

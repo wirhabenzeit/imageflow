@@ -1,0 +1,5 @@
+{
+"cases": [
+{"test":"Markdown 3-way merge merges YAML frontmatter by key and body lines via diff3","base":"A\nB\nC\n","local":"A\nB local\nC\n","remote":"A\nB remote\nC\n","prefer":"remote","text":"A\nB remote\nC\n","conflicted":true}
+]
+}

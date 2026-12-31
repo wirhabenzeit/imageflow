@@ -4,7 +4,7 @@ import ImageFlowSyncSetup
 
 /// The settings of the Electron app (`settings.json` beside this app's own), of which this app begins with what it has a setting for.
 enum ElectronSettings {
-    /// Only as long as this app has no settings of its own, so it happens once. A value that cannot be read keeps its default, as src/settings.ts has it. Returns what was taken
+    /// Only as long as this app has no settings of its own, so it happens once. A value that cannot be read keeps its default, as the Electron app has it. Returns what was taken
     /// over, by its keys. Without an Electron app nothing is written.
     @discardableResult
     static func takeOver(into settings: NativeSettings) throws -> [String] {

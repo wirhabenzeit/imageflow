@@ -1,6 +1,6 @@
 import Foundation
 
-// The three-way merge of two versions of a book (ADR 0010), `mergeBookStates` of src/sync-merge.ts, and its result.
+// The three-way merge of two versions of a book (ADR 0010), which the Electron app had in src/sync-merge.ts (`mergeBookStates`), and its result.
 
 public enum MergeSide: String, Sendable { case local, remote }
 

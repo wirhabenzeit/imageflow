@@ -33,10 +33,10 @@ extension LiveBook {
     /// The most operations a batch of an agent may have, as the TypeScript schema says.
     public static let agentBatchLimit = 100
 
-    /// `applyProjectCommands`: carries out one batch, all of it or, when this throws, nothing. `makeID` names a book that
+    /// Carries out one batch, all of it or, when this throws, nothing. `makeID` names a book that
     /// has no ID yet, which its first change gives it.
     ///
-    /// The TypeScript rules refuse a batch of more than `agentBatchLimit` operations. The editor's own edits have no such
+    /// The schema that agents see refuses a batch of more than `agentBatchLimit` operations. The editor's own edits have no such
     /// limit, since they are one operation for each selected spread or placed photo: they pass nil for `limit`.
     ///
     /// `originals` is what the caller knows of the originals of the photos the batch names, by photo ID.

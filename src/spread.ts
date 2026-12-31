@@ -76,13 +76,6 @@ export function turn(box: Cropped & Oriented, by: Turn) {
 }
 export const turnNotice: Record<Turn, string> = { left: 'Photo rotated left', right: 'Photo rotated right',
   'flip-horizontal': 'Photo flipped horizontally', 'flip-vertical': 'Photo flipped vertically' };
-// Sets how a box shows its photo outright, as `set_crop` does, by the turns that lead there: the focus and the crops
-// of every layout follow the picture, as they do for a turn made in the app.
-export function reorient(box: Cropped & Oriented, orientation: Orientation) {
-  if (orientationOf(box).mirror !== orientation.mirror) turn(box, 'flip-horizontal');
-  while (orientationOf(box).rotation !== orientation.rotation) turn(box, 'right');
-}
-
 // The crop a photo box shows in a layout: the layout's own, else a fill around the focus, else a centred fill.
 export function placementIn(box: Cropped | undefined, layout: string): Placement {
   const own = box?.crops && Object.hasOwn(box.crops, layout) ? box.crops[layout] : undefined;

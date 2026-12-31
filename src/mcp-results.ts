@@ -6,7 +6,7 @@ import type { LibraryEntry } from './library';
 import type { PhotoSheetMetadata } from './photo-sheet';
 import type { PreviewMetadata } from './preview';
 import { pageSides } from './project';
-import { mergeConflictKinds } from './sync-merge';
+import { mergeConflictKinds } from './merge-conflicts';
 import type { ActiveBookEditor } from './desktop';
 
 // Output schemas for the result shapes that MCP capability discovery freezes (#77): the input revision, the diagnostic

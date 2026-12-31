@@ -2,17 +2,18 @@ import XCTest
 @testable import ImageFlowBookCore
 
 /// The parts of the merge on their own, and front matter as the `yaml` package reads and writes it.
-final class MergeRulesTests: XCTestCase {
-    /// `plainJson` of the generator: a value with what JSON cannot hold spelled out.
-    private func plain(_ value: JSON) -> JSON {
-        switch value {
-        case .number(let n) where !n.isFinite: return .string("§" + (n.isNaN ? "NaN" : n < 0 ? "-Infinity" : "Infinity"))
-        case .number(let n) where n == 0 && n.sign == .minus: return .string("§-0")
-        case .array(let a): return .list(a.items.map(plain))
-        case .object(let o): return .record(o.entries.map { ($0.key, plain($0.value)) })
-        default: return value
-        }
+/// `plainJson` of the generator: a value with what JSON cannot hold spelled out.
+func plain(_ value: JSON) -> JSON {
+    switch value {
+    case .number(let n) where !n.isFinite: return .string("§" + (n.isNaN ? "NaN" : n < 0 ? "-Infinity" : "Infinity"))
+    case .number(let n) where n == 0 && n.sign == .minus: return .string("§-0")
+    case .array(let a): return .list(a.items.map(plain))
+    case .object(let o): return .record(o.entries.map { ($0.key, plain($0.value)) })
+    default: return value
     }
+}
+
+final class MergeRulesTests: XCTestCase {
     private func rules(_ topic: String) throws -> Golden { try Golden.named("merge-rules/" + topic) }
     private func side(_ value: JSON?) throws -> MergeSide { try XCTUnwrap(value?.string.flatMap(MergeSide.init)) }
 
@@ -45,7 +46,7 @@ final class MergeRulesTests: XCTestCase {
     }
 }
 
-/// The tests that came with the corrections of issue 617, from tests/sync-merge.test.ts.
+/// The tests that came with the corrections of issue 617.
 /// Whether two texts have the same front matter by value, whatever it is written like, and the same body.
 func sayTheSame(_ a: String, _ b: String) -> Bool {
     let (a, b) = (Markdown(a), Markdown(b))

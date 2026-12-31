@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { captureMetadata, exifDateTime, exifOffset } from '../src/photo-metadata';
 import { photoIndexSchema } from '../src/project';
-import { projectOperationsSchema } from '../src/project-commands';
+import { projectOperationsSchema } from '../src/project-operations';
 
 type Exif = Parameters<ReturnType<typeof sharp>['withExif']>[0];
 const jpeg = (exif?: Exif, width = 60, height = 40) => {

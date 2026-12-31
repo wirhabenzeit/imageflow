@@ -8,14 +8,13 @@ import { firstSpreadLayouts, readEdit, resolveEditPath, writeEdit } from '../src
 import { changedValues, editingContext, queuedEditorSave } from '../src/editor-session';
 import { saveInlineText } from '../src/inline-text';
 import { insertionProblem, spreadOrder } from '../src/spread-order';
-import { familyProblems, layoutChoices, layoutFootprint } from '../src/layouts';
+import { editorLayoutTarget, familyProblems, layoutChoices, layoutFootprint, switchLayout } from '../src/layouts';
 import { projectSchema, scopeSpread } from '../src/project';
 import type { RenderProject, SpreadState } from '../src/project';
 import { p } from '../src/parameters';
 import { bookIndex, chooseFormat, normalizeTemplate, Page, Spread, SpreadView, templateInfo, templateSchema } from '../src/template';
 import type { RenderContext } from '../src/template';
 import { textAssignments } from '../src/text-assignments';
-import { applyProjectCommands } from '../src/project-commands';
 
 const format = printFormat({ label: 'Book', trim: { width: mm(200), height: mm(240) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(10), binding: mm(18) },
@@ -159,9 +158,8 @@ test('choosing the remembered page layout merges a split unit after switching to
   const single = printFormat({ label: 'Single', trim: { width: mm(200), height: mm(240) }, facingPages: false,
     bleed: mm(3), safe: mm(10), pageCount: { min: 1, max: 100, step: 1 } });
   const info = { ...templateInfo(template), format: single };
-  const result = applyProjectCommands({ project: book(spread).project, photoIndex: {} }, info,
-    [{ op: 'switch_layout', spread: 's', definition: 'page' }]);
-  const merged = result.files.project.spreads[0];
+  const merged = structuredClone(spread) as SpreadState;
+  switchLayout(merged, editorLayoutTarget(info.spreads, 'page', single, { index: 0, count: 1 }), info.spreads);
   assert.equal(merged.split, undefined);
   assert.equal(merged.params.heading, 'Left');
   assert.equal(merged.pages?.right?.params.heading, 'Right');

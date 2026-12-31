@@ -2,7 +2,7 @@ import XCTest
 @testable import ImageFlowAgentTools
 import ImageFlowBookCore
 
-/// As tests/agent-footprint.test.ts has it.
+/// Which sheets a batch of an agent changes, and so whether it has to wait for an open editor.
 final class OpenEditorTests: XCTestCase {
     private func footprint(_ operations: String) throws -> EditFootprint { EditFootprint(Value(try JSONParser.parse(Array(operations.utf8))).list ?? []) }
 

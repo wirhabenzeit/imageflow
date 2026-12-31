@@ -1,7 +1,7 @@
 # The commands of the document core
 
-`src/project-commands.ts` has 28 operations; the tables say which are ported. The editor's drop, `drag_content`, is a command here that
-the TypeScript rules do not have. An operation that is not ported is refused as `UNSUPPORTED_OPERATION`.
+`src/project-operations.ts` declares 28 operations, from which the MCP contract is made; the tables say which are ported. The editor's drop, `drag_content`, is a command here that
+is not declared there. An operation that is not ported is refused as `UNSUPPORTED_OPERATION`.
 How to add one: [mac/README.md](README.md#adding-a-command).
 
 The commands form four groups, each with its own list file. They share `CommandRun.swift`; what commands of one group need beyond it goes into a file of that group, as an

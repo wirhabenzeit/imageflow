@@ -11,7 +11,7 @@ import { rulesFor, swiftFor } from './mcp-contract-swift.mjs';
 // Bundled into a file of this process, inside the checkout, where the packages are found.
 const outfile = resolve('.build/mcp-contract-' + process.pid + '.mjs');
 await build({ bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile, stdin: { resolveDir: 'src', loader: 'ts',
-  contents: "export * from './mcp-contract'; export { projectOperationSchema } from './project-commands'; export { contextCapabilities, contextGuide } from './authoring-context'; export { docTopics } from './doc-topics';" } });
+  contents: "export * from './mcp-contract'; export { projectOperationSchema } from './project-operations'; export { contextCapabilities, contextGuide } from './authoring-context'; export { docTopics } from './doc-topics';" } });
 const contract = await import(pathToFileURL(outfile).href).finally(() => rm(outfile, { force: true }));
 const { contextCapabilities, contextGuide, docTopics, mcpAnnotations, mcpCatalog, mcpFormerToolNames, mcpInstructions, mcpOutputSchemas, mcpToolSchemas, projectOperationSchema } = contract;
 

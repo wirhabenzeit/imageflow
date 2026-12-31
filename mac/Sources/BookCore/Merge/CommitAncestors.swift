@@ -4,7 +4,7 @@ public struct Commit: Equatable, Sendable {
     public init(id: ExactString, parents: [ExactString], createdAt: String) { self.id = id; self.parents = parents; self.createdAt = createdAt }
 }
 
-/// `isAncestor` and `findCommonAncestor` of src/sync-merge.ts.
+/// `isAncestor` and `findCommonAncestor` of the TypeScript merge.
 public struct CommitHistory {
     private let commits: [ExactString: Commit]
     public init(_ commits: [Commit]) { self.commits = Dictionary(commits.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }) }

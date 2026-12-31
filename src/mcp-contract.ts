@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { makePreviewRequestSchema, previewTargets } from './preview';
-import { projectOperationNames, projectOperationsSchema, spreadReference } from './project-commands';
+import { projectOperationNames, projectOperationsSchema, spreadReference } from './project-operations';
 import { makeInspectionSchema } from './inspection';
 import { fixtureRequestSchema } from './fixtures';
 import { capturedSchema, maxSheetPhotos, photoSheetSchema } from './photo-sheet';

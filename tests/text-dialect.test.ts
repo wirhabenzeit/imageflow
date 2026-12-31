@@ -3,7 +3,6 @@ import test from 'node:test';
 import { bookFormatOf, projectSchema } from '../src/project';
 import { relocatedReference, sourceLinked, sourcePath, textDialectId, withTextDialect } from '../src/source-locations';
 import { computeBookStateRevision } from '../src/book-revision';
-import { mergeBookStates } from '../src/sync-merge';
 import { portableManifests, projectManifests } from '../src/sync-snapshot';
 import { textDialect } from '../src/dialects';
 
@@ -51,15 +50,6 @@ test('the dialect counts in the book-state revision, a linked text\'s path does 
 });
 
 test('a dialect set on one Mac reaches another, which keeps its own path to the linked text', () => {
-  const base = { project: { ...book({ b: { path: 'b.md', linked: true } }) } as Record<string, unknown>, photos: {}, content: {} };
-  const local = structuredClone(base);
-  const remote = structuredClone(base);
-  (remote.project.texts as Record<string, unknown>).b = { path: 'b.md', linked: true, dialect: 'obsidian' };
-  const merged = mergeBookStates({ base, local, remote });
-  assert.ok(merged.ok);
-  assert.equal(merged.conflicts.length, 0);
-  assert.deepEqual((merged.project.texts as Record<string, unknown>).b, { path: 'b.md', linked: true, dialect: 'obsidian' });
-
   // A snapshot carries the dialect and the file's name, never the folder; a pull keeps this Mac's own path.
   const shared = portableManifests(book({ b: { path: '/Users/a/Vault/b.md', linked: true, dialect: 'obsidian' } }), {});
   assert.deepEqual((shared.project.texts as Record<string, unknown>).b, { path: 'b.md', linked: true, dialect: 'obsidian' });

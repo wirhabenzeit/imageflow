@@ -99,7 +99,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// The expanded strip's height until its edge is dragged: top border, control bar, tiles of 120 pt and the scroller inset below them.
     public static let stripHeight: CGFloat = 1 + 36 + 13 + 120
     /// What the edge can be dragged to. At the least a text card still has its title, a line of the text and its word count; the
-    /// largest is Electron's (`limits.bottom` of src/panels.tsx), and never more than half the canvas column (`BookWindowController`).
+    /// largest is Electron's (`limits.bottom` of its panels), and never more than half the canvas column (`BookWindowController`).
     public static let minimumHeight: CGFloat = 126
     public static let maximumHeight: CGFloat = 600
     /// The compact strip's height: top border and one row of small tiles, no control bar.

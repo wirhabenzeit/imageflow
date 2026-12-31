@@ -7,8 +7,6 @@ import { formatSchema, mm, pageSequence, printFormat, spanFits } from '../src/fo
 import type { FacingFormat } from '../src/format';
 import { layoutChoices } from '../src/layouts';
 import { projectSchema } from '../src/project';
-import type { ProjectFiles } from '../src/project';
-import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
 import { insertionProblem, spreadOrder } from '../src/spread-order';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 
@@ -94,26 +92,6 @@ test('the first and last positions offer their end layouts', () => {
   assert.deepEqual(firstSpreadLayouts(template.spreads, blurb), ['title']);
   // Under inside covers a page layout cannot be a whole spread, and a misplaced one may switch to a full spread.
   assert.deepEqual(layoutChoices(template.spreads, 'title', saal, { index: 0, count: 4 }), ['title', 'body', 'other']);
-});
-
-test('MCP commands keep the ends and report the position', () => {
-  const files = (): ProjectFiles => ({ project: projectSchema.parse({ schemaVersion: 1, title: 'Ends', template: { id: 'ends', version: '1' }, spreads: book }), photoIndex: {} });
-  const rejected = (operations: unknown[], pattern: RegExp) => assert.throws(() => applyProjectCommands(files(), template, operations),
-    (error) => error instanceof ProjectCommandError && error.code === 'INVALID_POSITION' && pattern.test(error.message));
-  rejected([{ op: 'insert_spread', definition: 'body', after: null }], /must open on a single right page/);
-  rejected([{ op: 'insert_spread', definition: 'body', after: 'c' }], /must close on a single left page/);
-  rejected([{ op: 'insert_spread', definition: 'closing' }], /can only open or close this book on a side it allows/);
-  // Without `after` it goes to the end, before the closing page (API-018).
-  assert.deepEqual(applyProjectCommands(files(), template, [{ op: 'insert_spread', definition: 'body' }, { op: 'insert_spread', definition: 'other' }])
-    .files.project.spreads.map(({ definition }) => definition), ['title', 'body', 'body', 'body', 'other', 'closing']);
-  rejected([{ op: 'duplicate_spread', spread: 't' }], /can only open or close this book on a side it allows/);
-  rejected([{ op: 'move_spread', spread: 'a', after: null }], /cannot move into or out of those ends/);
-  rejected([{ op: 'move_spread', spread: 'c', after: 'a' }], /cannot move into or out of those ends/);
-  const ok = applyProjectCommands(files(), template, [{ op: 'insert_spread', definition: 'other', after: 'a' }, { op: 'move_spread', spread: 'b', after: 'a' },
-    { op: 'duplicate_spread', spread: 'a' }]);
-  assert.deepEqual(ok.files.project.spreads.map(({ definition }) => definition), ['title', 'body', 'body', 'body', 'other', 'closing']);
-  // Removing an end spread stays possible; the page sequence reports it.
-  assert.deepEqual(ids(applyProjectCommands(files(), template, [{ op: 'remove_spread', spread: 't' }]).files.project.spreads), ['a', 'b', 'c']);
 });
 
 test('declarations warn about a book end no page layout allows', () => {

@@ -1038,7 +1038,7 @@ not after a parameter that names no source, nor after a crop.
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** takes the book as it is then. An edit during an export stops it, with the reason.
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
-  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
+  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-operations.ts` has no command for them: one step of Undo, saved with the
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
@@ -1183,7 +1183,7 @@ compile) are grouped by their code. Notes that are only good to know are listed 
 
 ### Edits from the page
 
-The page never changes the book itself. It names each edit as operations of `src/project-commands.ts` (`web/sheet/actions.ts`, `moves.ts`) and sends them to the app (`requestEdit`, `hostEdits.ts`) with the revision that it shows;
+The page never changes the book itself. It names each edit as operations of `src/project-operations.ts` (`web/sheet/actions.ts`, `moves.ts`) and sends them to the app (`requestEdit`, `hostEdits.ts`) with the revision that it shows;
 the app carries them out, saves the book and tells the page what changed. Edits queue in the page (`edits.ts`), so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 carried out only if everything it changes is still as the page showed it (`ifStale: .applyBeside`): an agent may have changed another sheet a moment ago. Otherwise it is refused, as it may mean another box than there is now.
@@ -1787,11 +1787,11 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), the Inspector (`LiveBook.inspector`), and the settings of the whole book (`LiveBook.bookSettings`). |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). |
-| `Merge` | The three-way merge of `src/sync-merge.ts`. |
+| `Merge` | The three-way merge of two versions of a book. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
 It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
-Every other operation of `src/project-commands.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
+Every other operation of `src/project-operations.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
 in JavaScript to learn what it declares.
 
 `Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
@@ -1833,7 +1833,9 @@ between fields, the header is written anew as before; of a field in braces that 
 
 - *A change that YAML reads the same is a change* (#626): a comment, another spelling, a placeholder that was repaired by hand. TypeScript lets the other side's header win without a word. If both changed one field and only one of them its value, that one counts. If one Mac removed the
   front matter and the other only added a comment, that is a conflict here.
-- *An unquoted `{{placeholder}}`* does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next to each other are different ones.
+- *A key that is a collection*, such as `[a]: 1` or what YAML makes of an unquoted `{{placeholder}}`, does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next
+  to each other are different ones. So Swift has a conflict for each field, whose ID ends in the field (`text-content:content/texts/intro.md/title`), where TypeScript has one for the text (`text-content:content/texts/intro.md`). That ID names here only what overlaps in the body, or a
+  header that cannot be merged by field: a choice under it decides nothing about a field. Swift gives its own IDs to whoever chooses, `resolve_sync_conflicts` refuses any other, and the sync engine asks again rather than let a side win.
 - *A header that ends its file with a lone carriage return* is closed properly when the other side adds a body.
 
 **The files keep this Mac's order.** A snapshot has every record sorted by its keys, and Electron writes them so. Swift puts what a version or a merge brings into the order that the files here have, new entries last (`PortableManifests.ordered`), so "Import Order" stays, and no
@@ -1894,8 +1896,9 @@ It differs from TypeScript where a Swift string or the parser holds less, or a r
 
 The rules were written in TypeScript first, for the Electron app. The Swift tests replay golden cases that this code produced and compare every answer, refusal
 and written file byte for byte. The scripts that wrote the cases went with the Electron app (#794), so **the files in `Tests/BookCoreTests/Fixtures` are the
-specification now**: nothing writes them again, and a test that fails on one says that the app no longer treats a book as it did. The rules in `src/` that the
-pages use (which layouts fit, what a gesture changes) are still there; a change of one of them is made in Swift too, with a test in each language.
+specification now**: nothing writes them again, and a test that fails on one says that the app no longer treats a book as it did. The commands and the merge in TypeScript are gone
+(#873): `UnitTestReplayTests` replays what their unit tests asked of them, from `Fixtures/unit-tests`, and [Rule coverage](../docs/development/rule-coverage.md) says where each
+of those tests went. The rules in `src/` that the pages use (which layouts fit, what a gesture changes) are still there; a change of one of them is made in Swift too, with a test in each language.
 
 ```sh
 IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
