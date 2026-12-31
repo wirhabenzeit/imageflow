@@ -70,6 +70,8 @@ static CGRect IFLayerRect(IFSurface *surface, NSRect rect) {
                     rect.size.width * kx, rect.size.height * ky);
 }
 
+static void IFMarkPaint(IFSurface *surface);
+
 static void IFPlacePart(IFSurface *surface) {
   if (!surface.part.contents) return;
   [CATransaction begin];
@@ -84,6 +86,7 @@ static void IFPlacePart(IFSurface *surface) {
 // paints there. The canvas preview remains underneath until the next paint.
 void IFSetSurfaceActive(NSView *view, bool active) {
   IFSurface *surface = (IFSurface *)view;
+  const bool begins = active && !surface.acceptsPaint;
   surface.acceptsPaint = active;
   if (!active) {
     IFResetSurfaceInput(view);
@@ -95,7 +98,9 @@ void IFSetSurfaceActive(NSView *view, bool active) {
     [CATransaction commit];
     return;
   }
-  // The page may already have finished painting while presentation was gated.
+  // The page may already have finished painting while presentation was gated. But its last frame may be from before it showed
+  // the sheet, and white: one with new marks is from after that.
+  if (begins) IFMarkPaint(surface);
   IFWithHost(view, ^(cef_browser_host_t *host) { host->invalidate(host, PET_VIEW); });
 }
 
@@ -175,7 +180,6 @@ static void IFApplyRaster(IFSurface *surface, IFRaster raster) {
   const IFRaster old = surface.raster;
   surface.raster = raster;
   surface.paint = IFPaint::marked;
-  const NSUInteger generation = ++surface.generation;
   if (!surface.loaded) return;
   if (old.width != raster.width || old.height != raster.height)
     IFWithHost(surface, ^(cef_browser_host_t *host) { host->was_resized(host); });
@@ -183,6 +187,15 @@ static void IFApplyRaster(IFSurface *surface, IFRaster raster) {
   IFDevTools(surface, @"Emulation.setDeviceMetricsOverride", @{
     @"width": @((int)layout.width), @"height": @((int)layout.height), @"deviceScaleFactor": @0, @"mobile": @NO, @"scale": @(raster.scale)});
   IFDevTools(surface, @"Emulation.setPageScaleFactor", @{@"pageScaleFactor": @(raster.page)});
+  IFMarkPaint(surface);
+}
+
+// Has the page mark what it paints from now on: until a frame had these marks, none is presented.
+static void IFMarkPaint(IFSurface *surface) {
+  const IFRaster raster = surface.raster;
+  surface.paint = IFPaint::marked;
+  const NSUInteger generation = ++surface.generation;
+  if (!surface.loaded) return;
   NSPoint marks[2];
   int rgb[3];
   IFMarks(raster, marks);

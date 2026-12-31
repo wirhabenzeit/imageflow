@@ -55,8 +55,10 @@
   BOOL _committed;
   void (^_printed)(BOOL);  // the print in flight
   CGSize _viewport;
+  CGSize _partSize;  // of the frame, in points, while the page paints a part of itself; or zero
 }
 - (void)finishClose;
+- (CGSize)frameSize;
 @end
 
 namespace {
@@ -592,7 +594,7 @@ struct IFHPLoad : IFHPObject<IFHPLoad, cef_load_handler_t> {
   }
 };
 
-/// An off-screen page has to be given a size and a scale. Nothing it paints is read: a capture asks for its own frame.
+/// An off-screen page has to be given a size and a scale. What it paints is read only while `painted` is set: a capture asks for its own frame.
 struct IFHPRender : IFHPObject<IFHPRender, cef_render_handler_t> {
   __weak IFHiddenPage *page;
 
@@ -600,13 +602,13 @@ struct IFHPRender : IFHPObject<IFHPRender, cef_render_handler_t> {
     cef.get_view_rect = [](cef_render_handler_t *self, cef_browser_t *browser, cef_rect_t *rect) {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
       IFHiddenPage *page = of(self)->page;
-      const CGSize size = page ? page->_viewport : CGSizeMake(1, 1);
+      const CGSize size = page ? page.frameSize : CGSizeMake(1, 1);
       *rect = {0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
     };
     cef.get_screen_info = [](cef_render_handler_t *self, cef_browser_t *browser, cef_screen_info_t *info) -> int {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
       IFHiddenPage *page = of(self)->page;
-      const CGSize size = page ? page->_viewport : CGSizeMake(1, 1);
+      const CGSize size = page ? page.frameSize : CGSizeMake(1, 1);
       info->device_scale_factor = page ? page->_delegate.deviceScale : 1;
       info->depth = 24;
       info->depth_per_component = 8;
@@ -614,8 +616,13 @@ struct IFHPRender : IFHPObject<IFHPRender, cef_render_handler_t> {
       info->available_rect = info->rect;
       return 1;
     };
-    cef.on_paint = [](cef_render_handler_t *, cef_browser_t *browser, cef_paint_element_type_t, size_t,
-                      const cef_rect_t *, const void *, int, int) { IFHPRef<cef_browser_t> ownedBrowser(browser); };
+    cef.on_paint = [](cef_render_handler_t *self, cef_browser_t *browser, cef_paint_element_type_t type, size_t,
+                      const cef_rect_t *, const void *pixels, int width, int height) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHiddenPage *page = of(self)->page;
+      if (void (^painted)(const uint8_t *, NSInteger, NSInteger) = page.painted; painted && type == PET_VIEW)
+        painted(static_cast<const uint8_t *>(pixels), width, height);
+    };
   }
 };
 
@@ -991,8 +998,44 @@ bool IFHiddenPagesLeft() {
 }
 
 - (void)resize:(CGSize)size {
-  if (_closing || _closed || CGSizeEqualToSize(size, _viewport)) return;
+  if (_closing || _closed || (CGSizeEqualToSize(size, _viewport) && CGSizeEqualToSize(_partSize, CGSizeZero))) return;
   _viewport = size;
+  if (!CGSizeEqualToSize(_partSize, CGSizeZero)) {
+    _partSize = CGSizeZero;
+    [self send:@"Emulation.clearDeviceMetricsOverride" params:@{} maxBytes:65536 completion:^(NSData *, NSString *, BOOL) {}];
+  }
+  [self frameResized];
+}
+
+- (CGSize)frameSize {
+  return CGSizeEqualToSize(_partSize, CGSizeZero) ? _viewport : _partSize;
+}
+
+- (void)showPartX:(double)x y:(double)y scale:(double)scale pixels:(CGSize)pixels {
+  if (_closing || _closed || !_browser) return;
+  const double device = _delegate.deviceScale;
+  const CGSize size = CGSizeMake(pixels.width / device, pixels.height / device);
+  if (!CGSizeEqualToSize(size, _partSize)) {
+    _partSize = size;
+    [self frameResized];
+  }
+  // Chromium takes the place of the part in device pixels, unlike its size.
+  [self send:@"Emulation.setDeviceMetricsOverride"
+        params:@{@"width": @((int)_viewport.width), @"height": @((int)_viewport.height), @"deviceScaleFactor": @0, @"mobile": @NO,
+                 @"viewport": @{@"x": @(x * device), @"y": @(y * device), @"width": @(size.width / scale), @"height": @(size.height / scale), @"scale": @(scale)}}
+      maxBytes:65536
+    completion:^(NSData *, NSString *, BOOL) {}];
+}
+
+- (void)paintAgain {
+  if (_closing || _closed || !_browser) return;
+  cef_browser_host_t *host = _browser->get_host(_browser);
+  IFPumpExpectWork();
+  host->invalidate(host, PET_VIEW);
+  IFHPRelease(host);
+}
+
+- (void)frameResized {
   if (!_browser) return;
   cef_browser_host_t *host = _browser->get_host(_browser);
   IFPumpExpectWork();

@@ -130,6 +130,8 @@ html:has(.if-artwork) { overflow: hidden; }
   background: #e6e2d9;
   color: #61594b;
   font: 25px system-ui, sans-serif;
+  /* The system's font has another width at each size that it is drawn in: in WebKit a label broke elsewhere once its sheet was opened. */
+  font-optical-sizing: none;
 }
 .if-layout-glyph { color: #b9b2a3; }
 .if-layout-glyph svg { width: 56%; height: 56%; }

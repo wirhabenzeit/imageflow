@@ -55,13 +55,42 @@ final class CEFPreviewRenderer: PreviewRenderer {
     private static func detailSide(_ width: CGFloat, scale: Double) -> CGFloat { max(600, (width / scale).rounded(.up)) }
 
     func prepareDetail(url: String, width: CGFloat) async throws {
-        let scale = Double(window.backingScaleFactor)
+        let scale = Double(detailScale)
         _ = try await sheet(url: url, side: Self.detailSide(width, scale: scale), scale: scale, waitForPictures: false) { _, _ in Data() }
     }
 
-    func detail(url: String, part: CGRect, pixelWidth: CGFloat) async throws -> CGImage? {
-        let scale = Double(window.backingScaleFactor)
+    #if IMAGEFLOW_RELEASE
+    private var detailScale: CGFloat { window.backingScaleFactor }
+    #else
+    private var detailScale: CGFloat { EditorPresentation.backingScale ?? window.backingScaleFactor }
+    #endif
+    /// Set when no frame came that shows the part asked for: parts are captured from then on, which takes longer.
+    var onlyCaptures = false
+    /// The page may be showing a part of itself, with its marks.
+    private var showsPart = false
+
+    func detail(url: String, part: CGRect, pixelWidth: CGFloat) async throws -> (image: CGImage, part: CGRect)? {
+        let scale = Double(detailScale)
+        var painted: (image: CGImage, part: CGRect)?
         let preview = try await sheet(url: url, side: Self.detailSide(part.width * pixelWidth, scale: scale), scale: scale, waitForPictures: true, picturesStep: 200) { view, rect in
+            if !self.onlyCaptures, let page = PagePart(part, of: rect, pixelWidth: pixelWidth, deviceScale: scale) {
+                do {
+                    self.showsPart = true
+                    // The page would be closed with a job that is cancelled, and this one does not take long.
+                    if let image = try await self.finishing({ try await view.paint(page, timeout: .seconds(5)) }) {
+                        painted = (image, page.part)
+                        return Data()
+                    }
+                } catch let failure as HiddenPageFailure where !view.isGone {
+                    fputs("Detail: \(failure.localizedDescription)\n", stderr)
+                }
+                self.onlyCaptures = true
+            }
+            if self.showsPart {
+                self.showsPart = false
+                _ = await view.evaluate(PagePart.unmark, timeout: .seconds(5))
+                view.resize(view.viewport)
+            }
             let clip = CGRect(x: rect.minX + part.minX * rect.width, y: rect.minY + part.minY * rect.height, width: part.width * rect.width, height: part.height * rect.height)
             let density = Double(pixelWidth) / (rect.width * scale)
             // A higher viewport leaves the sheet as wide as it is, and so where it is.
@@ -69,13 +98,15 @@ final class CEFPreviewRenderer: PreviewRenderer {
             return try await view.capture(clip, scale: density, timeout: .seconds(30))
         }
         guard preview.pictures == .drawn else { return nil }
-        return try await Task.detached(priority: .userInitiated) {
+        if let painted { return painted }
+        let image = try await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithData(preview.png as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
                 throw EditorError("The snapshot was not a PNG image.")
             }
             return image
         }.value
+        return (image, part)
     }
 
     /// Opens the sheet in a viewport at least `side` points wide, waits until it is drawn, and has `take` picture it where it is there. One that the page

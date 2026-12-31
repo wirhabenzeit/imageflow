@@ -298,6 +298,29 @@ final class CanvasAndZoomAppTests: AppTestCase {
         XCTAssertEqual(book.editorContainer?.frame, frame)
     }
 
+    /// The page says that a sheet is open before Chromium has painted it so: its last frame then is of a white page, for a moment. A page that takes long to paint makes that moment long.
+    func testTheEditorIsShownOnlyOnceItIsPaintedAsItIsNow() async throws {
+        let book = try await settledBook(), browser = try XCTUnwrap(book.browser)
+        _ = try await painted(book)
+        for (color, hex) in [("rgb(200, 30, 60)", "c81e3c"), ("rgb(20, 90, 200)", "145ac8"), ("rgb(30, 160, 70)", "1ea046")] {
+            book.setEditorVisible(browser, false)
+            IFSurfaceWatch(browser, 600, 200)
+            _ = try await book.evaluate("""
+                (() => {
+                  const cover = document.getElementById('cover') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cover' }));
+                  cover.style.cssText = 'position:fixed;inset:0;z-index:99999;background:\(color)';
+                  requestAnimationFrame(() => { const end = performance.now() + 150; while (performance.now() < end); });
+                  return true;
+                })()
+                """, as: Bool.self)
+            book.setEditorVisible(browser, true)
+            try await wait(for: "a frame", within: 5) { try !book.surface().paint.colors.isEmpty }
+            _ = try await painted(book)
+            let colors = try book.surface().paint.colors.map { String($0.split(separator: " ")[8]) }
+            XCTAssertEqual(colors.filter { $0 != hex }, [], "Every frame shown is of the page as it is now")
+        }
+    }
+
     /// The sheet's frame is made slow at every new scale or size, as a full page of a real book is: that is when a frame of the wrong scale has time to show.
     func testTheLiveSheetIsSharpAtEveryZoomAndNeverOfAnotherScale() async throws {
         let book = try await settledBook(slowToScale()), canvas = book.canvas, browser = try XCTUnwrap(book.browser), scale = 2.0
@@ -467,6 +490,75 @@ final class CanvasAndZoomAppTests: AppTestCase {
         try await wait(for: "the previews do again") { document.details.isEmpty }
     }
 
+    /// A part that the page paints is the same as in a picture of the page: at the right place, and sharp also right after the scale changed.
+    func testAPaintedPartIsThatOfThePicture() async throws {
+        let book = try await settledBook(withCanvas())
+        defer { EditorPresentation.backingScale = nil }
+        func renderer() async throws -> CEFPreviewRenderer {
+            let made = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
+            return try XCTUnwrap(made as? CEFPreviewRenderer)
+        }
+        for scale in [2.0, 1] {
+            EditorPresentation.backingScale = scale
+            let painter = try await renderer(), capturer = try await renderer()
+            capturer.onlyCaptures = true
+            func compare(_ index: Int, _ width: CGFloat, _ part: CGRect) async throws {
+                let url = book.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
+                let drawn = try await painter.detail(url: url, part: part, pixelWidth: width), painted = try XCTUnwrap(drawn, what)
+                let picture = try await capturer.detail(url: url, part: painted.part, pixelWidth: width), captured = try XCTUnwrap(picture, what)
+                XCTAssertEqual(Double(painted.image.width), Double(captured.image.width), accuracy: 1, what)
+                let apart = try difference(painted.image, captured.image)
+                XCTAssertLessThan(apart, 0.005, what)
+            }
+            try await compare(2, 3500, CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.5))
+            try await compare(2, 3500, CGRect(x: 0.6, y: 0.5, width: 0.4, height: 0.5))
+            try await compare(3, 9000, CGRect(x: 0, y: 0, width: 0.15, height: 0.3))
+            try await compare(3, 9000, CGRect(x: 0.5, y: 0.4, width: 0.15, height: 0.3))
+            try await compare(3, 5200, CGRect(x: 0.2, y: 0.1, width: 0.3, height: 0.4))
+            XCTAssertFalse(painter.onlyCaptures, "Every part was painted")
+            // As when a page does not paint: nothing of the part before is left in a capture.
+            painter.onlyCaptures = true
+            try await compare(3, 5200, CGRect(x: 0.2, y: 0.1, width: 0.3, height: 0.4))
+            await painter.close()
+            await capturer.close()
+        }
+    }
+    /// Every sheet with a picture that is drawn only once, by WebGL as a map is.
+    private func withCanvas() throws -> URL {
+        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
+        try (String(contentsOf: template, encoding: .utf8) + """
+
+            if (typeof document !== 'undefined' && document.documentElement) {
+              const map = document.createElement('canvas');
+              map.width = map.height = 900;
+              map.style.cssText = 'position:fixed;left:25%;top:15%;width:35%;height:60%;z-index:9999;pointer-events:none';
+              document.documentElement.append(map);
+              const gl = map.getContext('webgl');
+              if (gl) {
+                gl.enable(gl.SCISSOR_TEST);
+                for (let n = 0; n < 900; n++) {
+                  gl.scissor(n % 30 * 30, Math.floor(n / 30) * 30, 30, 30);
+                  gl.clearColor(n % 7 / 7, n % 11 / 11, n % 2, 1);
+                  gl.clear(gl.COLOR_BUFFER_BIT);
+                }
+              }
+            }
+
+            """).write(to: template, atomically: true, encoding: .utf8)
+        return folder
+    }
+    /// The share of the pixels that differ plainly.
+    private func difference(_ one: CGImage, _ other: CGImage) throws -> Double {
+        let width = min(one.width, other.width), height = min(one.height, other.height)
+        func pixels(_ image: CGImage) throws -> [UInt8] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: height - image.height, width: image.width, height: image.height))
+            return [UInt8](UnsafeRawBufferPointer(start: context.data, count: width * height * 4))
+        }
+        let first = try pixels(one), second = try pixels(other)
+        return Double(stride(from: 0, to: first.count, by: 4).filter { at in (0..<3).contains { abs(Int(first[at + $0]) - Int(second[at + $0])) > 24 } }.count) / Double(width * height)
+    }
+
     /// As a map is without the network: the preview may be from a time when it could be drawn, and stays.
     func testASheetWhosePicturesFailIsNotLaidOverItsPreview() async throws {
         let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
@@ -484,6 +576,25 @@ final class CanvasAndZoomAppTests: AppTestCase {
         let detail = try await renderer.detail(url: book.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
         XCTAssertNil(detail)
         await renderer.close()
+    }
+
+    /// The cover has other proportions than the spreads, which are known only once it is drawn: until then it stands there like one of them.
+    func testTheCoverStandsInItsOwnProportionsOnceItIsDrawn() async throws {
+        let book = try await settledBook(), document = book.canvas.document
+        func check(_ what: String) throws {
+            for (item, frame) in zip(document.sheets, document.sheetFrames) { XCTAssertEqual(frame.width / frame.height, item.aspectRatio, accuracy: 0.01, what) }
+            XCTAssertEqual(book.editorContainer?.frame, try book.expectedEditorFrame(for: XCTUnwrap(book.active)), what)
+        }
+        try check("Opened")
+        // As a cover whose preview in the cache is out of date. This one is nearly like a spread, unlike one with flaps.
+        document.sheets[0] = SheetItem(url: document.sheets[0].url, placeholderSize: CGSize(width: 2400, height: 800))
+        book.canvas.updateDocumentLayout(preservingViewport: true)
+        XCTAssertEqual(document.sheetFrames[0].width / document.sheetFrames[0].height, 3, accuracy: 0.01)
+        let middle = document.visibleRect.midY - document.sheetFrames[1].minY
+        try book.beginPreviewPass(book.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
+        try await wait(for: "the cover") { document.sheets[0].isReadable && book.previewTask == nil }
+        try check("Drawn")
+        XCTAssertEqual(document.visibleRect.midY - document.sheetFrames[1].minY, middle, accuracy: 2, "What is looked at stays where it is")
     }
 
     /// Twice the print size is far more than 4 times the fit in a small window, and only a small part of the sheet is in view.

@@ -198,7 +198,7 @@ extension BookChromeState {
 
 /// Native macOS AppKit workspace shell: full-height sidebar `NSSplitViewController` paired with an inner
 /// canvas + trailing inspector `NSSplitViewController` above the status bar, plus a native `NSToolbar` with
-/// a separator that follows the sidebar's divider. Cross-platform iPadOS builds continue to use `BookWorkspaceView`.
+/// a separator that follows the sidebar's divider.
 @MainActor
 final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     static let minimumCanvasWidth: CGFloat = 400

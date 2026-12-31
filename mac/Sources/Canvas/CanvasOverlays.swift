@@ -58,7 +58,9 @@ public final class SheetHoverView: NSView {
             self.box = box
         }
     }
-    static let outset: CGFloat = 4
+    static let outset: CGFloat = 6
+    /// As that of the selected sheet's outline, which this one becomes with a click.
+    var unit: CGFloat = 1 { didSet { if oldValue != unit { needsDisplay = true } } }
     public var hover: Hover? {
         didSet {
             guard oldValue != hover else { return }
@@ -74,13 +76,13 @@ public final class SheetHoverView: NSView {
     public override func draw(_ dirtyRect: NSRect) {
         guard let hover else { return }
         let accent = NSColor.controlAccentColor
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
-        outline.lineWidth = 1.5
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: Self.outset - 4 * unit, dy: Self.outset - 4 * unit), xRadius: 8 * unit, yRadius: 8 * unit)
+        outline.lineWidth = 1.5 * unit
         accent.withAlphaComponent(0.45).setStroke()
         outline.stroke()
         if let box = hover.box {
             let path = NSBezierPath(rect: box.offsetBy(dx: -frame.minX, dy: -frame.minY))
-            path.lineWidth = 1.5
+            path.lineWidth = 1.5 * unit
             accent.withAlphaComponent(0.7).setStroke()
             path.stroke()
         }
@@ -92,6 +94,8 @@ extension SheetDocumentView {
     public func placeGuides() {
         let magnification = enclosingScrollView?.magnification ?? 1
         showEdited()
+        pageOutlineView?.unit = outlineUnit
+        hoverView?.unit = outlineUnit
         var wanted: [Int: [SheetGuide]] = [:]
         if showsGuides, !sheetFrames.isEmpty, !isAnimatingReorder {
             let near = visibleRect.insetBy(dx: 0, dy: -visibleRect.height / 2)
@@ -144,6 +148,7 @@ extension SheetDocumentView {
             if at.x >= 0.5 { sheet.origin.x += sheet.width }
         }
         let view = hoverView ?? SheetHoverView()
+        view.unit = outlineUnit
         if hoverView == nil {
             hoverView = view
             addSubview(view)

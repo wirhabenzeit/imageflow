@@ -90,6 +90,13 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
            scale:(double)scale
      jpegQuality:(int)jpegQuality
       completion:(IFHiddenPageResult)completion;
+/// Has the page paint only a part of itself, `scale` times the device scale, in a frame of `pixels` device pixels. The part's place is in CSS pixels; its
+/// layout stays that of the viewport. `resize` ends it.
+- (void)showPartX:(double)x y:(double)y scale:(double)scale pixels:(CGSize)pixels;
+/// What the page paints, as BGRA, while somebody wants it. Called on the main thread from within Chromium: the pixels are gone afterwards.
+@property(nonatomic, copy, nullable) void (^painted)(const uint8_t *pixels, NSInteger width, NSInteger height);
+/// Has the page hand over what it shows once more.
+- (void)paintAgain;
 /// Closes the page without asking it: the only thing that stops a page that loops.
 - (void)close;
 /// The names of the cookies in the page's own store, which should be none. For the window checks.

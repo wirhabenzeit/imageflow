@@ -3,6 +3,7 @@
 //
 //   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves dist/ and .build/mac/ImageFlow.app
 import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ${plan} -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO ${action}`;
@@ -22,6 +23,18 @@ export const suites = {
   ] },
 };
 
+/** xcodebuild names the tests that failed, but with several classes at once not what they said: that is only in the result bundle, which a hosted Mac takes with it. */
+function printFailures() {
+  const logs = fileURLToPath(new URL('../.build/xcode/development/Logs/Test/', import.meta.url));
+  try {
+    const newest = readdirSync(logs).filter((name) => name.endsWith('.xcresult')).sort().at(-1);
+    const { stdout } = spawnSync('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', logs + newest], { encoding: 'utf8' });
+    for (const { testName, targetName, failureText } of JSON.parse(stdout).testFailures ?? []) console.error(`\n${targetName} ${testName}:\n  ${failureText.replaceAll('\n', '\n  ')}`);
+  } catch (error) {
+    console.error('What the failed tests said could not be read: ' + error.message);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [name, ...more] = process.argv.slice(2);
   if (!Object.hasOwn(suites, name ?? '') || more.length) { console.error('Usage: node scripts/mac-suites.mjs ' + Object.keys(suites).join('|')); process.exit(2); }
@@ -29,6 +42,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const step of steps) {
     console.log('\n$ ' + step);
     const { status } = spawnSync('bash', ['-c', step], { cwd: fileURLToPath(new URL('../', import.meta.url)), env: { ...process.env, ...env }, stdio: 'inherit' });
-    if (status !== 0) { console.error('Failed: ' + step); process.exit(1); }
+    if (status !== 0) {
+      if (step.includes('test-without-building')) printFailures();
+      console.error('Failed: ' + step);
+      process.exit(1);
+    }
   }
 }

@@ -38,6 +38,79 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(view.magnification, 1)
     }
 
+    /// The caption keeps its size and its distance to the sheet on screen while the zoom moves, and is left out once it is too small to read.
+    func testACaptionStandsStillAboveItsSheetWhileTheZoomMoves() throws {
+        let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 4)
+        view.document.captions = (1...4).map { SheetCaption(title: "Pages \($0)–\($0 + 1) · Large photo") }
+        let steps = (0...60).map { pow(4, CGFloat($0) / 60) }
+        let places = try steps.map { zoom in
+            view.setMagnification(zoom, centeredAt: CGPoint(x: 300, y: 700))
+            return try XCTUnwrap(ink(view.document, above: 2), "at \(zoom)")
+        }
+        for (zoom, place) in zip(steps, places) {
+            XCTAssertEqual(place.lowerBound, places[0].lowerBound, accuracy: 1, "at \(zoom)")
+            XCTAssertEqual(place.upperBound, places[0].upperBound, accuracy: 1, "at \(zoom)")
+        }
+        // Zoomed out, it stays in the lower half of the room below the sheet above.
+        for zoom in stride(from: 0.96, to: 0.72, by: -0.04) {
+            view.setMagnification(zoom, centeredAt: CGPoint(x: 300, y: 700))
+            let place = try XCTUnwrap(ink(view.document, above: 2), "at \(zoom)")
+            XCTAssertLessThanOrEqual((place.lowerBound + place.upperBound) / 2, SheetLayout.spacing * zoom / 2 + 0.5, "at \(zoom)")
+        }
+        view.setMagnification(0.65, centeredAt: CGPoint(x: 300, y: 700))
+        XCTAssertNil(ink(view.document, above: 2))
+    }
+
+    /// The outline under the pointer becomes the selection's with a click: it is as far from the sheet, at every zoom.
+    func testTheHoverOutlineLiesWhereTheSelectionsIs() throws {
+        let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 4), document = view.document
+        document.selection = 0
+        document.pageOutline = PageOutline(side: .left, isSplit: true)
+        document.showPageOutline()
+        for zoom in [0.5, 1, 2, 4] {
+            view.setMagnification(zoom, centeredAt: CGPoint(x: 300, y: 700))
+            document.hover(at: CGPoint(x: document.sheetFrames[1].midX, y: document.sheetFrames[1].midY))
+            document.placeGuides()
+            let hover = try XCTUnwrap(document.hoverView), selected = try XCTUnwrap(document.pageOutlineView)
+            XCTAssertEqual(hover.unit, 1 / max(1, zoom), accuracy: 0.001)
+            XCTAssertEqual(try line(hover), try line(selected), accuracy: 0.6 / max(1, zoom), "at \(zoom)")
+        }
+    }
+
+    /// Where the middle of the outline's left side is, in the view's points from its left edge.
+    private func line(_ view: NSView) throws -> CGFloat {
+        let scale: CGFloat = 16, width = 160, context = try XCTUnwrap(CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: 0, y: -100)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        view.draw(view.bounds)
+        let data = try XCTUnwrap(context.data?.assumingMemoryBound(to: UInt8.self))
+        let inked = (0..<width).filter { data[$0 * 4 + 3] > 40 }
+        return try CGFloat(XCTUnwrap(inked.first) + XCTUnwrap(inked.last) + 1) / 2 / scale
+    }
+
+    /// How far above a sheet its caption's lowest and highest pixels are, in points on screen.
+    private func ink(_ document: SheetDocumentView, above index: Int) -> ClosedRange<CGFloat>? {
+        let zoom = document.enclosingScrollView?.magnification ?? 1, sheet = document.sheetFrames[index], scale = 2 * zoom
+        let width = 400, height = Int((SheetLayout.spacing * scale).rounded())
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Flipped as the canvas is, with the sheet's upper edge at the picture's lower one.
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -sheet.minX, y: -sheet.minY)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        document.drawCaptions(document.bounds)
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let rows = (0..<height).filter { row in (0..<width).contains { data[row * context.bytesPerRow + $0 * 4 + 3] > 40 } }
+        guard let first = rows.first, let last = rows.last else { return nil }
+        return CGFloat(height - 1 - last) / 2...CGFloat(height - first) / 2
+    }
+
     /// The canvas reaches under the toolbar: a sheet of which no more than a strip can be seen comes into view.
     func testASheetUnderTheToolbarScrollsClearOfIt() {
         let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 6)

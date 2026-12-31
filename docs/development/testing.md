@@ -14,7 +14,7 @@ The Electron app is tested on its own branch, `maintenance/1.1`, with the smoke 
 
 ## Flaky tests
 
-Two Swift tests are known to fail now and then on a hosted Mac, and so can stop the build of a release: `UITests.WorkspaceShellTests.testBookWorkspaceViewLayoutModesToolbarAndDividerDrag` and `BookTests.BookDurabilityContractTests.testAConflictIsNoRevisionOnTheDiskUntilOneIsChosen`. Neither is turned off, as the second guards a user's data. If one of them alone failed, rerun the failed job ([Test tags and retries](../releasing.md#test-tags-and-retries)).
+One Swift test is known to fail now and then on a hosted Mac, and so can stop the build of a release: `BookTests.BookDurabilityContractTests.testAConflictIsNoRevisionOnTheDiskUntilOneIsChosen`. It is not turned off, as it guards a user's data. If it alone failed, rerun the failed job ([Test tags and retries](../releasing.md#test-tags-and-retries)).
 
 ## Environment variables
 
