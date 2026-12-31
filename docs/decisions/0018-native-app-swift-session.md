@@ -43,6 +43,17 @@ Decided with #803. The native app takes over what the Electron app left on a Mac
 | `LegacyImport`, its call at the start, and the caches that `PictureLibraries+App.swift` takes along | **1.3.0** | an importer of its own, built from the same module, is there for late arrivals. `LegacyImport.leftOver` stays in the app |
 | Finishing a pull that Electron staged forward (`ElectronPull`) | with `LegacyImport` | giving it up instead needs the fault-injection tests of #803 first |
 | The start as `ELECTRON_RUN_AS_NODE=1 … mcp-bridge.cjs` (`HelperLaunch`) | **1.3.0** | the 1.2.x write the new configuration when the user presses **Update** in Settings → Agents. None does so by itself, so an agent whose entry was not updated by then has to be added again |
+| The lock that the bridge and this app both take for a book (`Sources/Book/BridgeLock.swift`) | date open | 1.1 is no longer supported, and nobody is expected to run it beside the native app. What finishes something in a book asks for this lock as an argument, so it is what keeps the bridge out that ends, not every lock |
+| `FormerApp`, `StagedState` and `StagedSnapshot`: what the store asks about the app before | with `LegacyImport` | only `LegacyImport` answers them |
+| `PullSign.startsMixed` | written: with `LegacyImport`. Read: date open | `ElectronPull` alone writes it. It is read as long as a book folder may still have the sign of such a pull, which was cut off |
+| `AgentListener`'s wait for an app that listens without a lock | date open | 1.1 is no longer supported. The wait stays for a lock that cannot be taken |
+| Writing version 2 of the sync format, for a book of formats 1 to 7 (`PortableManifests.portable` and what sends a commit of that version) | date open | 1.1 is no longer supported. From then on such a book is taken in by a pull and asked about before it is sent ([0020](0020-sync-format-3.md), open question 1). **Not with it:** reading version 2 (`PortableManifests.adopted`, `StateRevision.inVersion2`), as its commits are read for good, and `LegacySchema` and `BookSession+Conversion`, which open and convert books of formats 1 to 7 |
+| The update feed of the Electron app (`updates/{stable,beta}/…`, `updates/releases/…`, `updates/downloads.json`, `buildUpdateFeeds`), with the website's link for macOS 13 and 14 | date open | no 1.1.x is published any more, and an older Electron app no longer has to find the bridge ([Releasing](../development/native-release.md#the-feeds-with-two-release-lines)) |
+| `HANDOVER.json` and the pinned release that it names (`scripts/handover-pin.mjs`) | date open | no Electron app is to be handed over to the native one any more. A channel set to `null` stops it for that channel |
+| The `-native-` in the names of the release files | date open | no later release can become the pinned one (`scripts/release-app.mjs`), as that is found by these names |
+| What `scripts/generate-update-feeds.mjs` makes for `1.2.0-beta.1` alone: `updates/native/…/RELEASES.json` and the unsigned `appcast.xml` of the pinned release | date open | no Mac with `1.2.0-beta.1` is to get an update any more. `firstNativeRelease` also keeps that release out of the signed appcasts and the check for the import, which stays while it is published |
+
+*Since then (2026-12-31):* the rows from the lock on were added. "date open" means that only the condition is known, and no release has been chosen.
 
 ## Before switching over
 
