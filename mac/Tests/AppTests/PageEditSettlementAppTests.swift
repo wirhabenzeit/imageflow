@@ -176,8 +176,8 @@ private extension PageEditSettlementAppTests {
     }
     func openCrop(_ book: BookWindowController) async throws {
         let contents = book.inspector.sections.contents
-        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == "photo" } }
-        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == "photo" }))
+        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == .content(.photo) } }
+        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == .content(.photo) }))
         try await wait(for: "the crop is open") { book.editBarState.kind == .crop }
     }
     func evaluate(_ script: String, _ book: BookWindowController) async throws -> String { try await book.engine.evaluate(XCTUnwrap(book.browser), script) ?? "" }

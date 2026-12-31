@@ -84,7 +84,7 @@ public struct LayoutGrid: Layout {
             (row, used) = ([], 0)
         }
         for choice in choices {
-            let span = isCompact || choice.span != "spread" ? 1 : min(2, columns)
+            let span = isCompact || choice.span != .spread ? 1 : min(2, columns)
             if used + span > columns { endRow() }
             let width = unit * CGFloat(span) + Self.spacing * CGFloat(span - 1)
             let ratio = choice.aspectRatio.isFinite && choice.aspectRatio > 0 ? choice.aspectRatio : 1

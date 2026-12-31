@@ -60,7 +60,7 @@ final class CommandRulesAppTests: AppTestCase {
         func draft() async throws -> String { try await book.engine.evaluate(XCTUnwrap(book.browser), "JSON.stringify(window.__imageflowEditBar.getState().draft?.text ?? '')") ?? "" }
         try await select("title", book)
         let contents = book.inspector.sections.contents
-        func isSubtitle(_ item: InspectorContentItem) -> Bool { item.edits?.contains { $0.hasSuffix("subtitle") } == true }
+        func isSubtitle(_ item: InspectorContentItem) -> Bool { if case .marked(let edits, _) = item.kind { edits.contains { $0.hasSuffix("subtitle") } } else { false } }
         try await wait(for: "the row of the subtitle") { contents.items.contains { isSubtitle($0) } }
         contents.onSelect?(try XCTUnwrap(contents.items.first { isSubtitle($0) }))
         try await wait(for: "the text is open") { book.editBarState.kind == .text && book.pageTyping }

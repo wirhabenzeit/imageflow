@@ -36,7 +36,7 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
     }
 
     func testARowOfLayoutsIsAsTallAsItsLabelsNeed() {
-        let choices = ["a", "b"].map { LayoutChoice(id: $0, label: $0, allowed: true, span: "page", consequence: "", aspectRatio: 1) }
+        let choices = ["a", "b"].map { LayoutChoice(id: $0, label: $0, allowed: true, span: .page, consequence: "", aspectRatio: 1) }
         func height(_ label: CGFloat, isCompact: Bool = false) -> CGFloat { LayoutGrid(choices: choices, isCompact: isCompact, labelHeight: label).tiles(width: 236)[0].frame.height }
         XCTAssertEqual(height(30) - height(13), 17)
         XCTAssertEqual(height(30, isCompact: true), height(13, isCompact: true), "a rail has no labels")

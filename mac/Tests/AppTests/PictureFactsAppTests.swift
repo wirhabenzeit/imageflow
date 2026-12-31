@@ -152,8 +152,8 @@ final class PictureFactsAppTests: AppTestCase {
         let sheet = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "weather")), contents = try XCTUnwrap(book.inspector).sections.contents
         book.select(sheet)
         try await wait(for: "the sheet in the editor", within: 60) { book.editorShowsSheet && book.active == sheet }
-        try await wait(for: "the heading in the Inspector") { contents.items.contains { $0.kind == "text" && $0.label == "Heading" } }
-        let heading = try XCTUnwrap(contents.items.first { $0.kind == "text" && $0.label == "Heading" })
+        try await wait(for: "the heading in the Inspector") { contents.items.contains { if case .marked = $0.kind { $0.label == "Heading" } else { false } } }
+        let heading = try XCTUnwrap(contents.items.first { if case .marked = $0.kind { $0.label == "Heading" } else { false } })
         var asked = 0
         try await wait(for: "the editing in the page") {
             // A page that has just come may miss the first click.

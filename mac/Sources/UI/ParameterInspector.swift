@@ -28,7 +28,7 @@ public final class ParameterInspector {
     private struct Schema: Equatable {
         let place: [String?], axes: [[String]], settings: [SettingsModel.Plan]
         init(_ form: InspectorForm) {
-            place = [form.spreadId, form.page]
+            place = [form.spreadId, form.page?.rawValue]
             axes = form.axes.map { [$0.tag, $0.label] + $0.options.flatMap { [$0.value, $0.label, $0.layout] } }
             settings = form.sheet.items.map(SettingsModel.Plan.init)
         }

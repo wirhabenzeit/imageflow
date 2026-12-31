@@ -138,7 +138,7 @@ final class InspectorViewsTests: XCTestCase {
         var paths: [String: String] = [:]
         contents.thumbnailPath = { paths[$0] }
         var form = InspectorForm.empty
-        form.contents = [InspectorContentItem(id: "main", kind: "photo", label: "Main", value: "a", source: "a")]
+        form.contents = [InspectorContentItem(id: "main", kind: .content(.photo), label: "Main", value: "a", source: "a")]
         contents.apply(form)
         let view = show(SpreadContentsView(model: contents, isCompact: true), width: 88, height: 60)
         XCTAssertEqual(try colors(view).red, 0)

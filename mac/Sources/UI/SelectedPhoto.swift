@@ -35,7 +35,7 @@ public final class SelectedPhoto {
     private struct Plan: Equatable {
         let place: [String?], settings: [[SettingsModel.Plan]]
         init(_ form: InspectorForm, _ photo: InspectorForm.SelectedPhoto) {
-            place = [form.spreadId, form.page, photo.box]
+            place = [form.spreadId, form.page?.rawValue, photo.box]
             settings = ([photo.own] + photo.attached).map { $0.items.map(SettingsModel.Plan.init) }
         }
     }

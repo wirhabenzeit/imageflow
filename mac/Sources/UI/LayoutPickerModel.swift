@@ -1,13 +1,14 @@
+import ImageFlowBookCore
 import CoreGraphics
 import Observation
 
 /// The layouts that a sheet can switch to.
 public struct LayoutsState: Equatable, Sendable {
-    public let spreadId: String, page: String?, current: String?
+    public let spreadId: String, page: PageSide?, current: String?
     public let previewKey: String, batchRenderURL: String
     public let choices: [LayoutChoice]
 
-    public init(spreadId: String, page: String?, current: String?, previewKey: String, batchRenderURL: String, choices: [LayoutChoice]) {
+    public init(spreadId: String, page: PageSide?, current: String?, previewKey: String, batchRenderURL: String, choices: [LayoutChoice]) {
         (self.spreadId, self.page, self.current) = (spreadId, page, current)
         (self.previewKey, self.batchRenderURL, self.choices) = (previewKey, batchRenderURL, choices)
     }
@@ -17,12 +18,11 @@ public struct LayoutsState: Equatable, Sendable {
 public struct LayoutChoice: Equatable, Identifiable, Sendable {
     public let id: String, label: String
     public let allowed: Bool
-    /// `spread` or `page`
-    public let span: String
+    public let span: Span
     public let consequence: String
     public let aspectRatio: Double
 
-    public init(id: String, label: String, allowed: Bool, span: String, consequence: String, aspectRatio: Double) {
+    public init(id: String, label: String, allowed: Bool, span: Span, consequence: String, aspectRatio: Double) {
         (self.id, self.label, self.allowed) = (id, label, allowed)
         (self.span, self.consequence, self.aspectRatio) = (span, consequence, aspectRatio)
     }

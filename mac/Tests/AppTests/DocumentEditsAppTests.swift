@@ -523,7 +523,7 @@ private extension DocumentEditsAppTests {
     /// A setting of the sheet, as its control in the Inspector enters it.
     func set(_ key: String, _ value: Value, _ book: BookWindowController) {
         let form = book.inspector.sections.parameters
-        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page.flatMap(PageSide.init), key: ExactString(key)), value, form.basis)
+        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page, key: ExactString(key)), value, form.basis)
     }
     /// Does something that is one edit, or one step of Undo, and waits until the book has it, is saved, and the panels show it.
     func edit(_ what: String, _ document: BookDocument, _ act: () -> Void) async throws {
@@ -553,8 +553,9 @@ private extension DocumentEditsAppTests {
     /// Opens the editor of a text of the selected sheet by its row in the Inspector.
     func openEditor(of key: String, _ book: BookWindowController) async throws {
         let contents = book.inspector.sections.contents
-        try await wait(for: "the row of " + key) { contents.items.contains { $0.edits?.contains { $0.hasSuffix(key) } == true } }
-        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.edits?.contains { $0.hasSuffix(key) } == true }))
+        func isRow(_ item: InspectorContentItem) -> Bool { if case .marked(let edits, _) = item.kind { edits.contains { $0.hasSuffix(key) } } else { false } }
+        try await wait(for: "the row of " + key) { contents.items.contains(where: isRow) }
+        contents.onSelect?(try XCTUnwrap(contents.items.first(where: isRow)))
         try await wait(for: "the text is open") { book.editBarState.kind == .text && book.pageTyping }
         // A click on the text, which this stands for, gives the page the keyboard.
         book.bookWindow.makeFirstResponder(book.browser)
@@ -562,8 +563,8 @@ private extension DocumentEditsAppTests {
     /// Opens the crop of the first photo of the selected sheet by its row in the Inspector.
     func openCrop(_ book: BookWindowController) async throws {
         let contents = book.inspector.sections.contents
-        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == "photo" } }
-        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == "photo" }))
+        try await wait(for: "the row of a photo") { contents.items.contains { $0.kind == .content(.photo) } }
+        contents.onSelect?(try XCTUnwrap(contents.items.first { $0.kind == .content(.photo) }))
         try await wait(for: "the crop is open") { book.editBarState.kind == .crop }
     }
 

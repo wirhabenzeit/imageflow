@@ -210,7 +210,7 @@ extension BookWindowController: EditorHost {
     func startPresentation(from spread: String) -> Bool { present(from: spread) }
     func perform(_ command: SpreadCommand, on sheet: String) { sidebar.perform(command, on: [sheet]) }
     func switchLayout(of spread: String, page: String?, to layout: String) {
-        switchLayout(of: spread, page: page, to: layout, shown: nil, ifStale: .applyBeside)
+        switchLayout(of: spread, page: page.flatMap(PageSide.init), to: layout, shown: nil, ifStale: .applyBeside)
     }
     func stepSheet(_ key: String) -> Bool { step(key) }
     func beginCarriedDrag() { isDraggingInList = true }

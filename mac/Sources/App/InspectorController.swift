@@ -35,7 +35,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// The box identity the crop editor publishes on the edit bar, while its photo is selected.
     private struct PhotoSelection: Equatable {
         let spread: String
-        let page: String?
+        let page: PageSide?
         let box: String
         let attached: [String]
     }
@@ -148,7 +148,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Applies a state reply for the requested sheet: cached previews paint at once, and a spread the cache cannot answer
     /// asks the book for a fresh batch — unless that very batch is already rendering.
     func applyLayouts(_ state: LayoutsState, revision: BookRevision? = nil) {
-        (stateSheet, statePage) = (state.spreadId, state.page.flatMap(PageSide.init))
+        (stateSheet, statePage) = (state.spreadId, state.page)
         layoutsRevision = revision
         let hasBatch = !state.previewKey.isEmpty && !state.batchRenderURL.isEmpty && !state.choices.isEmpty
         layoutsPreviewKey = hasBatch ? state.previewKey : nil
@@ -228,7 +228,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let next: PhotoSelection?
         if state.kind == .crop, let spread = state.spread, !spread.isEmpty,
            let box = state.box, !box.isEmpty {
-            next = PhotoSelection(spread: spread, page: state.page, box: box, attached: state.attached)
+            next = PhotoSelection(spread: spread, page: state.page.flatMap(PageSide.init), box: box, attached: state.attached)
         } else {
             next = nil
         }
@@ -290,9 +290,10 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// the live frame has drawn, and opens the crop, text or element editor for it.
     func selectContent(_ item: InspectorContentItem) {
         guard let page = book.pageToCommand() else { return }
-        let text = item.isText ? item.edits : nil
-        let owner = PageAsksSelectOwner(type: text == nil ? item.kind : "field", id: item.id, edits: text,
-                                        occurrence: text == nil ? nil : item.occurrence ?? 0, page: item.page)
+        let owner = switch item.kind {
+        case .content(let kind): PageAsksSelectOwner(type: kind.rawValue, id: item.id, page: item.page?.rawValue)
+        case .marked(let edits, let occurrence): PageAsksSelectOwner(type: "field", id: item.id, edits: edits, occurrence: occurrence, page: item.page?.rawValue)
+        }
         page.send(owner, timeout: Self.editorPatience) { _ in }
     }
 
@@ -360,7 +361,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Takes a photo out of a set that does not show it.
     private func remove(_ photo: InspectorContentItem, from set: InspectorContentItem) {
         let state = sections.parameters.state
-        change([.clearBox(ExactString(photo.id), of: ExactString(state.spreadId), page: (photo.page ?? state.page).flatMap(PageSide.init))], label: photo.value + " removed from " + set.label)
+        change([.clearBox(ExactString(photo.id), of: ExactString(state.spreadId), page: photo.page ?? state.page)], label: photo.value + " removed from " + set.label)
     }
     private func reset(_ fields: [InspectorModel.Field]) {
         let state = sections.parameters.state
@@ -380,7 +381,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// `basis`: what the control showed, for a change that is meant for that alone.
     /// `spread`: empty while the Inspector shows no sheet.
-    private func change(_ change: Change, spread: String, page: String?, basis: ControlBasis? = nil) {
+    private func change(_ change: Change, spread: String, page: PageSide?, basis: ControlBasis? = nil) {
         guard book.acceptsEdits, !spread.isEmpty else {
             // The control must not keep showing a value nothing took.
             switch change {
@@ -394,7 +395,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
 
     /// The edit as the app's own command.
-    private func send(_ change: Change, spread: String, page: String?, basis: ControlBasis?, to editing: BookEditing) {
+    private func send(_ change: Change, spread: String, page: PageSide?, basis: ControlBasis?, to editing: BookEditing) {
         switch change {
         case .layout(let definition):
             // A tile means that layout, whatever the sheet has. A family's control means "this one, but with", so it needs the layout it showed.
@@ -420,7 +421,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 book.refreshInspector()
             }
         case .replacePhoto(let photo, let selection):
-            let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page.flatMap(PageSide.init))
+            let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page)
             let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
             book.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.
@@ -428,9 +429,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 book.refreshInspector()
             }
         }
-    }
-    static func address(scope: String, key: String, spread: String, page: String?) -> ParameterAddress {
-        scope == "document" ? ParameterAddress(sheet: nil, key: ExactString(key)) : ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), key: ExactString(key))
     }
     /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the layout or an element of it, or of another box. Which photo that one held is not known here, so nothing of the sheet may be another than was shown.
     private static func rule(for address: ParameterAddress, in basis: ControlBasis?) -> EditRequest.StaleRule {
@@ -442,7 +440,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A setting of a layout or a box is of what the control showed: that layout, and that photo in the box.
     private static func rule(for basis: ControlBasis?) -> EditRequest.StaleRule {
         guard let basis, let layout = basis.layout else { return .applyBeside }
-        return .applyIf(.init(sheet: ExactString(basis.spread), page: basis.page.flatMap(PageSide.init), layout: ExactString(layout),
+        return .applyIf(.init(sheet: ExactString(basis.spread), page: basis.page, layout: ExactString(layout),
                               box: basis.box.map { .init(ExactString($0), photo: basis.photo.map { ExactString($0) }) }))
     }
 

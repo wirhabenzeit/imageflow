@@ -501,12 +501,12 @@ extension BookWindowController {
     private static let blankPage = "__blank__"
     /// `shown`: the choices of the sheet, where they are on show. A page layout on a sheet of two pages is for one of them.
     /// `ifStale`: whether the choice means the same whatever the sheet has by then.
-    func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule) {
+    func switchLayout(of sheet: String, page: PageSide?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule) {
         begin { [self] in
             var answer = shown
             // Read anew, the choices are of the book with what the page still had to enter. The user has been told if that failed.
             if answer == nil, await editing.settlePages() != nil { return }
-            if answer == nil { answer = try? await panels.layouts(of: sheet, page: page.flatMap(PageSide.init)) }
+            if answer == nil { answer = try? await panels.layouts(of: sheet, page: page) }
             guard let answer else { return refuseUnsupported() }
             let state = answer.state
             var choice = state.choices.first { $0.id == definition }.map { (label: $0.label, span: $0.span) }
@@ -514,8 +514,8 @@ extension BookWindowController {
             if choice == nil { choice = await panels.layout(definition) }
             guard let choice else { return refuseUnsupported() }
             let side = page ?? state.page
-            let isFacing = side != nil || state.choices.first { $0.id == state.current }?.span == "spread"
-            let target = choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") ?? .left : nil
+            let isFacing = side != nil || state.choices.first { $0.id == state.current }?.span == .spread
+            let target = choice.span == .page && isFacing ? side ?? .left : nil
             let operation: EditOperation = definition == Self.blankPage ? .clearPage(ExactString(sheet), target ?? .left)
                 : .switchLayout(ExactString(sheet), page: target, to: ExactString(definition))
             if await editing.edit([operation],

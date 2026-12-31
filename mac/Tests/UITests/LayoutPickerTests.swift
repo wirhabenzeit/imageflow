@@ -1,11 +1,12 @@
+import ImageFlowBookCore
 import CoreGraphics
 @testable import ImageFlowUI
 import XCTest
 
 @MainActor
 final class LayoutPickerTests: XCTestCase {
-    private func choice(_ id: String, allowed: Bool = true, span: String = "spread") -> LayoutChoice {
-        LayoutChoice(id: id, label: id, allowed: allowed, span: span, consequence: "", aspectRatio: span == "spread" ? 2 : 1)
+    private func choice(_ id: String, allowed: Bool = true, span: Span = .spread) -> LayoutChoice {
+        LayoutChoice(id: id, label: id, allowed: allowed, span: span, consequence: "", aspectRatio: span == .spread ? 2 : 1)
     }
     private func state(_ choices: [LayoutChoice], current: String?, previewKey: String, spreadId: String = "coast") -> LayoutsState {
         LayoutsState(spreadId: spreadId, page: nil, current: current, previewKey: previewKey, batchRenderURL: "render", choices: choices)
@@ -57,7 +58,7 @@ final class LayoutPickerTests: XCTestCase {
     }
 
     func testASpreadIsTwoColumnsWideAndTheTilesOfARowAreEquallyTall() {
-        let choices = [choice("a", span: "page"), choice("b"), choice("c"), choice("d", span: "page")]
+        let choices = [choice("a", span: .page), choice("b"), choice("c"), choice("d", span: .page)]
         let tiles = LayoutGrid(choices: choices, isCompact: false).tiles(width: 236)
         XCTAssertEqual(tiles.map(\.span), [1, 2, 2, 1])
         // The third would need a fifth column.
