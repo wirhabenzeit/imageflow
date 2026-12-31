@@ -218,6 +218,11 @@ so its size follows the window and not the zoom, and scrolling out of the part a
 The raster follows when the zoom pauses for 60 ms. Until then, and until the new paint is there, the previous image is stretched.
 The size of a frame does not tell what it shows: after a change the page marks two corners of what it should paint, and the first frame
 without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`). `checks/zoom.mjs` holds all this.
+A heavy sheet is drawn sharp at the new scale only after that, in its own process, and Chromium may not hand over the picture with that last
+change. So the page goes on changing one invisible pixel for 3 s after a zoom (`view.follow`), which brings it.
+The other sheets have only their previews, 2400 pixels wide. Where one is shown more than 1.25 times as large, the part in view is drawn in a
+hidden page at the screen's resolution, and laid over the preview (`SheetDetailDrawer`, `SheetDetail`). There are two such pages while the canvas is
+zoomed in, and they have the sheets ready that may come into view next: to begin a page and lay out a sheet with a map takes up to a second, another part of it a tenth of one.
 The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
 each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
 

@@ -101,6 +101,9 @@ void IFSetSurfaceActive(NSView *view, bool active) {
 
 // The page's side of a change. The pinch zoom has no other owner, so a scroll of it (the caret typed out of view, an arrow
 // key) is taken back before it is painted. The marks are popovers, which lie above everything else.
+// A sheet's frame has a process of its own and is drawn sharp at the new scale only after the page, a heavy sheet long after.
+// Chromium may fail to hand over the picture with that last change, and invalidate() only sends the previous one again: the sheet
+// would stay stretched from the old scale. So the page goes on changing for a while, by one pixel that nobody can see.
 static NSString *const kIFPaintScript = @R"JS((want => {
   const view = window.__imageflowPaint ||= (() => {
     const box = (x, y, width, height, color) => {
@@ -120,6 +123,17 @@ static NSString *const kIFPaintScript = @R"JS((want => {
       part.remove();
     };
     view.clear = () => { for (const mark of view.marks.splice(0)) mark.remove(); };
+    view.follow = want => {
+      const pixel = box(want.marks[0][0], want.marks[0][1], 1, 1, 'none');
+      pixel.style.zIndex = 2147483647;
+      const times = [50, 100, 200, 350, 550, 800, 1200, 2000, 3000];
+      const next = turn => {
+        if (view.want !== want || turn === times.length) return pixel.remove();
+        pixel.style.background = turn & 1 ? 'rgb(0 0 0 / 0.004)' : 'rgb(255 255 255 / 0.004)';
+        setTimeout(next, times[turn] - (times[turn - 1] ?? 0), turn + 1);
+      };
+      next(0);
+    };
     view.show = want => {
       view.want = want;
       if (!document.documentElement) return requestAnimationFrame(() => { if (view.want === want) view.show(want); });
@@ -199,10 +213,10 @@ static IFRaster IFChooseRaster(IFSurface *surface) {
   const bool sameZoom = fabs(now.needed - needed) < needed * 1e-3 && !now.whole();
   if (NSIsEmptyRect(visible)) return sameZoom ? now : whole;
   if (sameZoom && NSContainsRect(NSInsetRect(now.rect(), -0.6, -0.6), visible)) return now;
-  // The part has the sheet's proportions. Some room around what is in view, for scrolling; Chromium zooms in at most 4 times.
+  // The part has the sheet's proportions. Some room around what is in view, for scrolling; Chromium zooms in at most 3 times: asked for more it stays there, and the marks are never seen.
   const double aspect = layout.width / layout.height;
   double width = ceil(std::max(visible.size.width, visible.size.height * aspect) * 1.15) + 2;
-  width = std::max(width, ceil(layout.width / 4));
+  width = std::max(width, ceil(layout.width / 3));
   if (width >= layout.width) width = layout.width;
   // Chromium puts the part on half pixels of the layout: take a width with which it can reach the sheet's lower edge.
   double best = 1;
@@ -424,7 +438,7 @@ bool IFTakes(IFSurface *view, const uint8_t *pixels, size_t width, size_t height
     }
     if (view.paint == IFPaint::marked && seen == 2) {
       view.paint = IFPaint::clearing;
-      IFDevTools(view, @"Runtime.evaluate", @{@"expression": @"window.__imageflowPaint?.clear()"});
+      IFDevTools(view, @"Runtime.evaluate", @{@"expression": @"{ const view = window.__imageflowPaint; if (view) { view.clear(); view.follow(view.want); } }"});
     } else if (view.paint == IFPaint::clearing && !seen) {
       view.paint = IFPaint::steady;
       dispatch_async(dispatch_get_main_queue(), ^{ IFSettleSurface(view); });

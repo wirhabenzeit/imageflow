@@ -438,6 +438,87 @@ final class CanvasAndZoomAppTests: AppTestCase {
         XCTAssertEqual(places.count, 1, "One place and height above the panel: \(places)")
     }
 
+    /// A heavy sheet is drawn at the new scale long after the page around it, and nothing else changes then: what comes last has to be shown too. The sheets
+    /// beside it, which only have previews, are drawn anew where they are looked at.
+    func testAHeavySheetIsSharpWhereItIsZoomedInOn() async throws {
+        let book = try await settledBook(finelyRuled()), browser = try XCTUnwrap(book.browser), document = book.canvas.document
+        EditorPresentation.backingScale = 2
+        defer { EditorPresentation.backingScale = nil }
+        book.bookWindow.setFrame(NSRect(x: 0, y: 0, width: 1700, height: 1050), display: true)
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
+        for zoom in [4, 3.7, 3.9, 3.6, 3.8, 3.5] {
+            book.zoom(to: 1)
+            _ = try await painted(book)
+            try await Task.sleep(for: .milliseconds(200))
+            book.zoom(to: zoom)
+            _ = try await painted(book)
+            try await wait(for: "sharp lines at \(zoom)", within: 4) { try XCTUnwrap((browser.layer?.sublayers?.first?.contents ?? browser.layer?.contents) as? IOSurface).softness < 4.5 }
+        }
+
+        document.scroll(CGPoint(x: document.visibleRect.minX, y: document.sheetFrames[3].midY - document.visibleRect.height / 2))
+        try await wait(for: "the sheet in view is drawn as large as it is shown", within: 20) {
+            document.detailNeeds.contains { $0.index == 3 } && document.detailNeeds.allSatisfy { $0.isMet(by: document.details[$0.itemID]) }
+        }
+        XCTAssertEqual(book.active, 1, "It is not selected for that")
+        let detail = try XCTUnwrap(document.details[document.sheets[3].id])
+        XCTAssertEqual(Double(detail.image.width), Double(detail.pixelWidth * detail.part.width), accuracy: 4)
+        XCTAssertLessThan(try detail.image.softness, 4.5)
+        book.canvas.resetZoomToFit()
+        try await wait(for: "the previews do again") { document.details.isEmpty }
+    }
+
+    /// As a map is without the network: the preview may be from a time when it could be drawn, and stays.
+    func testASheetWhosePicturesFailIsNotLaidOverItsPreview() async throws {
+        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
+        try (String(contentsOf: template, encoding: .utf8) + """
+
+            if (typeof window !== 'undefined') {
+              Object.defineProperty(window, 'imageflowSheetPictures', { get: () => ({ drawing: () => false, settle: async () => 1 }), set() {} });
+            }
+
+            """).write(to: template, atomically: true, encoding: .utf8)
+        let book = try await settledBook(folder)
+        let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
+        let preview = try await renderer.sheet(url: book.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
+        XCTAssertEqual(preview.pictures, .failed)
+        let detail = try await renderer.detail(url: book.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
+        XCTAssertNil(detail)
+        await renderer.close()
+    }
+
+    /// Twice the print size is far more than 4 times the fit in a small window, and only a small part of the sheet is in view.
+    func testTheLiveSheetIsPaintedAtTheLargestZoomOfASmallWindow() async throws {
+        let book = try await settledBook()
+        EditorPresentation.backingScale = 2
+        defer { EditorPresentation.backingScale = nil }
+        book.bookWindow.setFrame(NSRect(x: 0, y: 0, width: 1000, height: 800), display: true)
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
+        book.canvas.zoomToActualSize()
+        for zoom in [0.5, 0.75, 1] {
+            book.zoom(to: book.canvas.maxMagnification * zoom)
+            _ = try await painted(book)
+        }
+        XCTAssertEqual(book.canvas.printZoom, 2, accuracy: 0.01)
+        XCTAssertLessThan(try XCTUnwrap(book.browser).visibleRect.width, 300, "The page is 1200 px wide, and Chromium does not show a quarter of it alone")
+    }
+
+    /// Fine black lines over every sheet, on much that takes long to draw.
+    private func finelyRuled() throws -> URL {
+        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
+        try (String(contentsOf: template, encoding: .utf8) + """
+
+            if (typeof document !== 'undefined' && document.documentElement) {
+              const ruled = document.createElement('div'), text = (n: number) => `<text x="${n * 37 % 1100}" y="${n * 53 % 520}" fill="#eee" stroke="#ddd" stroke-width=".3">Heavy ${n}</text>`;
+              ruled.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:9999;pointer-events:none';
+              ruled.innerHTML = '<svg width="100%" height="100%">' + Array.from({ length: 20000 }, (_, n) => text(n)).join('')
+                + Array.from({ length: 400 }, (_, n) => `<rect x="${n * 4}" y="0" width="1" height="100%"/>`).join('') + '</svg>';
+              document.documentElement.append(ruled);
+            }
+
+            """).write(to: template, atomically: true, encoding: .utf8)
+        return folder
+    }
+
     /// A green patch in the lower right corner of every live sheet, and 120 ms of work whenever its scale or size is another one.
     private func slowToScale() throws -> URL {
         let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
@@ -550,6 +631,30 @@ private extension BookWindowController {
         mouse(.leftMouseDown, place).map(view.mouseDown)
         mouse(.leftMouseUp, place).map(view.mouseUp)
     }
+}
+
+private extension IOSurface {
+    var softness: Double {
+        lock(options: .readOnly, seed: nil)
+        defer { unlock(options: .readOnly, seed: nil) }
+        return ImageFlowAppTests.softness(of: baseAddress.assumingMemoryBound(to: UInt8.self) + height / 2 * bytesPerRow, width)
+    }
+}
+private extension CGImage {
+    var softness: Double {
+        get throws {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(self, in: CGRect(x: 0, y: -height / 2, width: width, height: height))
+            return try ImageFlowAppTests.softness(of: XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self), width)
+        }
+    }
+}
+/// How many pixels of a row are neither dark nor light, for each line of `finelyRuled` in it. At 4 times the fit a sharp line has one or two on each side, a stretched one more.
+private func softness(of row: UnsafePointer<UInt8>, _ width: Int) -> Double {
+    let values = (0..<width).map { row[$0 * 4 + 1] }
+    let lines = zip(values, values.dropFirst()).filter { $0 >= 128 && $1 < 128 }.count
+    return lines > 20 ? Double(values.filter { (20...205).contains($0) }.count) / Double(lines) : .infinity
 }
 
 private extension SheetDocumentView {

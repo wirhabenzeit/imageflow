@@ -48,8 +48,12 @@ final class PreviewPipeline {
     /// The picker's tiles render at most this many pixels along their longest edge (still >= 2x Retina at max inspector width).
     private static let layoutTilePixelWidth = 320
 
+    /// What makes the previews sharp that are zoomed in on.
+    private let details: SheetDetailDrawer
+
     init(book: BookWindowController) {
         self.book = book
+        details = SheetDetailDrawer(book: book)
         previewCache = PreviewCache(engine: book.engine.name)
     }
 
@@ -58,11 +62,15 @@ final class PreviewPipeline {
     private var coordinator: DocumentCoordinator { book.coordinator }
 
     /// The window tells of whatever is waited for here: what the editor does and which sheet is asked for, the edit bar, and what the canvas shows.
-    func windowChanged() { changes.note() }
+    func windowChanged() {
+        changes.note()
+        details.update()
+    }
 
     /// The window goes. Whatever runs ends soon, and nothing waits for it.
     func end() {
         previewTask?.cancel()
+        details.end()
         closeLayoutPreviewRenderer()
     }
 
@@ -103,6 +111,7 @@ final class PreviewPipeline {
         note(live.pictures, of: index)
         if live.pictures != .drawing { sidebar.previewReady(index) } else { sidebar.sync() }
         canvas.document.displayIfNeeded()
+        details.update()
     }
 
     private func checkOpen() throws {
@@ -402,6 +411,7 @@ final class PreviewPipeline {
         if owesPictures || pass.incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
         // A format changed outside the app resizes the sheet under the live editor.
         if index == book.active { book.placeBrowser() }
+        details.update()
     }
 
     /// Whether nothing has replaced the file since. A capture that did says itself what the sheet is owed.

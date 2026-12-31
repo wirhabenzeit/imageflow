@@ -59,6 +59,11 @@ protocol PreviewRenderer: AnyObject {
     /// ready before the pictures its template draws (`<RenderedImage>`, a map from network tiles, say) are:
     /// `waitForPictures` pictures it once they are done, or their time is up.
     func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview
+    /// A part of such a sheet, given in parts of it from its top left, as sharp as in a picture of the whole sheet `pixelWidth` wide. Waits for the
+    /// pictures that the template draws, and is nil where one is missing: the preview may have it from before.
+    func detail(url: String, part: CGRect, pixelWidth: CGFloat) async throws -> CGImage?
+    /// Has the page show the sheet, so that a detail of it `width` pixels wide comes soon.
+    func prepareDetail(url: String, width: CGFloat) async throws
     /// Captures multiple layout preview tiles from one batch render URL, keyed by each tile's choice
     /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off.
     /// Without `waitForPictures`, a picture the template draws (a map) that is not kept
