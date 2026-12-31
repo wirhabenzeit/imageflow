@@ -32,8 +32,7 @@ final class WebKitEngine: EditorEngine {
         return view
     }
     func fit(_ view: NSView, scale: CGFloat) { (view as? WebSheetView)?.fit(scale: scale) }
-    /// The page has painted the sheet before it says that it is open.
-    func setActive(_ view: NSView, _ active: Bool) {}
+    func setActive(_ view: NSView, _ active: Bool) { (view as? WebSheetView)?.setShown(active) }
     func focus(_ view: NSView) { if let view = view as? WebSheetView { view.window?.makeFirstResponder(view.page.web) } }
     /// WebKit goes by the button of the mouse itself, which is still down.
     func endDrag(_ view: NSView) {

@@ -279,7 +279,12 @@ A line can therefore break elsewhere in a PDF than in the window. The Book check
 - **Zoom:** the canvas would only stretch a web view. `WebSheetView` makes it as large as the sheet is on the screen and zooms the page by as much, once the pinch pauses. The page stays 1200 points
   wide, for which the view has to be a whole number of points wide, and `testASheetIsLaidOutTheSameAtEveryZoom` checks that its lines break at the same words. Before macOS 27 WebKit draws no
   letter smaller than 9 points of the web view, so a page that was zoomed out had larger letters and other line breaks: there the page is never zoomed below its own size, and the view shrinks its
-  picture (`leastZoom`).
+  picture (`leastZoom`). WebKit draws the page in a process of its own, some frames after the view has its new size, so a picture of the old drawing covers the page until then (`WebSheetView.redraw`,
+  with public calls alone, as an iPad needs it). For the same reason the view of a sheet that was opened comes only once WebKit has drawn it, and the canvas keeps its preview until then (`setShown`).
+- **What must not depend on the zoom:** WebKit counts the zoom of a page into `devicePixelRatio` and rounds `offsetWidth` in zoomed points, so a sheet and its preview would draw their maps in other sizes:
+  a page gets the screen's pixel ratio, and `boxSize` (`src/rendered-image.tsx`) the exact size. `text-wrap: pretty` breaks the lines at other words at each zoom, and narrower than its box: a template's
+  styles come without it (`WebPages.evenlyWrapped`). `balance` is the same at every zoom.
+  So is every named font, but not the system's, which has other widths at each size: a label on a sheet (`.if-placeholder`) has `font-optical-sizing: none`.
 - **Network:** a content rule list blocks everything but the app's own schemes and the sites the template may reach, before the first page loads and again when trust is taken away. No rule and no policy sees WebRTC,
   which gets out of a page. So a template's page has an origin of its own (`sandbox allow-scripts`, `WebPages.apart`), and a script removes the `RTC…` names from every window. Neither is enough alone;
   together they need no private API ([`spikes/webkit-isolation`](../spikes/webkit-isolation)). Messages from such a page come from the origin `null`: who listens goes by `event.source`.

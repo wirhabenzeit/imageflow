@@ -298,6 +298,21 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message
   : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : String(error);
 
 /**
+ * The size of a picture's box in whole CSS pixels. The native app zooms its WebKit page of a sheet, and WebKit rounds `offsetWidth` in zoomed pixels: a box of 1212 pixels is then one
+ * of 1213, and the picture that the preview of the sheet has drawn does not fit. The computed size is not rounded. Only that WebKit has this address.
+ */
+function boxSize(node: HTMLElement): [width: number, height: number] {
+  const rounded: [number, number] = [node.offsetWidth, node.offsetHeight];
+  if (location.protocol !== 'imageflow-render:' || !rounded[0] || !rounded[1]) return rounded;
+  const style = getComputedStyle(node), sum = (...values: string[]) => values.reduce((all, value) => all + parseFloat(value), 0);
+  const around = style.boxSizing === 'border-box' ? [0, 0] : [
+    sum(style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth), sum(style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth)];
+  const exact = [parseFloat(style.width) + around[0], parseFloat(style.height) + around[1]];
+  // An inline box has no computed size.
+  return exact.every(Number.isFinite) ? [Math.round(exact[0]), Math.round(exact[1])] : rounded;
+}
+
+/**
  * An image drawn asynchronously by template code, at the element's size and the output's resolution. Until it is
  * ready the box shows a quiet placeholder; a failure shows on the page and is a Book check error, so a missing
  * picture never becomes an incomplete print silently.
@@ -325,7 +340,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
   useLayoutEffect(() => {
     const node = wrapper.current!;
     const observer = new ResizeObserver(() => {
-      const next = node.offsetWidth + 'x' + node.offsetHeight;
+      const next = boxSize(node).join('x');
       if (next !== drawnSize.current) setSize(next);
     });
     observer.observe(node);
@@ -335,8 +350,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
     const node = wrapper.current!;
     const img = image.current!;
     const controller = new AbortController();
-    let width = node.offsetWidth;
-    let height = node.offsetHeight;
+    let [width, height] = boxSize(node);
     drawnSize.current = width + 'x' + height;
     const vectorBox = vector.current!;
     // The picture shown so far stays until a new one replaces it, so a redraw never blanks the box.
@@ -428,8 +442,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       await whenActive(node, controller.signal);
       if (controller.signal.aborted) return;
       // Re-read after activation so a picture whose box resized during a two-pass facing render draws at its final size.
-      width = node.offsetWidth;
-      height = node.offsetHeight;
+      [width, height] = boxSize(node);
       drawnSize.current = width + 'x' + height;
       if (!width || !height) throw new Error('the element has no size on the page.');
       const spread = node.closest<HTMLElement>('[data-spread]');

@@ -15,6 +15,16 @@ public final class WebSheetView: NSView {
     /// Undoes the zoom of the canvas for what is in it.
     private let lens = NSView()
     private var zoom: CGFloat = 0, wanted: CGFloat = 1, settling: DispatchWorkItem?
+    /// A picture of the page at the zoom of before, over the page while it is drawn at the next one (`redraw`).
+    private(set) var cover: NSView?
+    /// The redraw that is under way. Another number, and what it still waits for is too late.
+    private var redrawing: Int?, redraws = 0
+    /// Whether the sheet is to be seen (`setShown`), and the number of times that this has changed.
+    private var isShown = true, shows = 0
+    /// Not yet to be seen, although it is to be: the page is not drawn as it is now.
+    var isWaitingToShow: Bool { isShown && lens.alphaValue == 0 }
+    /// How long a redraw waits for WebKit at most, in seconds: for the picture, and then for the new drawing.
+    static var patience: TimeInterval = 1
     /// By how much the page may be higher or lower than its sheet, in its own points: half a point of the screen.
     public var slack: CGFloat { max(1, 0.5 / zoom + 0.01) }
     /// Pixels of the screen for a point of the page.
@@ -43,6 +53,7 @@ public final class WebSheetView: NSView {
         let backing = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let layout = fillsWindow ? NSSize(width: floor(frame.width), height: floor(frame.height)) : NSSize(width: 1200, height: floor(1200 * frame.height / frame.width + 1e-6))
         density = scale * frame.width / layout.width
+        let before = wanted
         wanted = max(Self.leastZoom, min(density / backing, Self.longest / max(layout.width, layout.height)))
         // A new frame has scaled the bounds that were set before, and scaling back leaves a trace.
         func isLayout(_ size: NSSize) -> Bool { abs(size.width - layout.width) < 0.01 && abs(size.height - layout.height) < 0.01 }
@@ -51,13 +62,105 @@ public final class WebSheetView: NSView {
             bounds = NSRect(origin: .zero, size: layout)
             lens.frame = NSRect(origin: .zero, size: layout)
         }
+        // The canvas asks again whenever it lays itself out: that neither puts a redraw off nor stops it.
+        if !isOther, wanted == before, settling != nil || redrawing != nil { return }
         settling?.cancel()
-        guard !isOther, zoom > 0 else { return settle() }
+        settling = nil
+        // A picture on its way would be of a page that is already stretched otherwise. One that covers the page stays until the page is drawn.
+        if cover == nil { redrawing = nil }
+        guard !isOther, zoom > 0 else {
+            uncover()
+            return settle()
+        }
         guard abs(wanted - zoom) * bounds.width > 0.5 else { return }
         // Stretched while the zoom moves, and drawn anew once it pauses.
-        let next = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.settle() } }
+        let next = DispatchWorkItem { [weak self] in MainActor.assumeIsolated {
+            self?.settling = nil
+            self?.redraw()
+        } }
         settling = next
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: next)
+    }
+    /// The view changes at once, but WebKit draws the page in a process of its own and shows it some frames later: until then the old drawing would be there in the wrong size.
+    /// So a picture of it, stretched as the page was, covers the page until the new drawing is there.
+    private func redraw() {
+        // `uncover` goes on with the zoom of then.
+        guard cover == nil else { return }
+        // Where nobody sees it there is nothing to cover.
+        guard let window, window.isVisible, alphaValue > 0, lens.alphaValue > 0 else {
+            settle()
+            // The wait was for a drawing at the zoom of before.
+            if isWaitingToShow { show() }
+            return
+        }
+        redraws += 1
+        let turn = redraws
+        redrawing = turn
+        let asked = WKSnapshotConfiguration()
+        asked.afterScreenUpdates = false
+        page.web.takeSnapshot(with: asked) { [weak self] image, _ in self?.change(turn, under: image?.cgImage(forProposedRect: nil, context: nil, hints: nil)) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in self?.change(turn, under: nil) }
+    }
+    private func change(_ turn: Int, under picture: CGImage?) {
+        guard redrawing == turn, cover == nil else { return }
+        guard let picture else {
+            redrawing = nil
+            return settle()
+        }
+        let cover = CoverView(frame: bounds)
+        cover.wantsLayer = true
+        cover.layer?.contentsGravity = .resize
+        cover.layer?.contents = picture
+        addSubview(cover)
+        self.cover = cover
+        settle()
+        whenDrawn { [weak self] in self?.finish(turn) }
+    }
+    /// Once what the page has now is on the screen, or WebKit's time is up: `then` can come twice.
+    private func whenDrawn(_ then: @escaping @MainActor () -> Void) {
+        // WebKit answers this once it has drawn what was asked before. An animation frame would not do: with the display asleep none comes.
+        // But a heavy sheet, in a frame of its own, is on the screen up to 130 ms after the first answer. The answers of a sheet that is heavy take longer as well, so three of them wait
+        // as long as it needs, and a light sheet hardly waits.
+        func ask(_ left: Int) {
+            let asked = WKSnapshotConfiguration()
+            asked.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            page.web.takeSnapshot(with: asked) { _, _ in
+                if left > 1 { ask(left - 1) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { then() } }
+            }
+        }
+        ask(3)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { then() }
+    }
+    /// The canvas has its preview of the sheet under this view. It stays until the page is drawn: the page says that a sheet is open before WebKit shows it, and would be white, or have a part of it.
+    public func setShown(_ shown: Bool) {
+        guard shown != isShown else { return }
+        isShown = shown
+        if shown { return show() }
+        shows += 1
+        lens.alphaValue = 0
+        uncover()
+        settling?.cancel()
+        settling = nil
+        // A zoom that was under way is done at once, as nobody sees it.
+        if abs(wanted - zoom) * bounds.width > 0.5 { settle() }
+    }
+    private func show() {
+        shows += 1
+        let turn = shows
+        whenDrawn { [weak self] in
+            guard let self, self.shows == turn else { return }
+            self.lens.alphaValue = 1
+        }
+    }
+    private func finish(_ turn: Int) {
+        guard redrawing == turn else { return }
+        uncover()
+        // The canvas was zoomed on meanwhile, and has paused since.
+        if settling == nil, abs(wanted - zoom) * bounds.width > 0.5 { redraw() }
+    }
+    private func uncover() {
+        cover?.removeFromSuperview()
+        (cover, redrawing) = (nil, nil)
     }
     private func settle() {
         // WebKit cuts a view to whole points, and the page would be laid out narrower than its sheet. Whole ones across, so the page has all of its width; what is left over is in the height.
@@ -106,6 +209,11 @@ public final class WebSheetView: NSView {
     }
     /// AppKit draws nothing of a web view into a bitmap: whoever asks takes another picture then.
     public override func bitmapImageRepForCachingDisplay(in rect: NSRect) -> NSBitmapImageRep? { nil }
+}
+
+/// Only to be seen: what is under it gets the clicks.
+private final class CoverView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The web view of a sheet, as a part of the book's window.

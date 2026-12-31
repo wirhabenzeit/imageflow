@@ -42,13 +42,14 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
         running[id] = Task { [answer] in
             let made = await Task.detached(priority: .userInitiated) { () -> (HTTPURLResponse, Data)? in
                 guard let given = try? await answer(url.absoluteString, upload) else { return nil }
-                let data: Data
+                var data: Data
                 switch given.body {
                 case .data(let bytes): data = bytes
                 case .file(let path):
                     guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return nil }
                     data = bytes
                 }
+                if isOfTemplate, given.headers.contains(where: { $0.key.lowercased() == "content-type" && $0.value.hasPrefix("text/css") }) { data = WebPages.evenlyWrapped(data) }
                 var headers = isOfTemplate ? WebPages.apart(given.headers) : given.headers
                 headers["content-length"] = String(data.count)
                 return HTTPURLResponse(url: url, statusCode: given.status, httpVersion: "HTTP/1.1", headerFields: headers).map { ($0, data) }
@@ -88,6 +89,13 @@ enum WebPages {
         let name = headers.keys.first { $0.lowercased() == "content-security-policy" } ?? "content-security-policy"
         headers[name] = headers[name].map { $0 + ", sandbox allow-scripts" } ?? "sandbox allow-scripts"
         return headers
+    }
+
+    /// A template's styles without `text-wrap: pretty`, which WebKit takes for a narrower column, and for another one at each zoom of the page: 320 points of text had 35 lines at 1, 39 at
+    /// 0.6 and 96 at 0.2, where every other way to wrap has 32 at each. So the text of a sheet broke at other words once the sheet was opened. Chromium only looks after the last lines.
+    nonisolated static func evenlyWrapped(_ styles: Data) -> Data {
+        guard styles.range(of: Data("pretty".utf8)) != nil, let text = String(data: styles, encoding: .utf8) else { return styles }
+        return Data(text.replacingOccurrences(of: #"(\btext-wrap(?:-style)?\s*:[^;{}]*?)\bpretty\b"#, with: "$1auto", options: [.regularExpression, .caseInsensitive]).utf8)
     }
 
     /// Runs before any script of a page, in each of its frames.
