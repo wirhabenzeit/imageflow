@@ -366,7 +366,7 @@ final class EditorBridge {
     private func finishPage(_ index: Int) {
         guard let command = coordinator.beginCommand(.finish, sheet: index) else { return }
         started = ProcessInfo.processInfo.systemUptime
-        let ended = { [weak self] (result: Result<PageFinished, PageFailure>) in
+        let ended = { @MainActor @Sendable [weak self] (result: Result<PageFinished, PageFailure>) in
             guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
             var revision: String?
             switch result {
@@ -480,7 +480,7 @@ final class EditorBridge {
     private func finishEndedUI() {
         stopEditBar()
         hideEditor()
-        if !host.sidebarHasFocus { bookWindow.makeFirstResponder(canvas) }
+        if !host.sidebarHasFocus { _ = bookWindow.makeFirstResponder(canvas) }
     }
 
     private func finishEnded(_ command: DocumentCoordinator.Command) {

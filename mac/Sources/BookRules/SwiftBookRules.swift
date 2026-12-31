@@ -100,6 +100,13 @@ public actor SwiftBookRules: BookRules {
         throw CancellationError()
     }
 
+    /// For what a caller may give up: not begun for one who has, also while it waited for the declarations.
+    private func begin(_ snapshot: BookSnapshot) async throws {
+        try Task.checkCancellation()
+        try await prepare(for: snapshot)
+        try Task.checkCancellation()
+    }
+
     /// The book of a state as an edit of it finds it. Waits for the declarations, as an edit does.
     public func loaded(_ snapshot: BookSnapshot) async throws -> LiveBook {
         try await prepare(for: snapshot)
@@ -138,10 +145,14 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
+    // The session gives a call up after a while, or when its caller does, and cancels it (`RulesCall`). A call that waited for the actor meanwhile ends before it does anything, and a batch between
+    // two of its operations. Nothing is remembered of either: a state is kept only once the edit is whole.
+
     public nonisolated var stagedStates: (any StagedStateReader)? { StagedSnapshots() }
 
     /// Whether a book can be shown does not depend on its template: nothing here waits for that.
     public func validate(_ book: BookSnapshot) async throws {
+        try Task.checkCancellation()
         _ = read(for: book)
         if declared == nil { _ = try BookSchema.load(project: Array(book.project), photos: Array(book.photos)) } else { _ = try self.book(book) }
     }
@@ -156,7 +167,7 @@ public actor SwiftBookRules: BookRules {
     /// `LiveBook.agentBatchLimit`. `replace_source` is refused unless `context` says what is known of both photos
     /// (`RulesContext.init(originals:)`), as the crops it keeps or resets depend on it.
     public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        try await prepare(for: snapshot)
+        try await begin(snapshot)
         let request = try JSONParser.parse(commands).object, label = request?.string("label")
         guard let text = request?.object("text") else { return try apply(request?["operations"] ?? .null, label: label, to: snapshot, context) }
         guard let id = text.string("id"), let contents = text.string("contents") else { throw CommandError("INVALID_OPERATION", "A text needs an id and contents.") }
@@ -165,7 +176,7 @@ public actor SwiftBookRules: BookRules {
     /// A `BookEdit` without a detour over JSON text. Its operations are checked as those that come as text are.
     public func apply(_ commands: any RulesInput, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
         guard let edit = commands as? BookEdit else { return try await apply(commands.data, to: snapshot, context: context) }
-        try await prepare(for: snapshot)
+        try await begin(snapshot)
         switch edit.change {
         case .operations(let operations): return try apply(.list(operations.map { Self.json(.record($0)) }), label: edit.label, to: snapshot, context)
         case .text(let id, let contents): return try write(contents.text, to: id, label: edit.label, in: snapshot)
@@ -186,7 +197,7 @@ public actor SwiftBookRules: BookRules {
         // The id the store has for the book. One that `project.json` lacks, or has of another book, is written with the first edit.
         if let id = snapshot.bookID, before.id?.text.lowercased() != id { before.id = nil }
         let edit = try before.applying(operations, limit: nil, random: random, originals: originals(for: operations, in: before, context),
-                                       makeID: { snapshot.bookID ?? UUID().uuidString.lowercased() })
+                                       makeID: { snapshot.bookID ?? UUID().uuidString.lowercased() }, goesOn: { try Task.checkCancellation() })
         let label = label ?? edit.messages.first ?? "Book edit"
         // The core gives a book its id when project.json changes anyway, but the store does with any edit.
         var book = edit.book
@@ -247,7 +258,7 @@ public actor SwiftBookRules: BookRules {
     /// out of the book goes again when it is repeated. What it added goes when it is taken back only if the step says so
     /// (`BookStep.takesSourcesBack`). Files are only written where the book lists a text (`textEdits`).
     public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        try await prepare(for: snapshot)
+        try await begin(snapshot)
         let wanted = direction == .undo ? step.undo : step.redo
         func bytes(_ path: String, otherwise current: Data) -> Data {
             if case .write(let data)? = wanted[path] { return data }
@@ -261,6 +272,7 @@ public actor SwiftBookRules: BookRules {
             func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = start[path] { data } else { current } }
             removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
         }
+        try Task.checkCancellation()
         let next = try relocated(then.restored(over: now, membership: removed), step.moved), change = LiveChange(from: now, to: next)
         var (edits, state) = files(of: next, change, snapshot)
         for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }

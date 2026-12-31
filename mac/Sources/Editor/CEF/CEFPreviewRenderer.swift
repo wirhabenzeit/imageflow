@@ -119,7 +119,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
         let begun = ProcessInfo.processInfo.systemUptime
         var times: [String] = []
         func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
-        var reused: (view: HiddenView, url: String)?, isReusing = false
+        var isReusing = false
         var shown: (view: HiddenView, url: String)
         if let page, let there = sheetShown, there.asked == url, !page.view.isGone, page.scale == scale, page.view.viewport.width >= minSide {
             if let rect = there.drawn {
@@ -131,7 +131,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             }
             shown = (page.view, there.url)
         } else if let again = try await reusable(url, side: minSide, scale: scale) {
-            (reused, shown, isReusing) = (again, again, true)
+            (shown, isReusing) = (again, true)
         } else {
             shown = try await show(url, side: minSide, scale: scale)
             note("loaded")
@@ -158,7 +158,6 @@ final class CEFPreviewRenderer: PreviewRenderer {
                 try requirePage(view, failure, reply.message)
                 problem = reply.message ?? failure
                 if wasReusing {
-                    reused = nil
                     shown = try await show(url, side: minSide, scale: scale)
                     view = shown.view
                     continue
@@ -167,7 +166,6 @@ final class CEFPreviewRenderer: PreviewRenderer {
                       let state = object["state"] as? String {
                 if state == "error" { throw EditorError(object["message"] as? String ?? "The sheet failed to render.") }
                 if state == "navigate", wasReusing {
-                    reused = nil
                     shown = try await show(url, side: minSide, scale: scale)
                     view = shown.view
                     continue

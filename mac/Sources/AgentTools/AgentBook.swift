@@ -97,8 +97,10 @@ public actor AgentBook {
     // MARK: Reading
 
     var reported = ReportedFindings()
-    /// Of the last check of the whole book (`AgentBook+Check.swift`), and who waits for the one that is being made.
-    var baseline: Baseline?, isChecking = false, waitingToCheck: [CheckedContinuation<Void, Never>] = []
+    /// Of the last check of the whole book (`AgentBook+Check.swift`).
+    var baseline: Baseline?
+    /// Whoever checks the book has the turn.
+    let checks = Turns()
     private static let readingAttempts = 4
 
     /// What `make` makes of the book as it is now. Nothing waits for it: an edit that is made meanwhile is simply not in it. Only the template's files are not part of the

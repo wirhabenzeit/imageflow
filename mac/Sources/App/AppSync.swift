@@ -20,7 +20,7 @@ final class AppSync {
     let settings: NativeSettings, scheduler: SyncScheduler
     /// The template library syncs through the same storage, also without an open book.
     let templates: TemplateSync
-    private let locations: (URL) -> BookLocations
+    private let locations: @Sendable (URL) -> BookLocations
     private let signals: Signals
     /// What the user chose, and what came of it; nil while the storage is being asked.
     private(set) var setting: SyncSetting?, connection: SyncConnection?
@@ -50,11 +50,11 @@ final class AppSync {
     /// Checks need not wait a minute each time.
     nonisolated static var usualTiming: SyncTiming {
         var timing = SyncTiming()
-        if BookJobs.automated, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        if CheckMode.isOn, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
         return timing
     }
 
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming = usualTiming, templates library: @escaping () -> AppTemplates) {
+    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping @Sendable (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming = usualTiming, templates library: @escaping () -> AppTemplates) {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
@@ -291,7 +291,7 @@ private enum ClosedBook {
         // The template's pages go when the session has ended, not before: a version that is taken in is checked with them.
         Task {
             for await _ in session.events {}
-            await parts.declarations.end()
+            parts.declarations.end()
         }
         guard let libraries else { return SyncableBook(session: session, pictures: nil, templates: AppSync.compiledTemplates()) }
         let pictures = await AppPictures.following(session, in: libraries, facts: { await DocumentPictures.facts(in: place) }) { await DocumentPictures.place(of: $0) }

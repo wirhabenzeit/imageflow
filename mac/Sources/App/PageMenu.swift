@@ -24,13 +24,15 @@ final class PageMenu: NSObject {
     /// Opens it from the run loop and not in a task: while a menu is open, the main queue then goes on, and with it the book and the page.
     func track() {
         guard let menu else { return }
-        RunLoop.main.perform { MainActor.assumeIsolated { [weak self] in
+        Self.inNextTurn { [weak self] in
             guard let self, self.menu === menu else { return }
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
             // The entry's action has been sent by the next turn, whatever the order.
-            RunLoop.main.perform { MainActor.assumeIsolated { [weak self] in self?.end(menu) } }
-        } }
+            Self.inNextTurn { [weak self] in self?.end(menu) }
+        }
     }
+    /// The main run loop calls its blocks on the main thread, which its interface does not say.
+    private static func inNextTurn(_ body: @escaping @MainActor () -> Void) { RunLoop.main.perform { MainActor.assumeIsolated(body) } }
 
     /// Closes the menu; without a choice, if none was made.
     func close() {

@@ -235,16 +235,10 @@ final class PreviewPipeline {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 pass.pagesDrawing = PreviewPass.sheetPages
                 for number in 0..<PreviewPass.sheetPages {
-                    group.addTask { @MainActor in
-                        let page = number == 0 ? renderer : try await newRenderer()
-                        do { try await self.drawSheets(pass, page) } catch {
-                            await page.close()
-                            throw error
-                        }
-                        await page.close()
-                    }
+                    let page = number == 0 ? renderer : nil
+                    group.addTask { try await self.drawSheets(pass, on: page, or: newRenderer) }
                 }
-                for _ in 0..<PreviewPass.picturePages { group.addTask { @MainActor in try await self.drawPictures(pass, newRenderer) } }
+                for _ in 0..<PreviewPass.picturePages { group.addTask { try await self.drawPictures(pass, newRenderer) } }
                 try await group.waitForAll()
             }
             LaunchClock.note("previews")
@@ -287,6 +281,15 @@ final class PreviewPipeline {
         if changed { book.drawOutdatedPreviews() }
     }
 
+    /// Draws sheets on `page`, or on one of its own, which is closed at the end.
+    private func drawSheets(_ pass: PreviewPass, on page: PreviewRenderer?, or newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer) async throws {
+        let page = if let page { page } else { try await newRenderer() }
+        do { try await drawSheets(pass, page) } catch {
+            await page.close()
+            throw error
+        }
+        await page.close()
+    }
     /// Every sheet once, one at a time in each page that does this.
     private func drawSheets(_ pass: PreviewPass, _ renderer: PreviewRenderer) async throws {
         while pass.completed.count < pass.urls.count {

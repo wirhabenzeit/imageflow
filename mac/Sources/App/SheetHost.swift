@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A SwiftUI view as a sheet of a window. It is answered once: by the view, or as `dismissed` when it is taken down or its window closes.
 @MainActor
-final class SheetHost<Answer> {
+final class SheetHost<Answer: Sendable> {
     private let sheet: SheetWindow, content: NSView, dismissed: Answer
     private weak var parent: NSWindow?
     private var answer: CheckedContinuation<Answer, Never>?

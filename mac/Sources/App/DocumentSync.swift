@@ -45,7 +45,8 @@ final class DocumentSync {
         syncs = app.settings.syncedBooks.contains { $0.path == folder.path }
         if syncs { noted = (folder, true) }
         typing = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated { if let editor = note.object as? NSTextView { self?.typed(in: editor) } }
+            let editor = note.object as? NSTextView
+            MainActor.assumeIsolated { if let editor { self?.typed(in: editor) } }
         }
         following = Task { [weak self] in
             for await status in await app.scheduler.statuses(of: id) { await self?.show(status) }

@@ -127,7 +127,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.editBar.settings.showsPhotoSettings = side.mode != .expanded
         side.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
-            self.book.bookWindow.makeFirstResponder(self.book.canvas)
+            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
         side.onMode = { [weak self] next in
             guard let self else { return }

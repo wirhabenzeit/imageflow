@@ -18,6 +18,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     // MARK: The presentation
 
     /// The presentation as its page has it.
+    @MainActor
     private struct Show {
         let book: BookWindowController, presentation: BookPresentation
 

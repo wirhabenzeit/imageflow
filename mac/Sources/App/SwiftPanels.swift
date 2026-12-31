@@ -95,7 +95,7 @@ final class SwiftPanels: BookPanels {
             known.photos[ExactString(id)] = .init(isReadable: picture.isDrawn, size: size, revision: picture.revision, state: picture.state.rawValue)
         }
         for text in sources.texts {
-            guard let contents = text.path.map { snapshot.documents[$0] } ?? linked["markdown:" + text.id]?.contents else { continue }
+            guard let contents = text.path.map({ snapshot.documents[$0] }) ?? linked["markdown:" + text.id]?.contents else { continue }
             known.texts[ExactString(text.id)] = String(decoding: contents, as: UTF8.self)
         }
         for file in sources.files {

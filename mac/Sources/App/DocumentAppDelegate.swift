@@ -83,7 +83,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         for url in launch.books {
             controller.openDocument(withContentsOf: url, display: true) { [controller, unowned self] _, _, error in
                 guard let error else { return }
-                controller!.presentError(error)
+                _ = controller!.presentError(error)
                 self.welcomeIfEmpty()
             }
         }
@@ -113,7 +113,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         controller.beginOpenPanel { [weak self] urls in
             guard let self, let url = urls?.first else { return }
             controller.openDocument(withContentsOf: url, display: true) { [weak self] document, _, error in
-                if let error { self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.take(sent: sent) }
+                if let error { _ = self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.take(sent: sent) }
             }
         }
     }

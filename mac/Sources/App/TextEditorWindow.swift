@@ -326,11 +326,12 @@ private struct MarkdownSource: NSViewRepresentable {
 /// Watches the parent folder of an external linked text via FSEvents instead of polling on a timer.
 private final class LinkedFileWatcher {
     let folder: String
-    private final class Callback { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
+    /// Runs on `queue`. The pointer it travels in hides that from the compiler, so its type has to say it: a block of the main actor would stop the app there.
+    private final class Callback: Sendable { let run: @Sendable () -> Void; init(_ run: @escaping @Sendable () -> Void) { self.run = run } }
     private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.text-editor-watch", qos: .utility)
     private var stream: FSEventStreamRef?
 
-    init(folder: String, onChange: @escaping () -> Void) {
+    init(folder: String, onChange: @escaping @Sendable () -> Void) {
         self.folder = folder
         var context = FSEventStreamContext(
             version: 0,

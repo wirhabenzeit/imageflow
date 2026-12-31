@@ -122,15 +122,24 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
     func testTwoRequestsForOneBookAreOneOpeningAndAFolderWithoutABookIsNone() async throws {
         let gamma = try starterBook("Gamma"), empty = folder.appendingPathComponent("Empty", isDirectory: true)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        async let none = request(empty), first = request(gamma), second = request(gamma)
-        let (nothing, one, other) = await (none, first, second)
+        // On the main actor all, where a document cannot leave.
+        func asked(_ folder: URL) -> Task<(document: ObjectIdentifier?, wasOpen: Bool, error: (any Error)?), Never> {
+            Task {
+                let answer = await self.request(folder)
+                return (answer.document.map(ObjectIdentifier.init), answer.wasOpen, answer.error)
+            }
+        }
+        let none = asked(empty), first = asked(gamma), second = asked(gamma)
+        let (nothing, one, other) = await (none.value, first.value, second.value)
         XCTAssertNil(nothing.document)
         XCTAssertTrue(nothing.error?.localizedDescription.contains("Missing book file") == true, String(describing: nothing.error))
         XCTAssertNotNil(one.document)
-        XCTAssertTrue(one.document === other.document)
+        XCTAssertEqual(one.document, other.document)
         XCTAssertEqual([one.wasOpen, other.wasOpen].filter { $0 }.count, 1, "One of them has opened it")
         XCTAssertEqual(controller.books.count, 1)
-        try await ready(XCTUnwrap(one.document))
+        let opened = try XCTUnwrap(controller.books.first)
+        XCTAssertEqual(one.document, ObjectIdentifier(opened))
+        try await ready(opened)
     }
 
     func testABookThatCannotBeReadOpensOnceItCanAgain() async throws {

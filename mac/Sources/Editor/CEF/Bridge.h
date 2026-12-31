@@ -24,7 +24,7 @@ NSString * _Nullable IFStartCEF(void);
 /// Whether a frame of the browser may navigate to `url`. Asked on the main thread for every navigation.
 typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
 /// Whether a page of the browser may load `url`. Called on a thread of Chromium's.
-typedef BOOL (^IFRequestRule)(NSString *url);
+typedef BOOL (NS_SWIFT_SENDABLE ^IFRequestRule)(NSString *url);
 
 /// The navigations, popups and downloads refused so far, the latest hundred as a JSON array of
 /// {kind, url, main, editor}. For the window checks.

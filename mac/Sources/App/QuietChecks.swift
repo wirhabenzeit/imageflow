@@ -21,8 +21,8 @@ enum QuietChecks {
         // animations (`_NSWindowTransformAnimation`) run on GCD worker threads waiting for display vsync,
         // leaking a thread per closed window while the display sleeps until GCD hits its 70-thread soft limit.
         alerts = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { note in
+            guard let window = note.object as? NSWindow else { return }
             MainActor.assumeIsolated {
-                guard let window = note.object as? NSWindow else { return }
                 if window.animationBehavior != .none { window.animationBehavior = .none }
                 if window.level == .modalPanel { keepBack(window) }
             }

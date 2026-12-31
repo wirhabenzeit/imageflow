@@ -54,7 +54,7 @@ protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
 }
 
 @MainActor
-protocol PreviewRenderer: AnyObject {
+protocol PreviewRenderer: AnyObject, Sendable {
     /// The sheet a render URL (`/render/<revision>?view=sheet&spread=…`) shows, as a PNG `pixelWidth` wide. A sheet is
     /// ready before the pictures its template draws (`<RenderedImage>`, a map from network tiles, say) are:
     /// `waitForPictures` pictures it once they are done, or their time is up.

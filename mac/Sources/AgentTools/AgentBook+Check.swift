@@ -77,16 +77,11 @@ extension AgentBook {
 
     // MARK: Drawing
 
-    /// One check after the other: each draws a whole book. A call that is given up while it waits does not begin.
+    /// One check after the other, in the order they came: each draws a whole book. A call that is given up while it waits leaves at once, and with it its place among the calls of `AgentListener`;
+    /// one that is given up as its turn comes does not begin, and passes the turn on.
     private func inTurn<Answer>(_ work: () async throws -> Answer) async throws -> Answer {
-        while isChecking { await withCheckedContinuation { waitingToCheck.append($0) } }
-        isChecking = true
-        defer {
-            isChecking = false
-            let waiting = waitingToCheck
-            waitingToCheck = []
-            for one in waiting { one.resume() }
-        }
+        try await checks.wait()
+        defer { checks.end() }
         try Task.checkCancellation()
         return try await work()
     }

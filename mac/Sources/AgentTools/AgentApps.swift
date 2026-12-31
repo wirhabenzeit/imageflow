@@ -74,29 +74,12 @@ public struct AgentApps: Sendable {
 
     // MARK: Programs
 
-    private struct Output { let status: Int32, text: String }
-
-    /// Nothing is ever typed: a program that reads its input gets the end of it.
-    private static func run(_ program: String, _ arguments: [String], timeout: TimeInterval = 10) async throws -> String {
-        let output = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, any Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process(), pipe = Pipe()
-                process.executableURL = URL(fileURLWithPath: program)
-                process.arguments = arguments
-                // One that came through npm finds `node` beside itself.
-                var environment = ProcessInfo.processInfo.environment
-                environment["PATH"] = [(program as NSString).deletingLastPathComponent, environment["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
-                process.environment = environment
-                (process.standardInput, process.standardOutput, process.standardError) = (FileHandle.nullDevice, pipe, pipe)
-                do { try process.run() } catch { return continuation.resume(throwing: error) }
-                let late = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: late)
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                late.cancel()
-                continuation.resume(returning: Output(status: process.terminationStatus, text: String(decoding: data.prefix(1 << 20), as: UTF8.self)))
-            }
-        }
+    /// Nothing is ever typed: a program that reads its input gets the end of it. Ends when the program does, whoever else still holds its output (`ProgramRun`), and at once for a caller who is cancelled.
+    static func run(_ program: String, _ arguments: [String], timeout: TimeInterval = 10) async throws -> String {
+        // One that came through npm finds `node` beside itself.
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = [(program as NSString).deletingLastPathComponent, environment["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        let output = try await ProgramRun().output(of: program, arguments, environment, within: timeout)
         guard output.status == 0 else {
             let words = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
             throw AgentAppFailure(words.isEmpty ? (program as NSString).lastPathComponent + " failed." : words)
@@ -181,6 +164,8 @@ public struct AgentApps: Sendable {
             case .pi: "Pi 1.0 or later was not found. Install it, or use the configuration from Other apps."
             case .antigravity: "Antigravity CLI 1.5.22 or later was not found. Install it, or use the configuration from Other apps."
             }
+            // Then none was looked for to the end.
+            try Task.checkCancellation()
             throw AgentAppFailure(words)
         }
         func environment(_ flag: String) -> [String] { launch.env.sorted { $0.key < $1.key }.flatMap { [flag, $0.key + "=" + $0.value] } }

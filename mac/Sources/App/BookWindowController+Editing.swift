@@ -116,7 +116,7 @@ extension BookWindowController {
         if acceptsEdits {
             if let problem = await inspector.enterPending() { return problem }
             // Leaving a field of another panel enters it. The page's own view is no text of the window.
-            if bookWindow.firstResponder is NSTextView { bookWindow.makeFirstResponder(nil) }
+            if bookWindow.firstResponder is NSTextView { _ = bookWindow.makeFirstResponder(nil) }
         } else if let notice = inspector.uncommittedNotice, !toldNotTaken.contains(notice) {
             // The user is told once.
             toldNotTaken.insert(notice)

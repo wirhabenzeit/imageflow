@@ -145,9 +145,8 @@ enum WebPages {
         let drawn = image.cgImage
         #endif
         guard let drawn else { throw HiddenPageFailureText("The page gave no image.") }
-        nonisolated(unsafe) let picture = drawn
         // Not on the main thread: it is large.
-        return try await Task.detached(priority: .userInitiated) { try encoded(picture, width: width, jpegQuality: jpegQuality) }.value
+        return try await Task.detached(priority: .userInitiated) { try encoded(drawn, width: width, jpegQuality: jpegQuality) }.value
     }
     /// WebKit answers in the display's own colours, with more bits than a PNG of the app has.
     nonisolated static func encoded(_ image: CGImage, width: Int, jpegQuality: Int) throws -> Data {

@@ -81,41 +81,37 @@ do {
 do { try documentLaunch.refuseFoldersOfUser(inICloud: CloudKitEntitlements.ofThisProcess()?.environment) } catch {
     fputs(error.localizedDescription + "\n", stderr)
     // Whoever opened it in the Finder reads no output.
-    MainActor.assumeIsolated {
-        let application = NSApplication.shared, alert = NSAlert()
-        application.setActivationPolicy(.regular)
-        (alert.messageText, alert.informativeText) = ("This copy of ImageFlow is only for testing iCloud.", error.localizedDescription)
-        alert.addButton(withTitle: "Quit")
-        application.activate()
-        alert.runModal()
-    }
+    let application = NSApplication.shared, alert = NSAlert()
+    application.setActivationPolicy(.regular)
+    (alert.messageText, alert.informativeText) = ("This copy of ImageFlow is only for testing iCloud.", error.localizedDescription)
+    alert.addButton(withTitle: "Quit")
+    application.activate()
+    alert.runModal()
     exit(2)
 }
 // Before Chromium starts, whose folder the other app may have open.
-if CheckMode.isRelease { MainActor.assumeIsolated { yieldToOtherInstance() } }
+if CheckMode.isRelease { yieldToOtherInstance() }
 let options = LaunchOptions(launchArguments)
 // Which one is chosen in Settings, and is read once.
-let engine = MainActor.assumeIsolated { makeEditorEngine(webKit: NativeSettings(userData: documentLaunch.settings).showsBooksWithWebKit) }
+let engine = makeEditorEngine(webKit: NativeSettings(userData: documentLaunch.settings).showsBooksWithWebKit)
 var startFailure: String?
 // CEF must hook NSApplication before it is first used.
-do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
+do { try engine.start() } catch { startFailure = error.localizedDescription }
 LaunchClock.note("browser engine")
 let application = NSApplication.shared
-MainActor.assumeIsolated { QuietChecks.begin(application) }
+QuietChecks.begin(application)
 if let startFailure {
     fputs("ImageFlow cannot start: \(startFailure)\n", stderr)
     // A check reads the line above; nobody is there to dismiss an alert.
     if !CheckMode.isOn {
-        MainActor.assumeIsolated {
-            let alert = NSAlert()
-            alert.messageText = "ImageFlow cannot start."
-            alert.informativeText = startFailure
-            application.activate()
-            alert.runModal()
-        }
+        let alert = NSAlert()
+        alert.messageText = "ImageFlow cannot start."
+        alert.informativeText = startFailure
+        application.activate()
+        alert.runModal()
     }
     exit(1)
 }
-let delegate = MainActor.assumeIsolated { DocumentAppDelegate(engine: engine, options: options, launch: documentLaunch) }
+let delegate = DocumentAppDelegate(engine: engine, options: options, launch: documentLaunch)
 application.delegate = delegate
 application.run()

@@ -519,21 +519,21 @@ final class SyncAppTests: AppTestCase {
         // What a Mac leaves in a folder while it puts a version in place; this one was cut off, and that Mac is not this one.
         try Data("{}".utf8).write(to: sign)
         UnsavedSheet.place = copy
-        let rescued = Task { try await self.open(half) }
+        let rescued = Task { try await self.open(half).document.fileURL }
         let (texts, titles) = try await alert()
         XCTAssertTrue(texts.contains { $0.contains("“Half” cannot be opened: a sync of it was not finished.") }, "\(texts)")
         XCTAssertEqual(titles.sorted(), ["Cancel", "Open a Copy…", "Try Again"])
         try pressInAlert("Open a Copy…")
-        let opened = try await rescued.value.document
-        XCTAssertEqual(opened.fileURL?.path, copy.path)
+        let opened = try await rescued.value
+        XCTAssertEqual(opened?.path, copy.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: sign.path), "The book itself stays as it is")
 
-        let whole = Task { try await self.open(half) }
+        let whole = Task { try await self.open(half).document.fileURL }
         _ = try await alert()
         try FileManager.default.removeItem(at: sign)
         try pressInAlert("Try Again")
-        let mended = try await whole.value.document
-        XCTAssertEqual(mended.fileURL?.path, half.path)
+        let mended = try await whole.value
+        XCTAssertEqual(mended?.path, half.path)
     }
 
     /// mac/checks/asset-panel.mjs has the rest of Copy into Book.

@@ -7,7 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Answers one request of a page; call it once, on any thread. The body is bytes or a file, which is read in pieces on
 /// a queue of its own as the page takes it; without either, the request is refused.
-typedef void (^IFHiddenPageRespond)(int status, NSDictionary<NSString *, NSString *> *_Nullable headers,
+typedef void (NS_SWIFT_SENDABLE ^IFHiddenPageRespond)(int status, NSDictionary<NSString *, NSString *> *_Nullable headers,
                                     NSData *_Nullable body, NSString *_Nullable file);
 /// What becomes of a request.
 typedef NS_ENUM(NSInteger, IFHiddenPageAccess) {
@@ -22,9 +22,11 @@ typedef NS_ENUM(NSInteger, IFHiddenPageAccess) {
 typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable error, BOOL tooLarge);
 
 /// The page's owner. Set every block before the page is made; they are not changed afterwards, but for `proxy` by `setProxy`.
+/// `NS_SWIFT_SENDABLE` marks those that are called on other threads than the main one: Swift would take a block that is written on the main actor to belong there, and stop the app
+/// when it is called elsewhere.
 @interface IFHiddenPageDelegate : NSObject
 /// What becomes of a request of the page. Called on CEF's IO thread.
-@property(nonatomic, copy) IFHiddenPageAccess (^access)(NSString *url, NSString *method);
+@property(nonatomic, copy) IFHiddenPageAccess (NS_SWIFT_SENDABLE ^access)(NSString *url, NSString *method);
 /// The value of the page context's `proxy` preference: nothing gets out but to the origins the page may reach.
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *proxy;
 /// Whether an origin the page may reach is on this machine or the local network: without this permission Chromium
@@ -44,12 +46,12 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 /// which is only a page that stores pictures; nil otherwise. Called on the main thread.
 @property(nonatomic, copy) void (^load)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
                                         IFHiddenPageRespond respond);
-/// Whether `load` may be called on any thread, which it then is: an editor's many pictures do not wait for the main thread.
+/// Whether `load` may be called on any thread, which it then is: an editor's many pictures do not wait for the main thread. Its block in Swift has to be `@Sendable` then.
 @property(nonatomic) BOOL loadsAnywhere;
 /// Something was refused: "request", "navigation", "popup", "download", "dialog". Called on any thread.
-@property(nonatomic, copy) void (^refused)(NSString *kind, NSString *url);
+@property(nonatomic, copy) void (NS_SWIFT_SENDABLE ^refused)(NSString *kind, NSString *url);
 /// A request carried a Cookie header, which none of a hidden page's should. Called on CEF's IO thread.
-@property(nonatomic, copy) void (^sentCookie)(NSString *url);
+@property(nonatomic, copy) void (NS_SWIFT_SENDABLE ^sentCookie)(NSString *url);
 /// The page's document arrived: script can be evaluated in it. Called on the main thread.
 @property(nonatomic, copy) void (^committed)(void);
 /// The page is of no more use: "crashed" (its renderer ended), "failed" (it did not load) or "closed". Called on the

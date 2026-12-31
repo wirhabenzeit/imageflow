@@ -13,6 +13,8 @@ final class TestPage: @unchecked Sendable {
     /// What was drawn, in order.
     var drawn: [Drawn] { lock.withLock { all } }
     var looks = 1
+    /// Before a page is drawn.
+    var meanwhile: (@Sendable () async -> Void)?
     private let answer: @Sendable (Drawn) throws -> CheckDrawing
     init(_ answer: @escaping @Sendable (Drawn) throws -> CheckDrawing) { self.answer = answer }
 
@@ -22,6 +24,7 @@ final class TestPage: @unchecked Sendable {
         var sources: Data { Data("{}".utf8) }
         var sourceMap: Data? { nil }
         func draw(_ page: CheckPage) async throws -> CheckDrawing {
+            await host.meanwhile?()
             let template = PageTemplate(TemplateBundle(files: ["template.js": Data()], urls: [:], pictureScopes: [:], warnings: []), hash: nil)
             var content = PageContent(book: book, pictures: [:], linked: [:], template: template, network: [], sheets: [], number: 0)
             (content.isForCheck, content.fixture) = (true, fixture)
