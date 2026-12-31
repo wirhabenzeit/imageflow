@@ -91,7 +91,7 @@ final class WindowRestorationAppTests: AppTestCase {
         one.book.sidebar.setMode(.compact)
         one.book.canvasShows.setLayout(grid: true, columns: 3)
         two.book.inspector.setMode(.hidden)
-        two.book.setAssetsMode(.compact)
+        two.book.assetsPane.set(.compact)
         // Focus Mode passes: the window comes back with the panels of before.
         two.book.toggleFocusMode()
         XCTAssertTrue(two.book.workspace.isFocusMode)
@@ -112,7 +112,7 @@ final class WindowRestorationAppTests: AppTestCase {
             try await ready(document)
             XCTAssertEqual(book.workspace.layout, layout)
             XCTAssertFalse(book.workspace.isFocusMode)
-            XCTAssertEqual([book.sidebar.mode, book.assetsMode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
+            XCTAssertEqual([book.sidebar.mode, book.assetsPane.mode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
             XCTAssertEqual([book.sidebar.model.isCompact, book.assetStrip.compact], [layout.modes.sidebar == .compact, layout.modes.assets == .compact])
             XCTAssertEqual(book.canvas.document.columns, layout.canvas.isGrid ? layout.canvas.columns : 1)
         }

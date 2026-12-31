@@ -194,7 +194,7 @@ public final class BookWorkspace {
 
     // MARK: - The layout of the window
 
-    // Where AppKit has the panes, they are set through those (`SidePane`, `BookWindowController.setAssetsMode`), which move them too.
+    // Where AppKit has the panes, they are set through those (`SidePane`, `AssetStripController`), which move them too.
     public var sidebarMode = PanelMode.expanded
     public var assetsMode = PanelMode.expanded
     public var inspectorMode = PanelMode.expanded

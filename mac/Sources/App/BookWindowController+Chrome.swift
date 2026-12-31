@@ -14,7 +14,7 @@ extension BookWindowController {
         workspace.leaveFocus()
         sidebar.show(layout.modes.sidebar, width: layout.sidebarWidth)
         inspector.show(layout.modes.inspector, width: layout.inspectorWidth)
-        setAssetsMode(layout.modes.assets)
+        assetsPane.set(layout.modes.assets)
         canvasShows.show(layout.canvas)
     }
 
@@ -43,17 +43,17 @@ extension BookWindowController {
         }
         if workspace.isFocusMode, let modes = workspace.leaveFocus() {
             sidebar.setMode(modes.sidebar)
-            setAssetsMode(modes.assets)
+            assetsPane.set(modes.assets)
             inspector.setMode(modes.inspector)
         } else if workspace.hidesAllPanels {
             // Nothing to hide: show the panels in their last visible modes instead.
             sidebar.toggle()
-            toggleAssetStrip()
+            assetsPane.toggle()
             inspector.toggle()
         } else {
             workspace.enterFocus()
             sidebar.setMode(.hidden)
-            setAssetsMode(.hidden)
+            assetsPane.set(.hidden)
             inspector.setMode(.hidden)
         }
     }

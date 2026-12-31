@@ -109,9 +109,9 @@ final class AssetPanelAppTests: AppTestCase {
         let (_, book) = try await open(panelBook()), strip = book.assetStrip, bar = menus(book.bookWindow)
         layout(book)
         let height = book.canvas.frame.height + strip.frame.height
-        XCTAssertEqual([book.assetsMode, book.assetsVisible ? .expanded : .hidden], [.expanded, .expanded])
+        XCTAssertEqual([book.assetsPane.mode, book.chrome.assetsVisible ? .expanded : .hidden], [.expanded, .expanded])
         XCTAssertEqual(strip.frame.height, Self.usual, accuracy: 1)
-        book.setAssetsMode(.compact)
+        book.assetsPane.set(.compact)
         layout(book)
         XCTAssertTrue(strip.compact)
         XCTAssertEqual(strip.frame.height, AssetStripView.compactHeight, accuracy: 1)
@@ -123,11 +123,11 @@ final class AssetPanelAppTests: AppTestCase {
         // It comes back as it was.
         try bar.choose("View", "Show Assets")
         try await wait(for: "the panel") { self.layout(book); return !strip.isHidden && abs(strip.frame.height - AssetStripView.compactHeight) < 1 }
-        XCTAssertEqual(book.assetsMode, .compact)
-        book.setAssetsMode(.hidden)
+        XCTAssertEqual(book.assetsPane.mode, .compact)
+        book.assetsPane.set(.hidden)
         XCTAssertTrue(book.showInAssets(.text, "arrival"), "What is shown in it opens it")
         layout(book)
-        XCTAssertEqual(book.assetsMode, .expanded)
+        XCTAssertEqual(book.assetsPane.mode, .expanded)
         XCTAssertEqual(strip.frame.height, Self.usual, accuracy: 1)
         XCTAssertGreaterThan(strip.barFrame.height, 0)
     }
@@ -497,9 +497,9 @@ final class AssetPanelAppTests: AppTestCase {
 
         // Show in Assets, whatever the panel hides.
         book.assetStrip.model.setTab(.text)
-        book.setAssetsMode(.hidden)
+        book.assetsPane.set(.hidden)
         XCTAssertTrue(book.showInAssets(.photo, "cottage"))
-        XCTAssertEqual([book.assetsMode.rawValue, book.assetStrip.model.activeTab.rawValue, book.assetStrip.selectedIDs.joined()], ["expanded", "photo", "cottage"])
+        XCTAssertEqual([book.assetsPane.mode.rawValue, book.assetStrip.model.activeTab.rawValue, book.assetStrip.selectedIDs.joined()], ["expanded", "photo", "cottage"])
         try await inspected("photo:cottage", book)
     }
 
@@ -681,7 +681,7 @@ private extension AssetPanelAppTests {
         for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return XCTFail("No event") }
-            if type == .leftMouseUp { book.assetStripEdge.mouseUp(with: event) } else { book.assetStripEdge.mouseDragged(with: event) }
+            if type == .leftMouseUp { book.assetsPane.edge.mouseUp(with: event) } else { book.assetsPane.edge.mouseDragged(with: event) }
         }
         layout(book)
     }

@@ -47,8 +47,8 @@ final class StatusBarView: NSView {
     /// The bar is in its window.
     func begin(of book: BookWindowController) {
         self.book = book
-        chrome.onToggleAssets = { [weak book] in book?.toggleAssetStrip() }
-        chrome.onChooseAssetsMode = { [weak book] mode in book?.setAssetsMode(mode, animated: true) }
+        chrome.onToggleAssets = { [weak book] in book?.assetsPane.toggle() }
+        chrome.onChooseAssetsMode = { [weak book] mode in book?.assetsPane.set(mode, animated: true) }
         chrome.onCancelTask = { [weak book] in
             guard let book else { return }
             // The one that is on show.

@@ -273,10 +273,10 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
     func testTwoWindowsHaveAWorkspaceEach() async throws {
         let one = try await open(starterBook("One")).book, two = try await open(starterBook("Two")).book
-        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.setAssetsMode(.expanded); book.inspector.setMode(.expanded) } }
+        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.assetsPane.set(.expanded); book.inspector.setMode(.expanded) } }
         for book in [one, two] {
             book.sidebar.setMode(.expanded)
-            book.setAssetsMode(.expanded)
+            book.assetsPane.set(.expanded)
             book.inspector.setMode(.expanded)
             try await wait(for: "the sheets") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == self.ids(book).count }
         }
@@ -284,7 +284,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try choose("weather", two)
         one.sidebar.sheets.click(try XCTUnwrap(ids(one).firstIndex(of: "water")), .toggles)
         one.sidebar.setMode(.compact)
-        one.setAssetsMode(.hidden)
+        one.assetsPane.set(.hidden)
         one.assetStrip.onChoose?()
         XCTAssertEqual(one.workspace.selectedSheetIDs, ["coast", "water"])
         XCTAssertEqual([one.workspace.requestedSheetID, two.workspace.requestedSheetID], ["water", "weather"])
@@ -303,7 +303,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
     func testTwoWindowsOfOneBookShowTheirOwnPartOfIt() async throws {
         let (document, one) = try await open(starterBook()), two = try await another(document)
-        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.setAssetsMode(.expanded); book.inspector.setMode(.expanded) } }
+        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.assetsPane.set(.expanded); book.inspector.setMode(.expanded) } }
         XCTAssertTrue(one.editing === two.editing && one.workspace !== two.workspace)
         for book in [one, two] {
             book.inspector.setMode(.expanded)

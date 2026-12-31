@@ -107,6 +107,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The canvas and the asset strip below it: the pane between the sidebar and the Inspector.
     let canvasColumn = NSView()
     let assetStrip = AssetStripView(frame: .zero)
+    /// Where the strip is, and its mode.
+    private(set) var assetsPane: AssetStripController!
     let editBar = EditBarView(frame: .zero)
     /// A sheet of the sidebar or a tile of the strip is being dragged.
     var isDraggingInList = false { didSet { sync?.lookAtWork() } }
@@ -115,33 +117,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The book on the whole screen, while it is shown there.
     var bookPresentation: BookPresentation?
     func syncChanged() { chromeChanged() }
-    /// The compact or hidden strip's height, and the one an expanded strip is dragged to: less than a window's own size, so that a
-    /// small window shortens the strip and not the strip the window.
-    private var assetStripHeight: NSLayoutConstraint!
-    private var assetStripWanted: NSLayoutConstraint!
-    /// Zero, or how far the strip is below the column's bottom while it slides in or out.
-    private var assetStripBottom: NSLayoutConstraint!
-    /// Counts the strip's changes of mode, so that the end of a slide which another one has replaced does nothing.
-    private var assetStripMoves = 0
-    /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
-    let assetStripEdge = PanelEdgeView()
-    /// While the strip's edge is dragged: its height before.
-    private var assetStripBeforeDrag: CGFloat?
     /// What this window shows of the book: sheets, the Inspector's subject and the panels.
     let workspace: BookWorkspace
     /// Panel data (sheets, layouts, inspector) owned by this window rather than by portable `BookEditing`.
     let panels: SwiftPanels
     /// Asset strip data owned by this window rather than by portable `BookEditing`.
     let assetSource: StripAssets
-    /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
-    /// hidden. Expanded by default, so the book's assets are visible at once.
-    private(set) var assetsMode: PanelMode {
-        get { workspace.assetsMode }
-        set { if workspace.assetsMode != newValue { workspace.assetsMode = newValue } }
-    }
-    /// The mode the status bar's toggle and ⌥⌘3 bring a hidden strip back to.
-    private var assetsLastVisibleMode: PanelMode = .expanded
-    var assetsVisible: Bool { assetsMode != .hidden }
     /// The latest asset state, as the strip shows it.
     private(set) var assets: AssetState?
     var dropSession: DropSession?
@@ -215,12 +196,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         assetSource = StripAssets(editing.queue, editing.pictures)
         chrome = BookChromeState(workspace: workspace)
         super.init(window: bookWindow)
+        buildCanvasColumn()
         previews = PreviewPipeline(host: self, workspace: workspace, engine: engine, editing: editing, bookWindow: bookWindow, canvas: canvas, directory: directory)
         editorBridge = EditorBridge(
             host: self, workspace: workspace, previews: previews, drafts: PageDrafts(directory: directory, isCopy: editing.isCopy), engine: engine, editing: editing, bookWindow: bookWindow,
-            canvas: canvas, editBar: editBar, statusBar: statusBar, canvasColumn: canvasColumn, assetStripEdge: assetStripEdge
+            canvas: canvas, editBar: editBar, statusBar: statusBar, canvasColumn: canvasColumn, assetStripEdge: assetsPane.edge
         )
-        buildCanvasColumn()
         connectAssetStrip()
         connectEditBar()
         inspector = InspectorController(self)
@@ -255,35 +236,15 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         emptyBook.place(over: canvas, in: canvasColumn)
         canvasColumn.addSubview(assetStrip)
         canvasColumn.addSubview(editBar)
-        assetStripEdge.translatesAutoresizingMaskIntoConstraints = false
-        canvasColumn.addSubview(assetStripEdge, positioned: .above, relativeTo: nil)
-        assetStripEdge.onDrag = { [weak self] extent, ended in self?.assetStripDragged(to: extent, ended: ended) }
-        assetStripEdge.extentOrigin = { [weak self] in
-            guard let self else { return 0 }
-            return self.canvasColumn.convert(NSPoint.zero, to: nil).y
-        }
+        assetsPane = AssetStripController(strip: assetStrip, below: canvas, in: canvasColumn, workspace: workspace)
+        assetsPane.onMode = { [weak self] in self?.refreshChrome() }
+        assetsPane.onLayout = { [weak self] in self?.layoutChanged() }
+        assetsPane.onResized = { [weak self] in self?.panelsResized() }
         placeNotices()
-        assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
-        assetStripWanted = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
-        assetStripWanted.priority = NSLayoutConstraint.Priority(480)
-        assetStripBottom = assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor)
         NSLayoutConstraint.activate([
             canvas.topAnchor.constraint(equalTo: canvasColumn.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: assetStrip.topAnchor),
-
-            assetStrip.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
-            assetStrip.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
-            assetStripBottom,
-            assetStripWanted,
-            assetStrip.heightAnchor.constraint(lessThanOrEqualTo: canvasColumn.heightAnchor, multiplier: 0.5),
-
-            // A few points either side of the strip's top edge; along the column's bottom while hidden.
-            assetStripEdge.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
-            assetStripEdge.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
-            assetStripEdge.centerYAnchor.constraint(equalTo: assetStrip.topAnchor),
-            assetStripEdge.heightAnchor.constraint(equalToConstant: 8),
 
             // Its width follows the canvas (`availableWidth`), and must not hold the canvas open.
             editBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
@@ -336,22 +297,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
         assetStrip.onNewText = { [weak self] in self?.createText() }
         assetStrip.onEditText = { [weak self] in self?.edit($0) }
-        assetStrip.onPreferredHeightChanged = { [weak self] in self?.assetStripResized() }
-    }
-
-    /// The strip wants another height: the canvas takes the difference, by the same resize as a window's (C-14).
-    private func assetStripResized() {
-        guard assetsMode == .expanded else { return }
-        placeAssetStrip()
-        panelsResized()
-    }
-    private func placeAssetStrip() {
-        let height = assetsMode == .hidden ? 0 : assetStrip.preferredHeight
-        (assetStripHeight.constant, assetStripWanted.constant) = (height, height)
-        // In this order when both change: never two at once.
-        if assetsMode == .expanded { assetStripHeight.isActive = false; assetStripWanted.isActive = true }
-        else { assetStripWanted.isActive = false; assetStripHeight.isActive = true }
-        assetStripBottom.constant = 0
     }
 
     /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
@@ -583,7 +528,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func panelsResized() {
         bookWindow.contentView?.layoutSubtreeIfNeeded()
         let frames = canvas.document.sheetFrames
-        if assetStripBeforeDrag == nil, selectionInView, frames.indices.contains(editorBridge.requested), !frames[editorBridge.requested].intersects(canvas.documentVisibleRect) {
+        if !assetsPane.isDragged, selectionInView, frames.indices.contains(editorBridge.requested), !frames[editorBridge.requested].intersects(canvas.documentVisibleRect) {
             _ = canvas.document.ensureRectVisible(frames[editorBridge.requested], padding: 10)
         }
         editorBridge.placeBrowser()
@@ -689,14 +634,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - Asset strip
 
-    /// Hides the strip, or brings a hidden one back in its last visible mode.
-    @objc func toggleAssetStrip() {
-        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden, animated: true)
-    }
+    @objc func toggleAssetStrip() { assetsPane.toggle() }
 
     @objc func chooseAssetsMode(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? PanelMode else { return }
-        setAssetsMode(mode, animated: true)
+        assetsPane.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -728,86 +670,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             return allows(command)
         }
         if menuItem.action == #selector(checkBook) { return editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
-        if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsVisible ? "Hide Assets" : "Show Assets" }
+        if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsPane.mode != .hidden ? "Hide Assets" : "Show Assets" }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = workspace.isFocusMode ? .on : .off }
         if menuItem.action == #selector(chooseAssetsMode(_:)) {
-            menuItem.state = menuItem.representedObject as? PanelMode == assetsMode ? .on : .off
+            menuItem.state = menuItem.representedObject as? PanelMode == assetsPane.mode ? .on : .off
         }
         return true
     }
-
-    /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
-    /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
-    func setAssetsMode(_ mode: PanelMode, animated: Bool = false) {
-        let shown = assetStrip.isHidden ? 0 : max(0, assetStrip.frame.height - assetStripBottom.constant)
-        let isSliding = animated && mode != assetsMode && PanelMotion.isOn(in: bookWindow)
-        if mode != .hidden { assetsLastVisibleMode = mode }
-        assetsMode = mode
-        assetStripMoves += 1
-        if mode != .hidden || !isSliding { assetStrip.isHidden = mode == .hidden }
-        // One that slides out keeps its look until it is gone.
-        if mode != .hidden || !isSliding { assetStrip.compact = mode == .compact }
-        // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
-        if mode == .hidden, let responder = bookWindow.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
-            _ = bookWindow.makeFirstResponder(canvas)
-        }
-        layoutChanged()
-        if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
-        refreshChrome()
-    }
-
-    private func settleAssetStrip() {
-        // A slide on its way would go on over what is set here.
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            assetStripHeight.animator().constant = assetStripHeight.constant
-            assetStripBottom.animator().constant = 0
-        }
-        canvasColumn.clipsToBounds = false
-        placeAssetStrip()
-        panelsResized()
-    }
-
-    /// Slides the strip from `shown` points above the column's bottom to its place in the new mode. It has its new height at once and
-    /// moves as a whole, so that its tiles are not laid out with every step; only one that gets lower shrinks. The canvas follows
-    /// each step as it follows a resize of the window.
-    private func slideAssetStrip(from shown: CGFloat) {
-        let move = assetStripMoves
-        let height = assetsMode == .hidden ? max(shown, assetStrip.frame.height) : min(assetStrip.preferredHeight, (canvasColumn.bounds.height / 2).rounded(.down))
-        canvasColumn.clipsToBounds = true
-        assetStripWanted.isActive = false
-        assetStripHeight.constant = max(height, shown)
-        assetStripBottom.constant = max(height, shown) - shown
-        assetStripHeight.isActive = true
-        bookWindow.contentView?.layoutSubtreeIfNeeded()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = PanelMotion.duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            assetStripHeight.animator().constant = height
-            assetStripBottom.animator().constant = assetsMode == .hidden ? height : 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.assetStripMoves == move else { return }
-                self.assetStrip.isHidden = self.assetsMode == .hidden
-                self.assetStrip.compact = self.assetsMode == .compact
-                self.settleAssetStrip()
-            }
-        }
-    }
-
-    /// A drag of the strip's top edge to `extent` above the column's bottom: the strip follows it down to its least height, and
-    /// then snaps to the compact row and to nothing (`PanelMode.dragged`). One that ends there leaves the height as it was, for
-    /// when the strip is expanded again.
-    private func assetStripDragged(to extent: CGFloat, ended: Bool) {
-        let (mode, height) = PanelMode.dragged(extent: extent, minimum: AssetStripView.minimumHeight, compact: AssetStripView.compactHeight)
-        let before = assetStripBeforeDrag ?? assetStrip.model.viewOptions.height.map { CGFloat($0) } ?? AssetStripView.stripHeight
-        assetStripBeforeDrag = before
-        defer { if ended { assetStripBeforeDrag = nil } }
-        if mode == .expanded { assetStrip.setPanelHeight(min(height, canvasColumn.bounds.height / 2), isOver: ended) }
-        if mode != assetsMode { setAssetsMode(mode) }
-        if mode != .expanded, ended { assetStrip.setPanelHeight(before, isOver: true) }
-    }
-
 
     // MARK: - Layout picker
 
@@ -887,38 +756,4 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         Task { [directory] in try? FileManager.default.removeItem(at: directory) }
     }
 
-}
-
-/// A thin horizontal edge that resizes like a split view divider: the up-down cursor over it, and a drag that
-/// reports the pointer's height above `extentOrigin` (a window y) until mouse up.
-final class PanelEdgeView: NSView {
-    var onDrag: ((CGFloat, Bool) -> Void)?
-    var extentOrigin: (() -> CGFloat)?
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .resizeUpDown)
-    }
-
-    /// How far from the edge itself the pointer took hold of it: a press alone moves nothing.
-    private var hold: CGFloat = 0
-    private var isDragged = false
-
-    override func mouseDown(with event: NSEvent) {
-        (hold, isDragged) = (event.locationInWindow.y - convert(NSPoint(x: 0, y: bounds.midY), to: nil).y, false)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        isDragged = true
-        report(event, ended: false)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        if isDragged { report(event, ended: true) }
-        (hold, isDragged) = (0, false)
-    }
-
-    private func report(_ event: NSEvent, ended: Bool) {
-        guard let origin = extentOrigin?() else { return }
-        onDrag?(event.locationInWindow.y - hold - origin, ended)
-    }
 }

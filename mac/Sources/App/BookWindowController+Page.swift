@@ -87,7 +87,7 @@ extension BookWindowController {
 
     /// The asset panel with this one selected and in view: what of its filter and search hides it goes.
     func showInAssets(_ kind: AssetKind, _ id: String) -> Bool {
-        if assetsMode != .expanded { setAssetsMode(.expanded) }
+        if assetsPane.mode != .expanded { assetsPane.set(.expanded) }
         assetStrip.model.setTab(kind)
         if !assetStrip.shows(id) {
             assetStrip.model.setSearch("")

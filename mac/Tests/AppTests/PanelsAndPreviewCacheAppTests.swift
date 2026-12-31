@@ -106,9 +106,9 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
     private func showAll(_ book: BookWindowController) {
         book.sidebar.setMode(.expanded)
         book.inspector.setMode(.expanded)
-        book.setAssetsMode(.expanded)
+        book.assetsPane.set(.expanded)
     }
-    private func modes(_ book: BookWindowController) -> [PanelMode] { [book.sidebar.mode, book.assetsMode, book.inspector.mode] }
+    private func modes(_ book: BookWindowController) -> [PanelMode] { [book.sidebar.mode, book.assetsPane.mode, book.inspector.mode] }
 
     // MARK: The panes
 
