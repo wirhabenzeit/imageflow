@@ -194,7 +194,10 @@ public actor LibrarySync {
         status.isSyncing = true
         let pass = LibraryPass(library: library, remote: remote, record: record, adopts: adopts, answers: answers), known = memory
         run = Task {
-            var memory = known, outcome = LibrarySyncOutcome(), problem: Error?
+            // Of this pass alone: what an earlier one joined may be another remote by now, in the same place.
+            var memory = known
+            memory.hasJoined = false
+            var outcome = LibrarySyncOutcome(), problem: Error?
             do { try await pass.run(&memory, &outcome) } catch { problem = error }
             self.end(outcome, problem, memory, asked)
         }
@@ -214,7 +217,7 @@ public actor LibrarySync {
             return next()
         }
         self.memory = memory
-        // The next one that is there needs a wish of its own.
+        // The next one that is there needs a wish of its own. One that came while this pass ran, and that it knew nothing of, stays.
         if memory.hasJoined { adopts = false }
         if error is CancellationError || Task.isCancelled {
             self.status = status
@@ -246,6 +249,8 @@ public actor LibrarySync {
         self.status = status
         if again == nil { soon(wait) } else { next() }
     }
+    /// Somebody who asked for a pass waits for its end. For the tests.
+    var isAwaited: Bool { !waiting.isEmpty }
     private func wake() {
         let all = waiting
         waiting = []

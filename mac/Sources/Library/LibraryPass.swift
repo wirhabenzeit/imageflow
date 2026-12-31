@@ -56,7 +56,7 @@ struct LibrarySyncMemory: Sendable {
     var astray: Set<String> = []
     /// The versions of the templates in the changes with these keys.
     var versions: [String: String] = [:]
-    /// The user's wish to sync with this remote is noted, and need not be asked for again.
+    /// The last pass has noted that the library syncs with this remote: the user's wish for that need not be kept.
     var hasJoined = false
 }
 

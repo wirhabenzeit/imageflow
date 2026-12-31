@@ -100,7 +100,9 @@ public final class EditQueue: @unchecked Sendable {
 
     /// `submit`, and waits for the answer. An edit that a book of formats 1 to 7 refuses, as nobody has said yet whether it may be converted, asks that (`onConversion`), and is carried out after all
     /// if it may. No edit waits in the queue for the user meanwhile. `asks`: false for a sender who is not the user.
-    public func request(_ request: EditRequest, terms: EditTerms = EditTerms(), asks: Bool = true) async -> EditOutcome {
+    ///
+    /// It runs where its sender does, so that edits a sender makes one after the other take their places in that order: from threads of their own a value could win over the one that was set after it.
+    public func request(_ request: EditRequest, terms: EditTerms = EditTerms(), asks: Bool = true, isolation: isolated (any Actor)? = #isolation) async -> EditOutcome {
         let outcome = await submit(request, terms: terms).value
         guard asks, case .refused(let refusal) = outcome, refusal.code == EditRefusal.conversionRequired, let ask = lock.withLock({ asksConversion }) else { return outcome }
         do { guard try await ask() else { return outcome } } catch { return .refused(EditRefusal(error)) }

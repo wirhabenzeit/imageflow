@@ -38,6 +38,20 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// As from the controls of a window: each is a task of its own, and waits for its answer.
+    func testEditsOfOneActorKeepTheirOrder() async throws {
+        let book = try await open(EditGolden("everything")), start = await book.revision, queue = book.queue
+        let requests = try (1...40).map { n in EditRequest(basedOn: start, edit: .operations([try operation(#"{"op":"set_title","title":"Title \#(n)"}"#)]), label: "Edit \(n)", ifStale: .apply) }
+        let edits = await MainActor.run { requests.map { request in Task { @MainActor in await queue.request(request).edit?.follower.number } } }
+        var numbers: [Int] = []
+        for edit in edits {
+            let outcome = await edit.value
+            numbers.append(try XCTUnwrap(outcome))
+        }
+        XCTAssertEqual(numbers, Array(numbers[0]..<numbers[0] + requests.count))
+        await book.session.abandon()
+    }
+
     /// The queue lets go of an edit that has its answer, but not of one that came since.
     func testAnIdleQueueKeepsNoEditToWaitFor() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision

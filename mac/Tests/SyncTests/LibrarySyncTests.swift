@@ -146,4 +146,28 @@ final class LibrarySyncTests: XCTestCase {
         stored = try await third.list(TemplateOperation.operations).count
         XCTAssertEqual(stored, 2)
     }
+
+    /// The choice is made while a pass runs that began without it, and that ends with the same question.
+    func testAChoiceDuringAPassCounts() async throws {
+        try await mac.add("travel 1.0.0")
+        await sync.use(storage)
+        await waits(until: 60)
+        // Another storage in the same place.
+        try await mac.store.store.delete(try await mac.store.store.list("").map(\.key))
+        let isHeld = Locked(true)
+        mac.store.step = { now, request in
+            while now == .before, request.hasPrefix("get "), isHeld.value { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        await sync.remoteChanged()
+        await eventually("a pass") { self.status.isSyncing }
+        let sync = sync!, id = storage.id, chosen = Task { await sync.syncHere(id) }
+        // The pass goes on only once the choice has been made.
+        await eventually("the choice") { await sync.isAwaited }
+        isHeld.change { $0 = false }
+        let done = await chosen.value
+        XCTAssertNil(done.pause)
+        XCTAssertNil(done.problem)
+        let stored = try await mac.store.store.list(TemplateOperation.operations).count
+        XCTAssertEqual(stored, 1)
+    }
 }
