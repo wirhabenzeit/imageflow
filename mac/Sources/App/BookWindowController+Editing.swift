@@ -451,9 +451,10 @@ extension BookWindowController {
                 await editing.editSheets([operation], label: "Spread added", basedOn: shown, ifStale: .apply)
             case .duplicate: await editing.editSheets([.duplicateSpread(spread)], label: "Spread duplicated", basedOn: shown, ifStale: .apply)
             case .delete: await editing.editSheets([.removeSpread(spread)], label: "Spread deleted", basedOn: shown, ifStale: .apply)
-            default:
+            case .swapPages:
                 let isSwapped = await editing.edit([.swapPages(spread)], label: "Pages swapped", basedOn: shown, ifStale: .apply)
                 self.pagesSwapped(standIn, isSwapped ? editing.lastApplied : nil)
+            case .moveUp, .moveDown, .moveToStart, .moveToEnd, .move, .chooseLayout, .toggleCover: refuseUnsupported()
             }
         }
     }

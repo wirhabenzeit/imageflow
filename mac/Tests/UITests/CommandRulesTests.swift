@@ -174,6 +174,9 @@ final class CommandRulesTests: XCTestCase {
             let empty = SidebarState(ids: ids, movable: ids.map { _ in false }, swappable: ids.map { _ in false })
             XCTAssertEqual(allowed(ids, empty), [.newSpread])
             XCTAssertEqual(allowed(ids, empty, acceptsEdits: false), [])
+            XCTAssertEqual(allowed([], empty), [.newSpread], "behind none")
+            XCTAssertEqual(allowed(["gone"], empty), [], "from the menu of a spread that was the last one")
+            XCTAssertEqual(allowed([".cover", "gone"], empty), [])
         }
     }
 

@@ -37,6 +37,9 @@ final class BookWindowLayoutTests: XCTestCase {
         let next = BookWindowLayout(modes: PanelModes(assets: .hidden), sidebarWidth: 300, inspectorWidth: 250, canvas: CanvasLayout(columns: 1))
         PanelPreferences.save(next, in: store)
         XCTAssertEqual(PanelPreferences.layout(in: store), next)
+        // The usual widths are a choice as well: nothing of the window before stays.
+        PanelPreferences.save(BookWindowLayout(), in: store)
+        XCTAssertEqual(PanelPreferences.layout(in: store), BookWindowLayout())
     }
 
     func testALayoutIsReadAsItWasWrittenAndWithinItsLimits() throws {

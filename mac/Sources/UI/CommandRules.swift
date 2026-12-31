@@ -146,8 +146,8 @@ public enum SpreadCommandRules {
         guard let state = context.state else { return false }
         if command == .toggleCover { return state.ids.contains(cover) }
         guard context.acceptsEdits else { return false }
-        // It is the first one, behind no other.
-        if command == .newSpread, state.isWithoutSpreads { return true }
+        // It is the first one, behind no other or behind the cover.
+        if command == .newSpread, state.isWithoutSpreads { return sheets.allSatisfy(state.ids.contains) }
         let places = sheets.compactMap { state.ids.firstIndex(of: $0) }
         guard let place = places.first, places.count == sheets.count, !sheets.contains(cover) || command == .newSpread else { return false }
         guard places.count == 1 else { return context.groupActions.map { allows(command, $0(Set(sheets))) } ?? false }

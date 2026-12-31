@@ -26,7 +26,10 @@ public enum PanelPreferences {
     }
     static func save(_ layout: BookWindowLayout, in store: UserDefaults) {
         for (panel, mode) in [("sidebar", layout.modes.sidebar), ("assets", layout.modes.assets), ("inspector", layout.modes.inspector)] { store.set(mode.rawValue, forKey: "panels.\(panel).mode") }
-        for (panel, width) in [("sidebar", layout.sidebarWidth), ("inspector", layout.inspectorWidth)] { if let width { store.set(width, forKey: "panels.\(panel).size") } }
+        for (panel, width) in [("sidebar", layout.sidebarWidth), ("inspector", layout.inspectorWidth)] {
+            // One without a width has the usual one, and not that of the window before.
+            if let width { store.set(width, forKey: "panels.\(panel).size") } else { store.removeObject(forKey: "panels.\(panel).size") }
+        }
         store.set(layout.canvas.isGrid, forKey: "canvas.grid")
         for count in 1...4 { store.set(count == layout.canvas.columns, forKey: "canvas.columns.\(count)") }
     }
