@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowMacViews
 import ImageFlowUI
 
-/// The bars of the window: what they show follows its owners (`followState`), and what belongs to no one panel is done here: Focus Mode, and the File menu's export items.
+/// The bars of the window: what they show follows its owners (`followState`), and Focus Mode, which is of all panels, is done here.
 extension BookWindowController {
     // MARK: The layout of the window
 
@@ -64,9 +64,6 @@ extension BookWindowController {
         }
     }
 
-    @objc func exportContentPDF() { jobs.export(cover: false) }
-    @objc func exportCoverPDF() { jobs.export(cover: true) }
-    @objc func exportProofPDF() { jobs.exportProof() }
 }
 
 /// What the followers of a window keep up to date (`BookWindowController.followState`), and those of them that are told of what cannot be observed.
@@ -125,8 +122,6 @@ extension BookWindowController {
     private func showExports() {
         chrome.set(\.isExporting, jobs.exporting)
         chrome.set(\.canExportContent, jobs.canExport(cover: false))
-        chrome.set(\.canExportCover, jobs.canExport(cover: true))
-        chrome.set(\.canExportProof, jobs.canExport(cover: false))
     }
     private func showCheckBadge() {
         guard jobs.report != nil || jobs.checking else { return chrome.set(\.checkBadge, nil) }
@@ -141,13 +136,13 @@ extension BookWindowController {
 
     /// How the canvas is zoomed, after everything that changes it: the canvas tells of its view (`CanvasScrollView.onViewportChange`).
     func showZoom() {
-        let zoom = canvas.magnification, isFitted = canvas.isFitted, isApproximate = canvas.displayScale.approximate
+        let isFitted = canvas.isFitted, isApproximate = canvas.displayScale.approximate
         chrome.set(\.zoomLabel, isFitted ? "Fit" : "\(Int((canvas.printZoom * 100).rounded()))%")
         chrome.set(\.isZoomFitted, isFitted)
         chrome.set(\.zoomApproximate, isApproximate)
         chrome.set(\.zoomTooltip, BookChromeState.makeZoomTooltip(fitted: isFitted, hasSheetWidth: canvas.sheetWidthMM != nil, approximate: isApproximate))
-        chrome.set(\.canZoomOut, zoom > canvas.minMagnification + 0.001)
-        chrome.set(\.canZoomIn, zoom < canvas.maxMagnification - 0.001)
+        chrome.set(\.canZoomOut, canvasShows.canZoomOut)
+        chrome.set(\.canZoomIn, canvasShows.canZoomIn)
     }
 
     /// What a click in the status bar does.

@@ -5,7 +5,7 @@ import ImageFlowUI
 /// The place of the asset strip below the canvas: its height, its mode, and how it slides and is dragged from one to another. The side panes have theirs in `SidePane`.
 /// What is in the strip, and what is done with it, is the window's (`BookWindowController.connectAssetStrip`).
 @MainActor
-final class AssetStripController {
+final class AssetStripController: NSObject, NSMenuItemValidation {
     let strip: AssetStripView
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
     let edge = PanelEdgeView()
@@ -38,6 +38,7 @@ final class AssetStripController {
         wanted = strip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         wanted.priority = NSLayoutConstraint.Priority(480)
         bottom = strip.bottomAnchor.constraint(equalTo: column.bottomAnchor)
+        super.init()
         edge.translatesAutoresizingMaskIntoConstraints = false
         column.addSubview(edge, positioned: .above, relativeTo: nil)
         edge.onDrag = { [weak self] extent, ended in self?.dragged(to: extent, ended: ended) }
@@ -69,6 +70,21 @@ final class AssetStripController {
 
     /// Hides the strip, or brings a hidden one back in its last visible mode.
     func toggle() { set(mode == .hidden ? lastVisibleMode : .hidden, animated: true) }
+
+    // The commands of the menu bar.
+    @objc func toggleAssetStrip(_ sender: Any?) { toggle() }
+    @objc func chooseAssetsMode(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? PanelMode else { return }
+        set(mode, animated: true)
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(chooseAssetsMode(_:)): item.state = item.representedObject as? PanelMode == mode ? .on : .off
+        case #selector(toggleAssetStrip(_:)): item.title = mode == .hidden ? "Show Assets" : "Hide Assets"
+        default: break
+        }
+        return true
+    }
 
     /// Shows the strip in `next`: its full height with the control bar, one row of small tiles, or nothing.
     /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).

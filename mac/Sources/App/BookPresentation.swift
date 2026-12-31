@@ -182,6 +182,8 @@ extension BookWindowController {
         return true
     }
 
+    var presentationHasKeys: Bool { bookPresentation?.window.isKeyWindow == true }
+
     /// What the menus offer because of a presentation; nil for what it does not concern. While it has the keys, nothing that opens a panel under it.
     func offersPresentation(_ item: NSMenuItem) -> Bool? {
         switch item.action {
@@ -189,15 +191,14 @@ extension BookWindowController {
             item.title = bookPresentation == nil ? "Presentation" : "End Presentation"
             return bookPresentation != nil || canPresent
         case #selector(presentFromBeginning): return bookPresentation == nil && canPresent
-        case #selector(resetZoomToFit), #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)): return nil
-        default: return bookPresentation?.window.isKeyWindow == true ? false : nil
+        default: return presentationHasKeys ? false : nil
         }
     }
 
     enum PresentationZoom: String { case zoomIn = "zoom-in", zoomOut = "zoom-out", zoomFit = "zoom-fit" }
     /// The zoom commands are the presentation's while it has the keys.
     func zoomsPresentation(_ command: PresentationZoom) -> Bool {
-        guard let bookPresentation, bookPresentation.window.isKeyWindow else { return false }
+        guard let bookPresentation, presentationHasKeys else { return false }
         bookPresentation.zoom(PageAsksPresentationZoom(command: command.rawValue))
         return true
     }

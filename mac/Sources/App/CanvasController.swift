@@ -14,6 +14,12 @@ protocol CanvasHost: AnyObject {
     func goToSheet(_ index: Int)
     /// The canvas is laid out anew: the live editor goes along.
     func panelsResized()
+    /// A presentation has the keys, and with them the zoom commands, which have no limits for it.
+    var presentationHasKeys: Bool { get }
+    /// Does it there. False if there is none.
+    func zoomsPresentation(_ command: BookWindowController.PresentationZoom) -> Bool
+    /// The canvas has another zoom: the live editor goes along, and the bars show it.
+    func canvasZoomed()
     /// The user has chosen another layout, which is kept.
     func layoutChanged()
 }
@@ -148,7 +154,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         host.panelsResized()
     }
 
-    @objc func toggleCover(_ sender: Any?) {
+    @objc func toggleCanvasCover(_ sender: Any?) {
         // The selection does not stay on a sheet that goes.
         if showsCover, requested == canvas.document.coverIndex {
             guard ids.count > 1 else { return QuietChecks.beep() }
@@ -159,14 +165,14 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         setCover(shown: !showsCover)
     }
 
-    @objc func toggleGuides(_ sender: Any?) {
+    @objc func toggleCanvasGuides(_ sender: Any?) {
         canvas.document.showsGuides.toggle()
         canvas.document.placeGuides()
     }
 
-    @objc func chooseVertical(_ sender: Any?) { setLayout(grid: false, columns: columns) }
-    @objc func chooseGrid(_ sender: Any?) { setLayout(grid: true, columns: columns) }
-    @objc func chooseColumns(_ sender: NSMenuItem) { setLayout(grid: true, columns: sender.tag) }
+    @objc func chooseCanvasVertical(_ sender: Any?) { setLayout(grid: false, columns: columns) }
+    @objc func chooseCanvasGrid(_ sender: Any?) { setLayout(grid: true, columns: columns) }
+    @objc func chooseCanvasColumns(_ sender: NSMenuItem) { setLayout(grid: true, columns: sender.tag) }
 
     func show(_ layout: CanvasLayout) {
         workspace.canvasLayout = layout
@@ -180,18 +186,44 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(chooseVertical), #selector(BookWindowController.chooseCanvasVertical(_:)): item.state = isGrid ? .off : .on
-        case #selector(chooseGrid), #selector(BookWindowController.chooseCanvasGrid(_:)): item.state = isGrid ? .on : .off
-        case #selector(chooseColumns(_:)), #selector(BookWindowController.chooseCanvasColumns(_:)):
+        case #selector(chooseCanvasVertical(_:)): item.state = isGrid ? .off : .on
+        case #selector(chooseCanvasGrid(_:)): item.state = isGrid ? .on : .off
+        case #selector(chooseCanvasColumns(_:)):
             item.state = isGrid && columns == item.tag ? .on : .off
             return isGrid
-        case #selector(toggleGuides), #selector(BookWindowController.toggleCanvasGuides(_:)): item.state = canvas.document.showsGuides ? .on : .off
-        case #selector(toggleCover), #selector(BookWindowController.toggleCanvasCover(_:)):
+        case #selector(toggleCanvasGuides(_:)): item.state = canvas.document.showsGuides ? .on : .off
+        case #selector(toggleCanvasCover(_:)):
             item.state = hasCover && canvas.document.hiddenSheets.isEmpty ? .on : .off
             return hasCover
+        case #selector(zoomInAction(_:)): return host.presentationHasKeys || canZoomIn
+        case #selector(zoomOutAction(_:)): return host.presentationHasKeys || canZoomOut
         default: break
         }
         return true
+    }
+
+    // MARK: - Zoom
+
+    var canZoomIn: Bool { canvas.magnification < canvas.maxMagnification - 0.001 }
+    var canZoomOut: Bool { canvas.magnification > canvas.minMagnification + 0.001 }
+
+    @objc func zoomInAction(_ sender: Any?) { if !host.zoomsPresentation(.zoomIn) { zoom(by: 1.2) } }
+    @objc func zoomOutAction(_ sender: Any?) { if !host.zoomsPresentation(.zoomOut) { zoom(by: 1 / 1.2) } }
+    @objc func zoomActualSizeAction(_ sender: Any?) {
+        if host.zoomsPresentation(.zoomFit) { return }
+        canvas.zoomToActualSize()
+        host.canvasZoomed()
+    }
+    @objc func zoomToFitAction(_ sender: Any?) {
+        if host.zoomsPresentation(.zoomFit) { return }
+        canvas.resetZoomToFit()
+        host.canvasZoomed()
+    }
+    private func zoom(by factor: CGFloat) {
+        let clip = canvas.contentView
+        let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
+        canvas.magnify(by: factor - 1, atWindowPoint: centre)
+        host.canvasZoomed()
     }
 
     // MARK: - The pointer over sheets that are not edited
@@ -199,7 +231,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     private func menu(of index: Int) -> NSMenu? {
         if index == canvas.document.coverIndex {
             let menu = NSMenu(title: "Cover")
-            menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCover), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCanvasCover(_:)), keyEquivalent: "").target = self
             return menu
         }
         // The sidebar's menu of the sheet, which selects it first. A menu on the canvas is about its one sheet.

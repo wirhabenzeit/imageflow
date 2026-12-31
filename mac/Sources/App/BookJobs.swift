@@ -43,7 +43,7 @@ protocol JobsHost: AnyObject {
 /// (render, then the user's save panel decides where the PDF lands) and the book check, whose findings drive
 /// the status bar's badge.
 @MainActor @Observable
-final class BookJobs {
+final class BookJobs: NSObject, NSMenuItemValidation {
     private unowned let host: any JobsHost
     private let workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow
     /// UI checks never open panels or alerts that would wait for a person.
@@ -51,11 +51,20 @@ final class BookJobs {
 
     init(host: any JobsHost, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
         (self.host, self.workspace, self.editing, self.bookWindow) = (host, workspace, editing, bookWindow)
+        super.init()
     }
 
     private(set) var info: BookInfo?
 
     // MARK: Export
+
+    // The commands of the menu bar and the toolbar.
+    @objc func exportContentPDF(_ sender: Any?) { export(cover: false) }
+    @objc func exportCoverPDF(_ sender: Any?) { export(cover: true) }
+    @objc func exportProofPDF(_ sender: Any?) { exportProof() }
+    /// The toolbar's button, which has a cross while an export runs.
+    @objc func exportOrCancel(_ sender: Any?) { if exporting { cancelExport() } else { export(cover: false) } }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { canExport(cover: item.action == #selector(exportCoverPDF(_:))) }
 
     enum ExportPhase { case idle, rendering, reviewing, saving }
     private(set) var phase: ExportPhase = .idle { didSet { if (oldValue == .idle) != (phase == .idle) { host.exportingChanged() } } }

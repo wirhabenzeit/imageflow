@@ -105,19 +105,20 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     var occupiedWidth: CGFloat { pane.occupiedWidth }
     func setMode(_ next: PanelMode) { pane.set(next) }
     func show(_ mode: PanelMode, width: Double?) { pane.show(mode, width: width) }
-    @objc func toggle() { pane.toggle() }
+    func toggle() { pane.toggle() }
 
-    @objc func chooseMode(_ sender: NSMenuItem) {
+    // The commands of the menu bar and the toolbar.
+    @objc func toggleSidebarAction(_ sender: Any?) { toggle() }
+    @objc func chooseSidebarModeAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? PanelMode else { return }
         pane.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseSidebarModeAction(_:)) {
-            menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
-        }
-        if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleSidebarAction(_:)) {
-            menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar"
+        switch menuItem.action {
+        case #selector(chooseSidebarModeAction(_:)): menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
+        case #selector(toggleSidebarAction(_:)): menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar"
+        default: break
         }
         return true
     }
@@ -128,7 +129,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func showSelectedTile() { if let index = sheets.currentIndex { sheets.reveal(index) } }
 
-    @objc func focus() {
+    @objc func focusSidebarAction(_ sender: Any?) { focus() }
+    func focus() {
         if mode == .hidden { toggle() }
         list.focusList()
     }

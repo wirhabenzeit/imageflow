@@ -183,7 +183,7 @@ final class SidePane {
 /// canvas + trailing inspector `NSSplitViewController` above the status bar, plus a native `NSToolbar` with
 /// a separator that follows the sidebar's divider.
 @MainActor
-final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
+final class WorkspaceShell: NSObject, NSToolbarDelegate {
     static let minimumCanvasWidth: CGFloat = 400
     /// Above the canvas (250), so that a window that is resized takes from it and gives to it first; below what drags a divider and resizes a window (490, 500),
     /// or the panes could not be dragged and would keep the window from its least size.
@@ -313,9 +313,9 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
 
-        zoomControl.onOut = { [weak self] in self?.zoomOut() }
-        zoomControl.onFit = { [weak book] in book?.resetZoomToFit() }
-        zoomControl.onIn = { [weak self] in self?.zoomIn() }
+        zoomControl.onOut = { [weak book] in book?.canvasShows.zoomOutAction(nil) }
+        zoomControl.onFit = { [weak book] in book?.canvasShows.zoomToFitAction(nil) }
+        zoomControl.onIn = { [weak book] in book?.canvasShows.zoomInAction(nil) }
     }
 
     deinit {
@@ -437,11 +437,11 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             // The menu of modes is there on a long press.
             item.showsIndicator = false
             item.isBordered = true
-            item.target = self
-            item.action = #selector(toggleSidebar)
+            item.target = book.sidebar
+            item.action = #selector(SidebarController.toggleSidebarAction(_:))
             // Before the title, where it is not over the sidebar.
             item.isNavigational = sidebar.mode == .compact
-            item.menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
+            item.menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseSidebarModeAction(_:)), compactKey: "s")
             sidebarToolbarItem = item
             return item
 
@@ -454,8 +454,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.paletteLabel = "Undo"
             item.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo")
             item.isBordered = true
-            item.target = self
-            item.action = #selector(undoEdit)
+            item.target = book.bookWindow
+            item.action = #selector(BookDocumentWindow.undoBook(_:))
             item.autovalidates = false
             undoToolbarItem = item
             return item
@@ -466,8 +466,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.paletteLabel = "Redo"
             item.image = NSImage(systemSymbolName: "arrow.uturn.forward", accessibilityDescription: "Redo")
             item.isBordered = true
-            item.target = self
-            item.action = #selector(redoEdit)
+            item.target = book.bookWindow
+            item.action = #selector(BookDocumentWindow.redoBook(_:))
             item.autovalidates = false
             redoToolbarItem = item
             return item
@@ -500,8 +500,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Export PDF")
             item.showsIndicator = true
             item.isBordered = true
-            item.target = self
-            item.action = #selector(exportClicked)
+            item.target = book.jobs
+            item.action = #selector(BookJobs.exportOrCancel(_:))
             item.autovalidates = false
             item.menu = makeExportMenu()
             exportToolbarItem = item
@@ -513,8 +513,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.paletteLabel = "Focus Mode"
             item.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Focus Mode")
             item.isBordered = true
-            item.target = self
-            item.action = #selector(toggleFocusMode)
+            item.target = book
+            item.action = #selector(BookWindowController.toggleFocusMode)
             focusToolbarItem = item
             return item
 
@@ -525,9 +525,9 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             item.image = NSImage(systemSymbolName: "sidebar.trailing", accessibilityDescription: "Inspector")
             item.showsIndicator = false
             item.isBordered = true
-            item.target = self
-            item.action = #selector(toggleInspector)
-            item.menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
+            item.target = book.inspector
+            item.action = #selector(InspectorController.toggleInspectorAction(_:))
+            item.menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseInspectorModeAction(_:)), compactKey: "i")
             inspectorToolbarItem = item
             return item
 
@@ -539,70 +539,22 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     /// The zoom in the overflow menu of a narrow window.
     private func makeZoomMenuItem() -> NSMenuItem {
         let menu = NSMenu(title: "Zoom")
-        for (title, action, target) in [
-            ("Zoom Out", #selector(zoomOut), self),
-            ("Zoom to Fit", #selector(BookWindowController.resetZoomToFit), book),
-            ("Zoom In", #selector(zoomIn), self),
-        ] as [(String, Selector, AnyObject)] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = target }
+        for (title, action) in [
+            ("Zoom Out", #selector(CanvasController.zoomOutAction(_:))),
+            ("Zoom to Fit", #selector(CanvasController.zoomToFitAction(_:))),
+            ("Zoom In", #selector(CanvasController.zoomInAction(_:))),
+        ] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = book.canvasShows }
         return MainMenu.item(menu)
     }
 
     private func makeExportMenu() -> NSMenu {
         let menu = NSMenu(title: "Export")
-        menu.autoenablesItems = false
         for (title, action) in [
-            ("Export Content PDF…", #selector(exportContent)),
-            ("Export Cover PDF…", #selector(exportCover)),
-            ("Export Proof…", #selector(exportProof)),
-        ] {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-        }
+            ("Export Content PDF…", #selector(BookJobs.exportContentPDF(_:))),
+            ("Export Cover PDF…", #selector(BookJobs.exportCoverPDF(_:))),
+            ("Export Proof…", #selector(BookJobs.exportProofPDF(_:))),
+        ] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = book.jobs }
         return menu
-    }
-
-    // MARK: - Actions (toolbar & View menu)
-
-    @objc func toggleSidebar() { book.sidebar.toggle() }
-    @objc func toggleInspector() { book.inspector.toggle() }
-    @objc func toggleFocusMode() { book.toggleFocusMode() }
-
-    @objc func exportClicked() {
-        if book.jobs.exporting { book.jobs.cancelExport() } else { book.jobs.export(cover: false) }
-    }
-    @objc func exportContent() { book.jobs.export(cover: false) }
-    @objc func exportCover() { book.jobs.export(cover: true) }
-    @objc func exportProof() { book.jobs.exportProof() }
-
-    @objc func zoomActualSize() {
-        if book.zoomsPresentation(.zoomFit) { return }
-        book.canvas.zoomToActualSize()
-        book.editorBridge.placeBrowser()
-        book.showZoom()
-    }
-
-    // As Edit › Undo and Redo do, so that the button and the menu undo the same: what is being typed, if a text is, and an edit of the book otherwise.
-    @objc func undoEdit() { book.bookWindow.undoBook(nil) }
-    @objc func redoEdit() { book.bookWindow.redoBook(nil) }
-    @objc func zoomIn() { if !book.zoomsPresentation(.zoomIn) { zoomCanvas(by: 1.2) } }
-    @objc func zoomOut() { if !book.zoomsPresentation(.zoomOut) { zoomCanvas(by: 1 / 1.2) } }
-
-    /// A presentation in front has limits of its own.
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if book.bookPresentation?.window.isKeyWindow == true { return true }
-        return switch item.action {
-        case #selector(zoomIn), #selector(BookWindowController.zoomInAction(_:)): book.chrome.canZoomIn
-        case #selector(zoomOut), #selector(BookWindowController.zoomOutAction(_:)): book.chrome.canZoomOut
-        default: true
-        }
-    }
-
-    private func zoomCanvas(by factor: CGFloat) {
-        let clip = book.canvas.contentView
-        let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
-        book.canvas.magnify(by: factor - 1, atWindowPoint: centre)
-        book.editorBridge.placeBrowser()
-        book.showZoom()
     }
 
     // MARK: - State
@@ -648,7 +600,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             let label = chrome.isExporting ? "Cancel Export" : "Export PDF"
             if export.label != label { export.label = label }
             setSymbol(chrome.isExporting ? "xmark" : "square.and.arrow.up", label, of: export)
-            for (item, isEnabled) in zip(export.menu.items, [chrome.canExportContent, chrome.canExportCover, chrome.canExportProof]) { item.isEnabled = isEnabled }
         }
     }
     /// Which symbol an item has: its image does not say.

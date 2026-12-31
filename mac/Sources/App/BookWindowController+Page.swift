@@ -202,6 +202,10 @@ extension BookWindowController: JobsHost {
 
 extension BookWindowController: CanvasHost {
     var isTypingOnPage: Bool { editorBridge.pageTyping }
+    func canvasZoomed() {
+        editorBridge.placeBrowser()
+        showZoom()
+    }
 }
 
 extension BookWindowController: PreviewHost {

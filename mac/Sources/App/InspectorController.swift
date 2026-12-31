@@ -105,19 +105,20 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     var occupiedWidth: CGFloat { side.occupiedWidth }
     func setMode(_ next: PanelMode) { side.set(next) }
     func show(_ mode: PanelMode, width: Double?) { side.show(mode, width: width) }
-    @objc func toggle() { side.toggle() }
+    func toggle() { side.toggle() }
 
-    @objc func chooseMode(_ sender: NSMenuItem) {
+    // The commands of the menu bar and the toolbar.
+    @objc func toggleInspectorAction(_ sender: Any?) { toggle() }
+    @objc func chooseInspectorModeAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? PanelMode else { return }
         side.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseInspectorModeAction(_:)) {
-            menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
-        }
-        if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleInspectorAction(_:)) {
-            menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector"
+        switch menuItem.action {
+        case #selector(chooseInspectorModeAction(_:)): menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
+        case #selector(toggleInspectorAction(_:)): menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector"
+        default: break
         }
         return true
     }

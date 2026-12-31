@@ -137,9 +137,9 @@ enum MainMenu {
             fileMenu.addItem(revertMenu())
             fileMenu.addItem(withTitle: "Convert Book…", action: #selector(BookDocument.convertBook(_:)), keyEquivalent: "")
             fileMenu.addItem(.separator())
-            add("Export PDF…", #selector(BookWindowController.exportContentPDF), "e", [.command], to: fileMenu)
-            fileMenu.addItem(withTitle: "Export Cover PDF…", action: #selector(BookWindowController.exportCoverPDF), keyEquivalent: "")
-            add("Export Proof…", #selector(BookWindowController.exportProofPDF), "e", [.command, .option], to: fileMenu)
+            add("Export PDF…", #selector(BookJobs.exportContentPDF(_:)), "e", [.command], to: fileMenu)
+            fileMenu.addItem(withTitle: "Export Cover PDF…", action: #selector(BookJobs.exportCoverPDF(_:)), keyEquivalent: "")
+            add("Export Proof…", #selector(BookJobs.exportProofPDF(_:)), "e", [.command, .option], to: fileMenu)
             fileMenu.addItem(.separator())
             fileMenu.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = syncMenu()
         } else {
@@ -214,42 +214,42 @@ enum MainMenu {
     private static func rebuildViewMenu(withBook: Bool) {
         viewMenu.removeAllItems()
         if withBook {
-            add("Hide Sidebar", #selector(BookWindowController.toggleSidebarAction(_:)), "s", [.control, .command], to: viewMenu)
+            add("Hide Sidebar", #selector(SidebarController.toggleSidebarAction(_:)), "s", [.control, .command], to: viewMenu)
             viewMenu.addItem(withTitle: "Sidebar", action: nil, keyEquivalent: "").submenu =
-                PanelPreferences.modeMenu("Sidebar", action: #selector(BookWindowController.chooseSidebarModeAction(_:)), compactKey: "s")
-            add("Hide Inspector", #selector(BookWindowController.toggleInspectorAction(_:)), "i", [.option, .command], to: viewMenu)
+                PanelPreferences.modeMenu("Sidebar", action: #selector(SidebarController.chooseSidebarModeAction(_:)), compactKey: "s")
+            add("Hide Inspector", #selector(InspectorController.toggleInspectorAction(_:)), "i", [.option, .command], to: viewMenu)
             viewMenu.addItem(withTitle: "Inspector", action: nil, keyEquivalent: "").submenu =
-                PanelPreferences.modeMenu("Inspector", action: #selector(BookWindowController.chooseInspectorModeAction(_:)), compactKey: "i")
-            add("Hide Assets", #selector(BookWindowController.toggleAssetStrip), "3", [.option, .command], to: viewMenu)
+                PanelPreferences.modeMenu("Inspector", action: #selector(InspectorController.chooseInspectorModeAction(_:)), compactKey: "i")
+            add("Hide Assets", #selector(AssetStripController.toggleAssetStrip(_:)), "3", [.option, .command], to: viewMenu)
             viewMenu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu =
-                PanelPreferences.modeMenu("Assets", action: #selector(BookWindowController.chooseAssetsMode(_:)), compactKey: "a")
+                PanelPreferences.modeMenu("Assets", action: #selector(AssetStripController.chooseAssetsMode(_:)), compactKey: "a")
             viewMenu.addItem(.separator())
-            add("Focus Sidebar", #selector(BookWindowController.focusSidebarAction(_:)), "1", .command, to: viewMenu)
+            add("Focus Sidebar", #selector(SidebarController.focusSidebarAction(_:)), "1", .command, to: viewMenu)
             viewMenu.addItem(.separator())
 
             let layout = NSMenu(title: "Canvas Layout"), count = NSMenu(title: "Columns")
-            layout.addItem(withTitle: "Vertical", action: #selector(BookWindowController.chooseCanvasVertical(_:)), keyEquivalent: "")
-            layout.addItem(withTitle: "Grid", action: #selector(BookWindowController.chooseCanvasGrid(_:)), keyEquivalent: "")
+            layout.addItem(withTitle: "Vertical", action: #selector(CanvasController.chooseCanvasVertical(_:)), keyEquivalent: "")
+            layout.addItem(withTitle: "Grid", action: #selector(CanvasController.chooseCanvasGrid(_:)), keyEquivalent: "")
             layout.addItem(.separator())
             for columns in 1...4 {
-                count.addItem(withTitle: columns == 1 ? "1 Column" : "\(columns) Columns", action: #selector(BookWindowController.chooseCanvasColumns(_:)), keyEquivalent: "").tag = columns
+                count.addItem(withTitle: columns == 1 ? "1 Column" : "\(columns) Columns", action: #selector(CanvasController.chooseCanvasColumns(_:)), keyEquivalent: "").tag = columns
             }
             layout.addItem(withTitle: "Columns", action: nil, keyEquivalent: "").submenu = count
             viewMenu.addItem(withTitle: "Canvas Layout", action: nil, keyEquivalent: "").submenu = layout
-            viewMenu.addItem(withTitle: "Show Guides", action: #selector(BookWindowController.toggleCanvasGuides(_:)), keyEquivalent: "")
-            viewMenu.addItem(withTitle: "Show Cover", action: #selector(BookWindowController.toggleCanvasCover(_:)), keyEquivalent: "")
+            viewMenu.addItem(withTitle: "Show Guides", action: #selector(CanvasController.toggleCanvasGuides(_:)), keyEquivalent: "")
+            viewMenu.addItem(withTitle: "Show Cover", action: #selector(CanvasController.toggleCanvasCover(_:)), keyEquivalent: "")
             viewMenu.addItem(.separator())
 
-            add("Zoom Out", #selector(BookWindowController.zoomOutAction(_:)), "-", [.command], to: viewMenu)
-            let zoomIn = add("Zoom In", #selector(BookWindowController.zoomInAction(_:)), "+", [.command], to: viewMenu)
+            add("Zoom Out", #selector(CanvasController.zoomOutAction(_:)), "-", [.command], to: viewMenu)
+            let zoomIn = add("Zoom In", #selector(CanvasController.zoomInAction(_:)), "+", [.command], to: viewMenu)
             // The same key without Shift, where + needs it.
-            let zoomInKey = add("Zoom In", #selector(BookWindowController.zoomInAction(_:)), "=", [.command], to: viewMenu)
+            let zoomInKey = add("Zoom In", #selector(CanvasController.zoomInAction(_:)), "=", [.command], to: viewMenu)
             // The characters themselves: AppKit would move them to other keys of keyboards where they need Shift (⌘! on a Swiss one).
             for item in [zoomIn, zoomInKey] { item.allowsAutomaticKeyEquivalentLocalization = false }
             (zoomInKey.isHidden, zoomInKey.allowsKeyEquivalentWhenHidden) = (true, true)
             // 100% is the book's printed size on this display (⌘0); Zoom to Fit is ⌘9, as in the Electron app.
-            add("Actual Size", #selector(BookWindowController.zoomActualSizeAction(_:)), "0", [.command], to: viewMenu)
-            add("Zoom to Fit", #selector(BookWindowController.resetZoomToFit), "9", [.command], to: viewMenu)
+            add("Actual Size", #selector(CanvasController.zoomActualSizeAction(_:)), "0", [.command], to: viewMenu)
+            add("Zoom to Fit", #selector(CanvasController.zoomToFitAction(_:)), "9", [.command], to: viewMenu)
             viewMenu.addItem(.separator())
             add("Focus Mode", #selector(BookWindowController.toggleFocusMode), "0", [.option, .command], to: viewMenu)
             viewMenu.addItem(.separator())

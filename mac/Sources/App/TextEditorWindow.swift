@@ -155,7 +155,11 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
 
     /// The menus act on the book of the text as they do in the book's own window: export, assets, panels, zoom, and what the document itself does.
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        for one in [book, book?.document as? NSDocument] as [NSObject?] { if let one, one.responds(to: action) { return one } }
+        if let book {
+            if book.responds(to: action) { return book }
+            if let part = book.supplementalTarget(forAction: action, sender: sender) { return part }
+            if let document = book.document as? NSDocument, document.responds(to: action) { return document }
+        }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
 

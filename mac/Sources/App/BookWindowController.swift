@@ -308,21 +308,18 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.focusSheetForEditing(index, animated: true)
     }
 
-    // MARK: - Responder-chain menu actions
+    // MARK: - Commands
 
-    @objc func toggleSidebarAction(_ sender: Any?) { sidebar.toggle() }
-    @objc func chooseSidebarModeAction(_ sender: NSMenuItem) { sidebar.chooseMode(sender) }
-    @objc func focusSidebarAction(_ sender: Any?) { sidebar.focus() }
-    @objc func toggleInspectorAction(_ sender: Any?) { inspector.toggle() }
-    @objc func chooseInspectorModeAction(_ sender: NSMenuItem) { inspector.chooseMode(sender) }
-    @objc func chooseCanvasVertical(_ sender: Any?) { canvasShows.chooseVertical(sender) }
-    @objc func chooseCanvasGrid(_ sender: Any?) { canvasShows.chooseGrid(sender) }
-    @objc func chooseCanvasColumns(_ sender: NSMenuItem) { canvasShows.chooseColumns(sender) }
-    @objc func toggleCanvasGuides(_ sender: Any?) { canvasShows.toggleGuides(sender) }
-    @objc func toggleCanvasCover(_ sender: Any?) { canvasShows.toggleCover(sender) }
-    @objc func zoomInAction(_ sender: Any?) { shell.zoomIn() }
-    @objc func zoomOutAction(_ sender: Any?) { shell.zoomOut() }
-    @objc func zoomActualSizeAction(_ sender: Any?) { shell.zoomActualSize() }
+    /// What a command of the menu bar is sent to, where a part of the window has it (`NSApplication.targetForAction`). The toolbar sends the same to the same.
+    /// While a presentation has the keys only the zoom is offered, which is the presentation's then: nothing is to open a panel under it.
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        let owners: [NSObject?] = [canvasShows, sidebar, inspector, assetsPane, jobs]
+        if let owner = owners.compactMap(\.self).first(where: { $0.responds(to: action) }), !presentationHasKeys || Self.zoomCommands.contains(action) { return owner }
+        return super.supplementalTarget(forAction: action, sender: sender)
+    }
+    private static let zoomCommands: Set<Selector> = [
+        #selector(CanvasController.zoomInAction(_:)), #selector(CanvasController.zoomOutAction(_:)), #selector(CanvasController.zoomActualSizeAction(_:)), #selector(CanvasController.zoomToFitAction(_:)),
+    ]
 
     /// An alert as a sheet on the book window, with optional detail and buttons that do more than
     /// dismiss; errors and the Lightroom questions both read here.
@@ -425,13 +422,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         statusBar.report(message)
         assetManager?.note(message)
         fputs(message + "\n", stderr)
-    }
-
-    @objc func resetZoomToFit() {
-        if zoomsPresentation(.zoomFit) { return }
-        canvas.resetZoomToFit()
-        editorBridge.placeBrowser()
-        showZoom()
     }
 
     /// Whether the selected sheet was in view after the last scroll or zoom. A resize that moves it out does not count.
@@ -613,15 +603,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         editorBridge.placeBrowser()
     }
 
-    // MARK: - Asset strip
-
-    @objc func toggleAssetStrip() { assetsPane.toggle() }
-
-    @objc func chooseAssetsMode(_ sender: NSMenuItem) {
-        guard let mode = sender.representedObject as? PanelMode else { return }
-        assetsPane.set(mode, animated: true)
-    }
-
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         // Nothing that changes the book runs in one that is open for reading only, or not open yet.
         if !acceptsEdits, let action = menuItem.action, [
@@ -630,32 +611,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             #selector(copyChosenIntoBook), #selector(copyAllIntoBook),
         ].contains(action) { return false }
         if let offered = offersPresentation(menuItem) ?? assetOperations.offers(menuItem) { return offered }
-        switch menuItem.action {
-        case #selector(toggleSidebarAction(_:)), #selector(chooseSidebarModeAction(_:)), #selector(focusSidebarAction(_:)):
-            return sidebar.validateMenuItem(menuItem)
-        case #selector(toggleInspectorAction(_:)), #selector(chooseInspectorModeAction(_:)):
-            return inspector.validateMenuItem(menuItem)
-        case #selector(chooseCanvasVertical(_:)), #selector(chooseCanvasGrid(_:)), #selector(chooseCanvasColumns(_:)),
-             #selector(toggleCanvasGuides(_:)), #selector(toggleCanvasCover(_:)):
-            return canvasShows.validateMenuItem(menuItem)
-        case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)):
-            return shell.validateMenuItem(menuItem)
-        default: break
-        }
-        if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
-        if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
-        if menuItem.action == #selector(exportProofPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(runSpreadCommand(_:)) {
             guard let command = menuItem.representedObject as? SpreadCommand else { return false }
             if command == .duplicate || command == .delete { menuItem.title = SpreadCommandRules.title(command == .delete ? "Delete" : "Duplicate", for: workspace.sheets(for: command).count) }
             return allows(command)
         }
         if menuItem.action == #selector(checkBook) { return editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
-        if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsPane.mode != .hidden ? "Hide Assets" : "Show Assets" }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = workspace.isFocusMode ? .on : .off }
-        if menuItem.action == #selector(chooseAssetsMode(_:)) {
-            menuItem.state = menuItem.representedObject as? PanelMode == assetsPane.mode ? .on : .off
-        }
         return true
     }
 
