@@ -251,9 +251,9 @@ final class BookEditingPlacementTests: OpenBookTestCase {
         defer { page.cancel() }
         do {
             _ = try await editing.planPlacement(of: [photo("light")], at: hero("empty"))
-            XCTFail("Expected PlacementProblem.noPlace when destination changed during settlement")
+            XCTFail("Expected PlacementProblem.changed when destination changed during settlement")
         } catch let problem as PlacementProblem {
-            XCTAssertEqual(problem, .noPlace)
+            XCTAssertEqual(problem, .changed)
         }
         let held = try await source("hero", on: "empty", editing)
         XCTAssertEqual(held, "shore", "Intervening edit must remain intact")
@@ -299,9 +299,9 @@ final class BookEditingPlacementTests: OpenBookTestCase {
             defer { page.cancel() }
             do {
                 _ = try await editing.planPlacement(of: [photo("light")], at: hero("full"))
-                XCTFail("Expected PlacementProblem.noPlace when concurrent \(name) landed during settlement")
+                XCTFail("Expected PlacementProblem.changed when concurrent \(name) landed during settlement")
             } catch let problem as PlacementProblem {
-                XCTAssertEqual(problem, .noPlace, name)
+                XCTAssertEqual(problem, .changed, name)
             }
             let after = try await book(editing).boxContent(of: "hero", on: "full", page: nil)
             XCTAssertEqual(after?.content.source, "segla", "\(name): original photo must stay")
@@ -331,9 +331,9 @@ final class BookEditingPlacementTests: OpenBookTestCase {
             defer { page.cancel() }
             do {
                 _ = try await editing.planPlacement(of: [photo("light"), photo("shore")], at: strip)
-                XCTFail("Expected PlacementProblem.noPlace when photo set changed during settlement")
+                XCTFail("Expected PlacementProblem.changed when photo set changed during settlement")
             } catch let problem as PlacementProblem {
-                XCTAssertEqual(problem, .noPlace)
+                XCTAssertEqual(problem, .changed)
             }
             let items = try await book(editing).photoSetItems(of: "strip", on: "empty", page: nil)?.items
             XCTAssertEqual(items?.map(\.content.source), ["segla"])
