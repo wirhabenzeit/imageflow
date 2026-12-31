@@ -25,7 +25,7 @@ let package = Package(
             "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler"], path: "Sources/OpenBook"),
         // The pages of a book in WebKit: an iPad has no other engine, and the Mac app shows books with it where the user asks for it.
         .target(name: "ImageFlowWebPages", dependencies: ["ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Sources/WebPages"),
-        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
+        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),

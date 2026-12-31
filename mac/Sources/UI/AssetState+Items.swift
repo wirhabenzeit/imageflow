@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowPictures
-import ImageFlowUI
 
 extension AssetState {
     /// Every asset as the Inspector and the window that manages them show it, the photos first.

@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowMacViews
 import ImageFlowOpenBook
+import ImageFlowUI
 
 /// Keeps the sheets sharp that are zoomed in on and are not the live one, which is sharp by itself: a scroll selects nothing, so any sheet can be the one
 /// that is looked at. Their previews are `PreviewCache.width` pixels wide. What is in view of them is drawn as large as it is shown, one sheet after

@@ -1,16 +1,16 @@
 import CoreGraphics
 
 /// Where the canvas puts its sheets: one below the other, or in a grid. Sheets of a row are top-aligned.
-enum SheetLayout {
-    static let padding: CGFloat = 24
+public enum SheetLayout {
+    public static let padding: CGFloat = 24
     /// Above each sheet, and between two, is room for its caption.
-    static let verticalPadding: CGFloat = 30, spacing: CGFloat = 30
-    static let columnSpacing: CGFloat = 24
+    public static let verticalPadding: CGFloat = 30, spacing: CGFloat = 30
+    public static let columnSpacing: CGFloat = 24
 
     /// `aspects`: width over height of each sheet. A hidden sheet has no place: an empty rectangle far off the canvas,
     /// since even an empty one meets what surrounds it.
     /// Returns the frames and the height of all.
-    static func frames(aspects: [CGFloat], hidden: Set<Int> = [], columns: Int = 1, width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
+    public static func frames(aspects: [CGFloat], hidden: Set<Int> = [], columns: Int = 1, width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
         let columns = max(columns, 1)
         let cell = max((width - padding * 2 - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns), 1)
         var frames: [CGRect] = []

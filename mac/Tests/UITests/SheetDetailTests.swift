@@ -1,6 +1,5 @@
 import Foundation
-import ImageFlowUI
-@testable import ImageFlowMacViews
+@testable import ImageFlowUI
 import XCTest
 
 final class SheetDetailTests: XCTestCase {

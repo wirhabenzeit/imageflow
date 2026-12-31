@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import ImageFlowUI
 
 /// A part of a sheet, drawn as sharp as the zoom shows it. It lies over the sheet's preview, which is too coarse for that zoom.
 public struct SheetDetail {
@@ -32,7 +31,7 @@ public struct SheetDetailNeed: Equatable, Sendable {
     public let pixelWidth: CGFloat
 
     /// Nil where the preview will do, or nothing of the sheet is in view.
-    init?(index: Int, item: SheetItem, frame: CGRect, visible: CGRect, pixelScale: CGFloat) {
+    public init?(index: Int, item: SheetItem, frame: CGRect, visible: CGRect, pixelScale: CGFloat) {
         let shown = frame.intersection(visible), width = frame.width * pixelScale
         guard item.isReadable, frame.width > 0, frame.height > 0, !shown.isEmpty, width > item.pixelSize.width * Self.tolerated else { return nil }
         (self.index, itemID, pixelWidth) = (index, item.id, width)

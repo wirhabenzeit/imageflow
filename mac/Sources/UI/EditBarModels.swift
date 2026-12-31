@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowPageChannel
-import ImageFlowUI
 
 /// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
 /// (`EditBarReport`, the `editBar` event; mac/web/sheet/editBar.ts), with what it left out filled in.

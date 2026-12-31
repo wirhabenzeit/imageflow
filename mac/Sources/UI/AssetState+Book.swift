@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowPictures
-import ImageFlowUI
 
 /// A text or a parameter file of the book, as the strip shows it.
 public struct AssetDocument: Equatable {
