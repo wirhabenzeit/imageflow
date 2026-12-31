@@ -86,10 +86,13 @@ public protocol HiddenView: AnyObject {
     func evaluate(_ script: String, timeout: Duration) async -> HiddenPageReply
     /// A PNG (or JPEG when `jpegQuality` is in 1…100) of a rectangle of the page in CSS pixels, at `scale` times the device scale.
     func capture(_ rect: CGRect, scale: Double, jpegQuality: Int, timeout: Duration) async throws -> Data
+    /// The part of the page as it paints it, which is much faster than a capture. Nil where it does not say what it paints.
+    func paint(_ part: PagePart, timeout: Duration) async throws -> CGImage?
     func close()
 }
 
 extension HiddenView {
+    public func paint(_ part: PagePart, timeout: Duration) async throws -> CGImage? { nil }
     public func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data {
         try await capture(rect, scale: scale, jpegQuality: 0, timeout: timeout)
     }

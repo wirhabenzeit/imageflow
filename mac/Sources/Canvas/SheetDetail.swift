@@ -41,13 +41,22 @@ public struct SheetDetailNeed: Equatable, Sendable {
     }
 
     /// The part to draw.
-    public var part: CGRect {
-        visible.insetBy(dx: -visible.width * Self.margin, dy: -visible.height * Self.margin).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-    }
+    public var part: CGRect { around(Self.margin) }
 
     /// Whether nothing better can be drawn than this.
     public func isMet(by detail: SheetDetail?) -> Bool {
-        guard let detail, detail.itemID == itemID else { return false }
-        return detail.pixelWidth > pixelWidth * 0.99 && detail.part.insetBy(dx: -0.0001, dy: -0.0001).contains(visible)
+        detail.map { covers($0, visible) } ?? false
+    }
+
+    /// Whether a short scroll on would still find it sharp: half of the room is left on every side. Otherwise the next part is drawn before it is missed.
+    public func isMetAhead(by detail: SheetDetail?) -> Bool {
+        detail.map { covers($0, around(Self.margin / 2)) } ?? false
+    }
+
+    private func covers(_ detail: SheetDetail, _ place: CGRect) -> Bool {
+        detail.itemID == itemID && detail.pixelWidth > pixelWidth * 0.99 && detail.part.insetBy(dx: -0.0005, dy: -0.0005).contains(place)
+    }
+    private func around(_ margin: CGFloat) -> CGRect {
+        visible.insetBy(dx: -visible.width * margin, dy: -visible.height * margin).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 }

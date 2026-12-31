@@ -222,7 +222,10 @@ A heavy sheet is drawn sharp at the new scale only after that, in its own proces
 change. So the page goes on changing one invisible pixel for 3 s after a zoom (`view.follow`), which brings it.
 The other sheets have only their previews, 2400 pixels wide. Where one is shown more than 1.25 times as large, the part in view is drawn in a
 hidden page at the screen's resolution, and laid over the preview (`SheetDetailDrawer`, `SheetDetail`). There are two such pages while the canvas is
-zoomed in, and they have the sheets ready that may come into view next: to begin a page and lay out a sheet with a map takes up to a second, another part of it a tenth of one.
+zoomed in, and they have the sheets ready that may come into view next: to begin a page and lay out a sheet with a map takes up to a second, another part of it some hundredths of one.
+So the parts follow a scroll: the next one is drawn once half of the room around what is in view is used up. The page paints the part itself (DevTools' `viewport`, which has no limit
+of 3 but leaves the frame of the live sheet stretched), and the frame is taken from the paint callback. After a change of the scale the first frames can still be stretched, so the page marks two corners here too (`PagePart`).
+Without a marked frame within 5 s the part is captured as a PNG, which takes about a tenth of a second.
 The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
 each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
 

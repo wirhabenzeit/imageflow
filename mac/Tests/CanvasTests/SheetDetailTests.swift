@@ -39,6 +39,8 @@ final class SheetDetailTests: XCTestCase {
         XCTAssertEqual(need(CGRect(x: 415, y: 1095, width: 200, height: 100), 8)?.isMet(by: detail), true)
         XCTAssertEqual(need(CGRect(x: 450, y: 1100, width: 200, height: 100), 8)?.isMet(by: detail), false)
         XCTAssertEqual(need(CGRect(x: 425, y: 1110, width: 100, height: 50), 16)?.isMet(by: detail), false)
+        XCTAssertTrue(first.isMetAhead(by: detail))
+        XCTAssertEqual(need(CGRect(x: 415, y: 1095, width: 200, height: 100), 8)?.isMetAhead(by: detail), false, "Less than half of the room is left")
         XCTAssertFalse(first.isMet(by: SheetDetail(itemID: UUID(), part: first.part, pixelWidth: first.pixelWidth, image: image)))
     }
 }

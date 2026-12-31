@@ -808,7 +808,7 @@ public final class SheetDocumentView: NSView {
         func drawSheet(_ index: Int) {
             let sheet = sheets[index]
             let frame = displayFrame(index)
-            let highlight = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
+            let unit = outlineUnit, highlight = frame.insetBy(dx: -selectionOutset * unit, dy: -selectionOutset * unit)
             guard (index == selection ? highlight : frame).intersects(dirty) else { return }
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
@@ -829,8 +829,8 @@ public final class SheetDocumentView: NSView {
             }
             // The outline of one of its pages lies over it.
             if index == selection, frame.width > 0, pageOutline?.isSplit != true || pageOutlineView?.isHidden != false {
-                let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
-                path.lineWidth = 3
+                let path = NSBezierPath(roundedRect: highlight, xRadius: 8 * unit, yRadius: 8 * unit)
+                path.lineWidth = 3 * unit
                 NSColor.controlAccentColor.withAlphaComponent(isEditingBox ? PageOutlineView.behind : 1).setStroke()
                 path.stroke()
             }
