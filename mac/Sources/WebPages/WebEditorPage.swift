@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowAppSupport
+import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import WebKit
@@ -70,9 +71,7 @@ public final class WebEditorPage: NSObject {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
-        #if !IMAGEFLOW_RELEASE
-        web.isInspectable = true
-        #endif
+        web.isInspectable = !CheckMode.isRelease
         gate = WebGate(content) { sites?.all ?? [] }
         sites?.follow { [weak self] in
             guard let self, !self.isClosed else { return false }

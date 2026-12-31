@@ -1,12 +1,15 @@
+// The fake of the Photos library. It is no module of the app: the tests of the package have it as ImageFlowPhotosFake, and the app compiles this file into itself, but not
+// into a release (mac/Config/Release.xcconfig).
 #if !IMAGEFLOW_RELEASE
 import CoreGraphics
 import Foundation
 import ImageFlowPageChannel
+import ImageFlowPhotosLibrary
 import ImageIO
 import UniformTypeIdentifiers
 
 /// A Photos library made of a few generated pictures with facts, for tests and window checks: selected only under
-/// `IMAGEFLOW_TEST_CONTROL=1` with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture (`PhotosLibraries.make`), and the only
+/// `IMAGEFLOW_TEST_CONTROL=1` with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture (`chosen(by:)`), and the only
 /// library then: PhotoKit is not touched at all, not even for its status, so no system prompt can appear and no real
 /// library is read.
 ///
@@ -85,6 +88,18 @@ public final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
         self.init(status: fixture.status ?? "authorized", onRequest: fixture.onRequest ?? "authorized",
                   imageDelayMs: fixture.imageDelayMs ?? 0, assets: fixture.assets, dragged: fixture.dragged ?? [])
+    }
+
+    /// The fake that a test run (`IMAGEFLOW_TEST_CONTROL=1`) names with `IMAGEFLOW_FAKE_PHOTOS`: the app takes it in place of the library (`PhotosLibraries.standIn`, main.swift).
+    /// Nil for every other run.
+    public static func chosen(by environment: [String: String]) -> PhotosLibraryPort? {
+        guard environment["IMAGEFLOW_TEST_CONTROL"] == "1", let path = environment["IMAGEFLOW_FAKE_PHOTOS"], !path.isEmpty else { return nil }
+        do { return try FakePhotosLibrary(fixture: URL(fileURLWithPath: path)) }
+        catch {
+            fputs("ImageFlow could not read the fake Photos library \(path): \(error.localizedDescription)\n", stderr)
+            // Never the user's in its place.
+            return FakePhotosLibrary(status: "unsupported-build", assets: [])
+        }
     }
 
     // MARK: What a test sees and sets

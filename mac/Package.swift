@@ -24,12 +24,14 @@ let package = Package(
         .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookDocument", "ImageFlowBookPages", "ImageFlowBookRules", "ImageFlowBookTemplate", "ImageFlowEditing",
             "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler"], path: "Sources/OpenBook"),
         // The pages of a book in WebKit: an iPad has no other engine, and the Mac app shows books with it where the user asks for it.
-        .target(name: "ImageFlowWebPages", dependencies: ["ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Sources/WebPages"),
+        .target(name: "ImageFlowWebPages", dependencies: ["ImageFlowAppSupport", "ImageFlowBookCore", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Sources/WebPages"),
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),
         .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
+        // The fake of the Photos library, for tests. In no product: the app compiles the file into itself (ImageFlow.xcodeproj), so a release is without it.
+        .target(name: "ImageFlowPhotosFake", dependencies: ["ImageFlowPageChannel", "ImageFlowPhotosLibrary"], path: "Sources/PhotosFake"),
         .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources/MacViews"),
         .target(name: "ImageFlowAppSupport", path: "Sources/AppSupport"),
         // Where files outside a book are, and the access to them.
@@ -60,10 +62,10 @@ let package = Package(
         .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Tests/UITests"),
         .testTarget(name: "UpdatesTests", dependencies: ["ImageFlowUpdates", "ImageFlowBookCore", "ImageFlowUI"], path: "Tests/UpdatesTests"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowMacViews", "ImageFlowPictures", "ImageFlowUI"], path: "Tests/CanvasTests"),
-        .testTarget(name: "PhotosTests", dependencies: ["ImageFlowPhotosLibrary"], path: "Tests/PhotosTests"),
+        .testTarget(name: "PhotosTests", dependencies: ["ImageFlowPhotosLibrary", "ImageFlowPhotosFake"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/DocumentTests"),
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowAppSupport"], path: "Tests/NavigationTests"),
-        .testTarget(name: "PicturesTests", dependencies: ["ImageFlowLocations", "ImageFlowPictures", "ImageFlowPhotosLibrary"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
+        .testTarget(name: "PicturesTests", dependencies: ["ImageFlowLocations", "ImageFlowPictures", "ImageFlowPhotosLibrary", "ImageFlowPhotosFake"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookTests", dependencies: ["ImageFlowBookCore", "ImageFlowLocations", "ImageFlowBook", "ImageFlowLegacyImport"], path: "Tests/BookTests"),
         .testTarget(name: "LegacyImportTests", dependencies: ["ImageFlowLegacyImport", "ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Tests/LegacyImportTests"),
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures"]),
