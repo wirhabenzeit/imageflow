@@ -6,6 +6,7 @@ import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
+import Observation
 
 /// What `PreviewPipeline` has its window do.
 @MainActor
@@ -24,11 +25,11 @@ protocol PreviewHost: AnyObject {
 
 /// Draws the pictures of a window's sheets that are not live: the previews of the canvas and the sidebar, one pass at a time, the files they are in,
 /// and the tiles of the layout picker. The window says when, and hands over the pictures it takes of the live sheet.
-@MainActor
+@MainActor @Observable
 final class PreviewPipeline {
     private unowned let host: any PreviewHost
     /// The live editor, which goes first: nothing is drawn while it opens or leaves a sheet.
-    weak var editor: EditorBridge!
+    @ObservationIgnored weak var editor: EditorBridge!
     /// What the window shows of the book. The pipeline keeps in it what there is of each preview.
     private let workspace: BookWorkspace
     private let engine: EditorEngine

@@ -105,7 +105,8 @@ extension BookWindowController: EditorHost {
     func editorCoordinatorDidChange() {
         workspace.follow(requested: editorBridge.requested, active: editorBridge.active)
         followPage()
-        chromeChanged()
+        historyChanged()
+        jobs.checkSoon()
         previews.windowChanged()
     }
     func editorSelectionDidMove(to index: Int, changed: Bool) {
@@ -196,6 +197,7 @@ extension BookWindowController: JobsHost {
     var isBookOpen: Bool { editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
     func holdSyncBack() async { await sync?.holdBack() }
     func showCheck(scope: String?) { check.show(scope: scope) }
+    func exportingChanged() { sync?.lookAtWork() }
 }
 
 extension BookWindowController: CanvasHost {
@@ -206,7 +208,7 @@ extension BookWindowController: PreviewHost {
     func previewsChanged() { sidebar.sync() }
     func isNearInSidebar(_ index: Int) -> Bool { sidebar.sheets.isNear(index) }
     func show(tiles: [String: CGImage], for key: String) { inspector.layoutPicker.applyImages(tiles, for: key) }
-    func previewWorkChanged() { chromeChanged() }
+    func previewWorkChanged() { jobs.checkSoon() }
 }
 
 /// A SwiftUI view over others: it takes the clicks on what it shows, and none beside it.

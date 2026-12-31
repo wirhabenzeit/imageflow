@@ -12,10 +12,11 @@ import ImageFlowSyncSetup
 import ImageFlowTemplateCompiler
 import ImageFlowUI
 import Network
+import Observation
 
 /// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (mac/README.md, "What the app wires"). What syncs a book, and when, is the
 /// scheduler's; how it looks in a window is `DocumentSync`'s.
-@MainActor
+@MainActor @Observable
 final class AppSync {
     let settings: NativeSettings, scheduler: SyncScheduler
     /// The template library syncs through the same storage, also without an open book.
@@ -23,7 +24,8 @@ final class AppSync {
     private let locations: @Sendable (URL) -> BookLocations
     private let signals: Signals
     /// What the user chose, and what came of it; nil while the storage is being asked.
-    private(set) var setting: SyncSetting?, connection: SyncConnection?
+    private(set) var setting: SyncSetting?
+    private(set) var connection: SyncConnection?
     private(set) var overview = SyncOverview()
     let logger = SyncLogger()
     /// The setting, its storage or the state of any book is another one.
@@ -33,7 +35,9 @@ final class AppSync {
     private let userData: URL, pictures: PictureLibraries?
 
     private var attempts = ConnectionAttempts()
-    private var connecting: Task<Void, Never>?, listening: [Task<Void, Never>] = [], account: Task<Void, Never>?
+    private var connecting: Task<Void, Never>?
+    private var listening: [Task<Void, Never>] = []
+    private var account: Task<Void, Never>?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let network = NWPathMonitor()
     private var isOnline = true

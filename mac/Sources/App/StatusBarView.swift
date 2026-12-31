@@ -13,7 +13,6 @@ final class StatusBarView: NSView {
 
     let chrome: BookChromeState
     private let host: NSHostingView<StatusBarContentView>
-    private weak var book: BookWindowController?
 
     /// What the user has to know as long as it is so: it stands in front of every report.
     var problem: String? {
@@ -44,27 +43,6 @@ final class StatusBarView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// The bar is in its window.
-    func begin(of book: BookWindowController) {
-        self.book = book
-        chrome.onToggleAssets = { [weak book] in book?.assetsPane.toggle() }
-        chrome.onChooseAssetsMode = { [weak book] mode in book?.assetsPane.set(mode, animated: true) }
-        chrome.onCancelTask = { [weak book] in
-            guard let book else { return }
-            // The one that is on show.
-            if book.jobs.progress != nil { book.jobs.cancelExport() } else { book.editing.copying?.cancel() }
-        }
-        chrome.onShowFindings = { [weak self] in self?.showFindings() }
-        chrome.onConvert = { [weak book] in (book?.document as? BookDocument)?.convertBook(nil) }
-        chrome.onClickSync = { [weak book] in book?.sync?.click() }
-        chrome.onCancelTransfer = { [weak book] in book?.sync?.cancelOriginals() }
-        chrome.onShowAgents = { NSApp.sendAction(#selector(DocumentAppDelegate.connectAgent(_:)), to: nil, from: nil) }
-        chrome.onManageSyncedBooks = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncedBooks(_:)), to: nil, from: nil) }
-        chrome.onShowSyncSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
-        chrome.onStopSyncing = { NSApp.sendAction(#selector(BookDocument.stopSyncing(_:)), to: nil, from: nil) }
-        book.chromeChanged()
-    }
-
     /// Sets the status text; the window controller's `report` calls this.
     func report(_ message: String) { chrome.report(message) }
 
@@ -76,56 +54,4 @@ final class StatusBarView: NSView {
     /// The words of the sync status, for the tests.
     var syncTitle: String { chrome.syncWords?.label ?? "" }
     @objc func clickSync() { chrome.onClickSync() }
-
-    /// Reads the book into `BookChromeState`: the spinner while work runs, the export's task, the check badge,
-    /// the selected spread's position, and sync wording.
-    func refreshState(from book: BookWindowController) {
-        let jobs = book.jobs
-        let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
-        let busy = book.isDrawing || (jobs.exporting && task == nil)
-
-        if chrome.isBusy != busy { chrome.isBusy = busy }
-        let activeTask = task.map {
-            BookChromeState.TaskProgress(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true)
-        }
-        if chrome.activeTask != activeTask { chrome.activeTask = activeTask }
-        #if !IMAGEFLOW_RELEASE
-        let editNotice = book.editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
-        if chrome.editNotice != editNotice { chrome.editNotice = editNotice }
-        #endif
-
-        let checkBadge: BookChromeState.CheckBadge?
-        if jobs.report != nil || jobs.checking {
-            checkBadge = BookChromeState.CheckBadge(
-                isChecking: jobs.checking,
-                hasReport: jobs.report != nil,
-                text: jobs.badgeText,
-                errorCount: jobs.errorCount,
-                warningCount: jobs.warningCount,
-                isErrorState: jobs.report?.state == "error"
-            )
-        } else {
-            checkBadge = nil
-        }
-        if chrome.checkBadge != checkBadge { chrome.checkBadge = checkBadge }
-
-        let agents = AgentsAtWork.shown
-        if chrome.agents != agents { chrome.agents = agents }
-        let dock = "\(ObjectIdentifier(book))", moving = book.sync?.status?.fetching
-        DockProgress.show(dock + " export", jobs.progress.map { ($0.done, $0.total) })
-        DockProgress.show(dock + " import", jobs.importing.map { ($0.done, $0.total) })
-        DockProgress.show(dock + " originals", moving.map { ($0.done, $0.total) })
-        if chrome.syncWords != book.sync?.words { chrome.syncWords = book.sync?.words }
-        let sheets = book.canvas.document.sheets.count
-        let spreadPosition = sheets > 0 ? "Spread \(min(book.editorBridge.requested, sheets - 1) + 1) of \(sheets)" : ""
-        if chrome.spreadPosition != spreadPosition { chrome.spreadPosition = spreadPosition }
-    }
-
-    /// Opens (or closes) the Book check's panel.
-    @objc func showFindings() { book?.check.toggle() }
-
-    /// The window is gone, whatever was under way in it.
-    func end(of book: BookWindowController) {
-        for task in ["export", "import", "originals"] { DockProgress.show("\(ObjectIdentifier(book)) " + task, nil) }
-    }
 }

@@ -88,7 +88,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
         }
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
-        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { for book in document.books { book.chromeChanged() } } }
+        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { for book in document.books { book.chrome.agents = AgentsAtWork.shown } } }
         agents.start()
         updates.start()
         #if !IMAGEFLOW_RELEASE

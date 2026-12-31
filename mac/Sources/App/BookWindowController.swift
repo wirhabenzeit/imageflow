@@ -115,8 +115,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The sync of the book.
     weak var sync: DocumentSync?
     /// The book on the whole screen, while it is shown there.
-    var bookPresentation: BookPresentation?
-    func syncChanged() { chromeChanged() }
+    var bookPresentation: BookPresentation? { didSet { followers?.presentation.again() } }
     /// What this window shows of the book: sheets, the Inspector's subject and the panels.
     let workspace: BookWorkspace
     /// Panel data (sheets, layouts, inspector) owned by this window rather than by portable `BookEditing`.
@@ -162,8 +161,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) var sidebar: SidebarController!
     /// The right-hand inspector pane: the layout picker with the parameter inspector below it.
     private(set) var inspector: InspectorController!
-    /// `refreshChrome` is on its way (`chromeChanged`).
-    var chromeDue = false
+    /// Keep the bars and the panels as the owners of the state have it, while the window is there.
+    var followers: ChromeFollowers?
 
     let emptyBook = EmptyBookView()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
@@ -237,7 +236,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvasColumn.addSubview(assetStrip)
         canvasColumn.addSubview(editBar)
         assetsPane = AssetStripController(strip: assetStrip, below: canvas, in: canvasColumn, workspace: workspace)
-        assetsPane.onMode = { [weak self] in self?.refreshChrome() }
+        assetsPane.onMode = { [weak self] in self?.panelModeChanged() }
         assetsPane.onLayout = { [weak self] in self?.layoutChanged() }
         assetsPane.onResized = { [weak self] in self?.panelsResized() }
         placeNotices()
@@ -347,7 +346,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         bookWindow.minSize = NSSize(width: shell.minimumWidth, height: 440)
         if present { restoreWindowSize() }
         bookWindow.delegate = self
-        statusBar.begin(of: self)
+        connectStatusBar()
         shell.attach(to: bookWindow)
         // It opens as the last one was arranged, sized against the window's real width. One that macOS opens again gets its own layout next (`restore`).
         bookWindow.contentView?.layoutSubtreeIfNeeded()
@@ -375,6 +374,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         canvas.onViewportChange = { [weak self] in self?.viewportChanged() }
         canvasShows.start()
+        followState()
         editorBridge.startEventMonitors()
         report("Rendering previews…")
         openBook()
@@ -402,6 +402,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             beginsAtSelection = false
             canvas.focusSheetForEditing(editorBridge.requested)
         }
+        followers?.canvas.again()
+        followers?.position.again()
     }
 
     // MARK: - Opened again by macOS
@@ -422,8 +424,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func report(_ message: String) {
         statusBar.report(message)
         assetManager?.note(message)
-        // The report may name a state the chrome shows: work in flight, a new spread, a new revision.
-        refreshChrome()
         fputs(message + "\n", stderr)
     }
 
@@ -431,23 +431,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if zoomsPresentation(.zoomFit) { return }
         canvas.resetZoomToFit()
         editorBridge.placeBrowser()
-        refreshChrome()
+        showZoom()
     }
-
-    /// What the bars show of the canvas. The rest of what they show calls `chromeChanged`.
-    private struct ViewportChrome: Equatable {
-        let zoom, printZoom, minimum, maximum: Double
-        let width: CGFloat?
-        let approximate: Bool
-        let sheets: Int
-
-        @MainActor init(_ canvas: CanvasScrollView) {
-            (zoom, printZoom) = (Double(canvas.magnification), canvas.printZoom)
-            (minimum, maximum) = (Double(canvas.minMagnification), Double(canvas.maxMagnification))
-            (width, approximate, sheets) = (canvas.sheetWidthMM, canvas.displayScale.approximate, canvas.document.sheets.count)
-        }
-    }
-    private var viewportChrome: ViewportChrome?
 
     /// Whether the selected sheet was in view after the last scroll or zoom. A resize that moves it out does not count.
     private var selectionInView = true
@@ -501,12 +486,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         previews.windowChanged()
         editorBridge.placeBrowser()
         editBar.availableWidth = canvas.frame.width - 24
-        // Not with every step of a scroll: setting the toolbar's items lays it out again, which costs more than the scroll.
-        let shown = ViewportChrome(canvas)
-        if shown != viewportChrome {
-            viewportChrome = shown
-            refreshChrome()
-        }
+        showZoom()
         let viewport = (size: canvas.contentView.frame.size, bounds: canvas.contentView.bounds), isVisible = isSelectionVisible
         if viewport.size == lastViewport.size, viewport.bounds != lastViewport.bounds { selectionInView = isVisible }
         lastViewport = viewport
@@ -537,7 +517,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     // MARK: - The book
 
     func showSheetWidth() {
-        if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
+        guard let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) else { return }
+        canvas.sheetWidthMM = CGFloat(mm)
+        showZoom()
     }
 
     func apply(assets next: AssetState) {
@@ -622,7 +604,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
         workspace.markDirty(dirty)
         sidebar.sync()
-        chromeChanged()
         guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return }
         if sheets.count != nextIDs.count { canvas.document.selection = -1 }
         showItems(nextIDs.enumerated().map { index, id in old[id] ?? SheetItem(url: previews.previewFile(index), placeholderSize: size) })
@@ -714,7 +695,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
-        statusBar.end(of: self)
+        endChrome()
         bookPresentation?.end()
         trustQuestion.dismiss()
         conversionQuestion.dismiss?()

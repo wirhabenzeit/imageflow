@@ -6,6 +6,7 @@ import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
+import Observation
 import UniformTypeIdentifiers
 
 /// What `EditorBridge` asks of its owning book window without knowing `BookWindowController` or its sibling controllers.
@@ -45,7 +46,7 @@ protocol EditorHost: AnyObject {
 /// Selecting another sheet finishes the live one (the canvas keeps a capture of it), then opens the next. `DocumentCoordinator` owns the transition
 /// rules; every command to the page waits for the previous reply, so selection changes coalesce: only the latest request opens. What the page tells
 /// of or asks for is answered here, and what the window has to do with it is asked of `EditorHost`.
-@MainActor
+@MainActor @Observable
 final class EditorBridge {
     private unowned let host: any EditorHost
     /// What the window shows of the book: its sheets, of which one is live here.

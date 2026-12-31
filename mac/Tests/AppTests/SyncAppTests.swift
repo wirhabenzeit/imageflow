@@ -255,6 +255,33 @@ final class SyncAppTests: AppTestCase {
         try await shows(document, "In sync")
     }
 
+    /// The question about the PDF keeps the export under way for as long as the test needs.
+    func testAnExportHoldsAVersionBackUntilItEnds() async throws {
+        let (document, laptop) = try await pair(), folder = document.fileURL!, old = try XCTUnwrap(headings(folder)["coast"]), book = try XCTUnwrap(document.book), jobs = book.jobs
+        try await wait(for: "the assets") { book.assets?.photos.contains { !$0.sheets.isEmpty } == true }
+        let photo = try XCTUnwrap(book.assets?.photos.first { !$0.sheets.isEmpty }?.source)
+        let listed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("photos.json"))) as? [String: [String: Any]])
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(XCTUnwrap(listed[photo]?["path"] as? String)))
+        try await wait(for: "the photo is missed") { book.assets?[AssetKey(.photo, photo)]?.isAvailable == false }
+        // An export ends when the book changes under it: a check that knows of the loss has run to its end first.
+        jobs.runCheck()
+        try await wait(for: "the Book check", within: 120) { jobs.report != nil && !jobs.checking && jobs.findings.contains { $0.code == "source-unavailable" } }
+        try await wait(for: "the pictures are drawn", within: 60) { !book.isDrawing && !book.previews.hasChangesToDraw }
+        jobs.asksInChecks = true
+        jobs.export(to: self.folder.appendingPathComponent("print.pdf"))
+        try await wait(for: "the question", within: 180) { jobs.question.state != nil && book.bookWindow.attachedSheet != nil }
+        XCTAssertTrue(document.sync?.isHoldingBack == true)
+        try await laptop.edit("coast", "Changed on the laptop")
+        try await laptop.sync()
+        try await shows(document, "Changes waiting")
+        XCTAssertEqual(try headings(folder)["coast"], old)
+        jobs.question.state?.answer(false)
+        try await wait(for: "the export ends") { !jobs.exporting }
+        XCTAssertEqual(jobs.lastOutcome, "cancelled")
+        XCTAssertTrue(document.sync?.isHoldingBack == false)
+        try await has(folder, "coast", "Changed on the laptop")
+    }
+
     // MARK: Books that are closed
 
     func testClosingSendsTheLastEditAndTheNextOpeningHasWhatCame() async throws {

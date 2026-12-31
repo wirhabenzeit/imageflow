@@ -151,9 +151,10 @@ final class BookDocument: NSDocument {
         // Else AppKit takes the session's saves for changes by another program.
         if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
         for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
+        sync?.lookAtWork()
         for book in books {
             book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-            book.refreshChrome()
+            book.historyChanged()
         }
     }
 
@@ -427,6 +428,8 @@ final class BookDocument: NSDocument {
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible
         addWindowController(book)
+        // Undo and Redo are the document's.
+        book.historyChanged()
         // AppKit does not ask for it here, and nothing may change for a minute in a session that had edits before it had this window.
         book.setDocumentEdited(hasUnsavedEdits)
         showNameInWindow()
@@ -462,6 +465,8 @@ final class BookDocument: NSDocument {
         super.removeWindowController(windowController)
         guard !isClosingAll, books.count > 1, let at = books.firstIndex(where: { $0 === windowController }) else { return }
         books.remove(at: at).closeWithDocument()
+        // Whatever was under way in it is no more.
+        sync?.lookAtWork()
     }
     private var isClosingAll = false
 

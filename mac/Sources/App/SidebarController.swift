@@ -93,7 +93,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
         pane.onMode = { [weak self] next in
             self?.model.isCompact = next == .compact
-            self?.book.refreshChrome()
+            self?.book.panelModeChanged()
         }
         pane.onSettled = { [weak self] in self?.book.panelsResized() }
     }

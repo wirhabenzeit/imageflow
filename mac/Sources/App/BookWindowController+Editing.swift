@@ -176,7 +176,7 @@ extension BookWindowController {
     private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
         jobs.bookOutdated()
         previews.bookChanged(number, sheets)
-        refreshChrome()
+        sync?.lookAtWork()
         guard !editorBridge.coordinator.isClosing else { return }
         lastChange = number
         // What is said of the selected sheet stays as it is after an edit of another one.
@@ -239,6 +239,7 @@ extension BookWindowController {
     func show(_ drawing: ShownDrawing) {
         guard !editorBridge.coordinator.isClosing, let ids = workspace.sheets?.ids else { return }
         if BookJobs.automated { changesHeard.append(drawing.redraw.map { $0.sorted() as Any } ?? "all") }
+        sync?.lookAtWork()
         let dirty = previews.bookDrawn(drawing.number, redraw: drawing.redraw)
         // Of a book whose sheets are not listed yet some may be new. Those that are gone go when they are.
         let isListed = drawing.number <= workspace.shownSheets?.number ?? 0
@@ -266,7 +267,6 @@ extension BookWindowController {
     func showFirst(_ sheets: ShownSheets?) {
         workspace.show(sheets)
         sidebar.sync()
-        chromeChanged()
         followPage()
         findPreviews()
         // They are about no sheet, and there may be none.
@@ -391,7 +391,6 @@ extension BookWindowController {
     /// Shows what an empty book can start with, in place of its sheets or below its cover, as long as it has no spreads.
     func showEmptyBook() {
         guard workspace.sheets?.isWithoutSpreads == true else { return emptyBook.show(nil) }
-        emptyBook.isEnabled = acceptsEdits
         Task { [weak self, editing] in
             var problem: String?, choices: FirstSpreads?
             do { choices = try await editing.queue.firstSpreads() } catch { problem = error.localizedDescription }

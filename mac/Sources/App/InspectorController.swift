@@ -133,7 +133,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.sections.isCompact = next == .compact
             self.book.editBar.settings.showsPhotoSettings = next != .expanded
-            self.book.refreshChrome()
+            self.book.panelModeChanged()
             self.tilesMayBeDue()
         }
         side.onSettled = { [weak self] in self?.book.panelsResized() }

@@ -7,9 +7,10 @@ import ImageFlowSync
 import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
+import Observation
 
 /// The sync of a book that has a window: how it stands, what its menu and its status bar offer, and what a synced version waits for while the user is at work.
-@MainActor
+@MainActor @Observable
 final class DocumentSync {
     let id: OpenBookID
     let app: AppSync
@@ -22,13 +23,20 @@ final class DocumentSync {
     private var following: Task<Void, Never>?
     /// The question that was dealt with, or is being.
     private var question: BookQuestion?
-    private var hasToldOfDivergence = false, isAsking = false, hasAskedToConvert = false, isToStart = false
-    /// What the user decided about conflicts, until it is carried out; the sheet that asks; and what was chosen in it last.
+    private var hasToldOfDivergence = false
+    private var isAsking = false
+    private var hasAskedToConvert = false
+    private var isToStart = false
+    /// What the user decided about conflicts, until it is carried out.
     private let resolver: ConflictResolver
-    private var conflicts: ConflictSheet?, choices: ConflictChoices?
+    /// The sheet that asks, and what was chosen in it last.
+    private var conflicts: ConflictSheet?
+    private var choices: ConflictChoices?
     /// While there is one, no synced version is put in place.
     private var work: OpenEdit?
-    private var field = FieldHold(), fieldTimer: Task<Void, Never>?, typing: NSObjectProtocol?
+    private var field = FieldHold()
+    private var fieldTimer: Task<Void, Never>?
+    private var typing: NSObjectProtocol?
 
     /// `opening`: what `AppSync.opening` gave.
     static func begin(_ app: AppSync, _ document: BookDocument, _ opening: SyncScheduler.Opening) async -> DocumentSync {
@@ -61,7 +69,8 @@ final class DocumentSync {
     private func show(_ next: BookSyncStatus) async {
         status = next
         if let syncs = SyncWords.syncs(next.state) { await note(syncs) }
-        for book in document?.books ?? [] { book.syncChanged() }
+        // A version that was put in place is there now, or was given up: what the user has begun meanwhile holds the next one back.
+        lookAtWork()
         if case .diverged = next.state {
             if !hasToldOfDivergence { document?.book?.report("Sync paused: this book changed on two Macs. Edits are saved locally until you click “Changed on two Macs” to merge.") }
             hasToldOfDivergence = true
@@ -293,7 +302,7 @@ final class DocumentSync {
     private func tell(ofAgent decision: ConflictResolver.Decision) { if let words = decision.words { document?.book?.report(words) } }
 
     /// For the tools of agents. They decide with the same `resolver`, so never at the same time as the user.
-    private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
+    @ObservationIgnored private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
         BookSyncAccess.Facts(place: self?.app.place, syncs: self?.syncs ?? false, isAutomatic: self?.app.settings.syncAutomatically ?? false)
     } tookIn: { @MainActor [weak self] in self?.tell(ofAgent: $0) }
 
@@ -370,7 +379,9 @@ final class DocumentSync {
 
     // MARK: While the user is at work
 
-    /// Holds back synced versions while something is open in the window that is not in the book yet. Called whenever that may have changed.
+    /// Holds back synced versions while something is open in the window that is not in the book yet. Called where such work begins and ends: the page (`editorWorkStateDidChange`), a drag
+    /// (`isDraggingInList`), an export (`exportingChanged`), a field (`lookAtField`), and a window that goes. And, for the case that it could not hold back at once, after whatever a version is put in
+    /// place with: the state of the sync (`show`), the book's own (`BookDocument.show`), its change and its drawing (`sheetsChange`, `show(_:)` of the window).
     func lookAtWork() {
         guard document?.isUserAtWork == true || field.holds(at: Self.now) else {
             guard work != nil else { return }
