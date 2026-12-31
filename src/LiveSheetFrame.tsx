@@ -56,8 +56,8 @@ export function LiveSheetFrame({
   /** The sheet cannot be drawn, and why: it does not become ready until the book or the sheet is another. */
   onFailed?: (project: string, spread: string, message: string) => void;
   accept?: (project: string) => boolean;
-  /** What a revision of the book is drawn with, where the page has another way than `window.imageflow` to read it. */
-  renderData?: (revision: string) => Promise<RenderProject | null>;
+  /** What a revision of the book is drawn with. */
+  renderData: (revision: string) => Promise<RenderProject | null>;
 }) {
   const origin = renderTarget;
   const frameSeq = useRef(0);
@@ -108,11 +108,8 @@ export function LiveSheetFrame({
     }
   };
   const fetchData = async (revision: string) => {
-    // A host without `window.imageflow` (the native app's sheet) hands its own way of reading the data in.
-    const read = renderData ?? window.imageflow?.renderData;
-    if (!read) return undefined;
     try {
-      const data = await read(revision);
+      const data = await renderData(revision);
       if (data) assignData(revision, data);
       return data ?? undefined;
     } catch {

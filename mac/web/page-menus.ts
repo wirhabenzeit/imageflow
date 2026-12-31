@@ -1,7 +1,7 @@
-// The menus of the sheet editor and what it leaves to its window. The menus are described as the Electron app's are (`showContextMenu` of
-// src/desktop.ts, desktop/main.ts), but the native app shows them.
+// The menus of the sheet editor and what it leaves to its window. The menus are described by commands
+// (src/commands.ts), and the app shows them.
 import { commandState, emptyMenuState } from '../../src/commands';
-import type { BookMenuState, ContextMenuItem, ContextMenuResult, DesktopApi, SpreadCommand } from '../../src/desktop';
+import type { BookMenuState, ContextMenuItem, ContextMenuResult, SpreadCommand, TextHost } from '../../src/desktop';
 import type { PageChannel } from '../../src/page-channel';
 import type { AppAsks } from '../../src/page-protocol';
 
@@ -54,7 +54,7 @@ export type HostWindow = {
   chooseFiles(kind: Source['kind'], target: { spread: string; box: string; page?: 'left' | 'right' }): void;
 };
 
-export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<DesktopApi, 'showMarkdown' | 'sourceAction'> & { hostWindow: HostWindow } {
+export function createHostWindow(channel: Pick<PageChannel, 'request'>): TextHost & { hostWindow: HostWindow } {
   const unanswered = 'ImageFlow did not answer. Try again.';
   const act = (action: Action, { kind, id }: Source) =>
     channel.request('sourceAction', { action, kind, id }).then(({ error }) => error, () => unanswered);
@@ -74,17 +74,13 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<De
   };
   return {
     hostWindow,
-    async showMarkdown(request) {
-      const error = 'id' in request ? await act('edit', { kind: 'text', id: request.id }) : 'Not available in the native editor yet.';
+    async showMarkdown({ id }) {
+      const error = await act('edit', { kind: 'text', id });
       return error ? { error } : { value: undefined };
     },
-    async sourceAction(request) {
-      const key = 'key' in request ? request.key : undefined, id = key?.startsWith('markdown:') ? key.slice('markdown:'.length) : undefined;
-      const { action } = request;
-      if (id === undefined || action !== 'open' && action !== 'open-app' && action !== 'reveal') return { error: 'Not available in the native editor yet.' };
-      const error = await act(action, { kind: 'text', id });
-      // The book is as it was, and those that ask for this read no more than `error`.
-      return error ? { error } : { value: {} as never };
+    async sourceAction({ action, key }) {
+      const error = await act(action, { kind: 'text', id: key.slice('markdown:'.length) });
+      return error ? { error } : { value: undefined };
     },
   };
 }

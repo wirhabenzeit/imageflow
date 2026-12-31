@@ -143,15 +143,18 @@ test('what is used is sent as an action for this owner and revision, which the b
   const slider = by(({ props }) => props['aria-label'] === 'Zoom' && 'step' in props);
   slider.onChange({ target: { valueAsNumber: 1.5 } });
   slider.onPointerUp();
-  by(({ props }) => props['aria-keyshortcuts'] === 'Backspace').onClick();
   by(({ props }) => props.children === 'Caption…').onClick();
   // The parameter control reports its new value.
   by(({ props }) => (props.param as Parameter | undefined)?.label === 'a').change(true);
   by(({ props }) => typeof props.done === 'function').done();
   assert.deepEqual(sent.map(({ itemId, value, phase }) => [itemId, value, phase]), [
-    ['zoom-out', undefined, undefined], ['zoom', 1.5, 'change'], ['zoom', undefined, 'commit'], ['photo-actions', 'remove-photo', undefined],
+    ['zoom-out', undefined, undefined], ['zoom', 1.5, 'change'], ['zoom', undefined, 'commit'],
     ['caption', undefined, undefined], ['param:boxes.hero.a', true, undefined], ['done', undefined, undefined],
   ]);
+  // The app draws the bar's menus from its description, and sends the choice.
+  const menu = bar.groups.flatMap(({ items }) => items).find((item) => item.kind === 'menu')!;
+  assert.equal(menu.kind === 'menu' && menu.options.some(({ id }) => id === 'remove-photo'), true);
+  sent.push({ owner: bar.owner, revision: bar.revision, itemId: menu.id, value: 'remove-photo' });
   for (const action of sent) {
     assert.deepEqual([action.owner, action.revision], [bar.owner, 2]);
     assert.equal(resolveEditBarAction(bar, action).ok, true, action.itemId);

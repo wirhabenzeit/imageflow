@@ -1,5 +1,3 @@
-import { editorURL } from './desktop';
-
 // A package in a template's saved dependency bundle (ADR 0006). `license` is the package's declared licence, or ''.
 export type TemplatePackage = { name: string; version: string; license: string };
 
@@ -19,37 +17,8 @@ export type LibraryEntry = {
   packages?: TemplatePackage[]; network?: string[]; networkTrust?: 'built-in' | 'allowed';
   // Why this app cannot create a book from the template, such as a feature it requires that the app lacks.
   unavailable?: string;
-  // Pictures the views can show at once, from templatePictureURL: the template's own preview `image`, and a saved
+  // Pictures the views can show at once: the template's own preview `image`, and a saved
   // `render` of its opening spread. `aspect` is the width-to-height ratio of the default format's trimmed page, which
   // the preview image is cropped to.
   image?: boolean; render?: boolean; aspect?: number;
 };
-
-/** Where a window loads a picture of a library entry from (see LibraryEntry); keyed by hash, so it never goes stale. */
-export const templatePictureURL = (hash: string, kind: 'image' | 'render') => editorURL + 'template-picture/' + hash + '/' + kind;
-export const templatePicturePath = /^\/template-picture\/([0-9a-f]{64})\/(image|render)$/;
-
-// What New Book creates: a book from a library template, starting with the template's starting spreads or empty.
-export type NewBookStart = 'opening' | 'empty';
-export type NewBookChoice = { id: string; start: NewBookStart };
-
-export function templateFormatSummary(entry: Pick<LibraryEntry, 'shape' | 'formats'>) {
-  return [entry.shape, entry.formats.length > 1 ? entry.formats.length + ' formats' : !entry.shape ? entry.formats[0] : ''].filter(Boolean).join(' · ');
-}
-
-export type LibraryImportResult = {
-  source: string; status: 'imported' | 'replaced' | 'unchanged' | 'cancelled' | 'failed';
-  id?: string; label?: string; version?: string; message?: string; details?: string[];
-};
-
-/** One line per result, for a summary after importing templates. */
-export function describeImport(result: LibraryImportResult) {
-  const name = result.label ? result.label + (result.version ? ' ' + result.version : '') : result.source.split(/[\\/]/).pop() ?? result.source;
-  switch (result.status) {
-    case 'imported': return name + ' was added to the library.';
-    case 'replaced': return name + ' replaced the earlier version in the library.';
-    case 'unchanged': return name + ' is already in the library.';
-    case 'cancelled': return name + ' was not imported.';
-    case 'failed': return name + ' could not be imported. ' + (result.message ?? '');
-  }
-}

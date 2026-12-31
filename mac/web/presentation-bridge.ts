@@ -1,15 +1,12 @@
 // The first script of the page that presents a book in the native app (mac/Sources/App/BookPresentation.swift): it brings the message channel to the app,
-// and defines the part of `window.imageflow` that src/PresentationWindow.tsx and src/Presentation.tsx use: the book, read from the app
+// and defines `window.imageflow` (`PresentationHost` of src/desktop.ts) for src/PresentationWindow.tsx and src/Presentation.tsx: the book, read from the app
 // at addresses of the page's own, and news of it. Nothing here changes the book.
-import type { DesktopApi, ProjectSummary } from '../../src/desktop';
-import type { PageAsks } from '../../src/page-protocol';
+import type { PresentationHost, ProjectSummary } from '../../src/desktop';
 import { connectPage } from './page-base';
-
-type ZoomCommand = PageAsks['presentationZoom']['params']['command'];
 
 const channel = connectPage();
 const start = new URLSearchParams(location.search).get('spread') ?? '';
-const listeners = { project: new Set<Parameters<DesktopApi['onProjectChanged']>[0]>(), command: new Set<(command: ZoomCommand) => void>() };
+const listeners = { project: new Set<Parameters<PresentationHost['onProjectChanged']>[0]>(), command: new Set<Parameters<PresentationHost['onCommand']>[0]>() };
 const on = <T>(set: Set<T>) => (listener: T) => { set.add(listener); return () => { set.delete(listener); }; };
 
 // One read after the other, each of the newest book.
@@ -27,7 +24,7 @@ const read = () => {
   return next;
 };
 
-const api: Pick<DesktopApi, 'presentationState' | 'onProjectChanged' | 'onCommand' | 'setPresentationSpread' | 'closePresentation'> = {
+const api: PresentationHost = {
   presentationState: () => read().then(({ summary }) => ({ value: { summary, start } }), (error: Error) => ({ error: error.message })),
   onProjectChanged: on(listeners.project),
   onCommand: on(listeners.command),

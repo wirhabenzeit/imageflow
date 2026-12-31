@@ -6,9 +6,8 @@
 
 import { Fragment, useEffect, useRef } from 'react';
 import type { ComponentPropsWithRef, MouseEvent, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
-import { ActionMenu, Submenu } from './ActionMenu';
 import { editBarSignature } from './edit-bar';
-import type { EditBar as Bar, EditBarAction, EditBarEntry, EditBarGroup, EditBarItem, EditBarLabel, EditBarOption, EditBarParameter, EditBarShortcut } from './edit-bar';
+import type { EditBar as Bar, EditBarAction, EditBarEntry, EditBarGroup, EditBarItem, EditBarLabel, EditBarOption, EditBarParameter } from './edit-bar';
 import { DoneButton, OverflowFlyout } from './EditingBar';
 import { CompactListsContext, Field } from './Fields';
 import { Icon } from './Icon';
@@ -61,31 +60,25 @@ export function useNativeBar(bar: Bar | undefined, onAction: (action: EditBarAct
 
 // The letters of the text marks' buttons, by their icon.
 const marks: Record<string, string> = { bold: 'B', italic: 'I', strike: 'S' };
-const keysOf = (shortcut?: EditBarShortcut) => shortcut && [...shortcut.modifiers ?? [], shortcut.key].join('+');
 // Keeps the focus and selection where they are while a mark's button is pressed.
 const keepSelection = (event: ReactPointerEvent | MouseEvent) => event.preventDefault();
 export const parametersOf = (items: readonly EditBarItem[]): EditBarParameter[] => items.flatMap((item) =>
   item.kind === 'parameter' ? [item] : item.kind === 'group' || item.kind === 'flyout' ? parametersOf(item.items) : []);
 const choicesOf = (options: readonly EditBarOption[]): EditBarOption[] => options.flatMap((option) => [option, ...option.options ?? []]);
 
+/** What opens a menu. It opens none itself: the app draws a bar's menus from their description, `EditBarItem`. */
+function MenuTrigger({ label, className }: { label: ReactNode; className: string }) {
+  return <div className={className}><button type="button" className="action-menu-trigger" aria-haspopup="menu">{label}</button></div>;
+}
 /**
  * A menu of a bar, also where a panel shows one of its own (the docked popover's text source). The text source menu names
  * what the box shows; any other menu is the three dots, with the panels its options open beside them.
  */
-export function drawMenu(item: Extract<EditBarItem, { kind: 'menu' }>, choose: (option: string) => void, panels: Partial<Record<string, ReactNode>> = {}) {
-  const options = (choices: readonly EditBarOption[]): ReactNode => choices.map((option) => <Fragment key={option.id}>
-    {option.separatorBefore && <hr />}
-    {option.options
-      ? <Submenu label={option.label} disabled={!option.enabled}>{options(option.options)}</Submenu>
-      : <button type="button" disabled={!option.enabled} title={option.hint} aria-keyshortcuts={keysOf(option.shortcut)}
-        onClick={() => choose(option.id)}>{option.label}</button>}
-  </Fragment>);
-  if (item.icon === 'document') return <ActionMenu className="text-source-menu" label={<><Icon name="document" /><span title={item.hint}>{item.label}</span>
-    {item.detail && <small>{item.detail}</small>}<Icon name="chevron" /></>}>{options(item.options)}</ActionMenu>;
+export function drawMenu(item: Extract<EditBarItem, { kind: 'menu' }>, panels: Partial<Record<string, ReactNode>> = {}) {
+  if (item.icon === 'document') return <MenuTrigger className="text-source-menu" label={<><Icon name="document" /><span title={item.hint}>{item.label}</span>
+    {item.detail && <small>{item.detail}</small>}<Icon name="chevron" /></>} />;
   return <div className="crop-actions">
-    <ActionMenu className="crop-more" label={<><Icon name="more" size={16} /><span className="visually-hidden">{item.label}</span></>}>
-      {options(item.options)}
-    </ActionMenu>
+    <MenuTrigger className="crop-more" label={<><Icon name="more" size={16} /><span className="visually-hidden">{item.label}</span></>} />
     {choicesOf(item.options).map(({ id }) => panels[id]).find(Boolean)}
   </div>;
 }
@@ -143,7 +136,7 @@ export function EditBar({ bar, onAction, panels = {}, surfaces = {}, parameter, 
         return <Slider aria-label={item.label} min={item.min} max={item.max} step={item.step} value={item.value} disabled={!item.enabled || undefined}
           onChange={(event) => send(item.id, event.target.valueAsNumber, 'change')} onPointerUp={() => send(item.id, undefined, 'commit')} />;
       case 'menu':
-        return drawMenu(item, (option) => send(item.id, option), panels);
+        return drawMenu(item, panels);
       case 'flyout':
         return <OverflowFlyout label={item.label} typing={typing && (() => typing(item.items))}>{draw(item.items)}</OverflowFlyout>;
     }

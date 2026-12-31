@@ -36,7 +36,6 @@ test('the window takes files for a box, and what is done with a text', async () 
   const window = createHostWindow({ request: async (kind: string, params: any) => { asked.push([kind, params]); return params.id === 'gone' ? { error: 'No such text.' } : { ok: true }; } } as any);
   assert.deepEqual(await window.showMarkdown({ id: 't1' }), { value: undefined });
   assert.deepEqual(await window.sourceAction({ action: 'reveal', key: 'markdown:gone' }), { error: 'No such text.' });
-  assert.ok('error' in await window.sourceAction({ action: 'remove', key: 'markdown:t1' }));
   window.hostWindow.quickLook({ kind: 'text', id: 't1' });
   window.hostWindow.show({ kind: 'photo', id: 'p1' }, 'show-photos');
   window.hostWindow.chooseFiles('text', { spread: 's', box: 'b', page: 'right' });

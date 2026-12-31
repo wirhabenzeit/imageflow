@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { DesktopApi, ProjectSummary } from './desktop';
+import type { PresentationHost, ProjectSummary } from './desktop';
 import { Presentation } from './Presentation';
 
-export function PresentationWindow({ api }: { api?: DesktopApi }) {
+export function PresentationWindow({ api }: { api?: PresentationHost }) {
   const [state, setState] = useState<{ summary: ProjectSummary; start: string }>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -14,7 +14,7 @@ export function PresentationWindow({ api }: { api?: DesktopApi }) {
         changed = result.value;
         setState((current) => current && { ...current, summary: result.value });
         setError('');
-      } else if ('error' in result) setError(result.error);
+      } else setError(result.error);
     });
     void api.presentationState().then((result) => {
       if (!mounted) return;
