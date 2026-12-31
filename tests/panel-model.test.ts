@@ -5,16 +5,16 @@ import { createElement, Fragment } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { compactParameter } from '../src/compact-controls';
-import { controlLayout, visibleControls } from '../src/controls';
-import type { ControlItem, ControlNode } from '../src/controls';
+import { visibleControls } from '../src/controls';
+import type { ControlItem } from '../src/controls';
 import type { TemplateInfo } from '../src/desktop';
 import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
 import { CompactRow, Field, ModelFields } from '../src/Fields';
-import { arrange, editBlocks, editorSpreadSettings, fieldIsOn, fieldPath, fieldsOf, inspectorModel, shownFields, withDrafts, writeField } from '../src/inspector-model';
-import type { FieldNode, InspectorNode, InspectorSelection, Shown } from '../src/inspector-model';
+import { editBlocks, editorSpreadSettings, fieldIsOn, fieldPath, fieldsOf, inspectorModel, withDrafts, writeField } from '../src/inspector-model';
+import type { FieldNode, InspectorNode, InspectorSelection } from '../src/inspector-model';
 import { stableTemplate } from '../src/panel-model';
 import { p, resolveParams } from '../src/parameters';
 import type { Parameter, Parameters } from '../src/parameters';
@@ -114,88 +114,7 @@ const noop = () => {};
 
 // ---- What the surfaces drew before the model: `Fields` and `ControlList` of src/Fields.tsx, and `FamilyChoice` of src/LayoutFamilyPicker.tsx, as they were. ----
 
-type LegacyField = Extract<ControlNode, { kind: 'field' }>;
-function LegacyList({ nodes, field }: { nodes: ControlNode[]; field: (node: LegacyField, param: Parameter) => ReactNode }): ReactNode {
-  return nodes.map((node, i) => node.kind === 'field'
-    ? createElement(Fragment, { key: node.key }, field(node, node.label === node.param.label ? node.param : { ...node.param, label: node.label }))
-    : createElement('fieldset', { key: 'group ' + i + ' ' + node.label, className: 'control-group' },
-      createElement('legend', null, node.label),
-      node.description && createElement('p', { className: 'control-description' }, node.description),
-      createElement(LegacyList, { nodes: node.children, field })));
-}
-function LegacyFields({ schema, values, update = noop, controls, exclude, compact = false }: {
-  schema: Parameters; values: Values; update?: (id: string, value: Values[string]) => void; controls?: ControlItem[]; exclude?: readonly string[]; compact?: boolean;
-}) {
-  const current = resolveParams(schema, values);
-  const nodes = controlLayout(schema, controls, current, exclude);
-  const field = (inline: boolean) => (node: LegacyField, param: Parameter) =>
-    createElement(Field, { key: node.key, compact: inline, param, value: current[node.key], description: node.description, change: (next) => update(node.key, next) });
-  if (!compact) return createElement(LegacyList, { nodes, field: field(false) });
-  return createElement('div', { className: 'compact-fields' },
-    createElement(CompactRow<ControlNode>, { items: nodes, fits: (node) => node.kind === 'field' && compactParameter(node.param),
-      draw: (items, inline) => createElement(LegacyList, { nodes: items, field: field(inline) }) }));
-}
-
 const html = (node: ReactNode) => renderToStaticMarkup(node as never);
-
-test('the model-driven renderer draws exactly the markup the previous Fields drew, for every scope and every state of its conditions', () => {
-  const info: TemplateInfo = { ...base, parameters: { ...document, ...everything }, controls: undefined, editors: undefined };
-  const withControls = base;
-  const paramsOf: Values[] = [{}, { credits: true, title: 'Mine' }, { credits: true, accent: '#102030', hidden: 4 }];
-  const storyStates: Values[] = [{}, { rule: true, style: 'bold', heading: 'Hi' }, { columns: 3, rule: false }];
-  const heroStates: Values[] = [{}, { fit: 'fit', radius: 4 }, { shows: true, fit: 'fill' }];
-  const badgeStates: Values[] = [{}, { text: 'Hot', tint: '#ff0000' }];
-  const mapStates: Values[] = [{}, { zoom: 9 }];
-  let compared = 0, groups = 0, compacts = 0;
-  const same = (what: string, legacy: ReactNode, section: { nodes: InspectorNode[]; values: Values } | undefined, compact: boolean) => {
-    const before = html(legacy);
-    const after = html(createElement(ModelFields, { nodes: section?.nodes ?? [], values: section?.values ?? {}, update: noop, compact }));
-    assert.equal(after, before, what + (compact ? ' (compact)' : ''));
-    if (before.includes('control-group')) groups++;
-    if (compact && before.includes('compact-fields')) compacts++;
-    compared++;
-  };
-  for (const compact of [false, true]) {
-    for (const [template, parameters, controls] of [[withControls, document, documentControls], [info, info.parameters, undefined]] as const) {
-      for (const params of paramsOf) {
-        const project = book([story()]); project.params = params;
-        const model = inspectorModel(template, project, select('s1'));
-        same('document', createElement(LegacyFields, { schema: parameters, controls, values: params, exclude: editorOwnedDocument(template), compact }), model.sections.find(({ id }) => id === 'document'), compact);
-      }
-    }
-    for (const params of storyStates) {
-      for (const onPage of [[], ['heading'], ['style', 'columns']]) {
-        const project = book([story({ params })]);
-        const model = inspectorModel(base, project, select('s1'), { onPage });
-        same('layout', createElement(LegacyFields, { schema: storyParameters, controls: storyControls, values: params, exclude: [...onPage, ...editorSpreadSettings(base.spreads.story)], compact }),
-          model.sections.find(({ id }) => id === 'layout'), compact);
-      }
-    }
-    for (const params of heroStates) {
-      const project = book([story({ boxes: { hero: { params } } })]);
-      const model = inspectorModel(base, project, select('s1', { owner: { type: 'box', id: 'hero' } }));
-      same('box', createElement(LegacyFields, { schema: heroParameters, controls: heroControls, values: params, compact }), model.sections.find(({ id }) => id === 'box:hero'), compact);
-    }
-    for (const params of badgeStates) {
-      const project = book([story({ elements: { badge: { params } } })]);
-      const model = inspectorModel(base, project, select('s1', { owner: { type: 'element', id: 'badge' } }));
-      const badge = base.spreads.story.elements.badge;
-      same('element', createElement(LegacyFields, { schema: badge.parameters, controls: badge.controls, values: params, compact }), model.sections.find(({ id }) => id === 'element:badge'), compact);
-    }
-    for (const params of mapStates) {
-      // An element with an editor: the generated controls leave out what the editor owns.
-      const project = book([story({ elements: { map: { params } } })]);
-      const model = inspectorModel(base, project, select('s1', { owner: { type: 'element', id: 'map' } }));
-      const map = base.spreads.story.elements.map;
-      same('element with an editor', createElement(LegacyFields, { schema: map.parameters, controls: map.controls, values: params, exclude: map.editor!.parameters, compact }),
-        model.sections.find(({ id }) => id === 'element:map'), compact);
-    }
-    const cover = book([story()], { definition: 'wrap', params: { spine: false }, boxes: {}, elements: {} });
-    same('cover', createElement(LegacyFields, { schema: base.coverLayouts!.wrap.parameters, controls: base.coverLayouts!.wrap.controls, values: { spine: false }, compact }),
-      inspectorModel(base, cover, select(coverInstance)).sections.find(({ id }) => id === 'layout'), compact);
-  }
-  assert.ok(compared >= 40 && groups >= 6 && compacts >= 20, [compared, groups, compacts].join(' '));
-});
 
 test('a field of the model-driven renderer sends its edit with the address and the declaration the model gave it', () => {
   const model = inspectorModel(base, book([story({ boxes: { hero: { params: {} } } })]), select('s1', { owner: { type: 'box', id: 'hero' } }));
@@ -211,41 +130,7 @@ test('a field of the model-driven renderer sends its edit with the address and t
 
 // ---- The popover's blocks, with drafts, are what `arrange` shows ----
 
-const names = (items: readonly Shown[]): unknown[] => items.map((item) => item.kind === 'field' ? [item.target.path, item.label, item.description] : { [item.label + '|' + item.description]: names(item.children) });
 const namesOf = (nodes: readonly InspectorNode[]): unknown[] => nodes.map((node) => node.kind === 'field' ? [fieldPath(node.target), node.label, node.description] : { [node.label + '|' + node.description]: namesOf(node.children) });
-
-test('the popover shows the model\'s blocks in the order of the node\'s paths, with drafts deciding the conditions, as arrange showed them', () => {
-  const project = book([story({ boxes: { hero: { params: { fit: 'fit' } }, 'phones-a1b2': { photo: 'one', params: {} } }, sets: { phones: ['phones-a1b2'] },
-    elements: { badge: { params: { text: 'Hot' } }, map: { params: { zoom: 9 } } } })]);
-  const spread = project.spreads[0];
-  const orders = [
-    ['boxes.hero.fit', 'boxes.hero.radius', 'boxes.hero.shows', 'heading'],
-    // A parameter ahead of its owner's, and one the owner's controls leave out, change nothing about the order of blocks.
-    ['heading', 'boxes.hero.fit', 'document.credits', 'boxes.hero.radius', 'boxes.hero.bleed', 'boxes.phones-a1b2.round'],
-    ['boxes.hero.bleed', 'columns', 'boxes.hero.shows', 'elements.badge.text', 'elements.badge.tint', 'gutter'],
-    ['elements.map.zoom', 'elements.map.tracks', 'elements.map.style', 'boxes.nobody.x', 'nothing'],
-    ['document.title', 'document.markedDates', 'heading', 'heading', 'boxes.hero.fit'],
-  ];
-  const draftSets: Record<string, Values[string]>[] = [{}, { 'boxes.hero.fit': 'fill' }, { 'elements.badge.text': 'Cold', 'document.credits': true }, { 'elements.map.zoom': 9 }, { 'boxes.hero.fit': 'fit', 'boxes.hero.radius': 3 }];
-  const model = inspectorModel(base, project, select('s1'));
-  let compared = 0;
-  for (const paths of orders) {
-    const targets = paths.map((path) => resolveEditPath(base, 'story', path, undefined, spread)).filter((target): target is EditTarget => !!target
-      && !(target.scope === 'element' && base.spreads.story.elements[target.owner!]?.editor?.parameters.includes(target.key)));
-    const edited = inspectorModel(base, project, select('s1', { edits: paths }));
-    for (const drafts of draftSets) {
-      const expected = names(arrange(targets, base, spread, drafts));
-      const blocks = editBlocks(edited, targets);
-      const actual = namesOf(blocks.flatMap((block) => visibleControls(block.nodes, withDrafts(block, drafts))));
-      assert.deepEqual(actual, expected, JSON.stringify([paths, drafts]));
-      assert.deepEqual(fieldsOf(blocks.flatMap((block) => visibleControls(block.nodes, withDrafts(block, drafts)))).map(({ target }) => fieldPath(target)),
-        shownFields(arrange(targets, base, spread, drafts)).map(({ target }) => target.path));
-      compared++;
-    }
-  }
-  assert.equal(model.sheet.layout, 'story');
-  assert.equal(compared, 25);
-});
 
 // ---- Writing by address ----
 

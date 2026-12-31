@@ -177,5 +177,3 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
 export const projectOperationsSchema = z.array(projectOperationSchema).min(1).max(100)
   .describe('Up to 100 operations, applied in order as one atomic step: either all succeed or none is saved.');
 export const projectOperationNames = projectOperationSchema.options.map((schema) => schema.shape.op.value);
-export type ProjectOperation = z.input<typeof projectOperationSchema>;
-export type ProjectOperations = z.input<typeof projectOperationsSchema>;

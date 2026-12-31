@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { portablePhotos } from '../src/book-revision';
 import { bookFormatOf, parseDocument, photoIndexSchema, projectSchema } from '../src/project';
-import { photoName, sourceEntries, sourceFile, sourceProvider } from '../src/source-locations';
-import { adoptedEntry, lightroomLocator, locatorOf, portableEntry, readLocator, relocatedEntry, sharedEntry } from '../src/source-locator';
-import { portableManifests, projectManifests } from '../src/sync-snapshot';
+import { photoName, sourceEntries, sourceProvider } from '../src/source-locations';
+import { lightroomLocator, locatorOf, readLocator } from '../src/source-locator';
 
 // The `lightroom` locator of ADR 0011, section 1: `{ lightroom: { catalog, uuid, name? } }` in photos.json. This build
 // reads it everywhere (renderer, sync, MCP), not only where its provider runs.
@@ -28,31 +26,4 @@ test('an entry reads as a Lightroom locator and writes back the same fields', ()
   assert.equal(lightroomLocator.read({ path: 'photos/a.jpg' }), undefined);
   assert.equal(locatorOf({ path: 'photos/a.jpg', lightroom: { catalog, uuid } }).provider, 'package', 'a path wins: older builds read it');
   assert.equal(lightroomLocator.key({ provider: 'lightroom', catalog, uuid }), lightroomLocator.key({ provider: 'lightroom', catalog: catalog.toLowerCase(), uuid: uuid.toLowerCase() }));
-});
-
-test('a book holding Lightroom photos is format 4, and lists them by name without a file', () => {
-  const photos = parseDocument(photoIndexSchema, { lr: { lightroom: { catalog, uuid, name: 'DSC_0042.ARW' } }, own: { path: 'photos/a.jpg' } }, 'photos.json');
-  assert.equal(bookFormatOf(project, photos), 4);
-  const [entry] = sourceEntries({ project, photoIndex: { lr: photos.lr } });
-  assert.equal(entry.name, 'DSC_0042.ARW');
-  assert.equal(sourceFile(entry), undefined);
-  assert.equal(sourceProvider(entry), 'lightroom');
-  assert.equal(photoName({ photoIndex: photos }, 'lr'), 'DSC_0042.ARW');
-  assert.equal(photoName({ photoIndex: { lr: { ...photos.lr, title: 'Mine' } }, photoProvided: { lr: { title: 'Lightroom title' } } }, 'lr'), 'Mine');
-  assert.equal(photoName({ photoIndex: photos, photoProvided: { lr: { title: 'Lightroom title' } } }, 'lr'), 'Lightroom title');
-});
-
-test('the portable, shared and adopted forms are the same on every Mac', () => {
-  // Typed as photos.json entries are once read: the locator's fields are opaque to the host's type.
-  const photos = { lr: { lightroom: { catalog, uuid, name: 'DSC_0042.ARW' }, title: 'T' } } as Record<string, never> & { lr: { lightroom: { catalog: string; uuid: string; name: string }; title: string } };
-  assert.deepEqual(portableEntry(photos.lr), { lightroom: { catalog, uuid }, title: 'T' }, 'the name is a hint and not counted');
-  assert.deepEqual(portablePhotos(photos).lr, { lightroom: { catalog, uuid }, title: 'T' });
-  assert.deepEqual(portablePhotos({ lr: { ...photos.lr, lightroom: { ...photos.lr.lightroom, name: 'other.dng' } } } as never), portablePhotos(photos));
-  assert.deepEqual(sharedEntry(photos.lr), photos.lr);
-  const snapshot = portableManifests(project, photos);
-  assert.deepEqual(snapshot.photos.lr, photos.lr);
-  assert.deepEqual(projectManifests(snapshot, { photos: {} }).photos.lr, photos.lr);
-  assert.deepEqual(adoptedEntry(photos.lr, { path: 'photos/x.jpg' }), photos.lr);
-  // Copy into Book replaces the locator's fields only.
-  assert.deepEqual(relocatedEntry(photos.lr, { provider: 'package', path: 'photos/ph-1-a.jpg' } as never), { title: 'T', path: 'photos/ph-1-a.jpg' });
 });

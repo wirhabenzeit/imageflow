@@ -28,7 +28,7 @@ These cases come on top of the generated ones in `Fixtures/edits` and `Fixtures/
 | --- | --- | --- | --- |
 | `project-commands` | batches, references, scopes, refusals, sources, cover, formats | `edits/project-commands` | removed; what the schema refuses is in `project-operations.test.ts` |
 | `kept-commands` | `place_kept`, `discard_kept` | `edits/kept-commands` | removed |
-| `photo-set-commands` | the set commands, and box commands on items | `edits/photo-set-commands` | what `inspect_book` reports of sets |
+| `photo-set-commands` | the set commands, and box commands on items | `edits/photo-set-commands` | removed |
 | `list-parameters` | whole lists and single items | `edits/list-parameters` | declarations, values, editors, findings, sample content |
 | `strict-ends` | commands at the ends of a book | `edits/strict-ends` | page sequence, layout choices, declaration warnings |
 | `single-pages` | commands without facing pages | `edits/single-pages` | formats, geometry, page sequence |
@@ -37,7 +37,7 @@ These cases come on top of the generated ones in `Fixtures/edits` and `Fixtures/
 | `panel-model` | `writeField` does what `set_parameter` does | `edits/panel-model` | `writeField` against those same recordings |
 | `sync-merge` | merges, texts, orders, ancestors, choices | `merges/sync-merge` and the parts of a merge | removed |
 | `photo-set-sync` | photo sets edited on two Macs | `merges/photo-set-sync` | removed |
-| `sync-revision` | a merged book keeps its revision | `merges/sync-revision-*`, and `testAMergedBookIsReadBackAtItsRevision` | saving, sending and taking in a version, which the viewer's code shares |
+| `sync-revision` | a merged book keeps its revision | `merges/sync-revision-*`, and `testAMergedBookIsReadBackAtItsRevision` | removed |
 | `text-dialect` | a dialect set on one Mac reaches the other | `merges/text-dialect` | references, snapshots |
 
 `photo-sets` also had one case of the merge's own clean-up, which is now `testAPhotoThatAMergeRemovesTakesTheItemsThatHeldIt`.

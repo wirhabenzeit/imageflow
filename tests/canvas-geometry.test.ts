@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measureStageSheets, mergeSheetMetadata, projectStageGeometry } from '../src/canvas-geometry';
+import { measureStageSheets, projectStageGeometry } from '../src/canvas-geometry';
 import type { SheetMetadata } from '../src/desktop';
 
 test('projectStageGeometry projects normalized sheet metadata onto live stage rectangles', () => {
@@ -49,34 +49,6 @@ test('projectStageGeometry preserves multi-column count and handles empty sheets
   assert.equal(geo?.columns, 2);
   assert.equal(geo?.boxes.length, 0);
   assert.equal(geo?.targets.length, 0);
-});
-
-test('mergeSheetMetadata pairs each sheet strictly with its displayed artwork revision', () => {
-  const sheet = (spread: string, boxId: string): SheetMetadata => ({
-    spread,
-    widthMm: 400,
-    heightMm: 200,
-    boxes: [{ spread, id: boxId, type: 'photo', upright: true, rect: { x: 0, y: 0, width: 100, height: 100 }, x: 0, y: 0, width: 0.5, height: 0.5 }],
-    targets: [],
-  });
-  const oldScreenshot = new Map([['one', { revision: 'rev-1', meta: sheet('one', 'old-box') }]]);
-  const currentStatus = { revision: 'rev-2', sheets: new Map([['one', sheet('one', 'new-box')], ['two', sheet('two', 'two-new')]]) };
-
-  // While sheet 'one' still displays rev-1 artwork and 'two' has not rendered yet, rev-2 book-status never leaks onto them.
-  const waitingForArtwork = mergeSheetMetadata(new Map([['one', 'rev-1']]), currentStatus, oldScreenshot, new Map());
-  assert.equal(waitingForArtwork.get('one')?.boxes[0].id, 'old-box', 'keeps rev-1 metadata paired with displayed rev-1 artwork');
-  assert.equal(waitingForArtwork.get('two'), undefined, 'publishes no geometry before artwork arrives');
-
-  // Once sheet 'one' displays rev-2 (e.g. live sheet painted), stale rev-1 screenshot cannot override rev-2 metadata.
-  const currentLive = new Map([['one', { revision: 'rev-2', meta: sheet('one', 'live-box') }]]);
-  const withLive = mergeSheetMetadata(new Map([['one', 'rev-2'], ['two', 'rev-2']]), currentStatus, oldScreenshot, currentLive);
-  assert.equal(withLive.get('one')?.boxes[0].id, 'live-box', 'current live sheet beats current book-status');
-  assert.equal(withLive.get('two')?.boxes[0].id, 'two-new', 'falls back to current book-status once rev-2 artwork is displayed');
-
-  // Capture metadata at the displayed revision beats status metadata at the same revision.
-  const currentCapture = new Map([['two', { revision: 'rev-2', meta: sheet('two', 'capture-box') }]]);
-  const withCapture = mergeSheetMetadata(new Map([['two', 'rev-2']]), currentStatus, currentCapture, new Map());
-  assert.equal(withCapture.get('two')?.boxes[0].id, 'capture-box', 'current decoded capture beats book-status');
 });
 
 test('measureStageSheets uses resting offsetParent positions unaffected by reorder transforms', () => {

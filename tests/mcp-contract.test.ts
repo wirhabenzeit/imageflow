@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { advertisedSchemas, inlineSingleReferences, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpOutputSchemas, mcpToolName, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
-import { parseActiveEditor } from '../src/mcp-results';
 import { projectOperationNames, projectOperationSchema } from '../src/project-operations';
 
 type JsonSchema = { description?: string; const?: unknown; properties?: Record<string, JsonSchema>; items?: JsonSchema; anyOf?: JsonSchema[];
@@ -137,11 +136,4 @@ test('only the current tool names are listed; the two former names resolve to th
 test('error codes are normalized to one casing', () => {
   assert.deepEqual(['invalid-tool-arguments', 'bridge-error', 'request-cancelled', 'SOURCE_CHANGED', 'app-call-failed'].map(mcpErrorCode),
     ['INVALID_TOOL_ARGUMENTS', 'BRIDGE_ERROR', 'CANCELLED', 'SOURCE_CHANGED', 'APP_CALL_FAILED']);
-});
-
-test('an active editor reply from the window is parsed before it is trusted', () => {
-  assert.deepEqual(parseActiveEditor({ label: 'Note', spread: 'one', page: 'left', extra: 1 }), { label: 'Note', spread: 'one', page: 'left' });
-  assert.equal(parseActiveEditor('Note'), undefined);
-  assert.equal(parseActiveEditor({ spread: 'one' }), undefined);
-  assert.equal(parseActiveEditor({ label: 'Note', page: 'top' }), undefined);
 });

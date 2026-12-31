@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { controlCycles, controlLayout, controlProblems, layoutFields, matches } from '../src/controls';
+import { controlCycles, controlProblems, controlTree, matches, visibleControls } from '../src/controls';
+import type { Values } from '../src/project';
 import { declarationWarnings, placeControlWarnings } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { mm, printFormat } from '../src/format';
 import { p } from '../src/parameters';
 import { templateInfo, chooseFormat, templateSchema } from '../src/template';
+
+// What is shown for these values: the tree of a declaration with its conditions applied.
+const controlLayout = (declared: Parameters<typeof controlTree>[0], controls: Parameters<typeof controlTree>[1], current: Values, exclude: readonly string[] = []) => {
+  type Node = ReturnType<typeof controlTree>[number];
+  const plain = ({ when: _when, ...node }: Node): object => node.kind === 'group' ? { ...node, children: node.children.map(plain) } : node;
+  return visibleControls(controlTree(declared, controls, exclude), current).map(plain) as Shown[];
+};
+type Shown = { kind: string; key?: string; label: string; children?: Shown[] };
+const layoutFields = (nodes: Shown[]): Shown[] => nodes.flatMap((node) => node.kind === 'field' ? [node] : layoutFields(node.children!));
 
 const parameters = {
   show: p.boolean({ label: 'Show stamp', default: true }),
@@ -178,7 +188,7 @@ test('document controls arrange Book settings, are checked like other scopes and
   assert.deepEqual(info.controls, arranged);
   // Book settings: the editor-owned track never shows, `kind` is left out, and the group follows `show`.
   const shown = (current: typeof values) => controlLayout(info.parameters, info.controls, current, ['track'])
-    .flatMap((node) => node.kind === 'field' ? [node.key] : [node.label + ':' + node.children.map((child) => child.kind === 'field' ? child.label : '').join(',')]);
+    .flatMap((node) => node.kind === 'field' ? [node.key] : [node.label + ':' + node.children!.map((child) => child.kind === 'field' ? child.label : '').join(',')]);
   assert.deepEqual(shown(values), ['show', 'Stamp:Words,Tilt']);
   assert.deepEqual(shown({ ...values, show: false }), ['show']);
   assert.equal('controls' in templateInfo(chooseFormat(templateSchema.parse(declared(undefined)))), false);

@@ -1,5 +1,5 @@
 import { compactParameter } from './compact-controls';
-import { controlTree, visibleControls } from './controls';
+import { controlTree } from './controls';
 import type { Condition, ControlTree } from './controls';
 import { sheetTemplate } from './cover-sheet';
 import { withDefaultCover } from './default-cover';
@@ -7,7 +7,6 @@ import type { SpreadDefinition, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget } from './editing';
 import { editorOwnedDocument } from './editor-session';
-import type { InspectorTarget } from './inspector-targets';
 import { axisOptions, pickerAxes, pickerFamily } from './layouts';
 import { resolveParams } from './parameters';
 import type { Parameter, ParameterValue } from './parameters';
@@ -137,18 +136,6 @@ const own = <T,>(record: Record<string, T> | undefined, key: string) => record &
 export const editorSpreadSettings = (definition: Pick<SpreadDefinition, 'elements'> | undefined) =>
   Object.values(definition?.elements ?? {}).flatMap(({ editor }) => editor?.spread ?? []);
 
-/**
- * The layout settings that marked nodes edit on the page: by a marked node other than one inside an element with its
- * own editor, which opens that editor instead.
- */
-export const markedSettings = (targets: readonly Pick<InspectorTarget, 'owner' | 'edits'>[], definition: Pick<SpreadDefinition, 'elements'> | undefined) =>
-  targets.filter(({ owner }) => !(owner?.type === 'element' && definition?.elements[owner.id]?.editor))
-    .flatMap(({ edits }) => edits.filter((path) => !path.includes('.')));
-
-/** The layout settings the page edits, so the panel leaves them out: the marked ones and the ones an element editor lists. */
-export const settingsOnPage = (targets: readonly Pick<InspectorTarget, 'owner' | 'edits'>[], definition: Pick<SpreadDefinition, 'elements'> | undefined) =>
-  new Set<string>([...markedSettings(targets, definition), ...editorSpreadSettings(definition)]);
-
 /** The edit paths of a box or element's parameters: where `edits` of a target start. */
 const ownerPrefix = (type: 'box' | 'element', id: string) => (type === 'element' ? 'elements.' : 'boxes.') + id + '.';
 /** All the parameters of a box or element as edit paths, for a target the page does not draw (one the layout leaves off). */
@@ -163,12 +150,6 @@ export const editorOwns = (elements: SpreadDefinition['elements'] | undefined, t
   target.scope === 'element' && !!own(elements, target.owner!)?.editor?.parameters.includes(target.key);
 
 /* ---------- arranging the edit targets of a node ---------- */
-
-export type Shown =
-  | { kind: 'field'; target: EditTarget; label: string; description?: string }
-  | { kind: 'group'; label: string; description?: string; children: Shown[] };
-export const shownFields = (items: Shown[]): Extract<Shown, { kind: 'field' }>[] =>
-  items.flatMap((item) => item.kind === 'field' ? [item] : shownFields(item.children));
 
 // A node's targets in the order they are shown: a box's or element's own parameters as a block per owner (its `controls`
 // give the order, groups and conditions), and any other marked parameter alone.
@@ -206,26 +187,6 @@ function mapTree<L, G>(tree: readonly ControlTree[], leaf: (node: Extract<Contro
     if (node.kind === 'field') { const mapped = leaf(node); return mapped === undefined ? [] : [mapped]; }
     const children = mapTree(node.children, leaf, group);
     return children.length ? [group(node, children)] : [];
-  });
-}
-
-/**
- * The edit popover's arrangement before it was drawn from the model; the model and `editBlocks` give the same fields and
- * order, which the tests hold them to. Kept as the plain reading of the rules below.
- *
- * Orders the targets of a node for display. A box's or element's own parameters follow its `controls` (order, groups,
- * labels, conditions on the current values, with `drafts`, values not saved yet, laid over them); parameters it leaves
- * out are not shown. Other marked parameters, such as a spread heading on a ctx.Text node, are explicit requests to edit
- * them here and always show.
- */
-export function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadState, drafts: Record<string, Values[string]>): Shown[] {
-  return blocksOf(targets, template, spread).flatMap((block): Shown[] => {
-    if (block.kind === 'bare') return [{ kind: 'field', target: block.target, label: block.target.param.label }];
-    const values = { ...block.values, ...Object.fromEntries(block.targets.filter(({ path }) => path in drafts).map(({ key, path }) => [key, drafts[path]])) };
-    const byKey = new Map(block.targets.map((item) => [item.key, item]));
-    return mapTree<Shown, Shown>(visibleControls(block.tree, values),
-      (node) => { const item = byKey.get(node.key); return item ? { kind: 'field', target: item, label: node.label, ...(node.description ? { description: node.description } : {}) } : undefined; },
-      (node, children) => ({ kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children }));
   });
 }
 

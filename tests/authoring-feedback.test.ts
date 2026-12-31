@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { contactSheetLayout, photoSheetLayout } from '../src/authoring-artwork';
+import { contactSheetLayout } from '../src/authoring-artwork';
 import { parseMcpArguments } from '../src/mcp-contract';
 import { artworkTarget, parsePreviewRequest, PreviewError } from '../src/preview';
 import { mm, pageSequence, printFormat } from '../src/format';
@@ -75,23 +75,6 @@ test('detail previews and element inspection accept explicit facing pages withou
       const format = printFormat({ label: 'Facing', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
         ends: 'inside-covers', pageCount: { min: 2, max: 20, step: 2 } });
       assert.equal(artworkTarget([{ id: 'one' }], pageSequence(['spread'], format), parsePreviewRequest(preview).target as typeof preview.target).side, page);
-    }
-  }
-});
-
-test('a photo sheet stays within its edge, with more columns when the rows would not fit (API-015)', () => {
-  const mixed = (index: number) => index % 3 ? { width: 3000, height: 2000 } : { width: 2000, height: 3000 };
-  const landscape = () => ({ width: 3000, height: 2000 }), wide = () => ({ width: 1920, height: 1080 });
-  // Rows of landscape photos only are a fraction of a cell high, rounded up per row.
-  for (const [count, maxEdge, columns, shape] of [[48, 400, 1, mixed], [48, 1600, 8, mixed], [7, 1600, 6, mixed], [1, 400, 6, mixed],
-    [6, 400, 2, landscape], [18, 400, 6, wide], [6, 600, 1, landscape], [48, 1600, 6, wide], [13, 977, 4, landscape]] as const) {
-    const sizes = Array.from({ length: count }, (_, index) => shape(index));
-    const grid = photoSheetLayout(sizes, maxEdge, columns);
-    assert.ok(grid.width <= maxEdge && grid.height <= maxEdge, count + ' photos in ' + grid.width + ' × ' + grid.height);
-    for (const [index, cell] of grid.cells.entries()) {
-      const { width, height } = sizes[index];
-      assert.ok(Math.abs(cell.width / cell.height - width / height) < 0.1, 'uncropped');
-      assert.ok(cell.label.y + cell.label.line * 2 <= grid.height);
     }
   }
 });

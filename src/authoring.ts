@@ -1,8 +1,6 @@
 // A content revision identifies the project inputs used by an authoring operation.
 export type ProjectRevision = string;
 
-export type RevisionDiagnosticCode = 'source-changed' | 'source-missing' | 'source-outside-project' | 'source-unreadable';
-
 export type AuthoringDiagnostic = {
   code: string;
   stage: 'project' | 'template' | 'render' | 'preview';

@@ -1,38 +1,6 @@
 import type { BookGeometry, Rect, SheetMetadata } from './desktop';
 
 export type StageSheetRect = Rect & { spread: string; widthMm: number; heightMm: number };
-export type RevisionedSheetMetadata = { revision: string; meta: SheetMetadata };
-
-/**
- * Merges normalized per-sheet metadata for each sheet strictly matching the revision of its currently displayed
- * artwork (live sheet iframe or decoded canvas bitmap). Metadata from another revision — including a newer
- * `book-status` run whose replacement artwork has not arrived or decoded yet — is never paired with stale artwork.
- */
-export function mergeSheetMetadata(
-  displayedRevisions: ReadonlyMap<string, string>,
-  status: { revision?: string; sheets: ReadonlyMap<string, SheetMetadata> },
-  captures?: ReadonlyMap<string, RevisionedSheetMetadata>,
-  live?: ReadonlyMap<string, RevisionedSheetMetadata>,
-): Map<string, SheetMetadata> {
-  const merged = new Map<string, SheetMetadata>();
-  for (const [id, revision] of displayedRevisions) {
-    const liveEntry = live?.get(id);
-    if (liveEntry && liveEntry.revision === revision) {
-      merged.set(id, liveEntry.meta);
-      continue;
-    }
-    const captureEntry = captures?.get(id);
-    if (captureEntry && captureEntry.revision === revision) {
-      merged.set(id, captureEntry.meta);
-      continue;
-    }
-    if (status.revision === revision) {
-      const statusMeta = status.sheets.get(id);
-      if (statusMeta) merged.set(id, statusMeta);
-    }
-  }
-  return merged;
-}
 
 const pxPerMm = 96 / 25.4;
 

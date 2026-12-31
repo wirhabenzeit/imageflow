@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { controlLayout, layoutFields, matches, visibleControls } from '../src/controls';
-import type { ControlItem, ControlNode } from '../src/controls';
+import { matches, visibleControls } from '../src/controls';
+import type { ControlItem } from '../src/controls';
 import { withDefaultCover } from '../src/default-cover';
 import type { TemplateInfo } from '../src/desktop';
 import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
-import { arrange, attachedEditPaths, editorFallback, editorSpreadSettings, fieldIsOn, inspectorModel, markedSettings, ownerEditPaths, settingsOnPage, shownFields, writeField } from '../src/inspector-model';
+import { attachedEditPaths, editorFallback, editorSpreadSettings, fieldIsOn, inspectorModel, ownerEditPaths, writeField } from '../src/inspector-model';
 import type { FieldNode, InspectorModel, InspectorNode, InspectorSelection, Section } from '../src/inspector-model';
 import { axisOptions, pickerAxes } from '../src/layouts';
 import { p, resolveParams } from '../src/parameters';
@@ -163,29 +163,6 @@ test('controls give order, groups, labels, descriptions and nested conditions, k
   assert.deepEqual(shapeOf(section(empty, 'document').nodes), ['title']);
 });
 
-test('the visible tree equals what controlLayout gives with today\'s exclusions, for every value of the conditions', () => {
-  const project = book([story({ boxes: { hero: { params: {} } } })]);
-  const model = inspectorModel(base, project, select('s1', { owner: { type: 'box', id: 'hero' } }));
-  // Today's UI: Book settings leave out the editors' parameters, the layout's section those an element editor lists.
-  const cases: [string, Parameters, ControlItem[] | undefined, readonly string[]][] = [
-    ['document', document, documentControls, editorOwnedDocument(base)],
-    ['layout', storyParameters, storyControls, editorSpreadSettings(base.spreads.story)],
-    ['box:hero', heroParameters, heroControls, []],
-  ];
-  const flat = (nodes: { kind: string; key?: string; target?: { key: string }; label: string; description?: string; children?: unknown[] }[]): unknown[] =>
-    nodes.map((node) => node.kind === 'field' ? [node.key ?? node.target!.key, node.label, node.description] : [node.label, node.description, flat(node.children as never)]);
-  for (const [id, parameters, controls, exclude] of cases) {
-    const { nodes } = section(model, id);
-    for (const change of [{}, { credits: true }, { rule: true }, { fit: 'fit' }, { rule: true, style: 'bold', credits: true, fit: 'fit' }] as Values[]) {
-      const values = { ...resolveParams(parameters, {}), ...change };
-      const expected = controlLayout(parameters, controls, values, exclude);
-      assert.deepEqual(flat(visibleControls(nodes, values)), flat(expected), id + ' ' + JSON.stringify(change));
-      assert.deepEqual(fieldsOf(visibleControls(nodes, values)).map(({ target }) => target.key), layoutFields(expected).map(({ key }) => key));
-    }
-  }
-  assert.equal(matches({ a: [1, 2] }, { a: 2 }), true);
-});
-
 test('a layout section holds the sheet\'s settings, less those the page edits and those an element editor lists', () => {
   const project = book([story({ params: { rule: true, columns: 3 } })]);
   const model = inspectorModel(base, project, select('s1'));
@@ -319,87 +296,8 @@ test('the fallback of an editor whose frame fails is its section: the selected e
   assert.equal(fieldIsOn(gutter.target, 's1', 'left'), false);
 });
 
-test('what the page edits is left out by the host\'s list and the static `editor.spread` is computed here', () => {
-  const definition = base.spreads.story;
-  assert.deepEqual(editorSpreadSettings(definition), ['gutter']);
-  const targets = [
-    { owner: undefined, edits: ['heading', 'document.title'] }, { owner: { type: 'element' as const, id: 'map' }, edits: ['columns', 'elements.map.zoom'] },
-    { owner: { type: 'element' as const, id: 'badge' }, edits: ['style'] }, { owner: { type: 'box' as const, id: 'hero' }, edits: ['boxes.hero.fit', 'rule'] },
-  ];
-  // A marked node inside an element with its own editor opens that editor, so what it marks stays in the panel.
-  assert.deepEqual(markedSettings(targets, definition), ['heading', 'style', 'rule']);
-  assert.deepEqual([...settingsOnPage(targets, definition)].sort(), ['gutter', 'heading', 'rule', 'style']);
-  assert.deepEqual([...settingsOnPage([], undefined)], []);
-  assert.deepEqual(ownerEditPaths('element', 'map', definition.elements.map.parameters), ['elements.map.tracks', 'elements.map.zoom', 'elements.map.style']);
-  assert.deepEqual(attachedEditPaths(['boxes.hero.fit', 'heading', 'boxes.heroine.x', 'elements.hero.y'], { type: 'box', id: 'hero' }), ['heading', 'boxes.heroine.x', 'elements.hero.y']);
-  const model = inspectorModel(base, book([story()]), select('s1'), { onPage: [...markedSettings(targets, definition)] });
-  assert.deepEqual(shapeOf(section(model, 'layout').nodes), ['columns', { Rules: ['ruleWidth'] }]);
-});
-
-test('arrange gives the popover what it showed: drafts decide the conditions, marked fields always show', () => {
-  const project = book([story({ boxes: { hero: { params: {} } }, elements: { badge: { params: { text: 'Hot' } } } })]);
-  const spread = project.spreads[0];
-  const resolve = (...paths: string[]) => paths.map((path) => resolveEditPath(base, 'story', path)).filter((target) => !!target);
-  const hero = resolve('boxes.hero.fit', 'boxes.hero.radius', 'boxes.hero.shows', 'heading');
-  const names = (items: ReturnType<typeof arrange>): unknown[] => items.map((item) => item.kind === 'field' ? item.target.path : { [item.label]: names(item.children) });
-  assert.deepEqual(names(arrange(hero, base, spread, {})), [{ Frame: ['boxes.hero.fit'] }, 'boxes.hero.shows', 'heading']);
-  assert.deepEqual(names(arrange(hero, base, spread, { 'boxes.hero.fit': 'fit' })), [{ Frame: ['boxes.hero.fit', 'boxes.hero.radius'] }, 'boxes.hero.shows', 'heading']);
-  const badge = resolve('elements.badge.text', 'elements.badge.tint');
-  assert.deepEqual(names(arrange(badge, base, spread, {})), [{ Badge: ['elements.badge.text', 'elements.badge.tint'] }]);
-  assert.deepEqual(names(arrange(badge, base, spread, { 'elements.badge.text': 'Cold' })), [{ Badge: ['elements.badge.text'] }]);
-  assert.deepEqual(shownFields(arrange(hero, base, spread, {})).map(({ label }) => label), ['Fit', 'Caption', 'Heading']);
-  // The model's tree for the same node evaluates to the same: saved values, then the same draft laid over them.
-  const model = inspectorModel(base, project, select('s1', { owner: { type: 'box', id: 'hero' }, edits: hero.map(({ path }) => path) }));
-  const box = section(model, 'box:hero');
-  assert.deepEqual(shape(box.nodes, box.values), [{ Frame: ['fit'] }, 'shows']);
-  assert.deepEqual(shape(box.nodes, { ...box.values, fit: 'fit' }), [{ Frame: ['fit', 'radius'] }, 'shows']);
-});
-
 // `arrange` as EditPopover had it before it moved here, to check the move changed nothing.
 type LegacyShown = { kind: 'field'; target: EditTarget; label: string; description?: string } | { kind: 'group'; label: string; description?: string; children: LegacyShown[] };
-function legacyArrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadState, drafts: Record<string, Values[string]>): LegacyShown[] {
-  const layout = template.spreads[spread.definition];
-  const shown: LegacyShown[] = [];
-  const done = new Set<string>();
-  for (const target of targets) {
-    if (done.has(target.path)) continue;
-    const declaration = target.scope === 'box' ? boxDeclaration(layout, spread, target.owner!, { beyondMax: true }) : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
-    if (!declaration) {
-      done.add(target.path);
-      shown.push({ kind: 'field', target, label: target.param.label });
-      continue;
-    }
-    const same = targets.filter((item) => item.scope === target.scope && item.owner === target.owner);
-    for (const item of same) done.add(item.path);
-    const saved = (target.scope === 'box' ? spread.boxes : spread.elements)[target.owner!]?.params ?? {};
-    const values = { ...resolveParams(declaration.parameters, saved),
-      ...Object.fromEntries(same.filter(({ path }) => path in drafts).map(({ key, path }) => [key, drafts[path]])) };
-    const byKey = new Map(same.map((item) => [item.key, item]));
-    const prune = (nodes: ControlNode[]): LegacyShown[] => nodes.flatMap((node): LegacyShown[] => {
-      if (node.kind === 'field') {
-        const item = byKey.get(node.key);
-        return item ? [{ kind: 'field', target: item, label: node.label, ...(node.description ? { description: node.description } : {}) }] : [];
-      }
-      const children = prune(node.children);
-      return children.length ? [{ kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children }] : [];
-    });
-    shown.push(...prune(controlLayout(declaration.parameters, declaration.controls, values)));
-  }
-  return shown;
-}
-
-test('arrange is what EditPopover computed before it moved, for every mix of targets and drafts', () => {
-  const project = book([story({ boxes: { hero: { params: { fit: 'fit' } }, 'phones-a1b2': { photo: 'one', params: {} } }, sets: { phones: ['phones-a1b2'] },
-    elements: { badge: { params: { text: 'Hot' } }, map: { params: { zoom: 9 } } } })]);
-  const spread = project.spreads[0];
-  const paths = ['boxes.hero.fit', 'boxes.hero.radius', 'boxes.hero.shows', 'boxes.hero.bleed', 'heading', 'document.title', 'boxes.phones-a1b2.round', 'boxes.body.size',
-    'elements.badge.text', 'elements.badge.tint', 'elements.map.zoom', 'elements.map.style', 'elements.map.tracks', 'columns'];
-  const targets = paths.map((path) => resolveEditPath(base, 'story', path, undefined, spread)!);
-  assert.ok(targets.every((target) => !!target));
-  const drafts: Record<string, Values[string]>[] = [{}, { 'boxes.hero.fit': 'fill' }, { 'elements.badge.text': 'Cold', 'elements.map.zoom': 3 }, { 'boxes.hero.radius': 2, heading: 'x' }];
-  const orders = [targets, [...targets].reverse(), targets.filter((_, i) => i % 2 === 0), [targets[4], targets[0], targets[1], targets[0]]];
-  for (const order of orders) for (const draft of drafts) assert.deepEqual(arrange(order, base, spread, draft), legacyArrange(order, base, spread, draft), JSON.stringify(draft));
-});
 
 test('a split sheet is addressed by page, and each page has its own layout and values', () => {
   const split = { id: 'sp', definition: 'story', params: {}, boxes: {}, elements: {}, split: true,
@@ -536,53 +434,6 @@ test('the model reads the project and template without changing them', () => {
   const before = structuredClone({ project, base });
   inspectorModel(base, project, select('s1', { owner: { type: 'box', id: 'hero' } }));
   assert.deepEqual({ project, base }, before);
-});
-
-// `controlLayout` as it was before it was defined through `controlTree` and `visibleControls`, word for word: the
-// panel's controls must come out the same from both for every declaration and every value of the conditions.
-function controlLayoutBefore(parameters: Parameters, controls: ControlItem[] | undefined, values: Values, exclude: readonly string[] = []): ControlNode[] {
-  const field = (key: string, label?: string, description?: string): ControlNode[] => {
-    const param = Object.hasOwn(parameters, key) && !exclude.includes(key) ? parameters[key] : undefined;
-    return param ? [{ kind: 'field', key, param, label: label ?? param.label, ...(description ? { description } : {}) }] : [];
-  };
-  const walk = (items: ControlItem[]): ControlNode[] => items.flatMap((item): ControlNode[] => {
-    if (typeof item === 'string') return field(item);
-    if (!matches(item.when, values)) return [];
-    if ('group' in item) {
-      const children = walk(item.controls);
-      return children.length ? [{ kind: 'group', label: item.group, ...(item.description ? { description: item.description } : {}), children }] : [];
-    }
-    return field(item.parameter, item.label, item.description);
-  });
-  return controls ? walk(controls) : Object.keys(parameters).flatMap((key) => field(key));
-}
-
-test('controlLayout gives what it gave before the tree and its conditions were separated', () => {
-  const parameters: Parameters = {
-    mode: p.enum({ label: 'Mode', options: ['a', 'b', 'c'], default: 'a' }), on: p.boolean({ label: 'On', default: false }),
-    size: p.number({ label: 'Size', default: 1 }), note: p.string({ label: 'Note', default: '' }), owned: p.string({ label: 'Owned', default: '' }),
-    constructor: p.string({ label: 'Constructor', default: '' }),
-  };
-  const declarations: (ControlItem[] | undefined)[] = [
-    undefined,
-    [],
-    ['mode', 'missing', 'owned', 'constructor'],
-    [{ parameter: 'mode', label: 'Kind', description: 'Which one' }, { parameter: 'size', when: { mode: ['b', 'c'] } }, { parameter: 'missing', when: { on: true } }],
-    // A group whose condition hides it, one whose children are all hidden or owned, and groups in groups.
-    [{ group: 'Outer', description: 'All of it', when: { on: true }, controls: ['mode', { group: 'Inner', when: { mode: 'b' }, controls: ['size', { parameter: 'note', when: { size: 2 } }] }] },
-      { group: 'Owned only', controls: ['owned'] }, { group: 'Hidden children', controls: [{ parameter: 'note', when: { mode: 'c' } }] },
-      { group: 'Empty', controls: [] }, 'on'],
-    // A condition on a parameter that does not exist, and one on a value no option has.
-    [{ parameter: 'note', when: { nowhere: 1 } }, { group: 'Never', when: { mode: 'z' }, controls: ['size'] }, { parameter: 'on', when: {} }],
-  ];
-  const values: Values[] = (['a', 'b', 'c'] as const).flatMap((mode) => [false, true].flatMap((on) => [1, 2].map((size) => ({ mode, on, size, note: '', owned: '', constructor: '' }))));
-  let compared = 0;
-  for (const controls of declarations) for (const exclude of [[], ['owned'], ['owned', 'mode']]) for (const value of values) {
-    assert.deepEqual(controlLayout(parameters, controls, value, exclude), controlLayoutBefore(parameters, controls, value, exclude),
-      JSON.stringify({ controls, exclude, value }));
-    compared += 1;
-  }
-  assert.equal(compared, declarations.length * 3 * values.length);
 });
 
 test('a family variant without an axis\'s tag shows nothing as chosen on that axis', () => {

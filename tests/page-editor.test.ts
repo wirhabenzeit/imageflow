@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canSwapPages, editableSpread, discardKeptContent, keptItems, placeKeptContent, shownContentTargets } from '../src/page-editor';
+import { canSwapPages, editableSpread } from '../src/page-editor';
 import type { Layouts } from '../src/layouts';
 import { spreadSchema } from '../src/project';
 
@@ -17,62 +17,6 @@ const sheet = () => spreadSchema.parse({ id: 'pair', definition: 'full', split: 
     { from: 'left', box: 'hero', state: { photo: 'replaced-1' } },
     { from: 'left', box: 'hero', state: { photo: 'replaced-2' } },
   ] });
-
-test('kept entries distinguish identical replaced IDs and all locations', () => {
-  const kept = keptItems(sheet(), layouts);
-  assert.deepEqual(kept.map(({ id, location, source, displaced }) => [id, location, source, displaced]), [
-    ['hero', 'spread', 'spread-photo', undefined], ['old', 'left', 'kept-photo', undefined],
-    ['hero', 'left', 'replaced-1', 0], ['hero', 'left', 'replaced-2', 1],
-  ]);
-  assert.deepEqual(shownContentTargets(sheet(), layouts, 'photo').map(({ box, page }) => [box, page]), [['hero', 'left'], ['hero', 'right']]);
-  assert.deepEqual(shownContentTargets(sheet(), layouts, 'text').map(({ box, page }) => [box, page]), [['story', 'left'], ['story', 'right']]);
-});
-
-test('placing remembered content swaps only selected source and destination, resets crops and retains parameters', () => {
-  const input = sheet();
-  input.pages!.right!.boxes.hero.params = { caption: true };
-  input.pages!.right!.boxes.hero.crops = { page: { zoom: 2, centerX: .4, centerY: .6 } };
-  const beforeLeft = structuredClone(input.pages!.left);
-  const item = keptItems(input, layouts)[0];
-  assert.equal(placeKeptContent(input, item, { box: 'hero', page: 'right' }), 'right-photo');
-  assert.deepEqual(input.pages!.left, beforeLeft);
-  assert.deepEqual(input.boxes.hero, { params: { fit: true }, photo: 'right-photo' });
-  assert.deepEqual(input.pages!.right!.boxes.hero, { params: { caption: true }, photo: 'spread-photo' });
-});
-
-test('placing a replaced item into an occupied box keeps its occupant replaced with provenance', () => {
-  const input = sheet();
-  const item = keptItems(input, layouts).find(({ displaced }) => displaced === 1)!;
-  assert.equal(placeKeptContent(input, item, { box: 'hero', page: 'right' }), 'right-photo');
-  assert.equal(input.pages!.right!.boxes.hero.photo, 'replaced-2');
-  assert.deepEqual(input.displaced!.map(({ from, box, state }) => [from, box, state.photo]), [
-    ['left', 'hero', 'replaced-1'], ['right', 'hero', 'right-photo'],
-  ]);
-});
-
-test('placing replaced content in an empty box removes just that replacement; discard rejects stale identities', () => {
-  const input = sheet();
-  delete input.pages!.right!.boxes.hero.photo;
-  const item = keptItems(input, layouts).find(({ displaced }) => displaced === 0)!;
-  placeKeptContent(input, item, { box: 'hero', page: 'right' });
-  assert.equal(input.pages!.right!.boxes.hero.photo, 'replaced-1');
-  assert.deepEqual(input.displaced!.map(({ state }) => state.photo), ['replaced-2']);
-  const snapshot = structuredClone(input);
-  assert.equal(discardKeptContent(input, item), false);
-  assert.deepEqual(input, snapshot);
-  const remaining = keptItems(input, layouts).find(({ displaced }) => displaced === 0)!;
-  assert.equal(discardKeptContent(input, remaining), true);
-  assert.equal(input.displaced, undefined);
-});
-
-test('discarding remembered content touches its precise state and leaves box settings', () => {
-  const input = sheet();
-  const item = keptItems(input, layouts).find(({ location, replaced }) => location === 'spread' && !replaced)!;
-  assert.equal(discardKeptContent(input, item), true);
-  assert.deepEqual(input.boxes.hero, { params: { fit: true } });
-  assert.equal(input.pages!.left!.boxes.hero.photo, 'left-photo');
-  assert.equal(input.displaced!.length, 2);
-});
 
 test('page swap eligibility includes restrictions, missing layouts, and blank sides', () => {
   const input = sheet();

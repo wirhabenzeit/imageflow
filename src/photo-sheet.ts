@@ -10,7 +10,6 @@ export const photoSheetSchema = z.strictObject({
   maxEdge: z.int().min(400).max(maxPreviewEdge).default(maxPreviewEdge).describe('Longest image edge in pixels.'),
   format: z.enum(['png', 'jpeg']).default('jpeg').describe('Image encoding.'),
 });
-export type PhotoSheetRequest = z.output<typeof photoSheetSchema>;
 
 export type PhotoSheetMetadata = {
   kind: 'photo-sheet'; width: number; height: number; columns: number;
@@ -23,10 +22,3 @@ export const capturedSchema = z.strictObject({
   from: day.optional().describe('Earliest, such as 2026-07-12 or 2026-07-12T13:30.'),
   to: day.optional().describe('Latest, inclusive: a date covers its whole day.'),
 }).refine(({ from, to }) => from !== undefined || to !== undefined, 'Give from, to or both.');
-/** Which photos an inspection asks for. */
-export type PhotoChoice = { photos?: string[]; unplaced?: true; captured?: z.output<typeof capturedSchema> };
-
-/** Whether a photo was taken in a range, in the camera's local time. One without a capture time never was. */
-export function capturedWithin(dateTime: string | undefined, { from, to }: z.output<typeof capturedSchema>) {
-  return dateTime !== undefined && (from === undefined || dateTime >= from) && (to === undefined || dateTime.slice(0, to.length) <= to);
-}

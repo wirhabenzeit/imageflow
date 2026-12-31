@@ -54,7 +54,6 @@ const box = object({
 }).refine(({ photo, text, crops, focus, rotation, mirror }) => !(photo && text) && (!(crops || focus || rotation || mirror) || !!photo),
   'A box holds one assignment, and only photos have a crop.');
 
-
 // The book formats this app reads and writes (`project.json` → `schemaVersion`). A book saved by a newer app with a
 // higher number is refused and left as it is: with a request to update ImageFlow where this Mac can run that app, and
 // otherwise with the reason why it cannot (`newerBookMessage`, src/newer-format.ts). Format 2 adds page states (ADR
@@ -90,15 +89,6 @@ const gated = (spread: GatedSpread | null | undefined) => !!spread && ((!pageSta
 // schema accepts it and it leaves the book's format alone (`bookFormatOf`), so it is not refused either.
 const setsGated = (spread: GatedSpread | null | undefined) => !photoSetsSupported && !!spread &&
   [spread, ...pageSides.map((side) => (spread.pages as Record<string, GatedSpread | null> | null | undefined)?.[side])].some((state) => !!state && !!state.sets && typeof state.sets === 'object' && Object.keys(state.sets).length > 0);
-/** Why this app cannot open a `project.json` at all, before validation, so the message is only the refusal and not a schema path. */
-export function unsupportedBookMessage(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const { schemaVersion: version, spreads } = value as { schemaVersion?: unknown; spreads?: unknown };
-  if (typeof version === 'number' && Number.isInteger(version) && version > bookFormatVersion) return newerBookMessage(version);
-  if (Array.isArray(spreads) && spreads.some((spread) => gated(spread as GatedSpread | null))) return pagesUnsupportedMessage;
-  if (Array.isArray(spreads) && spreads.some((spread) => setsGated(spread as GatedSpread | null))) return photoSetsUnsupportedMessage;
-  return undefined;
-}
 const schemaVersion = z.literal([1, 2, 3, 4, 5, 6, bookFormatVersion], {
   error: ({ input }) => typeof input === 'number' && Number.isInteger(input) && input > bookFormatVersion ? newerBookMessage(input) : undefined,
 });
@@ -229,8 +219,6 @@ export function sheetIn(project: { spreads: readonly SpreadState[]; cover?: Cove
   if (id === coverInstance) return project.cover as SpreadState | undefined;
   return project.spreads.find((spread) => spread.id === id);
 }
-/** The ID of a sheet as a request names it: a spread's ID, or `coverInstance`. */
-export const sheetIdentifier = z.union([z.literal(coverInstance), identifier]);
 /** The exterior cover as the canvas reads it: a spread with the cover's ID. */
 export const coverSheet = (cover: CoverState | undefined): SpreadState | undefined => cover && { ...cover, id: coverInstance } as SpreadState;
 /** The cover before it has a saved state: no layout, nothing placed. */

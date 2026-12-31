@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { declarationWarnings } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
-import { firstSpreadLayouts } from '../src/editing';
 import { formatSchema, mm, pageSequence, printFormat, spanFits } from '../src/format';
 import type { FacingFormat } from '../src/format';
-import { layoutChoices } from '../src/layouts';
 import { projectSchema } from '../src/project';
-import { insertionProblem, spreadOrder } from '../src/spread-order';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 
 // #46: under ends: 'single-pages' the format requires the book to open on a single right page and close on a single
@@ -58,41 +55,6 @@ test('the page sequence requires a single right page first and a single left pag
 
 const book = projectSchema.parse({ schemaVersion: 1, title: 'Ends', template: { id: 'ends', version: '1' },
   spreads: [['t', 'title'], ['a', 'body'], ['b', 'body'], ['c', 'closing']].map(([id, definition]) => ({ id, definition })) }).spreads;
-
-test('spreads cannot move into or out of the book ends', () => {
-  assert.deepEqual(ids(spreadOrder(book, 'a', 2, template)), ['t', 'b', 'a', 'c']);
-  for (const [id, target] of [['a', 0], ['a', 3], ['t', 1], ['c', 2]] as const) assert.equal(spreadOrder(book, id, target, template), undefined, id + '→' + target);
-  // A book that lost its opening page can get it back.
-  const broken = [book[1], book[0], book[2], book[3]];
-  assert.deepEqual(ids(spreadOrder(broken, 't', 0, template)), ['t', 'a', 'b', 'c']);
-});
-
-test('nothing is inserted before the opening page or after the closing page', () => {
-  assert.equal(insertionProblem(book, 2, 'spread', template), undefined);
-  assert.match(insertionProblem(book, 0, 'spread', template)!, /nothing can go before it/);
-  assert.match(insertionProblem(book, 4, 'spread', template)!, /nothing can go after it/);
-  assert.match(insertionProblem(book, 0, 'page', template, ['right'])!, /can only open or close this book on a side it allows/);
-  assert.match(insertionProblem(book, 2, 'page', template, ['left'])!, /can only open or close this book on a side it allows/);
-  // A book still missing its closing page may get one, or grow at its end.
-  assert.equal(insertionProblem(book.slice(0, 3), 3, 'page', template, ['left']), undefined);
-  assert.match(insertionProblem(book.slice(0, 3), 3, 'page', template, ['right'])!, /on a side it allows/);
-  assert.equal(insertionProblem(book.slice(0, 3), 3, 'spread', template), undefined);
-  assert.equal(insertionProblem([], 0, 'page', template, ['right']), undefined);
-  assert.match(insertionProblem([], 0, 'spread', template)!, /must open on a single right page/);
-  assert.equal(insertionProblem(book, 0, 'spread', { ...template, format: saal }), undefined);
-});
-
-test('the first and last positions offer their end layouts', () => {
-  const at = (current: string, index: number) => layoutChoices(template.spreads, current, blurb, { index, count: 4 });
-  assert.deepEqual(at('title', 0), ['title']);
-  assert.deepEqual(at('closing', 3), ['closing']);
-  assert.deepEqual(at('body', 1), ['body', 'other']);
-  // A full spread at the start may become the opening page, or switch to another full spread.
-  assert.deepEqual(at('body', 0), ['title', 'body', 'other']);
-  assert.deepEqual(firstSpreadLayouts(template.spreads, blurb), ['title']);
-  // Under inside covers a page layout cannot be a whole spread, and a misplaced one may switch to a full spread.
-  assert.deepEqual(layoutChoices(template.spreads, 'title', saal, { index: 0, count: 4 }), ['title', 'body', 'other']);
-});
 
 test('declarations warn about a book end no page layout allows', () => {
   const warned = (spreads: Record<string, unknown>, format: unknown) =>

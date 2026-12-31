@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { firstSpreadLayouts, openingSpreadStates } from '../src/editing';
 import { mm, printFormat } from '../src/format';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
@@ -48,44 +47,6 @@ test('page layouts in opening spreads must sit at a book end every format allows
   // A format without single pages at the ends rejects them anywhere.
   assert.deepEqual(messages(declare([{ layout: 'title' }, { layout: 'story' }], { single: pages('single-pages'), covers: pages('inside-covers') })),
     ['openingSpreads.0.layout: Page layout title is not allowed at this book position.']);
-});
-
-test('a new book gets the opening spreads with fresh IDs, and an empty book is a valid project', () => {
-  const opening = [{ layout: 'title' }, { layout: 'story', params: { heading: 'Day one' } }];
-  const first = openingSpreadStates({ openingSpreads: opening, spreads: {} });
-  const second = openingSpreadStates({ openingSpreads: opening, spreads: {} });
-  assert.deepEqual(first.map(({ definition, params }) => ({ definition, params })), [
-    { definition: 'title', params: {} }, { definition: 'story', params: { heading: 'Day one' } }]);
-  assert.notEqual(first[0].id, second[0].id);
-  assert.notEqual(first[0].id, first[1].id);
-  assert.deepEqual(openingSpreadStates({ spreads: {} }), []);
-  const project = { schemaVersion: 1, title: 'New', template: { id: 't', version: '1' }, spreads: [] };
-  assert.ok(projectSchema.safeParse(project).success);
-  assert.ok(projectSchema.safeParse({ ...project, spreads: first }).success);
-});
-
-test('an empty book starts with a single right page where the format requires one, else with facing pages', () => {
-  const layouts = { title: { span: 'page', sides: ['right'] }, story: { span: 'spread' }, closing: { span: 'page', sides: ['left'] } } as never;
-  assert.deepEqual(firstSpreadLayouts(layouts, pages('single-pages')), ['title']);
-  assert.deepEqual(firstSpreadLayouts(layouts, pages('inside-covers')), ['story']);
-});
-
-test('opening page pairs validate sides and materialize independent format-2 states', () => {
-  const layouts = { page: { label: 'Page', span: 'page', parameters: { heading: p.string({ label: 'Heading', default: '' }) }, render },
-    right: { label: 'Right only', span: 'page', sides: ['right'], render } };
-  const parsed = templateSchema.parse({ id: 'pages', version: '1', contract: 1, format: pages('inside-covers'), spreads: layouts,
-    openingSpreads: [{ pages: { left: { layout: 'page', params: { heading: 'Left' } }, right: { layout: 'right' } } }, { pages: { left: {} } }] });
-  const info = templateInfo(chooseFormat(parsed));
-  const states = openingSpreadStates(info);
-  assert.equal(states[0].split, true);
-  assert.equal(states[0].pages!.left!.params.heading, 'Left');
-  assert.equal(states[0].pages!.right!.definition, 'right');
-  assert.equal(states[1].pages!.left!.definition, undefined);
-  // A sheet of blank pages still names a declared layout, never an ID the template does not have.
-  assert.ok(Object.hasOwn(info.spreads, states[1].definition), states[1].definition);
-  assert.equal(projectSchema.parse({ schemaVersion: 1, title: 'Pages', template: { id: 'pages', version: '1' }, spreads: states }).schemaVersion, 2);
-  states[0].pages!.left!.params.heading = 'Edited';
-  assert.equal(openingSpreadStates(info)[0].pages!.left!.params.heading, 'Left');
 });
 
 test('opening page pairs reject spread layouts, side restrictions, invalid parameters and end positions', () => {

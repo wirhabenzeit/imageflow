@@ -1,16 +1,13 @@
 import { z } from 'zod';
 import type { PhotoIndex, ProjectFiles } from './project';
 import type { ProvidedMetadata } from './asset-facts';
-import { isFileLocator, locatorName, locatorOf, locatorReach, readableFileName, readLocator } from './source-locator';
-import type { Locator, Reach } from './source-locator';
+import { locatorName, locatorOf, readableFileName, readLocator } from './source-locator';
+import type { Locator } from './source-locator';
 
 // Like the objects of project.json: unknown keys survive a load and save (ADR 0010), but the type strips them.
 const looseObject = <S extends z.ZodRawShape>(shape: S) => z.looseObject(shape) as unknown as z.ZodObject<S, z.core.$strip>;
 export const importModeSchema = z.enum(['copy', 'link']);
 export type ImportMode = z.infer<typeof importModeSchema>;
-/** Files dropped with Option held: linked where the book copies, copied where it links, for that drop only. */
-export const optionDropMode = (event: { altKey: boolean }, policy: ImportMode | undefined): ImportMode | undefined =>
-  event.altKey ? policy === 'link' ? 'copy' : 'link' : undefined;
 // A relative string is document-owned. A linked reference names one explicitly selected external file.
 export const sourceReferenceSchema = z.union([z.string(), looseObject({ path: z.string(), linked: z.literal(true) })]);
 /**
@@ -27,21 +24,7 @@ export const textDialectId = (reference: unknown) => {
   const dialect = reference && typeof reference === 'object' ? (reference as { dialect?: unknown }).dialect : undefined;
   return typeof dialect === 'string' && dialect ? dialect : undefined;
 };
-/** A text reference in another dialect, or in plain Markdown: its file and whether it is linked stay, and so do keys this build does not know. */
-export function withTextDialect(reference: TextReference, dialect: string | undefined): TextReference {
-  if (typeof reference === 'string') return dialect ? { path: reference, dialect } : reference;
-  const { dialect: _, ...rest } = reference;
-  if (dialect) return { ...rest, dialect } as TextReference;
-  // A text in the book without a dialect and without unknown keys is a path again, as every build writes it.
-  return !sourceLinked(rest as TextReference) && Object.keys(rest).length === 1 ? rest.path : rest as TextReference;
-}
-/** A reference to another file: a linked one or one in the book, which keeps the dialect and the unknown keys of the reference it replaces. */
-export function relocatedReference(previous: unknown, path: string, linked: boolean): TextReference {
-  const { path: _path, linked: _linked, ...kept } = previous && typeof previous === 'object' ? previous as Record<string, unknown> : {};
-  return (linked ? { ...kept, path, linked: true } : Object.keys(kept).length ? { ...kept, path } : path) as TextReference;
-}
 export type SourceKind = 'photo' | 'markdown' | 'file';
-export type SourceKey = `${SourceKind}:${string}`;
 export const sourcePath = (source: SourceReference | TextReference | { path: string }) => typeof source === 'string' ? source : source.path;
 export const sourceFileName = (source: SourceReference | TextReference | { path: string }) => readableFileName(sourcePath(source));
 export const sourceLinked = (source: SourceReference | TextReference | { path: string; linked?: boolean }) => typeof source !== 'string' && 'linked' in source && source.linked === true;
@@ -52,7 +35,7 @@ type SourceBase<K extends SourceKind> = { key: `${K}:${string}`; kind: K; id: st
   name: string };
 /** A text or a file: always a file (ADR 0011 leaves them out of the provider contract). */
 export type FileSourceEntry = (SourceBase<'markdown'> | SourceBase<'file'>) & SourceFile;
-/** A photo, read through its locator's provider; only a file locator has a path (see `sourceFile`). */
+/** A photo, read through its locator's provider; only a file locator has a path. */
 export type PhotoSourceEntry = SourceBase<'photo'> & { locator: Locator };
 export type SourceEntry = FileSourceEntry | PhotoSourceEntry;
 /**
@@ -61,7 +44,7 @@ export type SourceEntry = FileSourceEntry | PhotoSourceEntry;
  */
 export type SourceState = 'available' | 'missing' | 'unreadable' | 'denied' | 'unapproved' | 'offline' | 'needs-sign-in';
 /**
- * Where an original is that is not on this Mac and need not be (#308, `awayOriginal`): on the Mac the photo was linked
+ * Where an original is that is not on this Mac and need not be (#308): on the Mac the photo was linked
  * on, in a Lightroom catalog that cannot be reached now, in the sync remote, or still uploading from another Mac.
  * `mirror` is a linked text or parameter file whose original cannot be read here: it is shown and printed from its
  * copy in the book (ADR 0015), which is all of it, so print needs nothing more.
@@ -101,14 +84,6 @@ export const openInLabel = (app: { label: string }) => 'Open in ' + app.label;
 export const cachedPreviewNote = '. Showing a cached preview; the original is required for print.';
 /** A Book check error's text for an unavailable original, on a spread or the cover: its cause, which may end with a full stop of its own, and the note. */
 export const cachedPreviewText = (problem: string) => problem.replace(/\.+$/, '') + cachedPreviewNote;
-/** What an out-of-date photo is marked with (`SourceStatus.outOfDate`). */
-const lightroomOutOfDate = 'Edited in Lightroom Classic since this preview. It updates when you are back in Lightroom’s Library; export prints the photo as it is now.';
-/**
- * What a preview from before its photo's latest edit says: Lightroom hands one over once you are back in its Library;
- * another source (Apple Photos) when it can, after a download from iCloud say.
- */
-export const outOfDateNote = (source?: { kind?: string; locator?: { provider: string } }) => !source || source.locator?.provider === 'lightroom' ? lightroomOutOfDate
-  : 'Changed in its source since this preview, which updates once the source hands over a new one; export prints the photo as it is now.';
 /**
  * Why print cannot use a source's original here, or undefined when it can: it is drawn from a cached preview, or only
  * its provider's preview is on this Mac (ADR 0011). Print marks such a page ORIGINAL UNAVAILABLE and is a proof only.
@@ -121,32 +96,8 @@ export function printProblem(status: SourceStatus | undefined): string | undefin
   if (status.previewOnly) return 'Only a preview of this photo is on this Mac';
   return undefined;
 }
-/** The file a source is, for a text, a file, or a photo whose locator is a file; undefined for any other photo. */
-export const sourceFile = (source: SourceEntry): SourceFile | undefined => source.kind !== 'photo' ? { path: source.path, linked: source.linked }
-  : isFileLocator(source.locator) ? { path: source.locator.path, linked: source.locator.provider === 'linked' } : undefined;
-/** A source as a file: what finding, reading, approving and watching a file needs. */
-export type FileSource = SourceFile & { key: SourceKey; kind: SourceKind; id: string };
-/** A source as a file, or undefined for a photo that is not one. */
-export const fileSourceOf = (source: SourceEntry): FileSource | undefined => {
-  const file = sourceFile(source);
-  return file && { key: source.key, kind: source.kind, id: source.id, ...file };
-};
 /** Whose storage a source is in: `package` for the book's own, `linked` for a file elsewhere, or a provider. */
 export const sourceProvider = (source: SourceEntry) => source.kind === 'photo' ? source.locator.provider : source.linked ? 'linked' : 'package';
-/**
- * How far a source reaches (ADR 0012): `book` for what the package holds, anything else for what Copy into Book can
- * take into it. A photo's is its locator kind's; a text or a file is in the book or a linked file on this Mac.
- */
-export const sourceReach = (source: SourceEntry): Reach => source.kind === 'photo' ? locatorReach(source.locator) : source.linked ? 'mac' : 'book';
-/** The folder a file source is in, for display; undefined for a photo that is not a file. */
-export const sourceFolderName = (source: SourceEntry) => sourceFile(source)?.path.split(/[\\/]/).slice(-2, -1)[0];
-/**
- * A file name as ImageFlow stores a copy under: letters, digits, combining marks, spaces, `.`, `_` and `-`; anything
- * else becomes `-`. Composed first (NFC), because macOS hands over names decomposed: `ö` as `o` and U+0308, whose
- * mark would otherwise be replaced, turning `Söng Kul.gpx` into `So-ng Kul.gpx` (beta finding F-026).
- */
-export const storedFileName = (name: string) => name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '-');
-export const sourceFolder = (kind: SourceKind) => kind === 'photo' ? 'photos' : kind === 'markdown' ? 'texts' : 'files';
 /**
  * A photo's title as the book resolves it (ADR 0011): the book's own where photos.json has the key, else its
  * provider's. A present empty title is an override that blanks the provider's.

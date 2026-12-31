@@ -46,7 +46,7 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   view?: 'content' | 'cover'; coverBoxIds?: string[]; layoutBoxes?: LayoutBoxIds;
   // Whether the canvas shows the cover (View > Show Cover); undefined when the book's format has none.
   coverShown?: boolean;
-  // The providers of the book's photos (src/source-properties.ts, bookPhotoProviders): View shows a submenu of marks
+  // The providers of the book's photos (src/source-properties.ts): View shows a submenu of marks
   // for each of them that declares any (ADR 0014).
   photoProviders?: string[];
   // False while an inline editor, the crop, an element editor or Quick Look is open, which a presentation would cover.

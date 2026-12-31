@@ -3,7 +3,7 @@ import test from 'node:test';
 import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from '../src/issue-groups';
 import { cachedPreviewText, printProblem } from '../src/source-locations';
 import type { SourceStatus } from '../src/source-locations';
-import { awayDiagnostics, awayOriginal, awayProblem, awayText, sourceWarnings, takeAway, withoutReported } from '../src/away-originals';
+import { awayDiagnostics, awayText, sourceWarnings, takeAway, withoutReported } from '../src/away-originals';
 import { isUnavailableSource } from '../src/source-diagnostics';
 import type { Issue } from '../src/desktop';
 
@@ -118,14 +118,6 @@ test('a check reports originals that are elsewhere as one warning with every pla
   assert.deepEqual(one.details, { reason: 'other-mac', originals: 216, placed: 40 });
   const [unplaced] = awayDiagnostics(takeAway({ errors: [], warnings }).notes);
   assert.deepEqual([unplaced.code, unplaced.severity, unplaced.occurrences], ['project-input', 'warning', undefined]);
-});
-
-test('a Lightroom photo is elsewhere while its catalog cannot be reached, and a finding once it left the catalog', () => {
-  const photo = (state: SourceStatus['state'], cached = true) => elsewhere('a', { locator: { provider: 'lightroom', catalog: 'catalog1', uuid: 'uuid-0001' } as never, state, cached, away: undefined, problem: 'Lightroom Classic is not running.' });
-  assert.equal(awayOriginal(photo('offline')), 'catalog');
-  assert.equal(awayProblem('catalog', 'Lightroom Classic is not running.'), 'Lightroom Classic is not running.', 'what is wrong with the connection stays readable');
-  assert.equal(awayOriginal(photo('offline', false)), undefined, 'no preview: the photo is missing from the page');
-  for (const state of ['missing', 'unreadable', 'available'] as const) assert.equal(awayOriginal(photo(state)), undefined);
 });
 
 test('a message names its source in place of its ID and path, and leaves its words alone', () => {

@@ -1,6 +1,4 @@
 import type { BookGeometry, Rect } from './desktop';
-import { resolveTarget } from './edit-targets';
-import type { TargetAnchor } from './edit-targets';
 import type { PageSide } from './project';
 import type { EditorTarget } from './editor-session';
 import type { InlineEditing } from './BookFrame';
@@ -35,16 +33,6 @@ export function presentationFor(declared: Presentation | undefined, rect: (Rect 
 /** The element of an element editor, as the book frame last measured it. */
 export const elementRect = (geometry: BookGeometry | undefined, spread: string, element: string, page?: PageSide) =>
   geometry?.boxes.find((box) => box.spread === spread && box.page === page && box.id === element && box.type === 'element');
-
-/**
- * The marked node an inline document editor is drawn over. It opens at the node its key names; afterwards it follows
- * the nearest node with the same fields (see resolveTarget), since a re-render can renumber occurrences.
- */
-export function anchoredTarget(geometry: BookGeometry | undefined, open: OpenEditor, anchor?: TargetAnchor): Target | undefined {
-  if (!geometry || open.kind !== 'document' || !open.at) return undefined;
-  const sheet = geometry.sheets.find(({ spread }) => spread === open.spread);
-  return resolveTarget(geometry.targets.filter(({ spread }) => spread === open.spread), open.at, anchor, sheet);
-}
 
 /**
  * Where an inline editor's frame goes, in the stage's coordinates, with the sheet's preview scale; undefined while

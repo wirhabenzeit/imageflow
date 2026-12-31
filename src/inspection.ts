@@ -15,7 +15,6 @@ export const makeInspectionSchema = (spread: z.ZodType<string, string>) => z.str
   .refine(({ cover, spread, page }) => cover ? spread === undefined && page === undefined : spread !== undefined,
     'Choose a spread or the cover.');
 export const inspectionSchema = makeInspectionSchema(id);
-export type InspectionRequest = z.input<typeof inspectionSchema>;
 export type ElementMeasurement = {
   spread?: string; cover?: true; id: string; kind: 'photo' | 'markdown' | 'element';
   // The page the box or element is on, when the spread is shown as page layouts (ADR 0009).

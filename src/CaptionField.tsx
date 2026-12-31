@@ -11,9 +11,6 @@ import { photoName } from './source-locations';
 // Editing a placed photo's caption where the photo is (UI-014). The caption is the photo's own, stored with it and shown
 // wherever it is placed; whether a box prints it is the template's, through a yes/no box parameter that may say so.
 
-/** What a photo box needs to edit the caption of its photo. */
-export type CaptionEditing = { edit: (change: Edit, notice?: string) => void; usage: SourceUsage };
-
 export { captionSwitch };
 
 type CaptionBoxes = { boxes: Record<string, { type?: string; parameters?: Parameters }> };

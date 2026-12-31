@@ -62,7 +62,6 @@ export const fileNameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).
  */
 export const unlocatedRoot = '/imageflow-unlocated/';
 export const unlocatedPath = (name: string) => unlocatedRoot + (fileNameOf(name).replace(/[\x00-\x1f]/g, '-') || 'original');
-export const isUnlocatedPath = (path: string) => path.startsWith(unlocatedRoot);
 
 // Both read the entry's `path`; `linked` decides whose entry it is, as it does in photos.json today.
 export const packageLocator: LocatorKind<PackageLocator> = {
@@ -161,9 +160,6 @@ export const photosLocator: LocatorKind<PhotosLocator> = {
   name: ({ name }) => name,
 };
 
-/** A photo that is a file on this Mac: the two locators the host reads in place. */
-export type FileLocator = PackageLocator | LinkedLocator;
-export const isFileLocator = (locator: Locator): locator is FileLocator => locator.provider === 'package' || locator.provider === 'linked';
 /**
  * Any locator a photos.json entry can hold. The file locators are the only ones whose fields the host reads itself;
  * every other one is opaque to it and read only by its own kind and provider.
@@ -188,8 +184,6 @@ const kindOf = (locator: Locator) => {
   if (!kind) throw new Error('This photo names no source this version of ImageFlow can read.');
   return kind;
 };
-/** The kind that reads a locator. */
-export const locatorKindOf = (locator: Locator): LocatorKind<Locator> => kindOf(locator);
 
 /** The locator of an entry, or undefined for an entry no provider of this version reads. */
 export function readLocator(entry: LocatorFields): PhotoLocator | undefined {
@@ -201,40 +195,7 @@ export function locatorOf(entry: LocatorFields): PhotoLocator {
   if (!locator) throw new Error('This photo names no source this version of ImageFlow can read.');
   return locator;
 }
-/** The file locator of an entry, or undefined for a photo that is not a file the host reads in place. */
-export const fileLocatorOf = (entry: LocatorFields): FileLocator | undefined => { const locator = readLocator(entry); return locator && isFileLocator(locator) ? locator : undefined; };
 /** Whether an entry names a file: a book whose photo index holds any other entry needs book format 4. */
 export const namesFile = (entry: LocatorFields) => typeof entry.path === 'string';
 /** A readable name of a photo without a title, from its locator; its ID when the locator offers none. */
 export const locatorName = (id: string, locator: Locator) => kindOf(locator).name(locator) || id;
-/** The reach of a locator's kind. */
-export const locatorReach = (locator: Locator): Reach => kindOf(locator).reach;
-/** The reach of an entry's source, or undefined for an entry no provider of this version reads. */
-export const entryReach = (entry: LocatorFields): Reach | undefined => { const locator = readLocator(entry); return locator && kindOf(locator).reach; };
-/** The path of a photo the book package holds, relative to the book; undefined for any other photo. */
-export const packagePath = (entry: LocatorFields) => { const locator = fileLocatorOf(entry); return locator?.provider === 'package' ? locator.path : undefined; };
-
-const without = (entry: LocatorFields, keys: readonly string[]) => Object.fromEntries(Object.entries(entry).filter(([key]) => !keys.includes(key)));
-// An entry with its locator's fields replaced by others. Only the keys the locator occupies go, so whatever else the
-// entry holds stays as it is.
-function rewritten(entry: LocatorFields, fields: (kind: LocatorKind<Locator>, locator: Locator) => Record<string, unknown>) {
-  const locator = readLocator(entry);
-  if (!locator) return entry;
-  const kind = kindOf(locator);
-  return { ...without(entry, Object.keys(kind.write(locator))), ...fields(kind, locator) };
-}
-/** An entry as the portable book-state revision counts it. */
-export const portableEntry = (entry: LocatorFields) => rewritten(entry, (kind, locator) => kind.portable(locator));
-/** An entry as a sync snapshot carries it: only a locator that reaches no further than this Mac leaves a part behind. */
-export const sharedEntry = (entry: LocatorFields) => rewritten(entry, (kind, locator) => kind.write(kind.reach === 'mac' ? kind.shared(locator) : locator));
-/** A snapshot's entry as a pull writes it, given the entry this Mac has for the photo. */
-export const adoptedEntry = (shared: LocatorFields, here: LocatorFields | undefined) => rewritten(shared, (kind, locator) => {
-  if (kind.reach !== 'mac') return kind.write(locator);
-  const mine = here && readLocator(here);
-  return kind.write(kind.adopt(locator, mine?.provider === locator.provider ? mine : undefined));
-});
-/** An entry with another locator, of any provider, in place of its own. */
-export function relocatedEntry<E extends LocatorFields>(entry: E, locator: PhotoLocator): E {
-  const own = readLocator(entry);
-  return { ...without(entry, own ? kindOf(own).fields : []), ...kindOf(locator).write(locator) } as unknown as E;
-}

@@ -1,36 +1,22 @@
-import { orderedPhotos, photoGroups, defaultPhotoView } from './photo-view';
-import type { PhotoView } from './photo-view';
 import { photoName, sourceFileName, sourcePath } from './source-locations';
 import type { SourceReference, TextReference } from './source-locations';
 import type { ProjectSummary } from './desktop';
 import { splitFrontmatter } from './frontmatter';
 import { textDialect } from './dialects';
 import type { TextDialect } from './text-dialect';
-import type { TextMetaValue } from './frontmatter';
 
-// Source helpers live outside Sources.tsx so React fast refresh can treat that file as components only.
-export const photosMime = 'application/x-imageflow-photos';
-export const photoMime = 'application/x-imageflow-photo';
-export const textMime = 'application/x-imageflow-text';
 // A parameter file dragged from the Assets tab onto a file setting: its ID, and its extension as a type of its own, so
 // a setting can tell while dragging whether it accepts the file (drag data is readable only on drop).
 export const fileMime = 'application/x-imageflow-file';
 export const fileExtensionMime = (extension: string) => fileMime + '-ext' + extension.toLowerCase();
-// Content a spread keeps outside its layout, dragged from the Inspector: `{ spread, box }` as JSON. The drag also
-// carries the photo or text ID, so dropping it on another spread places another use of the source.
-export const keptMime = 'application/x-imageflow-kept';
 export type SourceKind = 'photo' | 'text';
 export type SourceRef = { kind: SourceKind; id: string };
-// The bottom panel shows photos and texts as thumbnails, or every asset as a plain list.
-export type SourcesTab = SourceKind | 'assets';
 
 // Imported files are stored as "<id>-<name>"; show the original name.
 export const fileName = (path: SourceReference | TextReference) => sourceFileName(path);
 // A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out, and what a
 // text's dialect adds to Markdown counts as the page prints it (src/text-dialect.ts).
 const printed = (text: string, dialect: TextDialect | undefined) => dialect?.printed?.(text) ?? text;
-// A word has a letter or digit: a quote's `>` or a list's `-` is none.
-export const words = (source: string, dialect?: TextDialect) => printed(splitFrontmatter(source).body, dialect).split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
 /** A text's first heading, or its header's title, and the start of its text, for a tile; with the header's fields. */
 export function excerpt(source: string, dialect?: TextDialect) {
@@ -46,17 +32,6 @@ export function excerpt(source: string, dialect?: TextDialect) {
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]|^[-+]\s/g, '').replace(/\s+/g, ' ').trim().slice(0, 4096);
   return { heading, body: start, meta };
 }
-
-export function sourceList(summary: ProjectSummary, kind: SourceKind, view?: PhotoView) {
-  return kind === 'photo'
-    ? photoGroups(summary, orderedPhotos(summary, view), view ?? defaultPhotoView).flatMap((group) => group.ids).map((id) => ({ id, title: photoName(summary, id), path: summary.photoIndex[id].path ?? '' }))
-    : orderedTexts(Object.entries(summary.project.texts).map(([id, path]) => ({ id, title: fileName(path), path: sourcePath(path) })), view);
-}
-// By file name as Finder orders names, numbers by value; texts with the same name keep their import order.
-function orderedTexts<T extends { title: string }>(texts: T[], view?: PhotoView) {
-  return view?.textSort === 'name' ? texts.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })) : texts;
-}
-
 
 /**
  * The book's texts as choices for a Markdown box, named as the Texts list names them. Texts that share a name are told
@@ -107,16 +82,4 @@ export function sourceTitle(summary: ProjectSummary, kind: SourceKind, id: strin
   if (kind === 'photo') return photoName(summary, id);
   const source = summary.texts[id];
   return (source !== undefined ? excerpt(source, textDialect(summary.project.texts, id)).heading : undefined) ?? (summary.project.texts[id] ? fileName(summary.project.texts[id]) : id);
-}
-
-// A header value in one line: lists joined, fields of an object named.
-export function metaText(value: TextMetaValue): string {
-  if (value === null) return '—';
-  if (Array.isArray(value)) return value.map(metaText).join(', ');
-  if (typeof value === 'object') {
-    // Named places and similar records: their name, else their fields.
-    if (typeof value.name === 'string') return value.name;
-    return Object.entries(value).map(([key, field]) => key + ': ' + metaText(field)).join(', ');
-  }
-  return String(value);
 }
