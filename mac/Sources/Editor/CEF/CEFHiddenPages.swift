@@ -4,7 +4,7 @@ import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 
-extension CEFEngine: HiddenPageProviding {
+extension CEFEngine {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 @testable import ImageFlowAgentTools
 import ImageFlowAgents
-import ImageFlowBook
+@testable import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowTemplateCompiler
 import XCTest
@@ -54,6 +54,69 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertEqual(second.more["diagnosticsUnchanged"]?.value.record?["warnings"], .number(1))
         let listed = try await check(book, #"{"include":["occurrences"]}"#).get()
         XCTAssertEqual(listed.diagnostics.count, 1)
+    }
+
+    // MARK: Giving up
+
+    private func checks(_ book: Open, wait count: Int) async throws {
+        for _ in 0..<1000 where await book.agent.checks.count() != count { try await Task.sleep(for: .milliseconds(10)) }
+        let waiting = await book.agent.checks.count()
+        XCTAssertEqual(waiting, count)
+    }
+
+    private func asked(_ book: Open, _ work: @escaping @Sendable (AgentBook) async throws -> Void) -> Task<Void, Error> { Task { [agent = book.agent] in try await work(agent) } }
+
+    func testACheckThatIsGivenUpInTheLineLeavesAtOnceAndTheOthersKeepTheirPlaces() async throws {
+        let page = Self.page(), book = try await open(page), begun = RulesCall<Void>(), goOn = RulesCall<Void>()
+        page.meanwhile = {
+            begun.end(.success(()))
+            try? await goOn.answer()
+        }
+        let check = CheckBookArguments(project: book.handle), first = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+        _ = try await soon("the first check") { try? await begun.answer() }
+        // All that draws a book waits in this line.
+        let second = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+        try await checks(book, wait: 1)
+        let third = asked(book) { _ = try await $0.elements(InspectBookArguments(project: book.handle, view: .elements, offset: 0)) }
+        try await checks(book, wait: 2)
+        let last = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+        try await checks(book, wait: 3)
+        for call in [second, third] {
+            call.cancel()
+            let result = try await soon("a call that was given up") { await call.result }
+            XCTAssertTrue(result.isCancelled, "\(result)")
+        }
+        try await checks(book, wait: 1)
+        XCTAssertEqual(page.drawn.count, 0, "the first check is still held")
+        goOn.end(.success(()))
+        for call in [first, last] { _ = try await soon("a check") { await call.result }.get() }
+        XCTAssertEqual(page.drawn.count, 2)
+    }
+
+    func testGivingUpAsTheTurnComesLosesNoTurn() async throws {
+        let page = Self.page(), book = try await open(page), check = CheckBookArguments(project: book.handle)
+        for round in 0..<30 {
+            let begun = RulesCall<Void>(), goOn = RulesCall<Void>()
+            page.meanwhile = {
+                begun.end(.success(()))
+                try? await goOn.answer()
+            }
+            let first = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+            _ = try await soon("the first check") { try? await begun.answer() }
+            let second = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+            try await checks(book, wait: 1)
+            // The turn is handed on and refused at about the same time.
+            async let handed: Bool = goOn.end(.success(()))
+            for _ in 0..<round * 4 { await Task.yield() }
+            second.cancel()
+            _ = await handed
+            _ = try await soon("the first check") { await first.result }.get()
+            let result = try await soon("the second check") { await second.result }
+            if case .failure(let error) = result { XCTAssertTrue(error is CancellationError, "\(error)") }
+        }
+        page.meanwhile = nil
+        let last = asked(book) { _ = try await $0.check(check, by: Self.caller) }
+        _ = try await soon("a check after them") { await last.result }.get()
     }
 
     func testAPreviewHasItsImageOnceAndAPageNumberNeedsTheRevisionItIsOf() async throws {

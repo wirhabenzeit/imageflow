@@ -87,6 +87,101 @@ final class AgentAppsTests: XCTestCase {
         XCTAssertFalse(AgentApps.isAtLeast("2.0.0-alpha.1", "2.0.0"))
     }
 
+    // MARK: Programs that do not end
+
+    private func shell(_ script: String, timeout: TimeInterval = 20) async throws -> String { try await AgentApps.run("/bin/sh", ["-c", script], timeout: timeout) }
+    private func text(_ name: String) -> String { ((try? String(contentsOf: home.appendingPathComponent(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func isRunning(_ name: String) throws -> Bool { kill(try XCTUnwrap(pid_t(text(name))), 0) == 0 }
+
+    func testARunEndsWithItsProgramAlsoWhenAnotherKeepsItsOutput() async throws {
+        let begun = ContinuousClock.now
+        let said = try await shell("sleep 60 & echo $! > '\(home.path)/left'; echo done")
+        XCTAssertEqual(said, "done\n")
+        XCTAssertLessThan(ContinuousClock.now - begun, .seconds(15))
+        // It is not the program's end that ends it, nor ours.
+        XCTAssertTrue(try isRunning("left"))
+        kill(try XCTUnwrap(pid_t(text("left"))), SIGKILL)
+        // What is left may go on printing.
+        _ = try await shell("(sleep 0.3; echo more; echo alive > '\(home.path)/after') & echo done")
+        for _ in 0..<500 where text("after").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(text("after"), "alive")
+        do { _ = try await shell("sleep 60 & echo $! > '\(home.path)/left'; echo no; exit 3"); XCTFail("failed") } catch { XCTAssertEqual(error.localizedDescription, "no") }
+        kill(try XCTUnwrap(pid_t(text("left"))), SIGKILL)
+        let much = try await shell("head -c 3000000 /dev/zero | tr '\\0' a")
+        XCTAssertEqual(much.utf8.count, 1 << 20)
+    }
+
+    func testAProgramThatHeedsNothingIsEndedWhenItsTimeIsUp() async throws {
+        let begun = ContinuousClock.now
+        do {
+            _ = try await shell("trap '' TERM; echo $$ > '\(home.path)/pid'; echo begun; while :; do sleep 1; done", timeout: 1)
+            XCTFail("It never ends")
+        } catch { XCTAssertEqual(error.localizedDescription, "begun") }
+        XCTAssertLessThan(ContinuousClock.now - begun, .seconds(15))
+        XCTAssertFalse(try isRunning("pid"))
+    }
+
+    func testAProgramWhoseTimeIsUpHasFailedWhateverItSaysOfItself() async throws {
+        do {
+            _ = try await shell("trap 'exit 0' TERM; echo begun; while :; do sleep 0.05; done", timeout: 0.5)
+            XCTFail("Its time was up")
+        } catch {
+            // The shell may add that its `sleep` was stopped.
+            XCTAssertTrue(error.localizedDescription.hasPrefix("begun"), "\(error.localizedDescription)")
+        }
+    }
+
+    func testRunsLeaveNoPipeBehindWhileWhatTheyStartedGoesOn() async throws {
+        func pipes() -> Int {
+            let open = (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd"))?.compactMap { Int32($0) } ?? []
+            return open.count { var file = stat(); return fstat($0, &file) == 0 && file.st_mode & S_IFMT == S_IFIFO }
+        }
+        let before = pipes()
+        var left: [pid_t] = []
+        defer { for one in left { kill(one, SIGKILL) } }
+        for _ in 0..<15 {
+            let output = try await ProgramRun(lingering: 0.3).output(of: "/bin/sh", ["-c", "sleep 60 & echo $!"], [:], within: 20)
+            XCTAssertTrue(output.succeeded)
+            left.append(try XCTUnwrap(pid_t(output.text.trimmingCharacters(in: .whitespacesAndNewlines))))
+        }
+        for _ in 0..<1000 where pipes() > before { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertLessThanOrEqual(pipes(), before)
+        XCTAssertTrue(left.allSatisfy { kill($0, 0) == 0 }, "they still run")
+    }
+
+    func testWhoGivesUpDoesNotWaitForTheProgram() async throws {
+        let script = "echo $$ > '\(home.path)/pid'; exec sleep 60"
+        let run = Task { try await AgentApps.run("/bin/sh", ["-c", script], timeout: 60) }
+        for _ in 0..<1000 where text("pid").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let begun = ContinuousClock.now
+        run.cancel()
+        do { _ = try await run.value; XCTFail("given up") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertLessThan(ContinuousClock.now - begun, .seconds(10))
+        for _ in 0..<1000 where try isRunning("pid") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(try isRunning("pid"))
+        // One that was given up before starts nothing.
+        let other = "echo > '\(home.path)/started'"
+        let late = Task { withUnsafeCurrentTask { $0?.cancel() }; return try await AgentApps.run("/bin/sh", ["-c", other]) }
+        do { _ = try await late.value; XCTFail("given up") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("started").path))
+    }
+
+    /// A second end would stop the test: the continuation is a checked one. A lost one would hang it.
+    func testTheEndTheLimitAndGivingUpMeet() async throws {
+        await withTaskGroup(of: Void.self) { group in
+            for number in 0..<60 {
+                group.addTask {
+                    let run = Task { try await AgentApps.run("/bin/sh", ["-c", "sleep 0.05; echo done"], timeout: number % 3 == 0 ? 0.05 : 20) }
+                    if number % 3 == 1 { try? await Task.sleep(for: .milliseconds(40 + number)); run.cancel() }
+                    switch await run.result {
+                    case .success(let said): XCTAssertEqual(said, "done\n")
+                    case .failure(let error): XCTAssertTrue(number % 3 == 0 ? error is AgentAppFailure : number % 3 == 1 && error is CancellationError, "\(number): \(error)")
+                    }
+                }
+            }
+        }
+    }
+
     func testTheExtensionOfClaudeDesktopIsAnArchiveThatStartsTheHelper() throws {
         let file = home.appendingPathComponent("ImageFlow.mcpb"), icon = Data([1, 2, 3])
         try ClaudeExtension.archive(launch, version: "1.2.3", tools: [("list_books", "Lists them")], icon: icon).write(to: file)

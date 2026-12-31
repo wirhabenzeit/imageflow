@@ -188,7 +188,7 @@ private extension LatePicturesAppTests {
     func kept(_ book: BookWindowController) async throws -> [String] {
         let cache = PreviewCache(engine: book.engine.name), urls = book.previews.previewURLs
         guard let revision = urls.first.flatMap(RenderURL.revision), let drawn = book.editing.pages.server.book(revision) else { return [] }
-        let found = await cache.identity { try JSONSerialization.jsonObject(with: drawn.summary) as? [String: Any] ?? [:] }, identity = try XCTUnwrap(found)
+        let found = await cache.identity { @Sendable [summary = drawn.summary] in try JSONSerialization.jsonObject(with: summary) as? [String: Any] ?? [:] }, identity = try XCTUnwrap(found)
         return urls.indices.compactMap { index in RenderURL.spread(urls[index]).flatMap { cache.isValid(cache.url(index: index, spread: $0, identity: identity)) ? $0 : nil } }
     }
 }

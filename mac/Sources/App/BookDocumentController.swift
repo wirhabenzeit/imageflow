@@ -334,7 +334,9 @@ final class BookDocumentController: NSDocumentController {
             // All at once, within the time that sync may take.
             await withTaskGroup(of: Bool.self) { group in
                 for sync in open.compactMap(\.sync) { group.addTask { await sync.willClose() } }
-                return await group.reduce(false) { $0 || $1 }
+                var any = false
+                for await one in group where one { any = true }
+                return any
             }
         }
         guard isReady else {

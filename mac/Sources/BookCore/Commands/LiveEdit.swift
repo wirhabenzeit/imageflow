@@ -41,21 +41,25 @@ extension LiveBook {
     ///
     /// `originals` is what the caller knows of the originals of the photos the batch names, by photo ID.
     ///
+    /// `goesOn` is asked before each operation and before the result is put together: what it throws ends the batch, of which nothing is left.
+    ///
     /// Throws a `CommandError`, or a `DocumentError` if the book would no longer be valid.
     public func applying(_ operations: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
-                         makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
-        try applying(readOperations(operations, limit: limit), random: random, originals: originals, makeID: makeID)
+                         makeID: () -> String = { UUID().uuidString.lowercased() }, goesOn: () throws -> Void = {}) throws -> LiveEdit {
+        try applying(readOperations(operations, limit: limit), random: random, originals: originals, makeID: makeID, goesOn: goesOn)
     }
-    func applying(_ commands: [any BookCommand], random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String) throws -> LiveEdit {
+    func applying(_ commands: [any BookCommand], random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String, goesOn: () throws -> Void = {}) throws -> LiveEdit {
         var run = CommandRun(self, random: random, originals: originals)
         let relocates = commands.contains { $0 is RelocateSources }
         if relocates && !commands.allSatisfy({ $0 is RelocateSources }) { throw CommandError(invalid: "relocate_sources is no step of Undo and cannot be in a batch with other operations.") }
         for (index, command) in commands.enumerated() {
+            try goesOn()
             do { try command.run(in: &run) } catch var error as CommandError {
                 error.operationIndex = index
                 throw error
             }
         }
+        try goesOn()
         return try run.finished(relocates: relocates, makeID: makeID)
     }
 }

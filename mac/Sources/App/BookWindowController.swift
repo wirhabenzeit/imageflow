@@ -609,7 +609,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Shows the book. One that cannot be drawn, because its template does not compile, is tried again after each change.
     private func openBook() {
         opening = Task { [weak self, editing, panels] in
-            var changes = editing.session.updates.makeAsyncIterator()
+            let changes = editing.session.updates.makeAsyncIterator()
             _ = await changes.next()
             while !Task.isCancelled {
                 do {
@@ -748,7 +748,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if mode != .hidden || !isSliding { assetStrip.compact = mode == .compact }
         // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
         if mode == .hidden, let responder = bookWindow.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
-            bookWindow.makeFirstResponder(canvas)
+            _ = bookWindow.makeFirstResponder(canvas)
         }
         PanelPreferences.save("assets", mode: mode, persists: remembersPanels)
         if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }

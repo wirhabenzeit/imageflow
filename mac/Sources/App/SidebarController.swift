@@ -33,7 +33,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         super.init()
         pane.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
-            self.book.bookWindow.makeFirstResponder(self.book.canvas)
+            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
         pane.onMode = { [weak self] next in
             self?.model.isCompact = next == .compact

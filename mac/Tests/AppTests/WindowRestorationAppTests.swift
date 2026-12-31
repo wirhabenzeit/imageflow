@@ -154,11 +154,17 @@ final class WindowRestorationAppTests: AppTestCase {
 
     func testBothWaysOfAppKitAtOnceAreOneOpening() async throws {
         let folder = try starterBook(), archive = try archive(BookWindowState(book: folder, sheet: nil))
-        async let window = restore(archive), document = reopen(folder)
-        let (restored, reopened) = await (window, document)
+        // On the main actor both, where a document cannot leave.
+        let window = Task { await self.restore(archive) }
+        let document = Task {
+            let answer = await self.reopen(folder)
+            return (id: answer.document.map(ObjectIdentifier.init), error: answer.error)
+        }
+        let (restored, reopened) = await (window.value, document.value)
         XCTAssertNil(restored.error)
         XCTAssertNil(reopened.error)
-        let open = try XCTUnwrap(reopened.document as? BookDocument)
+        let open = try XCTUnwrap(controller.books.first)
+        XCTAssertEqual(reopened.id, ObjectIdentifier(open))
         XCTAssertTrue(open.book?.bookWindow === restored.window)
         XCTAssertEqual(controller.books.count, 1)
         try await ready(open)

@@ -183,24 +183,24 @@ public final class EditQueue: @unchecked Sendable {
         return now.revision
     }
 
-    /// What these operations would do to the book as it is after the edits submitted so far, by the rules that would carry them out. Changes nothing. Throws an `EditRefusal`.
+    /// What these operations would do to the book as it is after the edits submitted so far, by the rules that would carry them out. Changes nothing. Throws an `EditRefusal`, or a `CancellationError` for a caller who gave up.
     public func plan(_ operations: [EditOperation], context: @Sendable (BookSnapshot) async -> RulesContext = { _ in RulesContext() }) async throws -> (report: EditReport, book: BookSnapshot) {
         await editsSubmitted()
         let now = await session.current.snapshot
         do {
             let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: now, context: context(now))
             return (EditReport(change.reply), now)
-        } catch { throw EditRefusal(error) }
+        } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }
     }
 
-    /// `book` as it would be after these operations, which it does not get. Throws an `EditRefusal`.
+    /// `book` as it would be after these operations, which it does not get. Throws as `plan` does.
     public func draft(_ operations: [EditOperation], of book: BookSnapshot, context: RulesContext) async throws -> (report: EditReport, book: BookSnapshot) {
         do {
             let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: book, context: context)
             var documents = book.documents
             for (path, edit) in change.edits { if case .write(let contents) = edit { documents[path] = contents } else { documents[path] = nil } }
             return (EditReport(change.reply), BookSnapshot(revision: book.revision, folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources, rulesState: change.rulesState))
-        } catch { throw EditRefusal(error) }
+        } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }
     }
 
     /// What New Spread adds behind this one, in the book after the edits submitted so far. nil if nothing fits there, or the spread is gone.

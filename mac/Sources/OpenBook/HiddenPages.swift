@@ -49,7 +49,7 @@ public struct HiddenPageFailure: LocalizedError {
 /// page reaches nothing but what `load` answers and the network origins it was opened with, and stays until it is
 /// closed or a job on it ends in a timeout or a lost renderer.
 @MainActor
-public protocol HiddenPageHost: AnyObject {
+public protocol HiddenPageHost: AnyObject, Sendable {
     /// The only folder a page is printed into.
     var printFolder: String? { get set }
     /// The sites that the open book may reach now, for pages of one. What is taken from them is closed to every page at once, also to one that is still being closed.
@@ -74,7 +74,7 @@ public protocol HiddenPageHost: AnyObject {
 /// A hidden page of the app's own: it is sent from one document to the next and pictured. A job that does not end
 /// within its time closes the page, as does a cancelled one; nothing can be asked of it then.
 @MainActor
-public protocol HiddenView: AnyObject {
+public protocol HiddenView: AnyObject, Sendable {
     var isGone: Bool { get }
     /// Waits for the document the page was last sent to. Throws why it will not arrive.
     func loaded(timeout: Duration) async throws
@@ -100,7 +100,7 @@ extension HiddenView {
 
 /// An editor engine that can host hidden pages.
 @MainActor
-public protocol HiddenPageProviding {
+public protocol HiddenPageProviding: Sendable {
     func makeHiddenPages() -> HiddenPageHost
     /// Where the previews of a book are drawn, if that is another engine than the one for its template, its checks and its print. Nil: there is one engine for all.
     func makePreviewPages() -> HiddenPageHost?

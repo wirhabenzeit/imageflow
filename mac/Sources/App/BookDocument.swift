@@ -15,7 +15,7 @@ import ImageFlowUI
 struct DocumentSetup {
     let engine: any EditorEngine
     let options: LaunchOptions
-    let locations: (URL) -> BookLocations
+    let locations: @Sendable (URL) -> BookLocations
     /// The books are disposable copies.
     let areCopies: Bool
     /// Apple Photos, Lightroom Classic and the previews, one set for all books.
@@ -296,14 +296,14 @@ final class BookDocument: NSDocument {
     // MARK: - Another program
 
     override func presentedItemDidChange() { look() }
-    /// `NSDocument` does not implement it: `super` raises.
-    override func presentedSubitemDidChange(at url: URL) { look() }
+    /// `NSDocument` does not implement it: `super` raises. Nor does it say that this one too is called on another thread: without `nonisolated` it would belong to the main actor, and stop the app there.
+    nonisolated override func presentedSubitemDidChange(at url: URL) { look() }
     private nonisolated func look() {
         guard let session else { return }
         Task { await session.checkOutside() }
     }
     /// A program is about to read or write the folder and gets what is shown. AppKit would find no edits to save. An error refuses that program: only where the disk lacks an edit.
-    override func savePresentedItemChanges(completionHandler: @escaping (Error?) -> Void) {
+    override func savePresentedItemChanges(completionHandler: @escaping @Sendable (Error?) -> Void) {
         guard let session else { return completionHandler(nil) }
         Task {
             do { _ = try await session.save(within: 5); completionHandler(nil) } catch BookError.closed, BookError.readOnly {
@@ -316,7 +316,7 @@ final class BookDocument: NSDocument {
     override func relinquishPresentedItem(toReader reader: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) { reader(nil) }
     override func relinquishPresentedItem(toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) { writer { self.look() } }
     /// AppKit would close the document. The session keeps the book in memory and waits for its folder.
-    override func accommodatePresentedItemDeletion(completionHandler: @escaping (Error?) -> Void) {
+    override func accommodatePresentedItemDeletion(completionHandler: @escaping @Sendable (Error?) -> Void) {
         completionHandler(nil)
         look()
     }

@@ -159,7 +159,7 @@ extension BookWindowController {
         guard canPresent, sidebar.state?.ids.contains(sheet) == true,
               let screen = bookWindow.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
-        bookWindow.makeFirstResponder(nil)
+        _ = bookWindow.makeFirstResponder(nil)
         bookPresentation = BookPresentation(editing, engine: engine, from: sheet, title: "Presentation — " + bookWindow.title, on: screen) { [weak self] in self?.presentationEnded($0, $1) }
         return bookPresentation != nil
     }
@@ -171,7 +171,7 @@ extension BookWindowController {
         if let problem { report(problem) }
         if let index = sidebar.state?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
         bookWindow.makeKeyAndOrderFront(nil)
-        bookWindow.makeFirstResponder(canvas.document)
+        _ = bookWindow.makeFirstResponder(canvas.document)
     }
 
     /// ⇧W and ⌥⇧W, where no text takes them.
