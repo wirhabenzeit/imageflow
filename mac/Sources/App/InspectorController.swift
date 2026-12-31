@@ -104,17 +104,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// The width the pane takes of the window: none while hidden.
     var occupiedWidth: CGFloat { side.occupiedWidth }
     func setMode(_ next: PanelMode) { side.set(next) }
-    func restoreMode() { side.restore() }
+    func show(_ mode: PanelMode, width: Double?) { side.show(mode, width: width) }
     @objc func toggle() { side.toggle() }
 
     @objc func chooseMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
+        guard let mode = sender.representedObject as? PanelMode else { return }
         side.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseInspectorModeAction(_:)) {
-            menuItem.state = menuItem.representedObject as? String == mode.rawValue ? .on : .off
+            menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
         }
         if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleInspectorAction(_:)) {
             menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector"
@@ -326,10 +326,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// A layout chosen in a sidebar row's Change Layout menu: the switch a picker tile click makes, for that row's
     /// sheet rather than the one the picker shows. A split sheet's menu names its left page.
-    func perform(definition: String, sheet: Int) {
-        guard let state = book.sidebar.state, state.ids.indices.contains(sheet) else { return }
-        change(.layout(definition: definition), spread: state.ids[sheet], page: nil)
-    }
+    func perform(definition: String, sheet: String) { change(.layout(definition: definition), spread: sheet, page: nil) }
 
     /// A family axis changed in the parameter inspector: the same layout switch, named by the inspector's own
     /// state, so it works before the picker's state has arrived.

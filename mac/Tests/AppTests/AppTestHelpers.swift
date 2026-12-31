@@ -5,6 +5,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowUI
 import XCTest
 
 /// A test in the app. It has a folder of its own among the disposable copies (`--copies` of the test plan), and leaves the app as it was: without books, sheets and windows.
@@ -139,7 +140,7 @@ class AppTestCase: XCTestCase {
     func ready(_ document: BookDocument) async throws -> (document: BookDocument, book: BookWindowController) {
         let book = try XCTUnwrap(document.book)
         // Its photos and texts come after its sheets.
-        try await wait(for: "the book can be edited", within: 60) { book.canRun("add") && book.assets != nil }
+        try await wait(for: "the book can be edited", within: 60) { book.allows(.newSpread) && book.assets != nil }
         return (document, book)
     }
     /// As ⌘W does.
@@ -261,5 +262,12 @@ final class Answers {
             }
         }, body)
     }
+}
+
+/// What the sidebar tells the window, for the sheet at this place of the book.
+extension BookWindowController {
+    private func sheet(at index: Int) -> String { sidebar.state.flatMap { $0.ids.indices.contains(index) ? $0.ids[index] : nil } ?? "none" }
+    func choose(_ index: Int) { sidebar.model.onSelect?(sheet(at: index)) }
+    func ask(_ command: SpreadCommand, _ index: Int) { sidebar.model.onCommand?(command, sidebar.state?.ids.isEmpty == true ? [] : [sheet(at: index)]) }
 }
 #endif

@@ -45,7 +45,7 @@ final class BookMenusAppTests: AppTestCase {
         func ids() -> [String] { book.sidebar.state?.ids ?? [] }
         func choose(_ title: String, _ what: String, _ isSo: () -> Bool) async throws {
             try bar.choose("Book", title)
-            try await wait(for: what) { isSo() && book.canRun("add") }
+            try await wait(for: what) { isSo() && book.allows(.newSpread) }
         }
         try await wait(for: "the sheets on the canvas") { book.canvas.document.sheetFrames.count > 2 }
         book.goToSheet(0)

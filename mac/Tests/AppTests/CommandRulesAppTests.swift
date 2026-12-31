@@ -91,7 +91,7 @@ final class CommandRulesAppTests: AppTestCase {
         try await offers(false, false, one.book)
         try await offers(false, false, two.book)
         let before = ids(one.book)
-        one.book.sidebar.perform("duplicate", sheet: 2)
+        one.book.ask(.duplicate, 2)
         try await wait(for: "the copy") { self.ids(one.book).count == before.count + 1 }
         try await offers(true, false, one.book)
         try await offers(false, false, two.book)
@@ -117,28 +117,80 @@ final class CommandRulesAppTests: AppTestCase {
 
     // MARK: Spreads
 
-    func testTheMenuBarAndTheRulesAgreeAndASpreadIsAskedAgain() async throws {
-        let (document, book) = try await open(starterBook()), all = ["add", "duplicate", "delete", "up", "down", "start", "end", "swap"]
+    func testTheMenuBarTheSidebarAndTheRulesAgreeAndASpreadIsAskedAgain() async throws {
+        let (document, book) = try await open(starterBook())
         try await sheetsShown(book)
-        func agree(_ what: String) throws { for op in all { XCTAssertEqual(book.canRun(op), book.allows(try XCTUnwrap(SpreadCommand(op))), what + ": " + op) } }
         let sheets = ids(book)
         for sheet in [0, 1, 2, sheets.count - 1] {
             book.goToSheet(sheet)
-            try agree(sheets[sheet])
+            try agree(book, sheets[sheet])
         }
         XCTAssertEqual(sheets[0], ".cover")
         let number = await document.session.current.number
-        for op in all where op != "add" { book.sidebar.perform(op, sheet: 0) }
-        book.sidebar.perform("move", sheet: 2, target: 0)
-        book.sidebar.perform("delete", sheet: sheets.count)
+        for command in Self.commands where command != .newSpread { book.sidebar.perform(command, on: [".cover"]) }
+        book.sidebar.perform(.move(after: nil), on: [sheets[2]])
+        book.sidebar.perform(.move(after: "gone"), on: [sheets[2]])
         // As from a menu that was opened while the book had this spread.
-        book.sidebar.model.onGroupAction?("delete", [sheets[2], "gone"])
-        book.sidebar.model.onChangeLayout?(2, "no-such-layout")
+        book.sidebar.perform(.delete, on: ["gone"])
+        book.sidebar.model.onCommand?(.delete, [sheets[2], "gone"])
+        book.sidebar.model.onCommand?(.chooseLayout("no-such-layout"), [sheets[2]])
         await document.editing.whenDone()
         let after = await document.session.current.number
         XCTAssertEqual(after, number)
         XCTAssertEqual(ids(book), sheets)
         XCTAssertEqual(document.editing.refusals.count, 0, "Nothing reached the book: " + document.editing.refusals.words)
+    }
+
+    /// Another window, a sync or an agent orders the sheets anew or deletes one, while several are selected and a menu is open.
+    func testTheMenusStayWithTheirSpreadsInAnotherOrderAndWithoutOne() async throws {
+        let (document, book) = try await open(starterBook()), list = book.sidebar.sheets
+        try await sheetsShown(book)
+        let before = ids(book), place = { (id: String) in try XCTUnwrap(self.ids(book).firstIndex(of: id), id) }
+        book.goToSheet(try place("coast"))
+        list.click(try place("details"), .toggles)
+        try agree(book, "both")
+        XCTAssertEqual(book.workspace.sheets(for: .delete), before.filter(["coast", "details"].contains))
+        XCTAssertEqual(book.workspace.sheets(for: .newSpread), ["details"])
+
+        let opened = try XCTUnwrap(book.sidebar.list.contextMenu(forRow: try place("coast")))
+        book.editing.begin { await book.editing.edit([.moveSpread("details", after: "title")], label: "Moved elsewhere", basedOn: book.shownSheets?.revision, ifStale: .apply) }
+        try await wait(for: "the other order") { self.ids(book) != before }
+        let after = ids(book)
+        XCTAssertEqual(book.workspace.sheets(for: .delete), after.filter(["coast", "details"].contains), "In the order of the book now")
+        try agree(book, "both in another order")
+
+        // The menu that was open is still about these two.
+        let item = try XCTUnwrap(opened.items.last { $0.title.hasPrefix("Delete") })
+        XCTAssertEqual(item.title, "Delete 2 Spreads")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        try await wait(for: "both are gone") { self.ids(book) == after.filter { !["coast", "details"].contains($0) } }
+        XCTAssertFalse(list.isGroup)
+        try agree(book, "without them")
+
+        // And once more it finds none of them, and takes no other.
+        let number = await document.session.current.number
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        await document.editing.whenDone()
+        let last = await document.session.current.number
+        XCTAssertEqual(last, number)
+    }
+
+    private static let commands: [SpreadCommand] = [.newSpread, .duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages]
+    /// The Book menu, the buttons above the list and the menu of the selected sheet offer the same.
+    private func agree(_ book: BookWindowController, _ what: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let header = book.sidebar.model.header
+        for command in Self.commands {
+            let item = NSMenuItem(title: "", action: #selector(BookWindowController.runSpreadCommand(_:)), keyEquivalent: "")
+            item.representedObject = command
+            XCTAssertEqual(book.validateMenuItem(item), book.allows(command), "\(what): \(command)", file: file, line: line)
+        }
+        for action in SidebarHeaderModel.Action.allCases { XCTAssertEqual(header.allows(action), book.allows(action.command), "\(what): \(action)", file: file, line: line) }
+        guard let row = book.sidebar.sheets.currentIndex, let menu = book.sidebar.list.contextMenu(forRow: row) else { return }
+        let several = book.workspace.sheets(for: .delete).count
+        for (title, command) in [("New Spread", .newSpread), (SpreadCommandRules.title("Duplicate", for: several), .duplicate), ("Move Up", .moveUp), ("Move Down", .moveDown),
+                                 ("Move to Start", .moveToStart), ("Move to End", .moveToEnd), (SpreadCommandRules.title("Delete", for: several), .delete)] as [(String, SpreadCommand)] {
+            XCTAssertEqual(menu.items.first { $0.title == title }?.isEnabled, book.allows(command), "\(what): \(title)", file: file, line: line)
+        }
     }
 
     // MARK: Assets
@@ -281,7 +333,7 @@ private extension CommandRulesAppTests {
     }
     func select(_ id: String, _ book: BookWindowController) async throws {
         try await sheetsShown(book)
-        book.sidebar.model.onSelect?(try XCTUnwrap(ids(book).firstIndex(of: id), id))
+        book.choose(try XCTUnwrap(ids(book).firstIndex(of: id), id))
         try await wait(for: id + " in the page", within: 60) {
             book.editorShowsSheet && book.pending == nil && book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id
         }

@@ -8,18 +8,11 @@ import ImageFlowUI
 @MainActor
 final class CanvasController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
-    /// The canvas's layout and the books whose cover is hidden, across launches; neither is read nor written by checks.
-    private static var layout: (grid: Bool, columns: Int) {
-        get { (PanelPreferences.flag("canvas.grid"), (1...4).first { PanelPreferences.flag("canvas.columns.\($0)") } ?? 2) }
-        set {
-            PanelPreferences.setFlag("canvas.grid", newValue.grid)
-            for count in 1...4 { PanelPreferences.setFlag("canvas.columns.\(count)", count == newValue.columns) }
-        }
-    }
-    private(set) var isGrid: Bool, columns: Int
+    var isGrid: Bool { book.workspace.canvasLayout.isGrid }
+    var columns: Int { book.workspace.canvasLayout.columns }
     private(set) var showsCover = true
-    /// The book whose choice about the cover was read.
-    private var coverRead: String?
+    /// Whether the cover is hidden is remembered for the book, for its next window. nil until the book is open.
+    private var coverIsHidden: BookFlag?
     private var coverLabel: String?
     private var shownRequested = -1
     private var places: [UUID: SheetPlaces] = [:]
@@ -29,7 +22,6 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     init(book: BookWindowController) {
         self.book = book
-        (isGrid, columns) = Self.layout
         super.init()
     }
 
@@ -104,7 +96,6 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         let captions = ids.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element]) }
         document.captions = captions
         document.coverIndex = ids.firstIndex(of: ".cover")
-        readCover()
         // A cover that is chosen is shown, as in the Electron app.
         if shownRequested != book.requested {
             shownRequested = book.requested
@@ -115,20 +106,18 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     // MARK: - Cover and layout
 
-    private var bookKey: String? { book.folderOfDocument?.path }
-
-    private func readCover() {
-        guard let key = bookKey, coverRead != key else { return }
-        coverRead = key
-        let flag = "canvas.hiddenCover." + key
-        showsCover = !PanelPreferences.flag(flag)
+    /// The book is known now, and none of its sheets is on show yet.
+    func bookOpened(id: String?, folder: URL) {
+        let flag = BookFlag("canvas.hiddenCover", book: id, folder: folder.path)
+        flag.adopt()
+        (coverIsHidden, showsCover) = (flag, !flag.value)
     }
 
     private var hasCover: Bool { canvas.document.coverIndex != nil }
 
     private func setCover(shown: Bool) {
         showsCover = shown
-        if let bookKey { PanelPreferences.setFlag("canvas.hiddenCover." + bookKey, !shown) }
+        coverIsHidden?.set(!shown)
         apply()
     }
 
@@ -165,10 +154,13 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     @objc func chooseGrid(_ sender: Any?) { setLayout(grid: true, columns: columns) }
     @objc func chooseColumns(_ sender: NSMenuItem) { setLayout(grid: true, columns: sender.tag) }
 
-    func setLayout(grid: Bool, columns: Int) {
-        (isGrid, self.columns) = (grid, min(max(columns, 1), 4))
-        Self.layout = (isGrid, self.columns)
+    func show(_ layout: CanvasLayout) {
+        book.workspace.canvasLayout = layout
         apply()
+    }
+    func setLayout(grid: Bool, columns: Int) {
+        show(CanvasLayout(isGrid: grid, columns: columns))
+        book.layoutChanged()
         canvas.document.scrollToVisible(canvas.document.sheetFrames.indices.contains(book.requested) ? canvas.document.sheetFrames[book.requested] : .zero)
     }
 

@@ -69,7 +69,7 @@ class DrawnBookTestCase: AppTestCase {
     /// Selects a sheet as a click in the sidebar does, and waits until the Inspector is about it.
     func select(_ id: String, in book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         let index = try XCTUnwrap(ids(book).firstIndex(of: id), "No sheet " + id, file: file, line: line)
-        book.sidebar.model.onSelect?(index)
+        book.choose(index)
         try await wait(for: "the Inspector of " + id, within: 60, file: file, line: line) {
             book.requested == index && isLive(book) && book.inspector.layoutPicker.state.spreadId == id && book.inspector.sections.parameters.state.spreadId == id && !book.inspector.sections.parameters.state.isHeld
         }
@@ -166,26 +166,28 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         showAll(book)
         book.sidebar.setMode(.compact)
         let before = modes(book)
-        XCTAssertFalse(book.isFocusMode)
+        XCTAssertFalse(book.workspace.isFocusMode)
 
         book.toggleFocusMode()
-        try await wait(for: "Focus Mode") { book.isFocusMode }
+        try await wait(for: "Focus Mode") { book.workspace.isFocusMode }
         XCTAssertEqual(modes(book), [.hidden, .hidden, .hidden])
-        XCTAssertFalse(book.remembersPanels, "The next book does not open without panels")
+        XCTAssertEqual(book.workspace.layout.modes, PanelModes(sidebar: .compact), "What is kept of the window")
+        XCTAssertEqual(PanelPreferences.noted?.modes, PanelModes(sidebar: .compact), "The next book does not open without panels")
         book.toggleFocusMode()
         try await wait(for: "the panels of before") { modes(book) == before }
-        XCTAssertFalse(book.isFocusMode)
-        XCTAssertTrue(book.remembersPanels)
+        XCTAssertFalse(book.workspace.isFocusMode)
+        XCTAssertNil(book.workspace.modesBeforeFocus)
 
         // One panel that comes back ends it: the next time all three are hidden again, and that one is what comes back.
         book.toggleFocusMode()
-        try await wait(for: "Focus Mode again") { book.isFocusMode }
+        try await wait(for: "Focus Mode again") { book.workspace.isFocusMode }
         book.inspector.setMode(.expanded)
-        try await wait(for: "the end of Focus Mode") { book.focusRestore == nil }
-        XCTAssertFalse(book.isFocusMode)
+        try await wait(for: "the end of Focus Mode") { book.workspace.modesBeforeFocus == nil }
+        XCTAssertFalse(book.workspace.isFocusMode)
         XCTAssertEqual(modes(book), [.hidden, .hidden, .expanded])
+        XCTAssertEqual(PanelPreferences.noted?.modes, PanelModes(sidebar: .hidden, assets: .hidden))
         book.toggleFocusMode()
-        try await wait(for: "Focus Mode a third time") { book.isFocusMode }
+        try await wait(for: "Focus Mode a third time") { book.workspace.isFocusMode }
         book.toggleFocusMode()
         try await wait(for: "only the Inspector") { modes(book) == [.hidden, .hidden, .expanded] }
     }
@@ -207,7 +209,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         XCTAssertEqual(picker.state.spreadId, "coast")
         XCTAssertNotEqual(picker.state.previewKey, before.previewKey)
         try await drawn(book)
-        book.sidebar.model.onHistory?("undo")
+        book.bookWindow.undoBook(nil)
         try await wait(for: "Undo") { picker.state.current == "opener" }
         try await wait(for: "the tiles of before") { picker.state.previewKey == before.previewKey && picker.renderedTileCount == picker.state.choices.count }
     }
@@ -232,7 +234,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         try await wait(for: "the picker follows") { picker.state.previewKey != key }
         try await set("lined", .bool(true))
         XCTAssertEqual(form.visibleFieldKeys, ["mode", "opened", "season", "track", "tint", "steps", "lined", "stops"])
-        for _ in 0..<2 { book.sidebar.model.onHistory?("undo") }
+        for _ in 0..<2 { book.bookWindow.undoBook(nil) }
         try await wait(for: "Undo of both") { form.visibleFieldKeys == ["mode"] }
         try await wait(for: "the same book has the same tiles") { picker.state.previewKey == key }
 
@@ -302,19 +304,19 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
             let now = pictures()
             // The live sheet leaves its picture as it leaves the page.
             for (id, picture) in now where id != sheet { if let old = before.pictures[id] { XCTAssertEqual(picture, old, what + ": " + id) } }
-            list.onHistory?("undo")
+            book.bookWindow.undoBook(nil)
             try await wait(for: "Undo of " + what, within: 10) { ids(book) == before.ids && names() == before.names && layouts() == before.layouts }
         }
         let state = try XCTUnwrap(book.sidebar.state), kinds = layouts()
-        try await step("add", on: "coast", { list.onAction?("add", $0) }) { ids(book).count == $0.count + 1 && state.book.map { $0.spreads + 1 } == book.sidebar.state?.book?.spreads }
-        try await step("duplicate", on: "coast", { list.onAction?("duplicate", $0) }) { ids(book).count == $0.count + 1 }
-        try await step("delete", on: "coast", { list.onAction?("delete", $0) }) { ids(book).count == $0.count - 1 && !ids(book).contains("coast") }
+        try await step("add", on: "coast", { book.ask(.newSpread, $0) }) { ids(book).count == $0.count + 1 && state.book.map { $0.spreads + 1 } == book.sidebar.state?.book?.spreads }
+        try await step("duplicate", on: "coast", { book.ask(.duplicate, $0) }) { ids(book).count == $0.count + 1 }
+        try await step("delete", on: "coast", { book.ask(.delete, $0) }) { ids(book).count == $0.count - 1 && !ids(book).contains("coast") }
         let from = try XCTUnwrap(state.movable.indices.first { state.movable[$0] && $0 + 1 < state.movable.count && state.movable[$0 + 1] }), moved = state.ids[from]
-        try await step("move", on: moved, { list.onMove?($0, $0 + 1) }) { _ in ids(book)[from + 1] == moved && book.requested == from + 1 }
+        try await step("move", on: moved, { book.ask(.moveDown, $0) }) { _ in ids(book)[from + 1] == moved && book.requested == from + 1 }
         let pair = try XCTUnwrap(state.swappable.firstIndex(of: true))
-        try await step("swap", on: state.ids[pair], { list.onSwap?($0) }) { _ in layouts()[pair] != kinds[pair] }
+        try await step("swap", on: state.ids[pair], { book.ask(.swapPages, $0) }) { _ in layouts()[pair] != kinds[pair] }
         let coast = try XCTUnwrap(state.ids.firstIndex(of: "coast"))
-        try await step("change of the layout", on: "coast", { list.onChangeLayout?($0, "panorama") }) { _ in layouts()[coast] == "panorama" }
+        try await step("change of the layout", on: "coast", { book.ask(.chooseLayout("panorama"), $0) }) { _ in layouts()[coast] == "panorama" }
         try await drawn(book)
         XCTAssertEqual(ids(book), state.ids)
     }
@@ -325,7 +327,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         let folder = try starterBook()
         var (document, book) = try await open(folder)
         try await drawn(book)
-        book.sidebar.model.onAction?("delete", ids(book).count - 2)
+        book.ask(.delete, ids(book).count - 2)
         let count = ids(book).count
         try await wait(for: "one spread less") { ids(book).count == count - 1 }
         try await drawn(book)

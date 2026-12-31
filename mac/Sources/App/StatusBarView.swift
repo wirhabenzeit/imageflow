@@ -114,7 +114,6 @@ final class StatusBarView: NSView {
         let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
 
-        if chrome.isFocusMode != book.isFocusMode { chrome.isFocusMode = book.isFocusMode }
         if chrome.isBusy != busy { chrome.isBusy = busy }
         let activeTask = task.map {
             BookChromeState.TaskProgress(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true)

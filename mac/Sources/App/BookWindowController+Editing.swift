@@ -270,7 +270,7 @@ extension BookWindowController {
     /// The book is drawn for the first time in this window.
     func showFirst(_ sheets: ShownSheets?) {
         shownSheets = sheets
-        sidebar.accept(sheets?.state ?? SidebarState(ids: [], movable: [], swappable: [], canUndo: false, canRedo: false))
+        sidebar.accept(sheets?.state ?? SidebarState(ids: [], movable: [], swappable: []))
         followPage()
         findPreviews()
         currentRevision = panels.drawing?.id
@@ -388,25 +388,22 @@ extension BookWindowController {
         QuietChecks.beep()
     }
 
-    /// What the sidebar and the toolbar ask for, by the names they have for it.
-    func edit(_ op: String, sheet: Int, target: Int) {
+    /// A command that the book takes for these sheets (`SidebarController.perform`).
+    func edit(_ command: SpreadCommand, _ sheets: [String]) {
         guard let state = sidebar.state else { return }
-        switch op {
-        case "undo": return editing.undo(for: observation)
-        case "redo": return editing.redo(for: observation)
         // As the Electron editor's New Spread does.
-        case "add" where state.isWithoutSpreads: return startBook { $0.layouts.first.map { ([$0.operation], "Added " + $0.label) } }
-        default: break
-        }
-        // A book without sheets has nothing else to edit.
-        guard state.ids.indices.contains(sheet), state.ids.indices.contains(target) else { return }
-        switch op {
-        case "move": move(sheet, to: target, state)
+        if command == .newSpread, state.isWithoutSpreads { return startBook { $0.layouts.first.map { ([$0.operation], "Added " + $0.label) } } }
+        if sheets.count > 1 { return editTogether(command, sheets) }
+        guard let sheet = sheets.first, let place = state.ids.firstIndex(of: sheet) else { return }
+        switch command {
+        case .move(let other): move(sheet, after: other, state)
+        case .moveUp: move(sheet, to: place - 1, state)
+        case .moveDown: move(sheet, to: place + 1, state)
         // The first and the last spread may have to stay where they are.
-        case "start": move(sheet, to: state.movable.firstIndex(of: true) ?? sheet, state)
-        case "end": move(sheet, to: state.movable.lastIndex(of: true) ?? sheet, state)
-        case "add", "duplicate", "delete", "swap": change(op, state.ids[sheet])
-        default: refuseUnsupported()
+        case .moveToStart: move(sheet, to: state.movable.firstIndex(of: true) ?? place, state)
+        case .moveToEnd: move(sheet, to: state.movable.lastIndex(of: true) ?? place, state)
+        case .newSpread, .duplicate, .delete, .swapPages: change(command, sheet)
+        case .chooseLayout, .toggleCover: refuseUnsupported()
         }
     }
     /// Shows what an empty book can start with, in place of its sheets or below its cover, as long as it has no spreads.
@@ -441,19 +438,19 @@ extension BookWindowController {
     }
 
     /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
-    private func change(_ op: String, _ id: String) {
+    private func change(_ command: SpreadCommand, _ id: String) {
         guard id != coverID.text else { return QuietChecks.beep() }
         let spread = ExactString(id), shown = shownSheets?.revision
         // What is typed for the spread goes with its copy.
         inspector.commitPending()
-        let standIn = op == "swap" ? showSwapped(id) : nil
+        let standIn = command == .swapPages ? showSwapped(id) : nil
         begin { [self] in
-            switch op {
-            case "add":
+            switch command {
+            case .newSpread:
                 guard let operation = try? await editing.queue.newSpread(behind: spread) else { return editing.refuse("No layout of this book fits after this spread.") }
                 await editing.editSheets([operation], label: "Spread added", basedOn: shown, ifStale: .apply)
-            case "duplicate": await editing.editSheets([.duplicateSpread(spread)], label: "Spread duplicated", basedOn: shown, ifStale: .apply)
-            case "delete": await editing.editSheets([.removeSpread(spread)], label: "Spread deleted", basedOn: shown, ifStale: .apply)
+            case .duplicate: await editing.editSheets([.duplicateSpread(spread)], label: "Spread duplicated", basedOn: shown, ifStale: .apply)
+            case .delete: await editing.editSheets([.removeSpread(spread)], label: "Spread deleted", basedOn: shown, ifStale: .apply)
             default:
                 let isSwapped = await editing.edit([.swapPages(spread)], label: "Pages swapped", basedOn: shown, ifStale: .apply)
                 self.pagesSwapped(standIn, isSwapped ? editing.lastApplied : nil)
@@ -461,32 +458,33 @@ extension BookWindowController {
         }
     }
     /// The same for several selected spreads, as one step of Undo.
-    func editGroup(_ op: String, _ ids: [String]) {
-        guard acceptsEdits else { return QuietChecks.beep() }
+    private func editTogether(_ command: SpreadCommand, _ ids: [String]) {
         let spreads = ids.map { ExactString($0) }, shown = shownSheets?.revision, count = "\(ids.count) spreads "
         inspector.commitPending()
         begin { [self] in
-            switch op {
-            case "delete": await editing.editSheets(spreads.map { .removeSpread($0) }, label: count + "deleted", basedOn: shown, ifStale: .apply)
-            case "duplicate":
+            switch command {
+            case .delete: await editing.editSheets(spreads.map { .removeSpread($0) }, label: count + "deleted", basedOn: shown, ifStale: .apply)
+            case .duplicate:
                 sidebar.model.selectsNewSheets = true
                 if await editing.editSheets(spreads.map { .duplicateSpread($0) }, label: count + "duplicated", basedOn: shown, ifStale: .apply) { return }
                 sidebar.model.selectsNewSheets = false
             default:
+                guard let direction = SpreadDirection(command) else { return refuseUnsupported() }
                 // The canvas goes along with the sheet on show. Left behind, it would show whatever now stands there.
                 if let ids = sidebar.state?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }
-                if await editing.edit([.moveSpreads(spreads, to: op)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
+                if await editing.edit([.moveSpreads(spreads, to: direction)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
                 sheetToSelect = nil
             }
         }
     }
-    private func move(_ sheet: Int, to target: Int, _ state: SidebarState) {
-        guard sheet != target else { return sidebar.sync() }
-        let id = state.ids[sheet]
-        var others = state.ids
-        others.remove(at: sheet)
-        let previous = target > 0 ? others[target - 1] : nil
-        guard id != coverID.text, !(target == 0 && state.ids.first == coverID.text) else { return refuseUnsupported() }
+    private func move(_ sheet: String, to target: Int, _ state: SidebarState) {
+        let others = state.ids.filter { $0 != sheet }
+        guard target == 0 || others.indices.contains(target - 1) else { return sidebar.sync() }
+        move(sheet, after: target > 0 ? others[target - 1] : nil, state)
+    }
+    private func move(_ id: String, after previous: String?, _ state: SidebarState) {
+        guard previous != state.ids.firstIndex(of: id).flatMap({ $0 > 0 ? state.ids[$0 - 1] : nil }) else { return sidebar.sync() }
+        guard id != coverID.text, !(previous == nil && state.ids.first == coverID.text) else { return refuseUnsupported() }
         sheetToSelect = id
         let shown = shownSheets?.revision
         begin { [self] in
@@ -528,4 +526,16 @@ extension BookWindowController {
     /// Enters what is being typed, as an export and the Book check need. Otherwise says why not, which the user has been told.
     /// A job that nobody asked for leaves the page alone: the user may have opened an editor there a moment ago, which would close under their hands.
     func settleForJob(isAskedFor: Bool = true) async -> String? { await settle(endsPage: isAskedFor) }
+}
+
+private extension SpreadDirection {
+    init?(_ command: SpreadCommand) {
+        switch command {
+        case .moveUp: self = .up
+        case .moveDown: self = .down
+        case .moveToStart: self = .start
+        case .moveToEnd: self = .end
+        default: return nil
+        }
+    }
 }

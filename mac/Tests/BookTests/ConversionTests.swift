@@ -288,11 +288,12 @@ final class ConversionTests: BookTestCase {
 
     /// The two files come one after the other, and the first alone is no book.
     func testTheConvertedBookThatComesInTwoHalvesKeepsItsFiles() async throws {
-        let new = try converted(legacy()), files = [("project.json", new.project), ("photos.json", new.photos)]
-        for (round, order) in [files, files.reversed()].enumerated() {
+        for round in 0...1 {
             if round > 0 { try FileManager.default.removeItem(at: locations.books) }
             let (folder, _) = try await makeLegacy("Halves \(round).imageflow"), session = try await open(folder, rules: Rules(isStrict: true))
-            for (at, file) in order.enumerated() {
+            // Of this book: the legacy files have the ID of the one made last.
+            let new = try converted(legacy()), files = [("project.json", new.project), ("photos.json", new.photos)]
+            for (at, file) in (round == 0 ? files : files.reversed()).enumerated() {
                 try file.1.write(to: folder.appendingPathComponent(file.0))
                 await session.checkOutside()
                 let format = await session.bookFormat

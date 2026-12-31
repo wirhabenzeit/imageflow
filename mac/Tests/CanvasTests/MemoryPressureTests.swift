@@ -88,18 +88,3 @@ final class PreviewWritesTests: XCTestCase {
         XCTAssertFalse(writes.isCaptured(live))
     }
 }
-
-/// Focus Mode in one window hides its panels, and the other windows go on remembering theirs.
-@MainActor
-final class PanelPersistenceTests: XCTestCase {
-    func testOnlyAWindowThatPersistsIsRemembered() {
-        let panel = "test-" + UUID().uuidString
-        defer { for key in ["mode", "size"] { UserDefaults.standard.removeObject(forKey: "panels.\(panel).\(key)") } }
-        PanelPreferences.save(panel, mode: .compact, size: 200, persists: true)
-        PanelPreferences.save(panel, mode: .hidden, size: 300, persists: false)
-        XCTAssertEqual(PanelPreferences.mode(panel), .compact)
-        XCTAssertEqual(PanelPreferences.size(panel), 200)
-        PanelPreferences.save(panel, mode: .expanded, persists: true)
-        XCTAssertEqual(PanelPreferences.mode(panel), .expanded, "nothing one window does holds for the next")
-    }
-}

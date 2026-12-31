@@ -95,10 +95,9 @@ extension BookWindowController {
     /// The book as it is now, for `SpreadCommandRules`.
     var spreadContext: SpreadCommandContext { .init(sidebar.state, acceptsEdits: acceptsEdits, groupActions: sidebar.model.groupActions) }
 
-    /// Whether the book takes this command now for the spread on show, or for all that are selected in the list. A new spread goes behind the one on show.
+    /// Whether the book takes this command now for the sheets it is about.
     func allows(_ command: SpreadCommand) -> Bool {
-        let shown = sidebar.state.flatMap { $0.ids.indices.contains(requested) ? [$0.ids[requested]] : nil } ?? []
-        return SpreadCommandRules.allows(command, on: sidebar.sheets.isGroup && command != .newSpread ? Array(sidebar.sheets.selection) : shown, in: spreadContext)
+        SpreadCommandRules.allows(command, on: workspace.sheets(for: command), in: spreadContext)
     }
 
     // MARK: Notices
@@ -209,7 +208,7 @@ extension BookWindowController: EditorHost {
     func handleCheckMenuChoice(_ choice: String?) -> Bool { check.takes(choice) }
     func takeCanvasInfo(_ ask: AppAsksCanvasInfo) { canvasShows.take(ask) }
     func startPresentation(from spread: String) -> Bool { present(from: spread) }
-    func performSidebarCommand(_ command: String, sheet: Int, target: Int?) { sidebar.perform(command, sheet: sheet, target: target) }
+    func perform(_ command: SpreadCommand, on sheet: String) { sidebar.perform(command, on: [sheet]) }
     func switchLayout(of spread: String, page: String?, to layout: String) {
         switchLayout(of: spread, page: page, to: layout, shown: nil, ifStale: .applyBeside)
     }

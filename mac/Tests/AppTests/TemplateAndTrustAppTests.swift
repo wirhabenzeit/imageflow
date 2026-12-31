@@ -124,7 +124,7 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
         let opened = try XCTUnwrap(document as? BookDocument), book = try XCTUnwrap(opened.book)
         try await wait(for: "the sheets", within: 60) { ids(book) == spreads }
         try await wait(for: "why") { book.statusText.contains("no such map") }
-        XCTAssertFalse(book.canRun("add"))
+        XCTAssertFalse(book.allows(.newSpread))
         try write(mended, to: folder)
         try await wait(for: "the sheets with the cover", within: 60) { ids(book) == [".cover"] + spreads }
         try await ready(opened)

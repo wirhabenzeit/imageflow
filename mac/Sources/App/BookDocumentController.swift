@@ -239,7 +239,7 @@ final class BookDocumentController: NSDocumentController {
         }
         controller.reopen(url, display: true, present: false) { document, _, error in
             guard let book = (document as? BookDocument)?.book else { return completionHandler(nil, error ?? CocoaError(.userCancelled)) }
-            book.restore(sheet: state.sheet)
+            book.restore(state)
             completionHandler(book.bookWindow, nil)
         }
     }

@@ -1,26 +1,22 @@
 import Foundation
 
 // The sidebar's view of the book: spread IDs in order (the cover is ".cover"), what each may do, its labels, its quick
-// actions, the book facts the header shows, and history.
+// actions, and the book facts the header shows. Undo and Redo are about no sheet: the window has them (`UndoRouting`).
 
 public struct SidebarState: Equatable, Sendable {
     public let ids: [String]
     public let movable: [Bool]
     public let swappable: [Bool]
-    public let canUndo: Bool
-    public let canRedo: Bool
     public var labels: [SidebarSheetLabel]? = nil
     public var actions: [SidebarSheetActions]? = nil
     public var layouts: [SidebarSheetLayouts]? = nil
     public var book: SidebarBookInfo? = nil
 
-    public init(ids: [String], movable: [Bool], swappable: [Bool], canUndo: Bool, canRedo: Bool, labels: [SidebarSheetLabel]? = nil,
+    public init(ids: [String], movable: [Bool], swappable: [Bool], labels: [SidebarSheetLabel]? = nil,
                 actions: [SidebarSheetActions]? = nil, layouts: [SidebarSheetLayouts]? = nil, book: SidebarBookInfo? = nil) {
         self.ids = ids
         self.movable = movable
         self.swappable = swappable
-        self.canUndo = canUndo
-        self.canRedo = canRedo
         self.labels = labels
         self.actions = actions
         self.layouts = layouts

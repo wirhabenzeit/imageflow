@@ -7,16 +7,20 @@ import XCTest
 final class SheetListModelTests: XCTestCase {
     private var sidebar: SidebarModel!
     private var list: SheetListModel { sidebar.list }
-    private var chosen: [Int] = [], moved: [[Int]] = [], swapped: [Int] = [], grouped: [String] = []
+    private var chosen: [Int] = [], moved: [String] = [], swapped: [String] = [], grouped: [String] = []
     private let all = SidebarSheetActions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
 
     override func setUp() async throws {
         sidebar = SidebarModel()
         (chosen, moved, swapped, grouped) = ([], [], [], [])
-        sidebar.onSelect = { [weak self] in self?.chosen.append($0) }
-        sidebar.onMove = { [weak self] in self?.moved.append([$0, $1]) }
-        sidebar.onSwap = { [weak self] in self?.swapped.append($0) }
-        sidebar.onGroupAction = { [weak self] op, ids in self?.grouped.append(op + " " + ids.joined()) }
+        sidebar.onSelect = { [weak self] in self?.chosen.append(self?.list.index(of: $0) ?? -1) }
+        sidebar.onCommand = { [weak self] command, ids in
+            switch command {
+            case .move(let other): self?.moved.append(ids.joined() + " after " + (other ?? "none"))
+            case .swapPages: self?.swapped += ids
+            default: self?.grouped.append("\(command) " + ids.joined())
+            }
+        }
         sidebar.groupActions = { [all] _ in all }
         list.reducesMotion = true
         list.resized(to: CGSize(width: 220, height: 500), tiles: 220)
@@ -25,7 +29,7 @@ final class SheetListModelTests: XCTestCase {
     /// The cover and sheets of one letter each. A capital one has to stay where it is.
     private func show(_ letters: String, selected: Int = 0) {
         let ids = [".cover"] + letters.map(String.init), count = ids.count
-        let state = SidebarState(ids: ids, movable: ids.map { $0 == $0.lowercased() }, swappable: Array(repeating: true, count: count), canUndo: true, canRedo: false, actions: Array(repeating: all, count: count))
+        let state = SidebarState(ids: ids, movable: ids.map { $0 == $0.lowercased() }, swappable: Array(repeating: true, count: count), actions: Array(repeating: all, count: count))
         sidebar.update(items: ids.map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 3, height: 2)) }, state: state, selection: selected)
     }
     private var selected: String { list.selectedIDs.joined() }
@@ -83,11 +87,10 @@ final class SheetListModelTests: XCTestCase {
         list.click(2, .extends)
         show("cdabe", selected: 4)
         XCTAssertEqual(selected, "ab")
-        sidebar.run("delete")
+        sidebar.run(.delete)
         XCTAssertFalse(list.canMove(from: 1, to: 0))
-        XCTAssertTrue(sidebar.moveSelection(by: 1))
-        XCTAssertEqual(grouped, ["delete ab", "down ab"])
-        XCTAssertEqual(sidebar.spreadTitle("Delete"), "Delete 2 Spreads")
+        XCTAssertTrue(sidebar.run(.moveDown))
+        XCTAssertEqual(grouped, ["delete ab", "moveDown ab"])
         // The copies come before the window shows one of them.
         sidebar.selectsNewSheets = true
         show("cdabxye", selected: 4)
@@ -107,21 +110,21 @@ final class SheetListModelTests: XCTestCase {
         show("abcDe")
         func drag(_ from: Int, _ to: CGPoint) { list.dragged(from: words(from), to: to); list.dropped(); list.letGo() }
         drag(1, below(2))
-        XCTAssertEqual(moved, [[1, 2]])
+        XCTAssertEqual(moved, ["a after b"])
         drag(2, words(2))
         drag(1, CGPoint(x: 40, y: 2))
         drag(0, below(2))
-        XCTAssertEqual(moved, [[1, 2]], "to its own place, before the cover, the cover itself")
+        XCTAssertEqual(moved, ["a after b"], "to its own place, before the cover, the cover itself")
         drag(1, CGPoint(x: 260, y: below(2).y))
-        XCTAssertEqual(moved, [[1, 2]], "beside the list")
+        XCTAssertEqual(moved, ["a after b"], "beside the list")
         list.click(4)
         list.reveal(5)
         drag(5, CGPoint(x: 40, y: list.layout.rows[3].y + 2 - list.offset))
-        XCTAssertEqual(moved, [[1, 2]], "past one that has to stay")
+        XCTAssertEqual(moved, ["a after b"], "past one that has to stay")
         list.click(1)
         list.click(2, .extends)
         drag(1, below(3))
-        XCTAssertEqual(moved, [[1, 2]], "several together")
+        XCTAssertEqual(moved, ["a after b"], "several together")
     }
 
     func testADragOfAPageSwapsItOnlyWithTheOneBesideIt() {
@@ -136,8 +139,8 @@ final class SheetListModelTests: XCTestCase {
         XCTAssertEqual(list.target, .move(to: 2, gap: 3))
         XCTAssertNil(list.dragged?.half, "elsewhere it is the sheet")
         list.dropped()
-        XCTAssertEqual(swapped, [1])
-        XCTAssertEqual(moved, [[1, 2]])
+        XCTAssertEqual(swapped, ["a"])
+        XCTAssertEqual(moved, ["a after b"])
     }
 
     func testThePictureThatIsDraggedStaysWhole() throws {
@@ -173,7 +176,7 @@ final class SheetListModelTests: XCTestCase {
         XCTAssertEqual(told, [true, false, true, false])
         list.dragged(from: words(1), to: below(2))
         list.dropped()
-        XCTAssertEqual(moved, [[1, 2]], "and the next one does")
+        XCTAssertEqual(moved, ["a after c"], "and the next one does")
     }
 
     func testRestingAtAnEdgeScrollsButNotOverTheSheetItself() {
@@ -189,7 +192,7 @@ final class SheetListModelTests: XCTestCase {
         rest(20)
         XCTAssertEqual(list.offset, list.layout.height - 500)
         list.dropped()
-        XCTAssertEqual(moved, [[1, 26]], "the tile it began on is long gone")
+        XCTAssertEqual(moved, ["a after z"], "the tile it began on is long gone")
         list.reveal(1)
         list.dragged(from: page(1, .left), to: CGPoint(x: 150, y: 10))
         XCTAssertFalse(list.isAtEdge)

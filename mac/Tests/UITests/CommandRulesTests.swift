@@ -119,7 +119,7 @@ final class CommandRulesTests: XCTestCase {
 
     /// The cover, two spreads and a closing page, which stays where it is.
     private let state = SidebarState(
-        ids: [".cover", "a", "b", "end"], movable: [false, true, true, false], swappable: [false, true, false, false], canUndo: false, canRedo: false,
+        ids: [".cover", "a", "b", "end"], movable: [false, true, true, false], swappable: [false, true, false, false],
         actions: [
             .none,
             .init(add: true, duplicate: true, delete: true, up: false, down: true, start: false, end: true),
@@ -153,9 +153,9 @@ final class CommandRulesTests: XCTestCase {
     }
 
     func testASpreadMovesPastNoneThatStays() {
-        func moves(_ id: String) -> [Int] { (-1...4).filter { SpreadCommandRules.allows(.move(to: $0), on: [id], in: context(state)) } }
-        XCTAssertEqual(moves("a"), [2])
-        XCTAssertEqual(moves("b"), [1])
+        func moves(_ id: String) -> [String?] { ([nil] + state.ids + ["gone"]).filter { SpreadCommandRules.allows(.move(after: $0), on: [id], in: context(state)) } }
+        XCTAssertEqual(moves("a"), ["b"])
+        XCTAssertEqual(moves("b"), [".cover"])
         XCTAssertEqual(moves(".cover") + moves("end"), [])
     }
 
@@ -166,12 +166,12 @@ final class CommandRulesTests: XCTestCase {
 
     func testTheCoverIsHiddenInABookForReadingOnlyToo() {
         XCTAssertEqual(allowed([], of: [.toggleCover], acceptsEdits: false), [.toggleCover])
-        XCTAssertEqual(allowed([], of: [.toggleCover], SidebarState(ids: ["a"], movable: [true], swappable: [false], canUndo: false, canRedo: false)), [])
+        XCTAssertEqual(allowed([], of: [.toggleCover], SidebarState(ids: ["a"], movable: [true], swappable: [false])), [])
     }
 
     func testABookWithoutSpreadsGetsItsFirst() {
         for ids in [[], [".cover"]] {
-            let empty = SidebarState(ids: ids, movable: ids.map { _ in false }, swappable: ids.map { _ in false }, canUndo: false, canRedo: false)
+            let empty = SidebarState(ids: ids, movable: ids.map { _ in false }, swappable: ids.map { _ in false })
             XCTAssertEqual(allowed(ids, empty), [.newSpread])
             XCTAssertEqual(allowed(ids, empty, acceptsEdits: false), [])
         }
@@ -179,22 +179,17 @@ final class CommandRulesTests: XCTestCase {
 
     /// The menu was opened, or the drag begun, before the book became another one.
     func testACommandForABookThatChangedMeanwhile() {
-        let without = SidebarState(ids: [".cover", "b", "end"], movable: [false, true, false], swappable: [false, false, false], canUndo: false, canRedo: false,
+        let without = SidebarState(ids: [".cover", "b", "end"], movable: [false, true, false], swappable: [false, false, false],
                                    actions: [.none, .init(add: true, duplicate: true, delete: true, up: false, down: false, start: false, end: false), .none])
         XCTAssertEqual(allowed(["a"], without), [], "the spread is gone, and no other is taken for it")
         XCTAssertEqual(allowed(["a", "b"], without), [])
         XCTAssertEqual(allowed(["b"], without), [.newSpread, .duplicate, .delete], "it cannot move any more")
-        // A place in the list is one of the list it was chosen in.
-        let move = SpreadCommand.move(to: 2)
-        XCTAssertTrue(SpreadCommandRules.allows(move, on: ["a"], listed: state.ids, in: context(state)))
-        XCTAssertFalse(SpreadCommandRules.allows(move, on: ["a"], listed: [".cover", "b", "a", "end"], in: context(state)))
-        XCTAssertTrue(SpreadCommandRules.allows(.delete, on: ["a"], listed: [".cover", "b", "a", "end"], in: context(state)), "it means the same wherever the spread is")
-    }
-
-    func testTheNamesOfTheMenus() {
-        XCTAssertEqual(["add", "duplicate", "delete", "up", "down", "start", "end", "swap"].map { SpreadCommand($0) }, Self.all)
-        XCTAssertEqual(SpreadCommand("move", target: 3), .move(to: 3))
-        XCTAssertEqual([SpreadCommand("move"), SpreadCommand("undo"), SpreadCommand("")], [nil, nil, nil])
+        // A drag is to a place behind another spread, wherever that is by now.
+        let long = SidebarState(ids: ["c", "a", "b", "d"], movable: Array(repeating: true, count: 4), swappable: Array(repeating: false, count: 4))
+        func moves(_ id: String, _ other: String?) -> Bool { SpreadCommandRules.allows(.move(after: other), on: [id], in: context(long)) }
+        XCTAssertEqual([moves("a", "d"), moves("a", nil), moves("d", "c")], [true, true, true])
+        XCTAssertEqual([moves("a", "c"), moves("c", nil), moves("a", "a")], [false, false, false], "it is there already")
+        XCTAssertEqual([moves("a", "gone"), moves("gone", "a")], [false, false])
     }
 
     @MainActor
@@ -202,12 +197,12 @@ final class CommandRulesTests: XCTestCase {
         func sheets(_ ids: [String]) -> ([SheetItem], SidebarState) {
             let items = ids.map { SheetItem(url: URL(fileURLWithPath: "/tmp/\($0).png")) }
             let acts = ids.map { _ in SidebarSheetActions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true) }
-            let state = SidebarState(ids: ids, movable: ids.map { _ in true }, swappable: ids.map { _ in false }, canUndo: false, canRedo: false, actions: acts)
+            let state = SidebarState(ids: ids, movable: ids.map { _ in true }, swappable: ids.map { _ in false }, actions: acts)
             return (items, state)
         }
         let model = SidebarModel()
-        var ran: [(String, Int)] = []
-        model.onAction = { ran.append(($0, $1)) }
+        var ran: [(SpreadCommand, [String])] = []
+        model.onCommand = { ran.append(($0, $1)) }
 
         let (initialItems, initialState) = sheets(["a", "b", "c"])
         model.update(items: initialItems, state: initialState, selection: 0)
@@ -228,7 +223,7 @@ final class CommandRulesTests: XCTestCase {
         model.update(items: reorderedItems, state: reorderedState, selection: 0)
         deleteA2()
         XCTAssertEqual(ran.count, 1)
-        XCTAssertEqual(ran.first?.0, "delete")
-        XCTAssertEqual(ran.first?.1, 2, "Must delete A at its new index 2, not B at index 0")
+        XCTAssertEqual(ran.first?.0, .delete)
+        XCTAssertEqual(ran.first?.1, ["a"], "Must delete A at its new place, not B at the old one")
     }
 }

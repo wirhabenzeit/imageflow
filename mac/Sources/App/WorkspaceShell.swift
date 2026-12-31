@@ -15,26 +15,30 @@ enum PanelMotion {
     }
 }
 
-/// One side pane ("sidebar" or "inspector") backed directly by an AppKit `NSSplitViewItem` and coordinated with
-/// `PanelPreferences`, `BookWorkspace` (its mode) and `BookChromeState`.
+/// One side pane, the sidebar or the Inspector, backed directly by an AppKit `NSSplitViewItem`. The window's `BookWorkspace` has its mode and its width.
 @MainActor
 final class SidePane {
     let widths: ClosedRange<CGFloat>
-    private let name: String
     private let isLeading: Bool
-    private let chrome: BookChromeState
+    private let workspace: BookWorkspace
+    private let usual: CGFloat
     private weak var contentView: NSView?
     weak var splitItem: NSSplitViewItem?
     weak var splitView: NSSplitView?
 
     /// The workspace has it, for all that show or ask for it.
     private(set) var mode: PanelMode {
-        get { chrome[keyPath: modeOfPane] }
-        set { chrome.set(modeOfPane, newValue) }
+        get { workspace[keyPath: modeOfPane] }
+        set { if mode != newValue { workspace[keyPath: modeOfPane] = newValue } }
     }
-    private var modeOfPane: ReferenceWritableKeyPath<BookChromeState, PanelMode> { isLeading ? \.sidebarMode : \.inspectorMode }
+    private var modeOfPane: ReferenceWritableKeyPath<BookWorkspace, PanelMode> { isLeading ? \.sidebarMode : \.inspectorMode }
     private var lastVisibleMode = PanelMode.expanded
-    private(set) var savedWidth: CGFloat
+    /// The width of the expanded pane, also while it is not.
+    private(set) var savedWidth: CGFloat {
+        get { workspace[keyPath: widthOfPane] ?? usual }
+        set { workspace[keyPath: widthOfPane] = min(max(newValue, widths.lowerBound), widths.upperBound) }
+    }
+    private var widthOfPane: ReferenceWritableKeyPath<BookWorkspace, CGFloat?> { isLeading ? \.sidebarWidth : \.inspectorWidth }
     /// True while a programmatic mode/visibility change (including its animation) is in flight,
     /// so intermediate split-view resize notifications never overwrite the target mode or saved width.
     private(set) var isSetting = false
@@ -44,19 +48,16 @@ final class SidePane {
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
-    /// Whether the window's panels are as the user wants them, and not as Focus Mode has them.
-    var persists: () -> Bool = { true }
+    /// The pane has another mode or another width to keep.
+    var onLayout: (() -> Void)?
     var onSettled: (() -> Void)?
 
-    init(_ name: String, in chrome: BookChromeState, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
-        self.name = name
-        self.chrome = chrome
+    init(in workspace: BookWorkspace, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
+        self.workspace = workspace
         self.contentView = content
         self.isLeading = isLeading
         self.widths = widths
-        let initialWidth = PanelPreferences.size(name).map { min(max($0, widths.lowerBound), widths.upperBound) } ?? usual
-        savedWidth = initialWidth
-        syncChrome()
+        self.usual = usual
     }
 
     var width: CGFloat { contentView?.frame.width ?? (mode == .compact ? PanelMode.compactExtent : savedWidth) }
@@ -64,8 +65,10 @@ final class SidePane {
     var isShown: Bool { mode != .hidden }
     var isRail: Bool { (isShown ? mode : lastVisibleMode) == .compact }
 
-    func restore() {
-        set(PanelPreferences.mode(name) ?? mode, animated: false)
+    /// As a layout has it. `width`: nil for the usual one.
+    func show(_ mode: PanelMode, width: Double?) {
+        if let width, width.isFinite { savedWidth = CGFloat(width) } else { workspace[keyPath: widthOfPane] = nil }
+        set(mode, animated: false)
     }
 
     func toggle() {
@@ -80,8 +83,7 @@ final class SidePane {
         let isOther = mode != next
         if next != .hidden { lastVisibleMode = next }
         mode = next
-        PanelPreferences.save(name, mode: next, size: savedWidth, persists: persists())
-        syncChrome()
+        onLayout?()
 
         let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
         applyToSplitView(next, animated: allowAnimation, generation: generation)
@@ -162,8 +164,7 @@ final class SidePane {
         willChange?(next)
         if next != .hidden { lastVisibleMode = next }
         mode = next
-        PanelPreferences.save(name, mode: next, size: savedWidth, persists: persists())
-        syncChrome()
+        onLayout?()
         onMode?(next)
         onSettled?()
     }
@@ -174,18 +175,7 @@ final class SidePane {
         let current = current ?? width
         guard widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
         savedWidth = current
-        syncChrome()
-        PanelPreferences.save(name, mode: mode, size: current, persists: persists())
-    }
-
-    private func syncChrome() {
-        if isLeading {
-            chrome.set(\.sidebarLastVisibleMode, lastVisibleMode)
-            chrome.set(\.sidebarSavedWidth, savedWidth)
-        } else {
-            chrome.set(\.inspectorLastVisibleMode, lastVisibleMode)
-            chrome.set(\.inspectorSavedWidth, savedWidth)
-        }
+        onLayout?()
     }
 }
 
@@ -246,7 +236,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
     var view: NSView { outerSplit.view }
     var onDrag: (() -> Void)?
     /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
-    /// overwrite the user's saved pane widths in `PanelPreferences`.
+    /// overwrite the pane widths that the user chose.
     private var lastWindowSize: NSSize = .zero
     private var isResizingWindow = false
     private var isAttaching = false
@@ -258,9 +248,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         self.inspectorContent = pane
         self.statusBarContent = statusBar
 
-        let chrome = book.chrome
-        self.sidebar = SidePane("sidebar", in: chrome, content: list, isLeading: true, widths: 180...340, usual: 220)
-        self.inspector = SidePane("inspector", in: chrome, content: pane, isLeading: false, widths: 240...360, usual: 280)
+        self.sidebar = SidePane(in: book.workspace, content: list, isLeading: true, widths: 180...340, usual: 220)
+        self.inspector = SidePane(in: book.workspace, content: pane, isLeading: false, widths: 240...360, usual: 280)
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }
@@ -315,7 +304,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
 
         super.init()
 
-        for pane in [self.sidebar, self.inspector] { pane.persists = { [weak book] in book?.remembersPanels ?? false } }
+        for pane in [self.sidebar, self.inspector] { pane.onLayout = { [weak book] in book?.layoutChanged() } }
         self.sidebar.splitItem = sidebarItem
         self.sidebar.splitView = outerSplit.splitView
         self.inspector.splitItem = inspectorItem
@@ -696,9 +685,6 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
         chrome.set(\.canExportCover, !book.jobs.exporting && book.jobs.canExport(cover: true))
         chrome.set(\.canExportProof, !book.jobs.exporting && book.jobs.canExport(cover: false))
         chrome.set(\.canPresent, book.offersPresentation)
-        chrome.set(\.isFocusMode, book.isFocusMode)
-        chrome.set(\.sidebarMode, book.sidebar.mode)
-        chrome.set(\.inspectorMode, book.inspector.mode)
 
         placeSidebarButton()
         sidebarToolbarItem?.toolTip = chrome.sidebarTooltip

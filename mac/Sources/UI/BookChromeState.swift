@@ -92,14 +92,7 @@ public final class BookChromeState {
     public var sidebarMode: PanelMode { get { workspace.sidebarMode } set { workspace.sidebarMode = newValue } }
     public var inspectorMode: PanelMode { get { workspace.inspectorMode } set { workspace.inspectorMode = newValue } }
     public var assetsMode: PanelMode { get { workspace.assetsMode } set { workspace.assetsMode = newValue } }
-    public var isFocusMode = false
-
-    public var sidebarSavedWidth: CGFloat = 220
-    public var inspectorSavedWidth: CGFloat = 280
-    public var sidebarLastVisibleMode: PanelMode = .expanded
-    public var inspectorLastVisibleMode: PanelMode = .expanded
-    /// Whether split-view/inspector visibility transitions should animate (disabled on occluded windows or Reduce Motion).
-    public var animatePanelTransitions = false
+    public var isFocusMode: Bool { workspace.isFocusMode }
 
     public var canUndo = false
     public var canRedo = false

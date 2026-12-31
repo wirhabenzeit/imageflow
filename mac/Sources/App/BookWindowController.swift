@@ -7,19 +7,22 @@ import ImageFlowMacViews
 import ImageFlowPictures
 import ImageFlowUI
 
-/// What macOS keeps of a book's window, to open it again with the app: which book it shows (with a bookmark so renaming while closed still resolves it, excluding the Trash), and the sheet that is selected.
+/// What macOS keeps of a book's window, to open it again with the app: which book it shows (with a bookmark so renaming while closed still resolves it, excluding the Trash), the sheet that is selected, and how the window is arranged. Its frame is AppKit's.
 struct BookWindowState: Equatable {
     static let window = NSUserInterfaceItemIdentifier("ImageFlow.BookWindow")
-    private static let bookKey = "ImageFlow.book", bookmarkKey = "ImageFlow.bookBookmark", sheetKey = "ImageFlow.sheet"
+    private static let bookKey = "ImageFlow.book", bookmarkKey = "ImageFlow.bookBookmark", sheetKey = "ImageFlow.sheet", layoutKey = "ImageFlow.layout"
 
     let book: URL
     let bookmark: Data?
     /// The spread's ID, or ".cover".
     let sheet: String?
+    /// nil in what was kept before the app kept it, and for one that cannot be read.
+    let layout: BookWindowLayout?
 
-    init(book: URL, sheet: String?, bookmark: Data? = nil) {
+    init(book: URL, sheet: String?, layout: BookWindowLayout? = nil, bookmark: Data? = nil) {
         self.book = book
         self.sheet = sheet
+        self.layout = layout
         self.bookmark = bookmark ?? FileBookmark(book, readOnly: false).data
     }
     /// nil for what is no state of a book. The coder is a secure one: it gives only what is of the class that is asked for.
@@ -29,15 +32,17 @@ struct BookWindowState: Equatable {
         self.book = book
         self.bookmark = bookmark
         self.sheet = coder.decodeObject(of: NSString.self, forKey: Self.sheetKey) as String?
+        self.layout = (coder.decodeObject(of: NSData.self, forKey: Self.layoutKey) as Data?).flatMap { try? JSONDecoder().decode(BookWindowLayout.self, from: $0) }
     }
     func encode(with coder: NSCoder) {
         coder.encode(book as NSURL, forKey: Self.bookKey)
         if let bookmark { coder.encode(bookmark as NSData, forKey: Self.bookmarkKey) }
         if let sheet { coder.encode(sheet as NSString, forKey: Self.sheetKey) }
+        if let layout, let data = try? JSONEncoder().encode(layout) { coder.encode(data as NSData, forKey: Self.layoutKey) }
     }
 
     static func == (lhs: BookWindowState, rhs: BookWindowState) -> Bool {
-        lhs.book.standardizedFileURL == rhs.book.standardizedFileURL && lhs.sheet == rhs.sheet
+        lhs.book.standardizedFileURL == rhs.book.standardizedFileURL && lhs.sheet == rhs.sheet && lhs.layout == rhs.layout
     }
 
     /// Resolves the saved book at its path or via its bookmark if renamed/moved while closed, refusing anything in the Trash.
@@ -173,8 +178,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     lazy var jobs = BookJobs(book: self)
     lazy var check = BookCheckController(book: self)
     lazy var canvasShows = CanvasController(book: self)
-    /// The panels' modes before Focus Mode hid them; nil outside Focus Mode.
-    var focusRestore: (sidebar: PanelMode, assets: PanelMode, inspector: PanelMode)?
+    /// The window is being arranged as a layout has it (`show(_:)`).
+    var isShowingLayout = false
     /// Focus Mode is hiding or restoring the panels one after another.
     var focusTransition = false
     private(set) var sidebar: SidebarController!
@@ -404,9 +409,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         bookWindow.delegate = self
         statusBar.begin(of: self)
         split.attach(to: bookWindow)
-        // The panels open as those of the last window did, sized against the window's real width.
+        // It opens as the last one was arranged, sized against the window's real width. One that macOS opens again gets its own layout next (`restore`).
         bookWindow.contentView?.layoutSubtreeIfNeeded()
-        sidebar.restoreModes()
+        show(PanelPreferences.layout)
         QuietChecks.keepBack(bookWindow)
         if present {
             bookWindow.center()
@@ -464,12 +469,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// AppKit asks when the state is out of date (`invalidateRestorableState`), and as the app quits, before the books are closed.
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
         guard window === bookWindow, let book = (document as? BookDocument)?.fileURL else { return }
-        BookWindowState(book: book, sheet: sheetToRestore ?? selectedSpread).encode(with: state)
+        BookWindowState(book: book, sheet: sheetToRestore ?? selectedSpread, layout: workspace.layout).encode(with: state)
     }
-    /// The sheet that the book is to open on. In a book that is open already the user's own choice stays.
-    func restore(sheet: String?) {
-        guard let sheet, !coordinator.ready, !coordinator.isClosing else { return }
-        sheetToRestore = sheet
+    /// The sheet that the book is to open on, and how its window was arranged. In a book that is open already the user's own choices stay.
+    func restore(_ state: BookWindowState) {
+        guard !coordinator.ready, !coordinator.isClosing else { return }
+        if let layout = state.layout { show(layout) }
+        if let sheet = state.sheet { sheetToRestore = sheet }
         bookWindow.invalidateRestorableState()
     }
 
@@ -618,6 +624,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                     guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = panels.drawing else { return }
                     self.startFailure = nil
                     self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
+                    self.canvasShows.bookOpened(id: snapshot.bookID, folder: snapshot.folder)
                     let info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
                     self.jobs.note(revision: drawing.id, info: info)
                     self.showSheetWidth()
@@ -690,7 +697,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     @objc func chooseAssetsMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
+        guard let mode = sender.representedObject as? PanelMode else { return }
         setAssetsMode(mode, animated: true)
     }
 
@@ -718,21 +725,17 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(exportProofPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(runSpreadCommand(_:)) {
-            let op = menuItem.representedObject as? String ?? ""
-            if let verb = ["duplicate": "Duplicate", "delete": "Delete"][op] { menuItem.title = sidebar.model.spreadTitle(verb) }
-            return canRun(op)
+            guard let command = menuItem.representedObject as? SpreadCommand else { return false }
+            if command == .duplicate || command == .delete { menuItem.title = SpreadCommandRules.title(command == .delete ? "Delete" : "Duplicate", for: workspace.sheets(for: command).count) }
+            return allows(command)
         }
         if menuItem.action == #selector(checkBook) { return coordinator.ready && !coordinator.isClosing }
         if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsVisible ? "Hide Assets" : "Show Assets" }
-        if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }
+        if menuItem.action == #selector(toggleFocusMode) { menuItem.state = workspace.isFocusMode ? .on : .off }
         if menuItem.action == #selector(chooseAssetsMode(_:)) {
-            menuItem.state = menuItem.representedObject as? String == assetsMode.rawValue ? .on : .off
+            menuItem.state = menuItem.representedObject as? PanelMode == assetsMode ? .on : .off
         }
         return true
-    }
-
-    func restoreAssetsMode() {
-        if let saved = PanelPreferences.mode("assets"), saved != assetsMode { setAssetsMode(saved) }
     }
 
     /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
@@ -750,7 +753,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if mode == .hidden, let responder = bookWindow.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
             _ = bookWindow.makeFirstResponder(canvas)
         }
-        PanelPreferences.save("assets", mode: mode, persists: remembersPanels)
+        layoutChanged()
         if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
         refreshChrome()
     }

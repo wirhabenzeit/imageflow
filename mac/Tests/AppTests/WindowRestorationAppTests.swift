@@ -2,6 +2,7 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowBookDocument
+import ImageFlowUI
 import XCTest
 
 /// The books that were open when the app quit, opened again by macOS: what is kept of a window, and that the book comes back through its session and never through AppKit.
@@ -62,7 +63,7 @@ final class WindowRestorationAppTests: AppTestCase {
         book.goToSheet(last)
         XCTAssertEqual(book.selectedSpread, ids[last])
         let state = try kept(book)
-        XCTAssertEqual(state, BookWindowState(book: try XCTUnwrap(document.fileURL), sheet: ids[last]))
+        XCTAssertEqual(state, BookWindowState(book: try XCTUnwrap(document.fileURL), sheet: ids[last], layout: BookWindowLayout()))
         let archive = try archive(book)
         try await close(document)
 
@@ -82,6 +83,52 @@ final class WindowRestorationAppTests: AppTestCase {
         let session = await next.session.current.snapshot.folder
         XCTAssertEqual(session.path, folder.path)
         XCTAssertEqual(controller.books.count, 1)
+    }
+
+    func testTwoBooksComeBackAsEachWasArranged() async throws {
+        let one = try await open(starterBook("One")), two = try await open(starterBook("Two")), usual = PanelPreferences.noted
+        for (document, book) in [one, two] { try await wait(for: "the sheets") { !book.canvas.document.sheets.isEmpty && document.book === book } }
+        one.book.sidebar.setMode(.compact)
+        one.book.canvasShows.setLayout(grid: true, columns: 3)
+        two.book.inspector.setMode(.hidden)
+        two.book.setAssetsMode(.compact)
+        // Focus Mode passes: the window comes back with the panels of before.
+        two.book.toggleFocusMode()
+        XCTAssertTrue(two.book.workspace.isFocusMode)
+        XCTAssertFalse(one.book.workspace.isFocusMode)
+        let layouts = [BookWindowLayout(modes: PanelModes(sidebar: .compact), canvas: CanvasLayout(isGrid: true, columns: 3)), BookWindowLayout(modes: PanelModes(assets: .compact, inspector: .hidden))]
+        XCTAssertEqual([one, two].map(\.book.workspace.layout), layouts)
+        XCTAssertNotEqual(PanelPreferences.noted, usual)
+        XCTAssertEqual(PanelPreferences.noted, layouts[1], "The next new window opens as the one arranged last")
+
+        let archives = try [one, two].map { try archive($0.book) }
+        for (document, _) in [one, two] { try await close(document) }
+        let kept = PanelPreferences.noted
+        for (archive, layout) in zip(archives, layouts) {
+            let answer = await restore(archive)
+            let window = try XCTUnwrap(answer.window), document = try XCTUnwrap(controller.books.first { $0.book?.bookWindow === window }), book = try XCTUnwrap(document.book)
+            XCTAssertEqual(try self.kept(book).layout, layout, "Also if the app quits before the book is drawn")
+            window.orderFront(nil)
+            try await ready(document)
+            XCTAssertEqual(book.workspace.layout, layout)
+            XCTAssertFalse(book.workspace.isFocusMode)
+            XCTAssertEqual([book.sidebar.mode, book.assetsMode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
+            XCTAssertEqual([book.sidebar.model.isCompact, book.assetStrip.compact], [layout.modes.sidebar == .compact, layout.modes.assets == .compact])
+            XCTAssertEqual(book.canvas.document.columns, layout.canvas.isGrid ? layout.canvas.columns : 1)
+        }
+        XCTAssertEqual(PanelPreferences.noted, kept, "Opening a window again is no choice for the next one")
+    }
+
+    func testAWindowKeptWithoutALayoutOrWithOneThatCannotBeReadOpensAsANewOne() async throws {
+        let folder = try starterBook(), data = archive { coder in
+            BookWindowState(book: folder, sheet: nil).encode(with: coder)
+            coder.encode(Data("{".utf8) as NSData, forKey: "ImageFlow.layout")
+        }
+        XCTAssertNil(try XCTUnwrap(BookWindowState(NSKeyedUnarchiver(forReadingFrom: data))).layout)
+        let answer = await restore(data)
+        XCTAssertNotNil(answer.window)
+        let again = try await ready(XCTUnwrap(controller.books.first)).book
+        XCTAssertEqual(again.workspace.layout, BookWindowLayout())
     }
 
     func testABookWithoutThatSheetOpensOnItsFirst() async throws {

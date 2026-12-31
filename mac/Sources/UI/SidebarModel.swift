@@ -9,26 +9,15 @@ public final class SidebarModel {
     public let settings = BookSettings()
     public let list = SheetListModel()
 
-    /// A sheet was chosen, also the one that was chosen before.
-    public var onSelect: ((Int) -> Void)?
-    /// Source and final destination, the cover counted.
-    public var onMove: ((Int, Int) -> Void)?
-    public var onSwap: ((Int) -> Void)?
-    /// "undo" or "redo".
-    public var onHistory: ((String) -> Void)?
-    /// "add", "duplicate", "delete", "start" or "end" for one sheet.
-    public var onAction: ((String, Int) -> Void)?
-    /// "duplicate", "delete", "up", "down", "start" or "end" for the selected spreads, in the book's order.
-    public var onGroupAction: ((String, [String]) -> Void)?
-    /// A layout chosen for a sheet, by its ID, as the Inspector's picker does it.
-    public var onChangeLayout: ((Int, String) -> Void)?
+    /// A sheet was chosen, by its ID, also the one that was chosen before.
+    public var onSelect: ((String) -> Void)?
+    /// What is to be done with these sheets, by their IDs and in the book's order. The book may have changed since the list was drawn, so the window asks the rules again.
+    public var onCommand: ((SpreadCommand, [String]) -> Void)?
     /// Check This Spread, in the menu of a sheet with findings.
     public var onCheck: ((String) -> Void)?
     /// What a selection of several spreads can do, by their IDs. Without it one sheet is selected at a time.
     public var groupActions: ((Set<String>) -> SidebarSheetActions)? { didSet { list.selectsSeveral = groupActions != nil } }
 
-    /// The book has no spreads, and New Spread adds its first.
-    public var canStartBook = false { didSet { if canStartBook != oldValue { refreshActions() } } }
     /// The copies of several spreads become the selection once they are listed.
     public var selectsNewSheets = false
     /// Those copies, until the window shows one of them.
@@ -36,22 +25,23 @@ public final class SidebarModel {
     private var state: SidebarState?
 
     public init() {
-        header.perform = { [weak self] action in
-            switch action {
-            case .add: self?.run("add")
-            case .duplicate: self?.run("duplicate")
-            case .delete: self?.run("delete")
-            case .up: self?.moveSelection(by: -1)
-            case .down: self?.moveSelection(by: 1)
-            }
-        }
+        header.perform = { [weak self] in self?.run($0.command) }
         list.onChoose = { [weak self] index in
-            self?.added = []
-            self?.refreshActions()
-            self?.onSelect?(index)
+            guard let self else { return }
+            added = []
+            refreshActions()
+            onSelect?(list.sheets[index].id)
         }
-        list.onMove = { [weak self] in self?.onMove?($0, $1) }
-        list.onSwap = { [weak self] in self?.onSwap?($0) }
+        list.onMove = { [weak self] from, to in
+            guard let self else { return }
+            var others = list.ids
+            let id = others.remove(at: from)
+            run(.move(after: to > 0 ? others[to - 1] : nil), on: [id])
+        }
+        list.onSwap = { [weak self] index in
+            guard let self else { return }
+            run(.swapPages, on: [list.sheets[index].id])
+        }
     }
 
     public var isCompact: Bool {
@@ -93,65 +83,28 @@ public final class SidebarModel {
     }
     private func refreshActions() {
         var next = actions(for: list.currentIndex).availability
-        if canStartBook { next.add = true }
+        // The first spread of a book is behind none.
+        if state?.isWithoutSpreads == true { next.add = true }
         if next != header.actions { header.actions = next }
     }
 
-    /// "Delete Spread", or with several selected "Delete 12 Spreads", as the Electron app names them.
-    public func spreadTitle(_ verb: String) -> String { list.isGroup ? "\(verb) \(list.selection.count) Spreads" : "\(verb) Spread" }
-
-    /// "add", "duplicate", "delete", "start" or "end" for the selection, if it can.
-    public func run(_ op: String) {
-        if op == "add", canStartBook { onAction?(op, 0); return }
-        guard let index = list.currentIndex else { return }
-        run(op, on: list.isGroup && op != "add" ? list.selectedIDs : [list.sheets[index].id], isGroup: list.isGroup)
-    }
-    /// Runs a spread command on the exact spread IDs it was opened for, revalidating that they still exist and allow `op`.
-    public func run(_ op: String, on ids: [String], isGroup: Bool? = nil) {
-        let grouped = isGroup ?? (ids.count > 1)
-        if grouped, op != "add" {
-            guard !ids.isEmpty, ids.allSatisfy({ list.index(of: $0) != nil }) else { return }
-            let can = groupActions?(Set(ids)) ?? .none
-            guard Self.allows(op, in: can) else { return }
-            onGroupAction?(op, ids)
-            return
-        }
-        guard let id = ids.first, let index = list.index(of: id) else { return }
-        let can = state?.actions(at: index) ?? .none
-        guard Self.allows(op, in: can) else { return }
-        onAction?(op, index)
-    }
-    private static func allows(_ op: String, in can: SidebarSheetActions) -> Bool {
-        ["add": can.add, "duplicate": can.duplicate, "delete": can.delete, "up": can.up, "down": can.down, "start": can.start, "end": can.end][op] == true
-    }
-    /// One sheet up or down. Whether it could.
+    /// For the selection. A new spread goes behind the one sheet that is shown.
     @discardableResult
-    public func moveSelection(by step: Int) -> Bool {
-        guard let index = list.currentIndex else { return false }
-        return move(list.isGroup ? list.selectedIDs : [list.sheets[index].id], by: step, isGroup: list.isGroup)
+    public func run(_ command: SpreadCommand) -> Bool {
+        run(command, on: list.isGroup && command != .newSpread ? list.selectedIDs : list.current.map { [$0] } ?? [])
     }
+    /// For the sheets it was offered for, wherever they are now. Whether they are all still there and allow it.
     @discardableResult
-    public func move(_ ids: [String], by step: Int, isGroup: Bool? = nil) -> Bool {
-        let grouped = isGroup ?? (ids.count > 1)
-        if grouped {
-            guard !ids.isEmpty, ids.allSatisfy({ list.index(of: $0) != nil }) else { return false }
-            let can = groupActions?(Set(ids)) ?? .none
-            guard step < 0 ? can.up : can.down else { return false }
-            onGroupAction?(step < 0 ? "up" : "down", ids)
-            return true
-        }
-        guard let id = ids.first, let index = list.index(of: id), list.canMove(from: index, to: index + step) else { return false }
-        onMove?(index, index + step)
+    public func run(_ command: SpreadCommand, on sheets: [String]) -> Bool {
+        // Whether the book takes edits at all is the window's to say.
+        guard SpreadCommandRules.allows(command, on: sheets, in: SpreadCommandContext(state, acceptsEdits: true, groupActions: groupActions)) else { return false }
+        onCommand?(command, sheets)
         return true
     }
-    public func swapPages() { if let index = list.currentIndex { swapPages(id: list.sheets[index].id) } }
-    public func swapPages(id: String) { if let index = list.index(of: id), list.sheets[index].isSwappable { onSwap?(index) } }
-    public func undo() { if state?.canUndo == true { onHistory?("undo") } }
-    public func redo() { if state?.canRedo == true { onHistory?("redo") } }
     /// Delete, as the key: whether there was something to delete.
     public func deleteSelection() -> Bool {
         guard list.isGroup || actions(for: list.currentIndex).delete else { return false }
-        run("delete")
+        run(.delete)
         return true
     }
 
@@ -167,24 +120,20 @@ public final class SidebarModel {
         guard list.sheets.indices.contains(index), !list.sheets[index].isCover else { return nil }
         list.pick(index)
         let can = actions(for: index), sheet = list.sheets[index], isGroup = list.isGroup
-        let targetIDs = isGroup ? list.selectedIDs : [sheet.id]
-        func item(_ title: String, _ op: String, _ isEnabled: Bool) -> MenuEntry {
-            .item(title, isEnabled: isEnabled) { [weak self] in self?.run(op, on: op == "add" ? [sheet.id] : targetIDs, isGroup: op == "add" ? false : isGroup) }
+        let targets = isGroup ? list.selectedIDs : [sheet.id]
+        func item(_ title: String, _ command: SpreadCommand, _ isEnabled: Bool) -> MenuEntry {
+            .item(title, isEnabled: isEnabled) { [weak self] in self?.run(command, on: command == .newSpread ? [sheet.id] : targets) }
         }
-        var menu = [item("New Spread", "add", can.add), item(spreadTitle("Duplicate"), "duplicate", can.duplicate), .separator,
-                    .item("Move Up", isEnabled: can.up) { [weak self] in self?.move(targetIDs, by: -1, isGroup: isGroup) },
-                    .item("Move Down", isEnabled: can.down) { [weak self] in self?.move(targetIDs, by: 1, isGroup: isGroup) },
-                    item("Move to Start", "start", can.start), item("Move to End", "end", can.end)]
-        if sheet.isSwappable, !isGroup { menu.append(.item("Swap Pages") { [weak self] in self?.swapPages(id: sheet.id) }) }
+        var menu = [item("New Spread", .newSpread, can.add), item(SpreadCommandRules.title("Duplicate", for: targets.count), .duplicate, can.duplicate), .separator,
+                    item("Move Up", .moveUp, can.up), item("Move Down", .moveDown, can.down),
+                    item("Move to Start", .moveToStart, can.start), item("Move to End", .moveToEnd, can.end)]
+        if sheet.isSwappable, !isGroup { menu.append(item("Swap Pages", .swapPages, true)) }
         if let layouts = state?.layouts(at: index), layouts.choices.count > 1, !isGroup {
             menu += [.separator, .submenu("Change Layout", layouts.choices.map { choice in
-                .item(choice.label, isChecked: choice.id == layouts.current) { [weak self] in
-                    // The sheets may be others by now.
-                    if let self, let index = self.list.index(of: sheet.id) { self.onChangeLayout?(index, choice.id) }
-                }
+                .item(choice.label, isChecked: choice.id == layouts.current) { [weak self] in self?.run(.chooseLayout(choice.id), on: [sheet.id]) }
             })]
         }
         if list.marks[sheet.id] != nil { menu += [.separator, .item("Check This Spread") { [weak self] in self?.onCheck?(sheet.id) }] }
-        return menu + [.separator, item(spreadTitle("Delete"), "delete", can.delete)]
+        return menu + [.separator, item(SpreadCommandRules.title("Delete", for: targets.count), .delete, can.delete)]
     }
 }

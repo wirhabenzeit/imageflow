@@ -176,24 +176,24 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
     func testAnEditDoesNotTakeTheUserBackFromASheetChosenSince() async throws {
         let (_, book) = try await open(starterBook())
         try await drawn(book)
-        for op in ["duplicate", "delete"] {
+        for command in [SpreadCommand.duplicate, .delete] {
             try await select("coast", in: book)
             let count = ids(book).count, sheet = try XCTUnwrap(ids(book).firstIndex(of: "coast"))
             // As another window whose page takes its time.
             var slow = BookObserver()
             slow.settlePage = { try? await Task.sleep(for: .milliseconds(500)); return nil }
             let other = book.editing.observe(slow)
-            book.sidebar.model.onAction?(op, sheet)
+            book.ask(command, sheet)
             try await Task.sleep(for: .milliseconds(100))
             try choose("weather", book)
-            try await wait(for: op) { self.ids(book).count != count }
+            try await wait(for: "\(command)") { self.ids(book).count != count }
             other.cancel()
             try await settled(on: "weather", book)
         }
         // One that is let alone goes to its sheet.
         let water = try XCTUnwrap(ids(book).firstIndex(of: "water"))
         try choose("water", book)
-        book.sidebar.model.onAction?("duplicate", water)
+        book.ask(.duplicate, water)
         try await wait(for: "the copy") { book.requested == water + 1 && self.ids(book)[water] == "water" }
     }
 
@@ -387,7 +387,7 @@ private extension WorkspaceStateAppTests {
     func another(_ document: BookDocument) async throws -> BookWindowController {
         let book = try XCTUnwrap(document.makeWindow())
         book.showWindow(nil)
-        try await wait(for: "the other window", within: 60) { book.canRun("add") && book.assets != nil && self.textSize(book) != nil }
+        try await wait(for: "the other window", within: 60) { book.allows(.newSpread) && book.assets != nil && self.textSize(book) != nil }
         return book
     }
     /// What the sidebar shows.

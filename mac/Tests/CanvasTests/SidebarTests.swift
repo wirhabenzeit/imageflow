@@ -20,14 +20,14 @@ final class SidebarTests: XCTestCase {
         window.orderBack(nil)
         sidebar.model.groupActions = { _ in .none }
         // As the window does.
-        sidebar.model.onSelect = { [weak self] in self?.show($0); self?.sidebar.focusList() }
+        sidebar.model.onSelect = { [weak self] id in self?.show(self?.state.ids.firstIndex(of: id) ?? 0); self?.sidebar.focusList() }
     }
     override func tearDown() async throws { window.close() }
 
-    private var items: [SheetItem] = [], state = SidebarState(ids: [], movable: [], swappable: [], canUndo: false, canRedo: false)
+    private var items: [SheetItem] = [], state = SidebarState(ids: [], movable: [], swappable: [])
     private func fill(_ count: Int) {
         items = (0..<count).map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 1500, height: 1000)) }
-        state = SidebarState(ids: (0..<count).map { "s\($0)" }, movable: Array(repeating: true, count: count), swappable: Array(repeating: true, count: count), canUndo: true, canRedo: false)
+        state = SidebarState(ids: (0..<count).map { "s\($0)" }, movable: Array(repeating: true, count: count), swappable: Array(repeating: true, count: count))
         show(0)
     }
     private func show(_ index: Int) { sidebar.model.update(items: items, state: state, selection: index) }
@@ -82,7 +82,7 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(list.selection.count, 30)
         var deleted: [String] = []
         sidebar.model.groupActions = { _ in SidebarSheetActions(add: false, duplicate: false, delete: true, up: false, down: false, start: false, end: false) }
-        sidebar.model.onGroupAction = { op, ids in deleted = [op, "\(ids.count)"] }
+        sidebar.model.onCommand = { command, ids in deleted = ["\(command)", "\(ids.count)"] }
         key(.delete)
         XCTAssertEqual(deleted, ["delete", "30"])
     }
