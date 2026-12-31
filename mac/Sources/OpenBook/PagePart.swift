@@ -14,7 +14,7 @@ public struct PagePart: Equatable, Sendable {
     public let width: Int, height: Int
     /// What of the frame was asked for, in pixels.
     let wanted: CGRect
-    /// The same in parts of the sheet: whole pixels of it.
+    /// The same in parts of the sheet: whole pixels of it, up to its edge.
     public let part: CGRect
     /// The marks in the page, in CSS pixels, and in the frame, in its own.
     let marks: [CGRect], painted: [CGRect]
@@ -40,7 +40,9 @@ public struct PagePart: Equatable, Sendable {
         // The frame is a whole number of points wide.
         (width, height) = (Int((frame.width / deviceScale).rounded(.up) * deviceScale), Int((frame.height / deviceScale).rounded(.up) * deviceScale))
         wanted = asked.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        self.part = CGRect(x: asked.minX / pixelWidth, y: asked.minY / (sheet.height * density), width: asked.width / pixelWidth, height: asked.height / (sheet.height * density))
+        // The last pixels end where the sheet does, of which they may lack a fraction: a part that did not reach the edge would never be enough there.
+        let right = asked.maxX >= whole.maxX ? 1 : asked.maxX / pixelWidth, bottom = asked.maxY >= whole.maxY ? 1 : asked.maxY / (sheet.height * density)
+        self.part = CGRect(x: asked.minX / pixelWidth, y: asked.minY / (sheet.height * density), width: right - asked.minX / pixelWidth, height: bottom - asked.minY / (sheet.height * density))
         (self.origin, self.scale) = (origin, scale)
     }
 

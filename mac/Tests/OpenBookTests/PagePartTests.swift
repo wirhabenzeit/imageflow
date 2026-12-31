@@ -42,6 +42,17 @@ final class PagePartTests: XCTestCase {
         }
     }
 
+    /// The last row of pixels ends where the sheet does, or the part would never be enough at the bottom, and be drawn again without end.
+    func testAPartUpToTheEdgeReachesItAtEveryWidth() throws {
+        for sheet in [sheet, CGRect(x: 0, y: 0, width: 1733, height: 1181.3)] {
+            for width in stride(from: 2500.0, to: 9000, by: 3.7) {
+                let part = try XCTUnwrap(PagePart(CGRect(x: 0.8, y: 0.85, width: 0.2, height: 0.15), of: sheet, pixelWidth: width, deviceScale: 2)).part
+                XCTAssertEqual(part.maxX, 1, accuracy: 1e-9, "\(width)")
+                XCTAssertEqual(part.maxY, 1, accuracy: 1e-9, "\(width)")
+            }
+        }
+    }
+
     func testAFrameWithOneMarkIsNotIt() throws {
         let part = try XCTUnwrap(PagePart(CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.5), of: sheet, pixelWidth: 7000, deviceScale: 2)), color = PagePart.color(1)
         var pixels = frame(part, color)
