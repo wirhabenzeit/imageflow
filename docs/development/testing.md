@@ -10,6 +10,8 @@ The app and the rules of a book are written in Swift, and [`mac/README.md`](../.
 
 `npm run test:unit` runs `tests/*.test.ts` in Node: what `src/` has for the pages of a book, the [web viewer](../../viewer/README.md), the update feeds, the scripts and workflows of a release, and the generated files. Name files to run only those (`npm run test:unit -- layouts edit-bar`); `-- --timings` prints the slowest files and tests. `tests/compat` has books as ImageFlow 1.0 saved them, which the Swift tests open too ([`tests/compat/README.md`](../../tests/compat/README.md)).
 
+One of these files opens a browser: `tests/viewer-end-to-end.test.ts` builds the web viewer, serves it on its two origins with the code of its Worker, and has an installed Google Chrome read two books from a fake iCloud, one as ImageFlow 1.1 syncs it and one as the native app does. It passes when "Opening…" goes away and frames of the render origin show a sheet with its heading, its photo and its text, and fails for a request to anywhere else or an error that no page caught. Run it alone with `npm run test:unit -- viewer-end-to-end`, in about three seconds. Without Chrome it is skipped on your computer and fails in CI.
+
 The Electron app is tested on its own branch, `maintenance/1.1`, with the smoke tests, benchmarks and variables that [its copy of this page](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/development/testing.md) describes.
 
 ## Flaky tests
