@@ -1,4 +1,5 @@
 import CryptoKit
+import ImageFlowBookCore
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowLegacyImport
@@ -36,20 +37,31 @@ struct TestRules: BookRules {
     }
 
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+    func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         XCTAssertFalse(Thread.isMainThread)
-        let command = try JSONDecoder().decode(Command.self, from: commands)
+        let command = try JSONDecoder().decode(Command.self, from: edit.command)
         if command.hangs { hanging(); await Self.hang() }
         try await Task.sleep(nanoseconds: command.delay)
         var edits = command.files.mapValues { text in text.map { FileEdit.write(Data($0.utf8)) } ?? .remove }
         for (path, text) in command.append { edits[path] = .write(book.documents[path]! + Data(text.utf8)) }
-        return BookChange(edits: edits, label: command.label, undoable: command.undoable, reply: context.facts)
+        return BookChange(edits: edits, label: command.label, undoable: command.undoable, report: EditReport(messages: context.originals.keys.map(\.text)))
     }
 
     /// What a non-undoable change did to photos.json stays; everything else goes where the step says.
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         replayed(direction)
         return BookChange(edits: (direction == .undo ? step.undo : step.redo).filter { $0.key != "photos.json" }, label: step.label)
+    }
+}
+
+/// What only the rules of a test understand, in the place of a text's contents.
+extension BookEdit {
+    init(command: Data) { self.init(.text("command", contents: ExactString(String(decoding: command, as: UTF8.self)))) }
+    var command: Data { if case .text(_, let contents) = change { Data(contents.text.utf8) } else { Data() } }
+}
+extension BookSession {
+    func apply(_ command: Data, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
+        try await apply(BookEdit(command: command), basedOn: revision, context: context, terms: terms)
     }
 }
 

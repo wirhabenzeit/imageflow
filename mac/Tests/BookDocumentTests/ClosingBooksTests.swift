@@ -1,5 +1,6 @@
 import XCTest
 import ImageFlowBook
+import ImageFlowBookCore
 @testable import ImageFlowBookDocument
 
 @MainActor
@@ -190,8 +191,8 @@ final class ClosingBooksTests: XCTestCase {
     private struct Rules: BookRules {
         func validate(_ book: BookSnapshot) async throws {}
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-            BookChange(edits: ["texts/a.md": .write(commands)], label: "Write")
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            BookChange(edits: ["texts/a.md": .write(edit.contents)], label: "Write")
         }
         func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             BookChange(edits: step.edits(direction), label: step.label)
@@ -212,7 +213,7 @@ final class ClosingBooksTests: XCTestCase {
     }
 
     private func write(_ text: String, _ session: BookSession) async throws {
-        _ = try await session.apply(Data(text.utf8), basedOn: await session.current.snapshot.revision)
+        _ = try await session.apply(BookEdit(contents: text), basedOn: await session.current.snapshot.revision)
     }
 
     /// The folder of a book is gone: what is in memory is saved elsewhere, and the user hears what is not.
@@ -233,4 +234,10 @@ final class ClosingBooksTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: rescued.appendingPathComponent("texts/a.md"), encoding: .utf8), "after")
         }
     }
+}
+
+/// The rules of these tests know one edit: new contents for the one file that each of them is about.
+extension BookEdit {
+    init(contents: String) { self.init(.text("file", contents: ExactString(contents))) }
+    var contents: Data { if case .text(_, let contents) = change { Data(contents.text.utf8) } else { Data() } }
 }

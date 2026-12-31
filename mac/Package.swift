@@ -37,7 +37,7 @@ let package = Package(
         // Where files outside a book are, and the access to them.
         .target(name: "ImageFlowLocations", path: "Sources/Locations"),
         .target(name: "ImageFlowPictures", dependencies: ["ImageFlowLocations"], path: "Sources/Pictures"),
-        .target(name: "ImageFlowBook", dependencies: ["ImageFlowLocations"], path: "Sources/Book"),
+        .target(name: "ImageFlowBook", dependencies: ["ImageFlowLocations", "ImageFlowBookCore"], path: "Sources/Book"),
         .target(name: "ImageFlowBookCore", path: "Sources/BookCore"),
         // All that reads what the Electron app left on a Mac. It goes from the app whole (#803).
         .target(name: "ImageFlowLegacyImport", dependencies: ["ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup"], path: "Sources/LegacyImport"),
@@ -70,9 +70,9 @@ let package = Package(
         .testTarget(name: "LegacyImportTests", dependencies: ["ImageFlowLegacyImport", "ImageFlowBook", "ImageFlowLibrary", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Tests/LegacyImportTests"),
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),
-        .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook"], path: "Tests/BookDocumentTests"),
+        .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookDocumentTests"),
         .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowLegacyImport", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests", exclude: ["Fixtures"]),
-        .testTarget(name: "BookTemplateTests", dependencies: ["ImageFlowBookTemplate", "ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Tests/BookTemplateTests"),
+        .testTarget(name: "BookTemplateTests", dependencies: ["ImageFlowBookTemplate", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateCompiler"], path: "Tests/BookTemplateTests"),
         .testTarget(name: "LibraryTests", dependencies: ["ImageFlowLibrary", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateCompiler"], path: "Tests/LibraryTests"),
         .testTarget(name: "BookPagesTests", dependencies: ["ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/BookPagesTests", exclude: ["Fixtures"]),
         .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["Fixtures"]),

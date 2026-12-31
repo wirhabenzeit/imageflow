@@ -140,9 +140,9 @@ public final class EditQueue: @unchecked Sendable {
                 return .unchanged(now.snapshot.revision, now.history, messages: [])
             }
             remember(commit)
-            if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history, messages: AppliedEdit.messages(commit.reply, "unchanged")) }
+            if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history, messages: commit.report.unchanged) }
             let needsReload = await FollowerBook.needsReload(commit.paths, from: commit.before, to: commit.snapshot, rules)
-            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload), reply: commit.reply, checkpoint: commit.checkpoint))
+            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload), report: commit.report, checkpoint: commit.checkpoint))
         } catch { return .refused(EditRefusal(error)) }
     }
 
@@ -189,7 +189,7 @@ public final class EditQueue: @unchecked Sendable {
         let now = await session.current.snapshot
         do {
             let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: now, context: context(now))
-            return (EditReport(change.reply), now)
+            return (change.report, now)
         } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }
     }
 
@@ -197,9 +197,7 @@ public final class EditQueue: @unchecked Sendable {
     public func draft(_ operations: [EditOperation], of book: BookSnapshot, context: RulesContext) async throws -> (report: EditReport, book: BookSnapshot) {
         do {
             let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: book, context: context)
-            var documents = book.documents
-            for (path, edit) in change.edits { if case .write(let contents) = edit { documents[path] = contents } else { documents[path] = nil } }
-            return (EditReport(change.reply), BookSnapshot(revision: book.revision, folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources, rulesState: change.rulesState))
+            return (change.report, book.applying(change))
         } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }
     }
 

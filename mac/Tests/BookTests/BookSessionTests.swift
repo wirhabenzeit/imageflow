@@ -45,9 +45,9 @@ final class BookSessionTests: BookTestCase {
         let session = try await open(folder)
         let first = await session.current
         let commit = try await session.apply(command(["project.json": Self.project("After"), "texts/new/deep.md": "New\n", "texts/old.md": nil]),
-                                             basedOn: first.snapshot.revision, context: RulesContext(facts: Data("facts".utf8)))
+                                             basedOn: first.snapshot.revision, context: RulesContext(originals: ["photo": nil]))
         XCTAssertEqual(commit.paths, ["project.json", "texts/new/deep.md", "texts/old.md"])
-        XCTAssertEqual(commit.reply, Data("facts".utf8))
+        XCTAssertEqual(commit.report.messages, ["photo"], "what the rules are given, and what they answer")
         XCTAssertNotEqual(commit.snapshot.revision, first.snapshot.revision)
         XCTAssertNotNil(commit.snapshot.revision.id.range(of: "^[a-f0-9-]{36}$", options: .regularExpression), "what the render URLs accept")
         XCTAssertEqual(first.snapshot.project, Data(Self.project("Before").utf8), "an older snapshot changed")

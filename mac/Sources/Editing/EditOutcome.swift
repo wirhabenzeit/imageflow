@@ -17,39 +17,13 @@ public struct AppliedEdit: Sendable {
     /// What Undo and Redo offered right after it.
     public var history: BookHistoryState { follower.history }
     public var revision: BookRevision { follower.revision }
-    let reply: Data?
+    let report: EditReport
     /// What the history of saves calls it (`BookCheckpoint`); nil when neither manifest changed.
     public let checkpoint: String?
     /// The book it left.
     public var book: BookSnapshot { follower.snapshot }
     /// What each command says that it did; none for Undo and Redo.
-    public var messages: [String] { Self.messages(reply, "messages") }
-    static func messages(_ reply: Data?, _ key: String) -> [String] { reply.flatMap { try? JSONParser.parse($0) }?.object?.array(key)?.items.compactMap(\.string) ?? [] }
-}
-
-/// What the rules say of a batch, carried out or only planned: the reply of `SwiftBookRules.apply` without the change itself.
-public struct EditReport: Equatable, Sendable {
-    public private(set) var messages: [String] = [], unchanged: [String] = []
-    /// In the order of the book.
-    public private(set) var affectedSpreads: [String] = []
-    public private(set) var affectsCover = false, reflow = false
-    /// How many spreads only moved to other pages, in words.
-    public private(set) var renumbered: String?
-    /// The spreads that got a name in the batch, by that name.
-    public private(set) var references: [(name: String, spread: String)] = []
-
-    /// Of what `EditTerms.origin` is given. Empty for nil.
-    public init(_ reply: Data?) {
-        guard let reply, let fields = (try? JSONParser.parse(reply))?.object else { return }
-        func texts(_ key: String) -> [String] { fields.array(key)?.items.compactMap(\.string) ?? [] }
-        (messages, unchanged, affectedSpreads) = (texts("messages"), texts("unchanged"), texts("affectedSpreads"))
-        (affectsCover, reflow, renumbered) = (fields["affectedCover"]?.bool == true, fields["reflow"]?.bool == true, fields.string("renumbered"))
-        references = (fields.object("references")?.entries ?? []).compactMap { entry in entry.value.string.map { (entry.key, $0) } }
-    }
-    public static func == (a: EditReport, b: EditReport) -> Bool {
-        a.messages == b.messages && a.unchanged == b.unchanged && a.affectedSpreads == b.affectedSpreads && a.affectsCover == b.affectsCover && a.reflow == b.reflow
-            && a.renumbered == b.renumbered && a.references.elementsEqual(b.references) { $0 == $1 }
-    }
+    public var messages: [String] { report.messages }
 }
 
 /// The book as its pages have to show it: what the session will save, before it does.

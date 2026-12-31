@@ -140,11 +140,10 @@ struct TestRules: BookRules {
 
     func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        let request = try JSONParser.parse(commands).object
-        if let gate { await gate.pass(request?.string("label") ?? "") }
-        guard let test = request?.array("operations")?.items.first?.object, test.string("op") == "test" else {
-            return try await rules.apply(commands, to: book, context: context)
+    func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        if let gate { await gate.pass(edit.label ?? "") }
+        guard case .operations(let operations) = edit.change, let test = operations.first?.object, test.string("op") == "test" else {
+            return try await rules.apply(edit, to: book, context: context)
         }
         if test.has("fail") { throw Broken() }
         var edits: [String: FileEdit] = [:]

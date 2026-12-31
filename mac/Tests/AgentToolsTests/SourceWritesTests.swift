@@ -140,7 +140,7 @@ final class SourceWritesTests: AgentToolsTestCase {
         try put(open, ["inbox/a.md": "A"])
         let imported = try await take(open, "import", "a.md").answer, id = try XCTUnwrap(imported?.sources?.first?.id)
         let renamed = try await rename(open, "name", id, "Other").answer, path = try XCTUnwrap(renamed?.source?.path)
-        _ = try await open.session.apply(Data(#"{"text":{"id":"\#(id)","contents":"Edited"}}"#.utf8), basedOn: await open.book.revision)
+        _ = try await open.session.apply(BookEdit(.text(ExactString(id), contents: "Edited")), basedOn: await open.book.revision)
         for _ in 1...2 { await step(open, .undo) }
         await step(open, .redo)
         let first = try await place(open, "texts", id)

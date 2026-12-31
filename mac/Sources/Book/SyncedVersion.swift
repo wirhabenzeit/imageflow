@@ -1,16 +1,5 @@
 import Foundation
-
-/// What came of reading one file that a snapshot of the book counts.
-public enum ContentReading: Equatable, Sendable {
-    /// The SHA-256 of its bytes.
-    case digest(String)
-    /// Nothing is at the path.
-    case missing
-    /// A link is at the path, and nothing where it leads.
-    case danglingLink
-    /// It is there and gives no bytes: no permission, a link out of the book, larger than the app reads.
-    case unreadable
-}
+import ImageFlowBookCore
 
 /// A version of the book as a sync has it, and the rules by which versions are compared. The store holds files as bytes and digests; what is in a
 /// manifest, and what a state revision counts, is the document core's (`SyncedSnapshot` in `ImageFlowEditing`).
@@ -23,7 +12,7 @@ public protocol SyncedBook: Sendable {
     /// The texts and files that a `project.json` has in the book's folder, linked ones left out.
     func ownedFiles(_ project: Data) throws -> [String]
     /// The state revision of a book. `files` has every path of `ownedFiles`, `template` every file of the template. Throws if one could not be read.
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String
+    func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String
 }
 
 /// What this Mac last synced of a book: `lastSynced` of `sync.json` (`syncedSchema`, desktop/sync-pull.ts). The records are by photo id.

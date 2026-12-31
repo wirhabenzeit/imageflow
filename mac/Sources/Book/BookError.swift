@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// Why a book cannot be opened, changed or saved. The descriptions are meant for the user.
 public enum BookError: Error, Equatable {
@@ -73,7 +74,7 @@ extension BookError: LocalizedError {
         case .newerFormat(let version):
             // The words of `newerBookMessage` in src/project.ts.
             return "This book was saved by a newer version of ImageFlow (book format \(version); this version reads formats up to "
-                + "\(BookFormat.newest)). Update ImageFlow to open it. The book was not changed."
+                + "\(BookSchema.newestFormat)). Update ImageFlow to open it. The book was not changed."
         case .unreadable(let file, let reason): return "\(file) could not be read. \(reason)"
         case .interruptedSave(let reason): return reason
         case .unfinishedSync:

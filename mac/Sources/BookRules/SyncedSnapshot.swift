@@ -47,24 +47,17 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
     }
     private static func isLegacy(_ project: Data) throws -> Bool { BookVersion.isLegacy(try JSONParser.parse(Array(project))) }
 
-    public func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+    public func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
         try Self.stateRevision(project: project, photos: photos, files: files, template: template)
     }
-    static func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
-        func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
-            Dictionary(files.map { (ExactString($0.key), $0.value.reading) }) { one, _ in one }
-        }
-        return try SyncState.read(project: Array(project), photos: Array(photos), files: readings(files), template: readings(template)).revision
+    static func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
+        try state(project: project, photos: photos, files: files, template: template).revision
     }
-}
-
-extension ContentReading {
-    fileprivate var reading: FileReading {
-        switch self {
-        case .digest(let digest): return .digest(digest)
-        case .missing: return .missing
-        case .danglingLink: return .danglingLink
-        case .unreadable: return .unreadable
+    /// The state of a book whose files gave this. Of two paths that differ only in how an accent is composed one counts, as they are one to the store.
+    public static func state(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> SyncState {
+        func readings(_ files: [String: FileReading]) -> [ExactString: FileReading] {
+            Dictionary(files.map { (ExactString($0.key), $0.value) }) { one, _ in one }
         }
+        return try SyncState.read(project: Array(project), photos: Array(photos), files: readings(files), template: readings(template))
     }
 }

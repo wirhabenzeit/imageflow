@@ -48,10 +48,15 @@ final class SwiftBookRulesTests: XCTestCase {
         try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, outsideChanges: .watched, saving: saving)
     }
     private func apply(_ session: BookSession, _ operations: String, label: String? = nil) async throws -> BookCommit {
-        let label = label.map { ",\"label\":\"" + $0 + "\"" } ?? ""
-        return try await session.apply(Data(("{\"operations\":[" + operations + "]" + label + "}").utf8), basedOn: await session.current.snapshot.revision)
+        return try await session.apply(BookEdit(.operations(Self.operations(operations)), label: label), basedOn: await session.current.snapshot.revision)
     }
-    private func reply(_ data: Data?) throws -> JObject { try XCTUnwrap(JSONParser.parse(XCTUnwrap(data)).object) }
+
+    private static func operations(_ json: String) throws -> [Record] { try XCTUnwrap(JSONParser.parse("[" + json + "]").array).items.map { Record(try XCTUnwrap($0.object)) } }
+    /// What only the rules of a test understand, in the place of a text's contents.
+    private func send(_ words: String, _ session: BookSession) async throws -> BookCommit {
+        try await session.apply(BookEdit(.text(Self.words, contents: ExactString(words))), basedOn: await session.current.snapshot.revision)
+    }
+    fileprivate static let words: ExactString = "words of a test"
 
     private let count = #"{"op":"set_parameter","scope":"spread","spread":"every","key":"count","value":7}"#
     private let move = #"{"op":"move_spread","spread":"every","after":"pages"}"#
@@ -95,9 +100,14 @@ final class SwiftBookRulesTests: XCTestCase {
         let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot
         let edit = try await apply(session, count, label: "Count")
         XCTAssertEqual(edit.paths, ["project.json"])
-        let answer = try reply(edit.reply)
-        XCTAssertEqual(answer.array("affectedSpreads")?.strings, ["every"])
-        XCTAssertEqual(answer.object("change")?.array("spreads")?.items.first?.object?.object("state")?.object("params")?.number("count"), 7)
+        XCTAssertEqual(edit.report.affectedSpreads, ["every"])
+        func counted(from old: BookSnapshot, to new: BookSnapshot) async throws -> Value? {
+            let (before, after) = try await rules.books(old, new), change = LiveChange(from: before, to: after)
+            XCTAssertEqual(change.spreads.map(\.id), ["every"])
+            return after.sheet("every")?.record.value(at: ["params", "count"])
+        }
+        let made = try await counted(from: start, to: edit.snapshot)
+        XCTAssertEqual(made, .number(7))
         try await session.save()
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("project.json")), edit.snapshot.project)
 
@@ -106,9 +116,9 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(taken?.snapshot.documents, edit.snapshot.documents)
         let first = try await session.undo()
         XCTAssertEqual(first?.snapshot.documents, start.documents)
-        // The store took these steps back itself; what changed for the page is asked of the rules.
-        let back = try reply(await rules.change(from: edit.snapshot, to: start)).object("change")
-        XCTAssertEqual(back?.array("spreads")?.items.first?.object?.object("state")?.object("params")?.number("count"), 5)
+        // The store took these steps back itself, and what changed is found by comparing.
+        let back = try await counted(from: edit.snapshot, to: XCTUnwrap(first).snapshot)
+        XCTAssertEqual(back, .number(5))
         let again = try await session.redo()
         XCTAssertEqual(again?.snapshot.documents, edit.snapshot.documents)
         await session.close()
@@ -135,15 +145,14 @@ final class SwiftBookRulesTests: XCTestCase {
         let session = try await open(rules, saving: saving), start = await session.current.snapshot
         let insert = #"{"op":"insert_spread","definition":"panorama","after":"every"}"#
         func edit(_ operations: String...) -> Task<BookCommit, Error> {
-            let commands = Data((#"{"operations":["# + operations.joined(separator: ",") + "]}").utf8)
-            return Task { try await session.apply(commands, basedOn: start.revision) }
+            Task { try await session.apply(BookEdit(.operations(Self.operations(operations.joined(separator: ",")))), basedOn: start.revision) }
         }
         let batch = edit(insert, insert, insert)
         try await begun.answer()
         isUp.end(.success(()))
         do { _ = try await batch.value; XCTFail("committed") } catch { XCTAssertEqual(error as? BookError, .rulesSilent) }
         // Both wait for the actor. One is given up there, and does nothing when its turn comes.
-        let unwanted = Task { try await rules.apply(Data(#"{"operations":[\#(insert)]}"#.utf8), to: start, context: RulesContext()) }
+        let unwanted = Task { try await rules.apply(BookEdit(.operations(Self.operations(insert))), to: start, context: RulesContext()) }
         let next = edit(count)
         unwanted.cancel()
         goOn.signal()
@@ -165,12 +174,11 @@ final class SwiftBookRulesTests: XCTestCase {
     func testNewSpreadsAndAnotherFormat() async throws {
         let session = try await open(makeBook()), start = await session.current.snapshot
         let edit = try await apply(session, #"{"op":"select_format","format":"landscape"},{"op":"insert_spread","definition":"panorama","after":"every","ref":"new"},{"op":"insert_spread","definition":"panorama","after":"$new"}"#)
-        let answer = try reply(edit.reply), created = answer.array("created")?.strings ?? []
-        XCTAssertEqual(created.count, 2)
-        XCTAssertEqual(answer.object("references")?.string("new"), created.first)
-        XCTAssertEqual(answer.object("change")?.object("fields")?.string("format"), "landscape")
-        let spreads = try JSONParser.parse(edit.snapshot.project).object?.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
-        XCTAssertEqual(spreads.drop { $0 != "every" }.dropFirst().prefix(2).map { $0 }, created)
+        let project = try JSONParser.parse(edit.snapshot.project).object, spreads = project?.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+        XCTAssertEqual(project?.string("format"), "landscape")
+        XCTAssertEqual(spreads.count, (try JSONParser.parse(start.project).object?.array("spreads")?.items.count ?? 0) + 2)
+        XCTAssertEqual(edit.report.references.map(\.name), ["new"])
+        XCTAssertEqual(spreads.drop { $0 != "every" }.dropFirst().first, edit.report.references.first?.spread)
         // The next edit is judged by the new format, which has no cover.
         do {
             _ = try await apply(session, #"{"op":"switch_layout","cover":true,"definition":"cover"}"#)
@@ -196,9 +204,9 @@ final class SwiftBookRulesTests: XCTestCase {
 
     /// Steps the store leaves to the rules: photos and texts that were added since stay listed, moved ones stay where they are.
     func testAStepOnABookThatMovedOn() async throws {
-        let rules = try makeBook(), session = try await open(Adding(rules: rules)), photo = #","added":{"path":"photos/added.jpg"}}"#
+        let rules = try makeBook(), session = try await open(Adding(rules: rules)), photo = #"{"added":{"path":"photos/added.jpg"}}"#
         _ = try await apply(session, count)
-        _ = try await session.apply(Data(photo.utf8), basedOn: await session.current.snapshot.revision)
+        _ = try await send(photo, session)
         let imported = await session.current.snapshot
         XCTAssertNotNil(try JSONParser.parse(imported.photos).object?["added"])
         let back = try await session.undo(), manifest = try XCTUnwrap(back?.snapshot)
@@ -212,7 +220,7 @@ final class SwiftBookRulesTests: XCTestCase {
     /// A photo that a step took out goes again when the step is repeated, although the book moved on; one added since stays.
     func testARemovalThatIsRepeatedOnABookThatMovedOn() async throws {
         let session = try await open(Listing(rules: try makeBook())), start = await session.current.snapshot
-        func send(_ command: String) async throws { _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision) }
+        func send(_ command: String) async throws { _ = try await self.send(command, session) }
         func listed(_ snapshot: BookSnapshot?) throws -> [String] { try XCTUnwrap(JSONParser.parse(XCTUnwrap(snapshot).photos).object).keys.sorted() }
         let photos = try listed(start), photo = try XCTUnwrap(photos.first)
         try await send("remove " + photo)
@@ -235,7 +243,7 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(back?.snapshot.photos, start.photos)
         XCTAssertEqual(again?.snapshot.photos, imported.snapshot.photos)
         // A file that came since, which is no step, stays.
-        _ = try await session.apply(Data("add added".utf8), basedOn: await session.current.snapshot.revision)
+        _ = try await send("add added", session)
         let later = try await session.undo(), last = try await session.redo()
         XCTAssertEqual(try listed(later?.snapshot), photos.union(["added"]))
         XCTAssertEqual(try listed(last?.snapshot), now.union(["added"]))
@@ -246,9 +254,9 @@ final class SwiftBookRulesTests: XCTestCase {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-            if commands.first == UInt8(ascii: "{") { return try await rules.apply(commands, to: book, context: context) }
-            let words = String(decoding: commands, as: UTF8.self).split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            guard let command = edit.words else { return try await rules.apply(edit, to: book, context: context) }
+            let words = command.split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
             photos[words[1]] = words[0] == "add" ? .record([("path", .string("photos/" + words[1] + ".jpg"))]) : nil
             return BookChange(edits: ["photos.json": .write(Data(JSONText.file(photos)))], label: "Photos", undoable: words[0] == "remove")
         }
@@ -262,7 +270,7 @@ final class SwiftBookRulesTests: XCTestCase {
     func testAStepOnATextThatMovedSince() async throws {
         let session = try await open(Texts(rules: try makeBook())), start = await session.current.snapshot
         let place = try XCTUnwrap(try Self.texts(start).first { $0.path.hasPrefix("texts/") }), old = Data("A text.\n".utf8), new = Data("Edited.\n".utf8)
-        func send(_ command: String) async throws { _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision) }
+        func send(_ command: String) async throws { _ = try await self.send(command, session) }
         func check(_ snapshot: BookSnapshot?, _ expected: Data, _ what: String) throws {
             let snapshot = try XCTUnwrap(snapshot, what)
             XCTAssertEqual(snapshot.documents["texts/moved.md"], expected, what)
@@ -288,8 +296,8 @@ final class SwiftBookRulesTests: XCTestCase {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-            let words = String(decoding: commands, as: UTF8.self).split(separator: " ", maxSplits: 2).map { String($0) }
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            let words = (edit.words ?? "").split(separator: " ", maxSplits: 2).map { String($0) }
             guard words[0] == "move" else { return BookChange(edits: [words[1]: .write(Data((words[2] + "\n").utf8))], label: "Text", undoable: words[0] == "write") }
             let project = try XCTUnwrap(JSONParser.parse(book.project).object), texts = try XCTUnwrap(project.object("texts")), text = try XCTUnwrap(texts[words[1]])
             let path = try XCTUnwrap(text.string ?? text.object?.string("path"))
@@ -404,12 +412,12 @@ final class SwiftBookRulesTests: XCTestCase {
         }
         let old = try XCTUnwrap(box(start)?.string("photo")), new = try XCTUnwrap(JSONParser.parse(start.photos).object?.keys.first { $0 != old })
         let crops = try XCTUnwrap(box(start)?["crops"] ?? box(start)?["focus"], "the box has a crop")
-        let command = Data(#"{"operations":[{"op":"replace_source","source":"\#(old)","with":"\#(new)"}]}"#.utf8)
-        func replace(_ originals: [ExactString: PhotoOriginal?]?) async throws -> BookCommit {
-            try await session.apply(command, basedOn: await session.current.snapshot.revision, context: originals.map(RulesContext.init(originals:)) ?? RulesContext())
+        let command = BookEdit(.operations(try Self.operations(#"{"op":"replace_source","source":"\#(old)","with":"\#(new)"}"#)))
+        func replace(_ originals: [ExactString: PhotoOriginal?]) async throws -> BookCommit {
+            try await session.apply(command, basedOn: await session.current.snapshot.revision, context: RulesContext(originals: originals))
         }
         let wide = PhotoOriginal(width: 6000, height: 4000, caption: "Its own"), small = PhotoOriginal(width: 3000, height: 2000), tall = PhotoOriginal(width: 4000, height: 6000)
-        for known: [ExactString: PhotoOriginal?]? in [nil, [:], [ExactString(old): wide], [ExactString(new): small]] {
+        for known: [ExactString: PhotoOriginal?] in [[:], [ExactString(old): wide], [ExactString(new): small]] {
             do { _ = try await replace(known); XCTFail("replaced without knowing the photos") } catch { XCTAssertEqual((error as? CommandError)?.code, "ORIGINALS_UNKNOWN", "\(error)") }
         }
         let untouched = await session.current.snapshot
@@ -430,61 +438,50 @@ final class SwiftBookRulesTests: XCTestCase {
             _ = try await session.undo()
         }
         do {
-            _ = try await session.apply(command, basedOn: await session.current.snapshot.revision, context: RulesContext(facts: Data(#"{"originals":{"\#(old)":{"width":0,"height":1}}}"#.utf8)))
+            _ = try await replace([ExactString(old): PhotoOriginal(width: 0, height: 1)])
             XCTFail("a photo without a width")
         } catch { XCTAssertEqual((error as? CommandError)?.code, "INVALID_FACTS", "\(error)") }
         await session.close()
     }
 
-    /// An edit of the app's own code comes to what the same edit does as JSON, also where it is refused.
-    func testAnEditAsAValueDoesWhatItDoesAsJSON() async throws {
+    /// Operations may be a page's or an agent's, whose word nobody takes: they are values here, and their form is checked all the same.
+    func testTheFormOfOperationsIsChecked() async throws {
         let rules = try makeBook(), session = try await open(rules), book = await session.current.snapshot
-        func outcome(_ work: () async throws -> BookChange) async -> String {
-            do {
-                let change = try await work()
-                let edits = change.edits.sorted { $0.key < $1.key }.map { path, edit in if case .write(let data) = edit { path + ": " + String(decoding: data, as: UTF8.self) } else { path + " removed" } }
-                return ([change.label, "\(change.undoable)", String(decoding: change.reply ?? Data(), as: UTF8.self)] + edits).joined(separator: "\n")
-            } catch let error as CommandError { return "refused: \(error.code) \(error.operationIndex ?? -1) \(error.message)" } catch { return "\(error)" }
+        func outcome(_ operations: [Record]) async -> String {
+            do { return "\(try await rules.apply(BookEdit(.operations(operations)), to: book, context: RulesContext()).report.messages.count)" } catch { return (error as? CommandError)?.code ?? "\(error)" }
         }
-        func operation(_ text: String) throws -> Record { Record(try XCTUnwrap(JSONParser.parse(text).object)) }
-        func setting(_ value: Double) throws -> Record { try operation(count).setting(["key"], .text("free")).setting(["value"], .number(value)) }
-        let text = try XCTUnwrap(try Self.texts(book).first { $0.path.hasPrefix("texts/") }).id
-        let edits: [(edit: BookEdit, isRefused: Bool)] = [
-            (BookEdit(.operations([try operation(count), try operation(move)]), label: "Both"), false),
-            (BookEdit(.operations([try operation(count)]), label: nil), false),
-            (BookEdit(.operations([try setting(-0.0)]), label: nil), false),
-            (BookEdit(.text(ExactString(text), contents: "New \"words\"\n\u{e9}"), label: nil), false),
-            (BookEdit(.text("nowhere", contents: ""), label: nil), true),
-            (BookEdit(.operations([]), label: nil), true),
-            // From a page or an agent, whose operations are nobody's word: the form is checked here, too.
-            (BookEdit(.operations([try operation(move), try operation(#"{"op":"move_spread","spread":"every","after":null,"more":1}"#)]), label: nil), true),
-            (BookEdit(.operations([try operation(#"{"op":"set_title","title":7}"#)]), label: nil), true),
-            (BookEdit(.operations([Record()]), label: nil), true),
-            (BookEdit(.operations([try setting(.nan)]), label: nil), true),
-            (BookEdit(.operations([try setting(.infinity)]), label: nil), true),
-        ]
-        for (edit, isRefused) in edits {
-            let asValue = await outcome { try await rules.apply(edit, to: book, context: RulesContext()) }, asJSON = await outcome { try await rules.apply(edit.data, to: book, context: RulesContext()) }
-            XCTAssertEqual(asValue, asJSON)
-            XCTAssertEqual(asValue.hasPrefix("refused: "), isRefused, asValue)
+        func setting(_ value: Double) throws -> [Record] { try Self.operations(count).map { $0.setting(["key"], .text("free")).setting(["value"], .number(value)) } }
+        let good = [await outcome(try Self.operations(count + "," + move)), await outcome(try setting(-0.0))]
+        XCTAssertEqual(good, ["2", "1"])
+        for bad in [[], [Record()], try Self.operations(move + #",{"op":"move_spread","spread":"every","after":null,"more":1}"#), try Self.operations(#"{"op":"set_title","title":7}"#), try setting(.nan), try setting(.infinity)] {
+            let code = await outcome(bad)
+            XCTAssertTrue(["INVALID_OPERATION", "INVALID_PARAMETER"].contains(code), "\(code) \(bad)")
         }
-        let made = try await session.apply(edits[0].edit, basedOn: book.revision)
-        XCTAssertEqual(made.history.undo, "Both")
         await session.close()
     }
 
-    func testFactsAsAValueAndAsJSON() throws {
-        let known: [ExactString: PhotoOriginal?] = ["a": PhotoOriginal(width: 6000, height: 4000, caption: "Its own"), "b": nil, "c": PhotoOriginal(width: 1, height: 2)]
-        let context = RulesContext(originals: known), read = RulesContext(facts: context.facts)
-        XCTAssertEqual(try context.originals(), known)
-        XCTAssertEqual(try read.originals(), known)
-        XCTAssertEqual(context, RulesContext(originals: known))
-        XCTAssertEqual(context, read)
-        XCTAssertNotEqual(context, RulesContext(originals: ["a": nil]))
-        XCTAssertNotEqual(context, RulesContext())
-        XCTAssertEqual(try RulesContext().originals(), [:])
-        let wrong = RulesContext(originals: ["a": PhotoOriginal(width: 0, height: 1)])
-        for context in [wrong, RulesContext(facts: wrong.facts)] { XCTAssertThrowsError(try context.originals()) { XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_FACTS") } }
+    /// A state is read once: whoever goes back to it, also to the book as it was opened, or changes a text beside it, has the same sheets.
+    func testAStateOfTheBookIsReadOnce() async throws {
+        let rules = try makeBook(), session = try await open(rules), opened = await session.current.snapshot
+        func isSame(_ a: BookSnapshot?, _ b: BookSnapshot) async throws -> Bool {
+            let (one, other) = try await rules.books(XCTUnwrap(a), b)
+            return one.spreads.count == other.spreads.count && zip(one.spreads, other.spreads).allSatisfy { $0 === $1 }
+        }
+        let text = ExactString(try XCTUnwrap(try Self.texts(opened).first { $0.path.hasPrefix("texts/") }).id)
+        let first = try await apply(session, count).snapshot, second = try await apply(session, move).snapshot
+        let written = try await session.apply(BookEdit(.text(text, contents: "New")), basedOn: second.revision).snapshot
+        var same = [try await isSame(written, second)]
+        _ = try await session.undo()
+        same.append(try await isSame(try await session.undo()?.snapshot, first))
+        same.append(try await isSame(try await session.undo()?.snapshot, opened))
+        same.append(try await isSame(try await session.redo()?.snapshot, first))
+        XCTAssertEqual(same, [true, true, true, true])
+        // The template was edited: it is read again, by the new declarations.
+        let before = try await rules.loaded(first).spreads
+        await rules.use(template: try Self.declarations(template()))
+        let after = try await rules.loaded(first).spreads
+        XCTAssertFalse(zip(before, after).contains { $0 === $1 })
+        await session.close()
     }
 
     /// The core's rules with an import, which the core has no command for yet: what ends `photos.json`, as text.
@@ -492,9 +489,9 @@ final class SwiftBookRulesTests: XCTestCase {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-            guard commands.first == UInt8(ascii: ",") else { return try await rules.apply(commands, to: book, context: context) }
-            let photos = try XCTUnwrap(JSONParser.parse(book.photos).object), added = try XCTUnwrap(JSONParser.parse(Data("{".utf8) + commands.dropFirst()).object)
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            guard let photo = edit.words else { return try await rules.apply(edit, to: book, context: context) }
+            let photos = try XCTUnwrap(JSONParser.parse(book.photos).object), added = try XCTUnwrap(JSONParser.parse(photo).object)
             for (id, photo) in added.entries { photos[id] = photo }
             return BookChange(edits: ["photos.json": .write(Data(JSONText.file(photos)))], label: "Import")
         }
@@ -502,4 +499,9 @@ final class SwiftBookRulesTests: XCTestCase {
             try await rules.replay(step, direction, on: book, context: context)
         }
     }
+}
+
+private extension BookEdit {
+    /// What only the rules of a test understand (`send`); nil for an edit of the core's.
+    var words: String? { if case .text(SwiftBookRulesTests.words, let contents) = change { contents.text } else { nil } }
 }

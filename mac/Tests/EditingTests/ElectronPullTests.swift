@@ -285,7 +285,7 @@ final class ElectronPullTests: XCTestCase {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { try await rules.conversion(of: book) }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange { try await rules.apply(commands, to: book, context: context) }
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange { try await rules.apply(edit, to: book, context: context) }
         func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             try await rules.replay(step, direction, on: book, context: context)
         }

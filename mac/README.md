@@ -1233,9 +1233,9 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 
 `Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
 notices changes from outside (#612). See [Books as documents](#books-as-documents) for how the app uses it. What a
-command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
-whole files as bytes. Rules that keep the book in memory return their state with a change (`BookChange.rulesState`) and get it back
-with every snapshot that has the same documents, also after Undo. `BookSession` is the entry point.
+command does to a book is asked of `BookRules`, which `SwiftBookRules` is in the app and rules of their own in the tests of the store: a `BookEdit` goes in, and a `BookChange` comes back, with the new
+contents of the files, a label and an `EditReport` of what was done. Each `BookSnapshot` has the `LiveBook` of [the document core](#the-document-core) with it (`HeldBook`): the one that the edit made, also
+after Undo and Redo, or, for a state that came from the disk, one that is read when it is first asked for. `BookSession` is the entry point.
 
 The native app replaces ImageFlow 1.0 on every Mac. The store reads and finishes what 1.0 left; 1.0 cannot read what the
 store leaves on this Mac. The book folder itself stays in the format both know.
@@ -1768,7 +1768,7 @@ Every other operation of `src/project-operations.ts` is refused as `UNSUPPORTED_
 in JavaScript to learn what it declares.
 
 `Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
-(`BookChange.rulesState`), which the store returns with those files. Its reply to a command contains the `LiveChange` as JSON. It is given two things from outside:
+(`BookChange.held`), which stays with the snapshot. What changed between two states is a `LiveChange` of their books. It is given two things from outside:
 
 - **The template's declarations in its default format**, whatever format the book chose (`DefaultFormatDeclarations`), at the start or from a
   `TemplateDeclarationsSource`, which is asked when the book opens. The panels' `templates.info(book)` is in the book's format, and does not

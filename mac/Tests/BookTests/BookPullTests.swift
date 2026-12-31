@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowBook
 
 /// A version as `SyncedSnapshot` has it, without the document core: its manifests are bytes, and its state revision counts all of it.
@@ -13,10 +14,10 @@ struct TestVersion: SyncedBook {
         let book = try XCTUnwrap(JSONSerialization.jsonObject(with: project) as? [String: Any])
         return ["texts", "files"].flatMap { (book[$0] as? [String: String])?.values.sorted() ?? [] }
     }
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+    func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
         try Self.revision(project, photos, files.merging(template) { one, _ in one })
     }
-    static func revision(_ project: Data, _ photos: Data, _ files: [String: ContentReading]) throws -> String {
+    static func revision(_ project: Data, _ photos: Data, _ files: [String: FileReading]) throws -> String {
         var lines = [BookFiles.digest(project), BookFiles.digest(photos)]
         for (path, reading) in files.sorted(by: { $0.key < $1.key }) {
             switch reading {

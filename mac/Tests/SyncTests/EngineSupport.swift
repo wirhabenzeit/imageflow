@@ -21,8 +21,9 @@ private struct EngineRules: BookRules {
         try await rules.replay(step, direction, on: book, context: context)
     }
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { converts ? try await rules.conversion(of: book) : nil }
-    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        let edit = try JSONParser.parse(commands).object ?? JObject()
+    func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        guard case .text(_, let command) = edit.change else { return try await rules.apply(edit, to: book, context: context) }
+        let edit = try JSONParser.parse(command.text).object ?? JObject()
         var edits: [String: FileEdit] = [:]
         for (path, text) in edit.object("texts")?.entries ?? [] { edits[path] = .write(Data((text.string ?? "").utf8)) }
         for (name, bytes) in [("project", book.project), ("photos", book.photos)] {
@@ -93,7 +94,7 @@ final class Mac: @unchecked Sendable {
         return (session, SyncEngine(session, remote, pictures: pictures, options: options), remote)
     }
 
-    func edit(_ json: String) async throws { _ = try await session.apply(Data(json.utf8), basedOn: session.current.snapshot.revision) }
+    func edit(_ json: String) async throws { _ = try await session.apply(BookEdit(.text("test", contents: ExactString(json))), basedOn: session.current.snapshot.revision) }
     func title(_ title: String) async throws { try await edit(#"{"project": {"title": "\#(title)"}}"#) }
     func caption(_ photo: String, _ caption: String) async throws { try await edit(#"{"photos": {"\#(photo).caption": "\#(caption)"}}"#) }
     /// Photos of a library, say, of which this Mac has previews alone: these bytes nothing makes smaller.

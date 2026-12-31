@@ -47,7 +47,7 @@ extension BookCheck {
             var documents = book.documents.merging(made.documents) { $1 }
             documents["project.json"] = Value.record(made.project).data
             documents["photos.json"] = Value.record(made.photos).data
-            let synthetic = BookSnapshot(revision: book.revision, folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources)
+            let synthetic = book.with(documents: documents)
             return Subject(project: made.project, mark: "fixture", synthetic: (synthetic, made.marking))
         }
         func request(showing cells: [FixtureCell]) -> Record? {

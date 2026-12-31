@@ -59,16 +59,16 @@ enum PhotoResolution {
 
     /// `inspectionPrints`: an inspection with what each photo box prints at as it was measured, or estimated by the size of the photo's original. `sizes`: those of the originals
     /// whose sources say.
-    static func printing(_ inspection: Record, sizes: Record) -> Record {
+    static func printing(_ inspection: Record, sizes: [ExactString: PhotoOriginal?]) -> Record {
         inspection.with(["items": .list(inspection.list("items").map { item in
             guard let fields = item.record, let print = fields.truthy("print")?.record else { return item }
-            return .record(fields.with(["print": .record(estimated(print, fields["source"]?.text.flatMap { sizes[$0]?.record }))]))
+            return .record(fields.with(["print": .record(estimated(print, fields["source"]?.text.flatMap { sizes[$0] ?? nil }))]))
         })])
     }
     /// `estimatedPrint`: as the page measures it, the smaller of the crop's pixels per inch across and down of the box's own size.
-    private static func estimated(_ print: Record, _ size: Record?) -> Record {
+    private static func estimated(_ print: Record, _ size: PhotoOriginal?) -> Record {
         if print.truthy("measured") != nil { return print.without("placement", "boxMm") }
-        guard let width = size?["width"]?.number, let height = size?["height"]?.number, width > 0, height > 0, let placement = print["placement"]?.record, let zoom = placement["zoom"]?.number,
+        guard let width = size.map({ Double($0.width) }), let height = size.map({ Double($0.height) }), width > 0, height > 0, let placement = print["placement"]?.record, let zoom = placement["zoom"]?.number,
               let box = print["boxMm"]?.record, let across = box["width"]?.number, let down = box["height"]?.number, across > 0, down > 0 else {
             return Record(["ppi": .null, "measured": .bool(false)])
         }

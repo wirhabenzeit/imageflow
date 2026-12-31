@@ -298,8 +298,7 @@ public actor AgentBook {
                 case .done(let answer, isKept: true): return unchanged(answer, now.snapshot, now.history, request, record)
                 case .edit(let prepared): edit = prepared
                 }
-                let terms = EditTerms(origin: { reply in
-                    let report = EditReport(reply)
+                let terms = EditTerms(origin: { report in
                     judged.report = report
                     // The user may have opened an editor while the edit waited for its turn.
                     do { try await ask() } catch {
@@ -440,7 +439,7 @@ private final class Wish: @unchecked Sendable {
 /// What came of an edit on its way through the queue.
 private final class Judged: @unchecked Sendable {
     private let lock = NSLock()
-    private var known: (report: EditReport, obstacle: Error?) = (EditReport(nil), nil)
+    private var known: (report: EditReport, obstacle: Error?) = (EditReport(), nil)
     var report: EditReport { get { lock.withLock { known.report } } set { lock.withLock { known.report = newValue } } }
     var obstacle: Error? { get { lock.withLock { known.obstacle } } set { lock.withLock { known.obstacle = newValue } } }
 }

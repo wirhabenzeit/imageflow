@@ -304,7 +304,7 @@ final class EditQueueTests: EditingTestCase {
             _ = try await applied(first)
             if edit == .redo { _ = await book.ask(.undo) }
             let start = await book.revision, session = book.session
-            let other = Task { try await session.apply(Data(#"{"operations":[{"op":"set_title","title":"By another way"}],"label":"other"}"#.utf8), basedOn: start) }
+            let other = Task { try await session.apply(BookEdit(.operations([Record(["op": .text("set_title"), "title": .text("By another way")])]), label: "other"), basedOn: start) }
             _ = await gate.begun(2)
             let step = book.queue.submit(EditRequest(basedOn: start, edit: edit, ifStale: .refuse))
             try await soon("the step's wait for its turn") { while await session.waiting.edits == 0 { await Task.yield() } }

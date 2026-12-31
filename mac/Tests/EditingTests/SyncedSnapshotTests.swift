@@ -13,7 +13,7 @@ final class SyncedSnapshotTests: EditingTestCase {
     private func state(_ folder: URL) throws -> SyncState {
         func bytes(_ name: String) throws -> [UInt8] { Array(try Data(contentsOf: folder.appendingPathComponent(name))) }
         let project = try bytes("project.json"), content = try BookContent.read(folder.path, owned: SyncState.ownedFiles(ofProject: project))
-        func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
+        func readings(_ files: [String: FileReading]) -> [ExactString: FileReading] {
             var readings: [ExactString: FileReading] = [:]
             for (path, reading) in files { if case .digest(let digest) = reading { readings[ExactString(path)] = .digest(digest) } else { readings[ExactString(path)] = .missing } }
             return readings

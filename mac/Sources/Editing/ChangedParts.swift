@@ -77,15 +77,12 @@ extension EditQueue {
         let others = ChangedParts(from: before, to: theirs)
         /// Whether what the edit makes of `book` is beside the others' change.
         func isBeside(_ change: BookChange, in book: BookSnapshot) async -> Bool {
-            var documents = book.documents
             for (path, edit) in change.edits {
-                guard case .write(let bytes) = edit else { return false }
+                guard case .write = edit else { return false }
                 // The manifests are compared by what is in them.
                 if path != "project.json", path != "photos.json", seen.documents[path] != now.documents[path] { return false }
-                documents[path] = bytes
             }
-            let edited = BookSnapshot(revision: BookRevision(id: UUID().uuidString.lowercased()), folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources, rulesState: change.rulesState)
-            guard let (old, new) = try? await rules.books(book, edited) else { return false }
+            guard let (old, new) = try? await rules.books(book, book.applying(change)) else { return false }
             return ChangedParts(from: old, to: new).isBeside(others)
         }
         guard let wanted = try? await rules.apply(commands, to: seen, context: request.context), await isBeside(wanted, in: seen) else { return nil }

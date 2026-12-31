@@ -1,5 +1,6 @@
 import XCTest
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookTemplate
 @testable import ImageFlowTemplateCompiler
 
@@ -8,8 +9,8 @@ final class BookTemplateTests: XCTestCase {
     private struct Rules: BookRules {
         func validate(_ book: BookSnapshot) async throws {}
         func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
-        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-            BookChange(edits: ["project.json": .write(commands)], label: "Edit")
+        func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            BookChange(edits: ["project.json": .write(edit.contents)], label: "Edit")
         }
         func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             BookChange(edits: direction == .undo ? step.undo : step.redo, label: step.label)
@@ -72,7 +73,7 @@ final class BookTemplateTests: XCTestCase {
         _ = await template.current()
         XCTAssertEqual(checker.asked, [])
         await Self.expectTypes("one", template)
-        _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
+        _ = try await session.apply(BookEdit(contents: project.replacingOccurrences(of: "\"T\"", with: "\"New\"")), basedOn: session.current.snapshot.revision)
         async let first: Void = Self.expectTypes("one", template), second: Void = Self.expectTypes("one", template)
         _ = await (first, second)
         XCTAssertEqual(checker.asked, ["one"])
@@ -157,7 +158,7 @@ final class BookTemplateTests: XCTestCase {
         let both = try await [script(first), script(second)]
         XCTAssertEqual(both, ["one", "one"])
 
-        _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
+        _ = try await session.apply(BookEdit(contents: project.replacingOccurrences(of: "\"T\"", with: "\"New\"")), basedOn: session.current.snapshot.revision)
         try await session.save()
         _ = await template.current()
         XCTAssertEqual(compiler.asked, ["one"])
@@ -243,7 +244,7 @@ final class BookTemplateTests: XCTestCase {
         let isOffered = await template.canRebuildPackages
         XCTAssertFalse(isOffered)
         // The book can be edited meanwhile.
-        _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
+        _ = try await session.apply(BookEdit(contents: project.replacingOccurrences(of: "\"T\"", with: "\"New\"")), basedOn: session.current.snapshot.revision)
         packages.waits = false
         _ = try await (first, second)
         XCTAssertEqual(packages.asked, 1)
@@ -289,4 +290,10 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertEqual(build.unwritten.last, ".claude/skills/imageflow-templates was left as it is, because .claude is a link to another place.")
         XCTAssertEqual(try String(contentsOf: shared, encoding: .utf8), "Shared")
     }
+}
+
+/// The rules of these tests know one edit: new contents for the one file that each of them is about.
+extension BookEdit {
+    init(contents: String) { self.init(.text("file", contents: ExactString(contents))) }
+    var contents: Data { if case .text(_, let contents) = change { Data(contents.text.utf8) } else { Data() } }
 }

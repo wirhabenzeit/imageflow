@@ -308,7 +308,7 @@ public enum LibraryPhoto: Equatable, Sendable {
 }
 
 extension EditRequest {
-    /// The form `SwiftBookRules.apply` takes.
+    /// The form the rules take.
     static func commands(_ operations: [EditOperation], label: String?) -> BookEdit { BookEdit(.operations(operations.map(\.fields)), label: label) }
     static func text(_ id: ExactString, contents: ExactString, label: String?) -> BookEdit { BookEdit(.text(id, contents: contents), label: label) }
 }

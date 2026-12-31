@@ -191,7 +191,7 @@ final class CheckBookTests: AgentToolsTestCase {
     func testAChangeWhileItIsDrawnIsToldAndTypesAreCheckedWhenAsked() async throws {
         let page = Self.page(), book = try await open(page)
         book.window.whileReading = { [queue = book.queue, session = book.session] in
-            _ = try? await session.apply(Data(String(decoding: session.current.snapshot.project, as: UTF8.self).replacingOccurrences(of: "A week on Senja in March", with: UUID().uuidString).utf8), basedOn: session.current.snapshot.revision)
+            _ = try? await session.apply(BookEdit(.operations([Record(["op": .text("set_title"), "title": .text(ExactString(UUID().uuidString))])])), basedOn: session.current.snapshot.revision)
             _ = queue
         }
         let result = try await check(book, #"{"typescript":true}"#).get(), now = await book.revision

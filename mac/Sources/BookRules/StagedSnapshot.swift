@@ -12,7 +12,7 @@ struct StagedSnapshot: StagedState, @unchecked Sendable {
     var content: [String: String] { book.content }
     func manifests(project: Data, photos: Data) throws -> (project: Data, photos: Data) { try book.manifests(project: project, photos: photos) }
     func ownedFiles(_ project: Data) throws -> [String] { try book.ownedFiles(project) }
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+    func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
         try book.stateRevision(project: project, photos: photos, files: files, template: template)
     }
 
@@ -36,7 +36,7 @@ struct StagedSnapshots: StagedStateReader {
     }
     func check(project: Data, photos: Data) throws { _ = try LegacySchema.load(project: Array(project), photos: Array(photos)) }
     func ownedFiles(_ project: Data) throws -> [String] { try SyncedSnapshot.ownedFiles(project) }
-    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+    func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String {
         try SyncedSnapshot.stateRevision(project: project, photos: photos, files: files, template: template)
     }
 }

@@ -90,11 +90,9 @@ extension AgentBook {
     private func drawn(_ asked: CheckBookArguments, _ book: BookSnapshot, _ draft: EditReport?, _ revision: String) async throws -> BookCheck.Outcome {
         guard let looks = await window.looks() else { throw AgentFailure.closed }
         let known = baseline.flatMap { $0.revision == revision && $0.looks == looks ? $0 : nil }
-        let facts = await window.originals(of: book).facts
-        let originals = facts.isEmpty ? nil : try JSONParser.parse(facts).object?.object("originals").map(Record.init)
         func json(_ asked: (some Encodable)?) throws -> Record? { try asked.flatMap { try AgentValue(encoding: $0).value.record } }
         let call = BookCheck.Call(preview: try json(asked.preview), inspect: try json(asked.inspect), fixtures: try json(asked.fixtures), cover: asked.cover, include: Set((asked.include ?? []).map { ExactString($0.rawValue) }),
-                                  includesTemplate: asked.includeTemplate == true, draft: draft.map(BookCheck.Draft.init), baseline: known?.report, sizes: originals ?? Record())
+                                  includesTemplate: asked.includeTemplate == true, draft: draft.map(BookCheck.Draft.init), baseline: known?.report, sizes: await window.originals(of: book).originals)
         let outcome = try await BookCheck(window: window, book: book).run(call)
         // What was drawn is what the pages show only if that stayed the same meanwhile.
         if let report = outcome.baseline, let findings = outcome.findings, await window.looks() == looks {
