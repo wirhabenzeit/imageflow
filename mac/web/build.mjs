@@ -7,8 +7,8 @@
 // Beside the folder is FOLDER.json: what it was made from and what is in it. While neither has changed, nothing is built: a change of Swift alone costs only the comparison.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -58,7 +58,7 @@ async function bundle(out, release) {
       loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' } }),
   ]);
   for (const { metafile } of built) for (const path of Object.keys(metafile.inputs)) read.add(resolve(root, path));
-  return [...read].filter((path) => path.startsWith(root) && existsSync(path)).map((path) => relative(root, path)).filter((path) => !sourceFolders.some((folder) => path.startsWith(folder + sep))).sort();
+  return [...read].filter((path) => isAbsolute(path) && existsSync(path)).map((path) => relative(root, path)).filter((path) => !sourceFolders.some((folder) => path.startsWith(folder + sep))).sort();
 }
 
 /** Returns whether anything had to be built. The folder is whole or not there: it is made beside its place. */
@@ -67,9 +67,12 @@ export async function buildPages(out, { release = false } = {}) {
   const partial = out + '.partial', before = await inputs([]);
   await mkdir(dirname(out), { recursive: true });
   await Promise.all([out, out + '.json', partial].map((path) => rm(path, { recursive: true, force: true })));
-  const imported = await bundle(partial, release), after = await inputs(imported);
-  // A file that was saved meanwhile may be in it or not, so the next build looks again.
-  const unchanged = Object.entries(before).every(([path, value]) => after[path] === value);
+  await mkdir(partial);
+  const { ctimeMs: began } = await stat(partial), imported = await bundle(partial, release), after = await inputs(imported);
+  // A file that was saved meanwhile may be in it or not, so the next build looks again. What is imported from elsewhere is known only now, so its time tells: the system sets
+  // that of the last change (ctime), which no program can set back.
+  const saved = await Promise.all(imported.map((path) => stat(join(root, path)).then(({ ctimeMs }) => ctimeMs >= began, () => true)));
+  const unchanged = Object.entries(before).every(([path, value]) => after[path] === value) && !saved.includes(true);
   const made = { release, node: process.version, imported, inputs: after, outputs: await hashes(partial, await filesIn(partial)) };
   await rename(partial, out);
   if (unchanged) await writeFile(out + '.json', JSON.stringify(made, null, 1) + '\n');

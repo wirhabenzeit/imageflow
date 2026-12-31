@@ -45,6 +45,8 @@ export const expectedEntitlements = {
   jit: { 'com.apple.security.cs.allow-jit': true },
   'thumbnail-extension': { 'com.apple.security.app-sandbox': true },
 };
+/** Throws unless every file of mac/entitlements says what is expected of it, whether this app gets it or not. */
+const verifyEntitlementFiles = () => Promise.all(Object.keys(expectedEntitlements).map((name) => entitlementFile(name)));
 /** What a file of mac/entitlements says. Throws unless that is what is expected of it. */
 export async function entitlementFile(name, read = plistIn) {
   const found = await read(plist(name));
@@ -189,21 +191,23 @@ async function identityParts(app, info) {
     signedAs: /^Identifier=(.+)$/m.exec((await run('codesign', ['--display', '--verbose=4', join(app, name)])).stderr)?.[1] })));
 }
 
+/** All programs and entitlements are checked before anything of the app is changed or signed. */
 export async function signApp(app, { identity, keychain, provisioningProfile, development } = {}) {
-  const signer = identity ? await findIdentity(identity, keychain) : '-';
+  const signer = identity ? await findIdentity(identity, keychain) : '-', profile = identity ? provisioningProfile : undefined;
+  await verifyEntitlementFiles();
+  const plistFile = join(app, 'Contents/Info.plist'), about = await plistIn(plistFile), id = about.CFBundleIdentifier, plan = [];
+  for (const one of await programs(app)) plan.push({ target: one.target, wanted: await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development, id }) });
   const work = await mkdtemp(join(tmpdir(), 'imageflow-sign-')), embedded = join(app, 'Contents/embedded.provisionprofile');
   try {
     await rm(embedded, { force: true });
-    const profile = identity ? provisioningProfile : undefined;
     if (profile) await copyFile(profile, embedded);
-    const plistFile = join(app, 'Contents/Info.plist'), about = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', plistFile])).stdout), id = about.CFBundleIdentifier;
     if (development && id !== developmentId) setKeys(plistFile, developmentDocuments(about));
-    for (const one of await programs(app)) {
-      const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development, id }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
+    for (const { target, wanted } of plan) {
+      const file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
       if (file) await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify(wanted) });
       // Only what Apple notarizes needs a timestamp from its server.
       await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity && !development ? '--timestamp' : '--timestamp=none',
-        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), one.target]);
+        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), target]);
     }
   } finally { await rm(work, { recursive: true, force: true }); }
 }
@@ -220,6 +224,7 @@ export async function entitlementsOf(target) {
  * `development` says that one is wanted, so nothing that releases an app takes it. Returns a line for each program.
  */
 export async function verifyApp(app, { identity, icloud, development } = {}) {
+  await verifyEntitlementFiles();
   await run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   const details = async (path) => (await run('codesign', ['--display', '--verbose=4', path])).stderr;
   const main = await details(app), kind = signatureKind(main, development), isAdHoc = kind === 'adhoc', team = isAdHoc ? undefined : /^TeamIdentifier=(.+)$/m.exec(main)?.[1];

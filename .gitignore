@@ -8,3 +8,7 @@ out/
 site/.vitepress/dist/
 site/.vitepress/cache/
 xcuserdata/
+# What builds up to 1.2.0 left here. Nothing writes them any more, but a checkout may still have them.
+mac/web/presentation-bridge.generated.js
+mac/web/sheet-editor.generated.js
+mac/web/sheet-editor.generated.css

@@ -252,7 +252,7 @@ A rehearsal is tagged on the branch of its app as well: `1.2.0-test.N` on `main`
 
 ### A repair release from the maintenance branch
 
-For the final bridge, for a repair of it, and for macOS 13 and 14 and Intel, which stay on 1.1. Replace `1.1.1` by the version.
+For the final bridge, for a repair of it, and for macOS 13 and 14, which stay on 1.1. Every published 1.1 is for Apple silicon alone, as 1.0 was: the bridge has rules for `darwin-x64`, but no Intel build of it was released. Replace `1.1.1` by the version.
 
 1. Bring the fix to the branch in a pull request against `maintenance/1.1`. If `main` has the code too, as with a module of `src/`, merge it there first and cherry-pick it (`git cherry-pick -x <commit>`); a fix of the Electron app exists on the maintenance branch alone. **CI** runs for the pull request on Linux, and `npm run test:pr` runs the desktop smoke tests on your Mac ([Before a pull request](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/docs/development/testing.md#before-a-pull-request-the-tests-on-a-mac), on the branch), without the Swift tests.
 2. In the same or a next pull request against the branch, set the version and record the templates, as for any release ([Prepare and tag](../releasing.md#prepare-and-tag)):
