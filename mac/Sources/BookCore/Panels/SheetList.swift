@@ -46,7 +46,9 @@ public struct SheetList: Equatable, Sendable {
     }
 
     /// In the order of the book. The exterior cover comes first where the format has one.
-    public var rows: [Row]
+    public private(set) var rows: [Row]
+    /// Of the sheets, by which the app knows them. Kept, not worked out: the window asks for one of them for every sheet it draws.
+    public let ids: [String]
     public let title: String
     public let pageCount: Int, spreadCount: Int
     /// The label of the cover's layout. A cover saved in one of the format's layouts has it even if the format has no cover to list.
@@ -58,10 +60,13 @@ public struct SheetList: Equatable, Sendable {
     /// Without any, the list of a book that could not be read.
     public init(rows: [Row] = [], title: String = "", pageCount: Int = 0, spreadCount: Int = 0, coverLabel: String? = nil, selections: SpreadSelections = .init()) {
         (self.rows, self.title, self.pageCount, self.spreadCount, self.coverLabel, self.selections) = (rows, title, pageCount, spreadCount, coverLabel, selections)
+        ids = rows.map(\.id.text)
     }
 
-    /// Of the sheets, by which the app knows them.
-    public var ids: [String] { rows.map(\.id.text) }
+    /// The names that the template gives the sheets, in their order.
+    public mutating func name(_ names: [String]) {
+        for (at, name) in names.enumerated() where rows.indices.contains(at) { rows[at].name = name }
+    }
     /// The book has no sheet but, perhaps, its cover.
     public var isWithoutSpreads: Bool { rows.allSatisfy { $0.id == coverID } }
 }

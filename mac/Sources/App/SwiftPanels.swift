@@ -66,7 +66,7 @@ final class SwiftPanels: BookPanels {
     func sheets() async throws -> ShownSheets {
         var (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
-        for (at, name) in names.names(of: rows, revision: revision.id).enumerated() { list.rows[at].name = name }
+        list.name(names.names(of: rows, revision: revision.id))
         return ShownSheets(number: number, revision: revision, state: list, info: BookInfo(facts),
                            pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)))
     }
