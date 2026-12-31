@@ -59,7 +59,11 @@ final class CEFPreviewRenderer: PreviewRenderer {
         _ = try await sheet(url: url, side: Self.detailSide(width, scale: scale), scale: scale, waitForPictures: false) { _, _ in Data() }
     }
 
+    #if IMAGEFLOW_RELEASE
+    private var detailScale: CGFloat { window.backingScaleFactor }
+    #else
     private var detailScale: CGFloat { EditorPresentation.backingScale ?? window.backingScaleFactor }
+    #endif
     /// Set when no frame came that shows the part asked for: parts are captured from then on, which takes longer.
     var onlyCaptures = false
     /// The page may be showing a part of itself, with its marks.
