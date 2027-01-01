@@ -17,7 +17,7 @@ extension AgentBook {
             case .failed(let message): throw AgentFailure("NPM_FAILED", message)
             case .invalid(let message): throw AgentFailure("PACKAGE_INVALID", message)
             }
-        } catch BookError.closed { throw AgentFailure.closed } catch let error where !(error is AgentFailure) && !(error is CancellationError) {
+        } catch BookError.closed { throw AgentFailure.closed } catch BookError.readOnly { throw AgentFailure.readOnly } catch let error where !(error is AgentFailure) && !(error is CancellationError) {
             throw AgentFailure("AUTHORING_FAILED", error.localizedDescription)
         }
         guard let build else {

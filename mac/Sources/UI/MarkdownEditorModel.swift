@@ -30,7 +30,7 @@ public final class MarkdownEditorModel {
     public private(set) var text: String
     /// A text from outside has taken the place of one that the user typed here, which they have not acknowledged yet.
     public private(set) var isReplaced = false
-    /// The version outside, while the user has to choose.
+    /// The version outside, while the user has to choose. It is no choice to take back what was typed: the two versions are others still.
     public private(set) var conflict: String?
     public private(set) var problem: String?
     public private(set) var isSaving = false
@@ -96,7 +96,7 @@ public final class MarkdownEditorModel {
     }
     private func meet(_ outside: String) {
         if !Self.isSame(outside, saved) {
-            if !isEdited || Self.isSame(text, outside) { adopt(outside) } else { conflict = outside }
+            if !isEdited && conflict == nil || Self.isSame(text, outside) { adopt(outside) } else { conflict = outside }
         } else if !isEdited { conflict = nil }
         // What could not be read is there again. A save that failed is tried again only when the user asks, or types.
         if !isEdited { problem = nil }
@@ -156,14 +156,16 @@ public final class MarkdownEditorModel {
         if keepingTyped, conflict == nil, problem == nil { await save() }
     }
 
-    /// Saves all that is typed, as before the window closes. False if something is not saved, which the window then says.
+    /// Saves all that is typed, as before the window closes. False if something is not saved, or the user has to choose between two versions, which the window then says.
     public func settle() async -> Bool {
+        // The file may hold what is typed here by now, or what it held before.
+        if conflict != nil { await refresh() }
         for _ in 0..<5 where isEdited && conflict == nil {
             await save()
             if problem != nil { break }
         }
         await last.ended()
-        return !isEdited
+        return !isEdited && conflict == nil
     }
     public func acknowledge() { isReplaced = false }
     public func hold(_ reason: Hold) {

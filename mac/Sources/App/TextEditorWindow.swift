@@ -14,6 +14,8 @@ final class TextEditors {
     private var allowed: Set<String> = []
     /// Texts that are being copied into the book: nothing is typed into their originals until it has the copies.
     private var held: Set<String> = []
+    /// How long the typing pauses before a text is saved by itself. Tests keep one unsaved with it.
+    var saveDelay: Duration = .milliseconds(650)
 
     init(_ book: BookWindowController) { self.book = book }
 
@@ -61,7 +63,7 @@ final class TextEditors {
     }
     private func show(_ text: BookText, _ place: BookText.Place, _ contents: String) {
         let model = MarkdownEditorModel(name: place.name, linkedPath: place.linkedPath, dialect: place.dialect, text: contents,
-                                        storage: .init(read: { try await text.read() }, write: { try await text.write($1, over: $0) }))
+                                        storage: .init(read: { try await text.read() }, write: { try await text.write($1, over: $0) }), delay: saveDelay)
         let window = TextEditorWindow(model, text, of: book)
         window.onClose = { [weak self] in self?.windows[text.id] = nil }
         window.window?.cascadeTopLeft(from: book.map { NSPoint(x: $0.bookWindow.frame.minX + 60 + CGFloat(windows.count % 6) * 24, y: $0.bookWindow.frame.maxY - 60 - CGFloat(windows.count % 6) * 24) } ?? .zero)

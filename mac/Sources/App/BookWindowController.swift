@@ -385,7 +385,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// Shows these in the canvas and the sidebar, in place of all that were there.
     func showItems(_ items: [SheetItem]) {
-        canvas.document.sheets = items
+        canvas.document.show(items, ids: workspace.sheetIDs)
         sidebar.sync()
         bookWindow.contentView!.layoutSubtreeIfNeeded()
         canvas.updateDocumentLayout(preservingViewport: false)
@@ -675,7 +675,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         tearDown()
         editorBridge.closeEditor()
         let sheetIDs = Set(canvas.document.sheets.map(\.id))
-        canvas.document.sheets = []
+        canvas.document.show([], ids: [])
         SheetImageCache.shared.evict(itemIDs: sheetIDs, owner: ObjectIdentifier(canvas.document))
         SidebarThumbnailStore.shared.evict(itemIDs: sheetIDs)
         let hasOthers = (NSDocumentController.shared as? BookDocumentController)?.books.contains { $0.books.contains { $0 !== self } } == true

@@ -13,7 +13,7 @@ final class CanvasAccessibilityTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let view = CanvasScrollView(frame: rect)
         window.contentView = view
-        view.document.sheets = items(count)
+        view.document.show(items(count), ids: (0..<count).map { "sheet \($0)" })
         view.updateDocumentLayout(preservingViewport: false)
         return (window, view)
     }
@@ -57,25 +57,60 @@ final class CanvasAccessibilityTests: XCTestCase {
         XCTAssertEqual(sheets.map { $0.accessibilityValue() as? String }, [nil, "Has errors, Two page layouts", nil])
     }
 
-    func testTheElementsFollowTheSheets() throws {
-        let (_, view) = makeCanvas(sheets: 3)
-        let before = try elements(view)
-        // A preview that is replaced leaves VoiceOver where it is.
+    /// VoiceOver keeps the element it is on, which stays that of its sheet: whatever it says and does is of where the sheet is now.
+    func testAnElementStaysThatOfItsSheet() throws {
+        let (window, view) = makeCanvas(sheets: 3), before = try elements(view), coast = before[1]
+        var selected: [Int] = []
+        view.document.onSelect = { index, _ in selected.append(index) }
+        func captions(_ titles: [String]) { view.document.captions = titles.map { SheetCaption(title: $0) } }
+        func show(_ ids: [String]) {
+            view.document.show(items(ids.count), ids: ids)
+            view.updateDocumentLayout(preservingViewport: false)
+        }
+        func assertCoast(at index: Int, _ words: String, line: UInt = #line) throws {
+            XCTAssertTrue(try elements(view)[index] === coast, words, line: line)
+            XCTAssertEqual(coast.accessibilityLabel(), "Coast", words, line: line)
+            XCTAssertEqual(coast.accessibilityIndex(), index, words, line: line)
+            XCTAssertEqual(coast.accessibilityFrame(), window.convertToScreen(view.document.convert(view.document.sheetFrames[index], to: nil)), words, line: line)
+            view.document.selection = -1
+            XCTAssertFalse(coast.isAccessibilitySelected(), words, line: line)
+            XCTAssertTrue(coast.isAccessibilityEnabled(), words, line: line)
+            XCTAssertTrue(coast.accessibilityPerformPress(), words, line: line)
+            XCTAssertEqual(selected.last, index, words, line: line)
+            view.document.selection = index
+            XCTAssertTrue(coast.isAccessibilitySelected(), words, line: line)
+        }
+        captions(["Title", "Coast", "Notebook"])
+        try assertCoast(at: 1, "at first")
         view.document.sheets[1] = items(1)[0]
         XCTAssertEqual(try elements(view).map(ObjectIdentifier.init), before.map(ObjectIdentifier.init))
+        try assertCoast(at: 1, "with another preview")
 
-        view.document.sheets = items(5)
-        view.updateDocumentLayout(preservingViewport: false)
-        XCTAssertEqual(try elements(view).count, 5)
+        // The window sets the captions a moment after the sheets.
+        show(["sheet 1", "sheet 2", "sheet 0"])
+        XCTAssertEqual(try elements(view).map { $0.accessibilityLabel() }, ["Coast", "Notebook", "Title"])
+        try assertCoast(at: 0, "in another order")
+        show(["new", "sheet 1", "sheet 2", "sheet 0"])
+        XCTAssertEqual(try elements(view).map { $0.accessibilityLabel() }, ["Sheet 1 of 4", "Coast", "Notebook", "Title"])
+        try assertCoast(at: 1, "with one before it")
+        captions(["New", "Coast", "Notebook", "Title"])
+        try assertCoast(at: 1, "with the new captions")
 
-        view.document.sheets = items(2)
-        view.updateDocumentLayout(preservingViewport: false)
-        XCTAssertEqual(try elements(view).count, 2)
-        // Somebody still has the third one.
-        view.document.onSelect = { _, _ in XCTFail("a sheet that is gone was selected") }
-        XCTAssertNil(before[2].accessibilityLabel())
-        XCTAssertEqual(before[2].accessibilityFrame(), .zero)
-        XCTAssertFalse(before[2].accessibilityPerformPress())
+        // Somebody still has it when it is gone from the middle, and another one is in its place.
+        view.document.selection = 1
+        show(["new", "sheet 2", "sheet 0"])
+        selected = []
+        XCTAssertEqual(try elements(view).map { $0.accessibilityLabel() }, ["New", "Notebook", "Title"])
+        XCTAssertNil(coast.accessibilityLabel())
+        XCTAssertNil(coast.accessibilityValue())
+        XCTAssertEqual(coast.accessibilityIndex(), NSNotFound)
+        XCTAssertEqual(coast.accessibilityFrame(), .zero)
+        XCTAssertFalse(coast.isAccessibilitySelected())
+        XCTAssertFalse(coast.isAccessibilityEnabled())
+        XCTAssertFalse(coast.accessibilityPerformPress())
+        XCTAssertEqual(selected, [])
+        XCTAssertTrue(try elements(view)[1] === before[2])
+        XCTAssertTrue(before[2].isAccessibilityEnabled())
     }
 
     func testAHiddenCoverIsNoElement() throws {

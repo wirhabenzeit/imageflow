@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
@@ -42,8 +43,8 @@ public final class SwiftPages {
     public func endJobs() { for page in jobs { host.close(page) } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
     public private(set) var changes = 0
-    /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.
-    private var pictureChanges = 0
+    /// Those of them that brought other pictures or linked files only. An export, which fetches originals and so learns of them, has its own copies of the pictures; the files it compares.
+    private var sourceChanges = 0
 
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
     /// What this Mac's sync record says of the book's photos.
@@ -85,10 +86,11 @@ public final class SwiftPages {
     func passed(_ number: Int, _ revision: String) { passed.append((number, revision)) }
 
     /// Another picture, linked file or template is there.
-    func changed(picturesOnly: Bool = false) {
+    func changed(sourcesOnly: Bool = false) {
         changes += 1
-        if picturesOnly { pictureChanges += 1 }
+        if sourcesOnly { sourceChanges += 1 }
     }
+    private var otherChanges: Int { changes - sourceChanges }
 
     /// Why there are no pages: the template cannot be compiled, in words for the user.
     struct NoTemplate: LocalizedError { let errorDescription: String? }
@@ -127,7 +129,26 @@ public final class SwiftPages {
         if pictures.values.contains(where: { $0.report.state == .missing }) { content.synced = await synced?() }
         return content
     }
-    /// The book as it is now, for one Book check. `end` it when that is done.
+    /// All that one Book check says something of, which belongs together: nothing of it became another while the rest was read.
+    struct CheckInputs { var content: PageContent, types: [CheckFinding], hasCover: Bool }
+    /// `types`: what is wrong with the template's types, which can take a while. What was read before an edit, or before the template or a file became another, is read again.
+    func checkInputs(_ types: () async -> [CheckFinding]) async throws -> CheckInputs {
+        for _ in 0..<5 {
+            await pictures?.keepUp()
+            let changes = changes, content = try await content(), types = await types(), facts = try await queue.sheets().facts
+            try Task.checkCancellation()
+            if try await compiledTemplate() === content.template, await pictures?.linked() ?? [:] == content.linked, changes == self.changes, network == content.network,
+               await queue.current().number == content.number { return CheckInputs(content: content, types: types, hasCover: facts.hasCover) }
+        }
+        throw Changed(errorDescription: "The book kept changing while it was prepared for the check. Check it again when that is done.")
+    }
+    /// The book that these are of, for one Book check. `end` it when that is done.
+    func forCheck(_ inputs: CheckInputs) async throws -> (book: PageBook, end: () -> Void) {
+        var content = inputs.content
+        content.isForCheck = true
+        return try await apart(content)
+    }
+    /// The book as it is now, for a check of an agent. `end` it when that is done.
     /// `other`: this book instead, with the pictures and the template of the open one. `fixture` marks a synthetic one, which has photos of its own.
     /// `template`: the file of a compiled one to draw it with. It may reach no other sites than that of the book.
     public func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil, template: URL? = nil) async throws -> (book: PageBook, end: () -> Void) {
@@ -140,7 +161,10 @@ public final class SwiftPages {
             content.fixture = fixture
             content.pictures = try await SyntheticPhotos.all(in: synthetic)
         }
-        let scope = scope, own = own, all = content, origins = server.apart
+        return try await apart(content)
+    }
+    private func apart(_ all: PageContent) async throws -> (book: PageBook, end: () -> Void) {
+        let scope = scope, own = own, origins = server.apart
         let book = try await offMain { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }
         server.add(book)
         return (book, { [server] in server.remove(book.id) })
@@ -149,13 +173,14 @@ public final class SwiftPages {
     public func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
-            let changes = changes - pictureChanges
+            let changes = otherChanges
             var content = try await content()
+            let linked = await Self.held(content.linked, in: content.book.folder)
             let named = Self.photos(named: content.book.project, of: Set(content.pictures.keys))
             content.originals = await pictures?.printOriginals(of: named, into: folder, progress: progress)
                 .mapValues { PageContent.Original($0.source, width: $0.width, height: $0.height) } ?? [:]
             try Task.checkCancellation()
-            return try await copy(content, in: folder, changes: changes, Changed())
+            return try await copy(content, in: folder, changes, linked, Changed())
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -171,10 +196,11 @@ public final class SwiftPages {
     public func forProof() async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
-            let changes = changes - pictureChanges
+            let changes = otherChanges
             var content = try await content()
+            let linked = await Self.held(content.linked, in: content.book.folder)
             content.isForCheck = true
-            return try await copy(content, in: folder, changes: changes, Changed(errorDescription: "The book changed while the proof was made. No proof was saved; export it again."))
+            return try await copy(content, in: folder, changes, linked, Changed(errorDescription: "The book changed while the proof was made. No proof was saved; export it again."))
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -185,13 +211,18 @@ public final class SwiftPages {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
-    private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
+    private func copy(_ content: PageContent, in folder: URL, _ changes: Int, _ linked: [String: String], _ changed: Changed) async throws -> PrintCopy {
         let scope = scope, own = own, origins = server.apart
         let book = try await offMain { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }
         server.add(book)
-        return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)
+        return PrintCopy(pages: self, book: book, folder: folder, content, changes, linked, changed)
     }
 
+    /// What a page shows of each of these linked texts and parameter files: what is in it, or in the copy that the book has of one that is away.
+    private static func held(_ linked: [String: LinkedDocument], in folder: URL) async -> [String: String] {
+        let copies = linked.values.contains { $0.digest == nil } ? await offMain { BookMirror.digests(in: folder) } : [:]
+        return Dictionary(uniqueKeysWithValues: linked.map { key, file in (key, file.digest ?? "copy " + (copies[key] ?? "")) })
+    }
     struct Changed: LocalizedError { var errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
 
     @MainActor
@@ -203,16 +234,16 @@ public final class SwiftPages {
         public let originals: Int
         /// Goes with the copy.
         public let folder: URL
-        private let pages: SwiftPages, number: Int, changes: Int, changed: Changed
-        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int, _ changed: Changed) {
-            (self.pages, self.book, self.folder, self.changes, self.changed) = (pages, book, folder, changes, changed)
+        private let pages: SwiftPages, number: Int, changes: Int, linked: [String: String], changed: Changed
+        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, _ changes: Int, _ linked: [String: String], _ changed: Changed) {
+            (self.pages, self.book, self.folder, self.changes, self.linked, self.changed) = (pages, book, folder, changes, linked, changed)
             (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)
         }
         /// Throws when the book was changed since: the PDF would show another one than the window.
         public func checkIsCurrent() async throws {
-            guard await pages.queue.current().number == number, pages.changes - pages.pictureChanges == changes else {
-                throw changed
-            }
+            // What was written just before the print is often told of only after it has begun, and what is written during it after its end: what counts is whether the PDF has what the files hold.
+            let unread = await pages.pictures?.readLinked() ?? [], now = await SwiftPages.held(pages.pictures?.linked() ?? [:], in: pages.queue.current().snapshot.folder)
+            guard await pages.queue.current().number == number, pages.otherChanges == changes, unread.isEmpty, now == linked else { throw changed }
         }
         public func end() {
             pages.server.remove(book.id)

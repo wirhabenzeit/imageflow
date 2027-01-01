@@ -176,6 +176,39 @@ final class CommandRulesAppTests: AppTestCase {
         XCTAssertEqual(last, number)
     }
 
+    /// VoiceOver keeps the element it is on. It stays that of its spread, whatever is moved, added or deleted around it.
+    func testAnElementOfTheCanvasIsOfItsSpreadInAnotherOrderAndOfNoneWithoutIt() async throws {
+        let (_, book) = try await open(starterBook()), canvas = book.canvas.document
+        try await sheetsShown(book)
+        try await wait(for: "the captions") { canvas.captions.count == self.ids(book).count }
+        func elements() throws -> [NSAccessibilityElement] { try XCTUnwrap(canvas.accessibilityChildren() as? [NSAccessibilityElement]) }
+        func label(_ id: String) throws -> String { canvas.captions[try XCTUnwrap(ids(book).firstIndex(of: id))].title }
+        func change(_ command: SpreadCommand, _ id: String, line: UInt = #line) async throws {
+            let before = ids(book)
+            XCTAssertTrue(SpreadCommandRules.allows(command, on: [id], in: book.spreadContext), "\(command)", line: line)
+            book.ask(command, try XCTUnwrap(before.firstIndex(of: id)))
+            try await wait(for: "the sheets after \(command)", line: line) { self.ids(book) != before }
+            try await sheetsShown(book)
+        }
+        let coast = try elements()[XCTUnwrap(ids(book).firstIndex(of: "coast"))]
+        try await change(.moveDown, "coast")
+        try await wait(for: "its name") { try coast.accessibilityLabel() == label("coast") }
+        XCTAssertTrue(try elements()[XCTUnwrap(ids(book).firstIndex(of: "coast"))] === coast)
+        XCTAssertTrue(coast.accessibilityPerformPress())
+        XCTAssertEqual(book.selectedSpread, "coast")
+
+        book.choose(try XCTUnwrap(ids(book).firstIndex(of: "title")))
+        try await change(.duplicate, "details")
+        XCTAssertTrue(coast.accessibilityPerformPress())
+        XCTAssertEqual(book.selectedSpread, "coast")
+
+        try await change(.delete, "coast")
+        let selected = book.selectedSpread
+        XCTAssertFalse(coast.accessibilityPerformPress())
+        XCTAssertNil(coast.accessibilityLabel())
+        XCTAssertEqual(book.selectedSpread, selected)
+    }
+
     private static let commands: [SpreadCommand] = [.newSpread, .duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages]
     /// The Book menu, the buttons above the list and the menu of the selected sheet offer the same.
     private func agree(_ book: BookWindowController, _ what: String, file: StaticString = #filePath, line: UInt = #line) throws {

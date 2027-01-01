@@ -28,9 +28,9 @@ final class BookFileSourcesTests: PicturesTestCase {
     }
 
     private struct Open { let files: BookFileSources; let store: PicturePreviewStore; let facts: PictureFactMemory; let heard: Heard; let listening: Task<Void, Never> }
-    private func open(facts: PictureFactMemory = .init(), poll: Duration = .milliseconds(100)) throws -> Open {
+    private func open(facts: PictureFactMemory = .init(), quiet: TimeInterval = 0.05, poll: Duration = .milliseconds(100)) throws -> Open {
         let store = try store(), mailbox = PictureMailbox(), heard = Heard()
-        let files = BookFileSources(store: store, facts: facts, mailbox: mailbox, pace: .init(quiet: 0.05, poll: poll, half: .milliseconds(50)), mirror: heard.mirror)
+        let files = BookFileSources(store: store, facts: facts, mailbox: mailbox, pace: .init(quiet: quiet, poll: poll, half: .milliseconds(50)), mirror: heard.mirror)
         return Open(files: files, store: store, facts: facts, heard: heard, listening: Task { while let event = await mailbox.next() { heard.add(event) } })
     }
     private func write(_ data: Data, _ url: URL) throws { try data.write(to: url, options: .atomic) }
@@ -200,6 +200,59 @@ final class BookFileSourcesTests: PicturesTestCase {
         XCTAssertEqual(own.heard.linked, ["markdown:t"])
         await own.files.close()
     }
+    /// Before the system has told of it: an export begins as soon as a text is saved.
+    func testALinkedTextIsKnownAsItWasJustWrittenToWhoeverAsks() async throws {
+        let text = outside.appendingPathComponent("t.md")
+        try write(Data("One".utf8), text)
+        let own = try open(quiet: 600, poll: .seconds(600))
+        await own.files.open([FileSource(.markdown, "t", path: linked("t.md"), isLinked: true)], at: try place(allowing: ["markdown:t": linked("t.md")]))
+        try write(Data("Two".utf8), text)
+        let before = await own.files.linked()["markdown:t"]?.contents
+        XCTAssertEqual(before, Data("One".utf8))
+        await own.files.readLinked()
+        let after = await own.files.linked()["markdown:t"]?.contents
+        XCTAssertEqual(after, Data("Two".utf8))
+        await eventually("the book is told too") { own.heard.linkedChanges == ["markdown:t"] }
+        await own.files.close()
+    }
+
+    /// What it held before is not what it holds: whoever asks is told that nobody can say. One that is away is known to be so, as the book has its own copy.
+    func testALinkedTextThatCannotBeReadIsNotGivenAsItWas() async throws {
+        let text = outside.appendingPathComponent("t.md"), own = try open(quiet: 600, poll: .seconds(600))
+        func now() async -> LinkedDocument? { await own.files.linked()["markdown:t"] }
+        func allow(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: text.path) }
+        try write(Data("One".utf8), text)
+        await own.files.open([FileSource(.markdown, "t", path: linked("t.md"), isLinked: true)], at: try place(allowing: ["markdown:t": linked("t.md")]))
+        var unread = await own.files.readLinked()
+        XCTAssertEqual(unread, [])
+
+        try write(Data("Two".utf8), text)
+        try allow(0o000)
+        for _ in 0..<2 {
+            unread = await own.files.readLinked()
+            XCTAssertEqual(unread.map(\.name), ["t.md"])
+            XCTAssertNotNil(unread.first?.problem)
+            let document = await now()
+            XCTAssertEqual(document?.state, .unreadable)
+            XCTAssertNil(document?.contents)
+            XCTAssertNil(document?.digest)
+        }
+        try allow(0o600)
+        unread = await own.files.readLinked()
+        var document = await now()
+        XCTAssertEqual(unread, [])
+        XCTAssertEqual(document?.contents, Data("Two".utf8))
+
+        try unlinkFile("t.md")
+        unread = await own.files.readLinked()
+        document = await now()
+        XCTAssertEqual(unread, [])
+        XCTAssertEqual(document?.state, .missing)
+        await own.files.close()
+        unread = await own.files.readLinked()
+        XCTAssertEqual(unread.map(\.name), ["t.md"], "Nobody looks any more")
+    }
+
     func testATextThatIsRenamedInItsFolderIsTold() async throws {
         let text = linked("note.md"), source = FileSource(.markdown, "n", path: text, isLinked: true), place = try place(allowing: ["markdown:n": text])
         try write(Data("N".utf8), URL(fileURLWithPath: text))

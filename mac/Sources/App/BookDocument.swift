@@ -210,9 +210,23 @@ final class BookDocument: NSDocument {
     }
 
     /// Has the book take what is being typed in its windows. False when that did not go in one of them, as the user has been told; the others are not asked then.
-    func settle() async -> Bool {
-        for book in books { guard await book.settle() == nil else { return false } }
-        return true
+    func settle() async -> Bool { await unsettled() == nil }
+    /// The same, with why not.
+    private func unsettled() async -> String? {
+        for book in books { if let problem = await book.settle() { return problem } }
+        return nil
+    }
+    /// Before an export, and a check that the user asks for: has the book take what is being typed in its windows, and has the texts saved that are open in windows of their own. What is then
+    /// in the book is what the job is of. Throws which text is not saved, what else did not go in, or which linked file cannot be read: nothing typed is dropped for it, and no other version of a file written over.
+    func settleForJob() async throws {
+        try await settleTexts()
+        if let problem = await unsettled() { throw BookEditing.SourceFailure(errorDescription: problem) }
+        // The pages know of a linked text that was just saved only when the system tells of it.
+        if let unread = await editing.pictures?.readLinked().first { throw unread }
+    }
+    /// Has the texts saved that are open in windows of their own. Throws if one of them is not.
+    func settleTexts() async throws {
+        for book in books { try await book.textEditors.settle(nil, holds: false) }
     }
     /// The same before the book closes, with the texts that are open in windows of their own.
     func settleToClose() async -> Bool {
@@ -345,7 +359,7 @@ final class BookDocument: NSDocument {
     // MARK: - Commands
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
+        if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !session.isReadOnly && !isRebuildingPackages }
         if let offered = offersSync(item.action) ?? offersBookCommand(item.action) { return offered }
         guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), editing.history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }

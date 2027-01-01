@@ -101,7 +101,7 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 - **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
   they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
 - **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.
-- **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated.
+- **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated. Its template’s packages are not rebuilt.
 - **Quitting and closing** ask first if a book is being exported, and quitting also while originals are still being uploaded or a book is downloading.
 
 ### Editing in the window
@@ -122,12 +122,14 @@ sidebar is made again at once, the layout picker and the Inspector are made agai
 The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
 
-- **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
+- **Before ⌘S, closing, quitting, an export and a check that the user asks for** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
   still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,
   and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused or cannot be entered, that step stops and says why; ⌘S then
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
-- **An export or a check** takes the book as it is then. An edit during an export stops it, with the reason.
+- **An export, and a check that the user asks for,** is of the book with all that is typed for it, in every window of the book and in those of its texts (`BookDocument.settleForJob()`), and takes the book as it is then. A text that cannot be saved,
+  or has another version outside, ends the job before it has begun: it names the text, whose window has the choice, and writes over neither version. That choice has to be made even when what was typed is taken back. Linked texts are read again
+  first, as the system tells of a file only a moment after it was written; one that is there and cannot be read ends the job too, while one that is away is the book’s own copy, as ever. An edit during an export stops it, with the reason. A check that nobody asked for enters nothing ([The automatic Book check](#the-automatic-book-check)).
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as there is no command for them: one step of Undo, saved with the
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
@@ -158,6 +160,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **A sheet that is gone while it opens** (Duplicate and at once Undo) is given up by the page (`gone`), and the one that is then selected opens (`DocumentCoordinator.openOvertaken`).
 
 - **Issue dots.** A sheet on which the Book check found an error or a warning has a dot by its pages, in the list and above the sheet on the canvas, and Check This Spread in its menu.
+- **What VoiceOver has of the canvas** is a button for each sheet, which is that of its spread or the cover (`SheetDocumentView.show(_:ids:)`): in another order or beside new sheets it says and selects the same one, and once its sheet is gone it does nothing.
 - **Several spreads** are selected with ⌘-click, ⇧-click, ⇧-arrows and ⌘A, and deleted, duplicated or moved together, each as one step of Undo. The cover is selected alone, and the sheet on show is one of the selection. A sheet chosen on the canvas (a click, its menu, an arrow key) is selected alone, so a command there never takes spreads that only the list shows as selected; the menus say how many they mean.
   What a selection can do is worked out from the book (`SheetList.selections`, `spreadCommandState` of `src/spread-commands.ts`). A move is the command `move_spreads`, which orders the book as `spreadSelectionOrder` of
   `src/spread-order.ts` does.
@@ -252,8 +255,8 @@ closed the bar also has the settings of the box and Caption….
 
 ### The automatic Book check
 
-It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page: it would end the typing. `CheckOrder` (tested without the app) decides when a check begins, which one a change
-makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` runs a check in a hidden page and is cancelled like
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page, as the book is about to be another one. It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
+makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` reads the book, its sheets, pictures and linked files, the template and its types, and reads all of it again if something of it became another meanwhile, so that a report is of one state; it runs a check in a hidden page and is cancelled like
 an export, which closes the page.
 
 - **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is

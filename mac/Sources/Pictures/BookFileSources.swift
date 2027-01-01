@@ -16,6 +16,17 @@ public struct LinkedDocument: Equatable, Sendable {
     var stamp: String?
 }
 
+/// A linked text or parameter file that is there, and of which nobody can say what it holds now.
+public struct UnreadLinked: LocalizedError, Equatable, Sendable {
+    /// What the book calls it.
+    public let name: String
+    /// Why it cannot be read; nil while it is being changed.
+    public let problem: String?
+    public var errorDescription: String? {
+        "“\(name)” " + (problem.map { "cannot be read as it is now. " + $0 + " Try again when it can be read." } ?? "is being changed by another program. Try again when that is done.")
+    }
+}
+
 /// What was just read of a linked text or parameter file, for the copy that the book keeps of it.
 public struct LinkedReading: Equatable, Sendable {
     /// `markdown:<id>` or `file:<id>`.
@@ -62,6 +73,8 @@ actor BookFileSources {
     /// Where the photos are that were found, by ID.
     private(set) var originals: [String: URL] = [:]
     private var memory = FileMemory(nil)
+    /// Why a linked text or file that is there cannot be read.
+    private var unreadable: [String: String] = [:]
     /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
     private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
     private var isAway: Set<String> = []
@@ -101,6 +114,12 @@ actor BookFileSources {
     func linked() -> [String: LinkedDocument] {
         wasAsked = true
         return documents
+    }
+    /// Looks at them now, if the book has any. Afterwards `linked` has each as it is, but for those returned. One that is not there, or not allowed here, is known to be away: the book has its own copy of it.
+    func readLinked() async -> [UnreadLinked] {
+        guard sources.values.contains(where: { $0.kind != .photo }) else { return [] }
+        let known = await look(tell: true)
+        return sources.values.filter { $0.kind != .photo && !known.contains($0) }.map { UnreadLinked(name: $0.name, problem: unreadable[$0.key]) }.sorted { $0.name < $1.name }
     }
     /// Those of these, by key with their path, that were looked for at just that place and cannot be read. What a sync has just brought is looked for within a moment, which is waited
     /// for; one that was not looked for by then is not among them.
@@ -161,6 +180,7 @@ actor BookFileSources {
         documents = documents.filter { sources[$0.key] != nil }
         lookedFor = lookedFor.filter { sources[$0.key] == $0.value }
         failed = failed.filter { sources[$0.key] != nil }
+        unreadable = unreadable.filter { sources[$0.key] != nil }
         queued = queued.filter { sources[$0.key] != nil }
         isAway = isAway.filter { sources[$0] != nil }
         memory.keep(photos, linked: Set(sources.values.filter { $0.kind != .photo }.map(\.key)))
@@ -241,14 +261,16 @@ actor BookFileSources {
     // MARK: Looking
 
     /// One look after the other: what a later one finds is newer.
-    private func look(tell: Bool) async {
+    /// Returns the linked texts and files of which `documents` says now how they are.
+    @discardableResult
+    private func look(tell: Bool) async -> Set<FileSource> {
         await turn.add { await self.lookNow(tell: tell) }.value
     }
 
     private struct Seen: Sendable { let source: FileSource; let found: Result<FileSource.Found, PictureProblem>; let head: PictureFacts? }
 
-    private func lookNow(tell: Bool) async {
-        guard !isClosed, place != nil else { return }
+    private func lookNow(tell: Bool) async -> Set<FileSource> {
+        guard !isClosed, place != nil else { return [] }
         let (folder, locations, all) = (folder, locations, sources.values.sorted { $0.key < $1.key })
         let known = Set(all.filter { $0.kind == .photo && facts.fact($0.id) != nil }.map(\.id))
         let seen = await offMain { () -> [Seen]? in
@@ -260,16 +282,17 @@ actor BookFileSources {
                 return Seen(source: source, found: found, head: PhotoFile.facts(of: file.file))
             }
         }
-        guard let seen, !isClosed, self.folder == folder, self.locations == locations else { return }
+        guard let seen, !isClosed, self.folder == folder, self.locations == locations else { return [] }
         var texts: [Seen] = []
         for own in seen where sources[own.source.key] == own.source {
             if case .success = own.found { isAway.remove(own.source.key) } else { isAway.insert(own.source.key) }
             if own.source.kind == .photo { take(own, tell: tell) } else { texts.append(own) }
         }
         follow(moved: seen)
-        await read(documents: texts, tell: tell)
+        let linked = await read(documents: texts, tell: tell)
         startWorker()
         tellChanges()
+        return linked
     }
 
     private func take(_ own: Seen, tell: Bool) {
@@ -396,10 +419,11 @@ actor BookFileSources {
 
     // MARK: Linked texts and parameter files
 
-    private func read(documents seen: [Seen], tell: Bool) async {
-        var readings: [LinkedReading] = []
+    private func read(documents seen: [Seen], tell: Bool) async -> Set<FileSource> {
+        var readings: [LinkedReading] = [], known: Set<FileSource> = []
         for own in seen {
             let key = own.source.key, before = documents[key]
+            unreadable[key] = nil
             var next: LinkedDocument
             switch own.found {
             case .failure(let problem):
@@ -407,14 +431,28 @@ actor BookFileSources {
                 await follow(renamed: own.source, problem)
             case .success(let found):
                 if before?.state == .available, before?.stamp == found.stamp, before?.file == found.file {
-                    if sources[key] == own.source { lookedFor[key] = own.source }
+                    if sources[key] == own.source {
+                        lookedFor[key] = own.source
+                        known.insert(own.source)
+                    }
                     continue
                 }
-                guard let (contents, stamp, created) = await contents(of: own.source, found) else {
-                    // It is changing: the next look finds it.
+                let contents: Data, stamp: String, created: Int64
+                switch await self.contents(of: own.source, found) {
+                case .changing:
+                    // The next look finds it.
                     isAway.insert(key)
                     lookedFor[key] = nil
                     continue
+                case .unreadable(let why):
+                    isAway.insert(key)
+                    guard sources[key] == own.source else { continue }
+                    unreadable[key] = why
+                    next = LinkedDocument(problem: "Original unavailable: " + why, state: .unreadable)
+                    (documents[key], lookedFor[key]) = (next, own.source)
+                    if tell || wasAsked, before != next { linkedChanges.insert(key) }
+                    continue
+                case .read(let all, let its, let date): (contents, stamp, created) = (all, its, date)
                 }
                 next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), file: found.file, stamp: stamp)
                 memory[linked: key] = .init(path: found.file.path, stamp: stamp, created: created)
@@ -422,13 +460,15 @@ actor BookFileSources {
             }
             guard sources[key] == own.source else { continue }
             (documents[key], lookedFor[key]) = (next, own.source)
+            known.insert(own.source)
             if tell || wasAsked, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
         }
         if !readings.isEmpty { memory.save() }
         let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))
-        guard !readings.isEmpty || linked != mirrored else { return }
+        guard !readings.isEmpty || linked != mirrored else { return known }
         mirrored = linked
         mirroring.add { [mirror] in await mirror(readings, linked) }
+        return known
     }
 
     /// Says of the linked files whose bookmark is out of date where they are now, once for each place: they have another name or folder, or a program has put a new file in their place, which the
@@ -453,17 +493,25 @@ actor BookFileSources {
         mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: locations.accept(source.key), from: source.path)]))
     }
 
-    private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String, Int64)? {
+    private enum Contents: Sendable { case read(Data, stamp: String, created: Int64), changing, unreadable(String) }
+    private func contents(of source: FileSource, _ found: FileSource.Found) async -> Contents {
         let (folder, locations) = (folder, locations)
         return await offMain {
-            var found = found
+            var found = found, problem: String?
             for attempt in 0..<5 {
                 if attempt > 0 { usleep(useconds_t(40_000 * attempt)) }
-                guard let contents = try? Data(contentsOf: found.file), case .success(let now) = source.find(in: folder, locations) else { return nil }
-                if now == found { return (contents, now.stamp, now.created) }
+                let contents = Result { try Data(contentsOf: found.file) }
+                guard case .success(let now) = source.find(in: folder, locations) else { return .changing }
+                if now == found {
+                    switch contents {
+                    case .success(let contents): return .read(contents, stamp: now.stamp, created: now.created)
+                    // Once more: its program may just be putting it there.
+                    case .failure(let error): if problem != nil { return .unreadable(error.localizedDescription) } else { problem = error.localizedDescription }
+                    }
+                }
                 found = now
             }
-            return nil
+            return .changing
         }
     }
 }

@@ -254,6 +254,7 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
         // It never takes an edit, which `open` waits for.
         let opened = await request(folder), document = try XCTUnwrap(opened.document)
         XCTAssertTrue(document.session.isReadOnly)
+        XCTAssertFalse(try menus(document.book?.bookWindow).offers("Book", "Template", "Rebuild Template Dependencies"))
         let read = await read(folder)
         XCTAssertEqual([read.title, read.problem?.localizedDescription], ["Along the coast", nil], "Open for reading only")
         try await close(document)

@@ -108,7 +108,7 @@ saves, previews, checks and exports a book, and nothing runs but the app and mac
   and at a width), the template and the pictures it draws. Nothing listens on a port. The address of a photo stays the same from edit to edit for as long as the picture does.
 - `FontFile` reads which characters a font has and its PostScript names, from WOFF2 too, without Core Text.
 - `SwiftPages` (in the app) makes the `PageBook` of an open book. `forPrint` makes the copy for an export, with the originals; `PrintCopy.checkIsCurrent` refuses the PDF
-  when the book was changed meanwhile.
+  when the book was changed meanwhile. The linked texts and parameter files are read again for that, and count as changed when they hold something else than the copy, or cannot be read: of one that was saved just before the export the system often tells only during it. Of one that is away the book’s own copies are compared.
 
 The Book check and the print come from the page that drew the book:
 
