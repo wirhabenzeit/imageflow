@@ -29,7 +29,7 @@ let package = Package(
         // Only on the Mac: an iPad gets its updates from the App Store.
         .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowPageChannel", path: "Sources/Protocol"),
-        .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
+        .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowConcurrency", "ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
         // The fake of the Photos library, for tests. In no product: the app compiles the file into itself (ImageFlow.xcodeproj), so a release is without it.
         .target(name: "ImageFlowPhotosFake", dependencies: ["ImageFlowPageChannel", "ImageFlowPhotosLibrary"], path: "Sources/PhotosFake"),
         .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowPageChannel", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources/MacViews"),

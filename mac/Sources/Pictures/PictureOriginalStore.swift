@@ -1,19 +1,22 @@
 import Foundation
+import Synchronization
 
 /// The full-size pictures that a library made for print, in `<userData>/Cache/originals`: a raw photo takes Lightroom some seconds, and the next export of the book wants the same
 /// one again. A picture is found by where it is and by the revision it was made at, so one that has changed since is not. It is a cache: what `prune` evicts is made again.
-final class PictureOriginalStore: @unchecked Sendable {
+final class PictureOriginalStore: Sendable {
     /// Some hundred photos of 24 megapixels.
     static let maximumStoreBytes = 5 * 1024 * 1024 * 1024
 
     let folder: URL
-    private let lock = NSLock()
-    /// What this run of the app has printed from stays: a print may still read it.
-    private var inUse: Set<String> = []
-    /// Those of them whose time of last use is written.
-    private var touched: Set<String> = []
-    /// The files that were found whole, as they were then.
-    private var whole: [String: String] = [:]
+    private struct State {
+        /// What this run of the app has printed from stays: a print may still read it.
+        var inUse: Set<String> = []
+        /// Those of them whose time of last use is written.
+        var touched: Set<String> = []
+        /// The files that were found whole, as they were then.
+        var whole: [String: String] = [:]
+    }
+    private let state = Mutex(State())
     /// Held while a picture gets its name.
     private let naming = NSLock()
 
@@ -37,17 +40,17 @@ final class PictureOriginalStore: @unchecked Sendable {
     /// The picture as it was made at this revision, or nil. One that is not whole, as after a power loss, is none.
     func original(of locator: PictureLocator, _ revisions: PictureRevisions) -> PictureSource? {
         let name = Self.name(locator, revisions)
-        lock.withLock { _ = inUse.insert(name) }
+        state.withLock { _ = $0.inUse.insert(name) }
         for type in ["jpg", "png"] {
             let file = folder.appendingPathComponent(name + "." + type)
             guard let stamp = FileStamp(file), stamp.isFile else { continue }
-            if lock.withLock({ whole[file.path] != stamp.text }) {
+            if state.withLock({ $0.whole[file.path] != stamp.text }) {
                 guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe), PicturePreview.isWhole(bytes) else { continue }
             }
-            return lock.withLock {
+            return state.withLock { state in
                 // `prune` evicts first what nobody looked at. Once, and before anybody has the file: whoever draws from it sees that it was touched.
-                if touched.insert(name).inserted, Date().timeIntervalSince1970 - stamp.used > 24 * 60 * 60 { utimensat(AT_FDCWD, file.path, nil, AT_SYMLINK_NOFOLLOW) }
-                whole[file.path] = FileStamp(file)?.text
+                if state.touched.insert(name).inserted, Date().timeIntervalSince1970 - stamp.used > 24 * 60 * 60 { utimensat(AT_FDCWD, file.path, nil, AT_SYMLINK_NOFOLLOW) }
+                state.whole[file.path] = FileStamp(file)?.text
                 return source(name, file)
             }
         }
@@ -59,7 +62,7 @@ final class PictureOriginalStore: @unchecked Sendable {
     func keep(_ made: URL, of locator: PictureLocator, _ revisions: PictureRevisions) -> PictureSource? {
         guard let bytes = try? Data(contentsOf: made, options: .mappedIfSafe), let type = PicturePreview.type(of: bytes), PicturePreview.isWhole(bytes) else { return nil }
         let name = Self.name(locator, revisions), file = folder.appendingPathComponent(name + (type == .jpeg ? ".jpg" : ".png"))
-        lock.withLock { _ = inUse.insert(name) }
+        state.withLock { _ = $0.inUse.insert(name) }
         // By way of a file beside it: the staging folder may be on another disk.
         // The system may clear a folder of caches while the app runs.
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -87,7 +90,7 @@ final class PictureOriginalStore: @unchecked Sendable {
     /// Removes the older versions of each picture, then those used longest ago, down to `maximumBytes`, and what a crash left.
     func prune(maximumBytes: Int = maximumStoreBytes) {
         // Asked and removed in one step: an export that finds a file has said so before it looks.
-        func evict(_ file: URL) { lock.withLock { if !inUse.contains(file.deletingPathExtension().lastPathComponent) { unlink(file.path) } } }
+        func evict(_ file: URL) { state.withLock { state in if !state.inUse.contains(file.deletingPathExtension().lastPathComponent) { unlink(file.path) } } }
         var newest: [Substring: (file: URL, made: Int64)] = [:]
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
             guard let own = Self.own(name), let stamp = FileStamp(folder.appendingPathComponent(name)) else { continue }
@@ -99,7 +102,7 @@ final class PictureOriginalStore: @unchecked Sendable {
         }
         let day = Date().addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
         PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".original-") && $0.hasSuffix(".tmp") }, before: day, evict: evict) { name in
-            Self.own(name).map { own in lock.withLock { !inUse.contains(own) } } ?? false
+            Self.own(name).map { own in state.withLock { !$0.inUse.contains(own) } } ?? false
         }
     }
     /// The name without its ending, of a file that is of this store.

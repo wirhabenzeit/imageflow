@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // The contract of a library that holds pictures of a book, as desktop/source-provider.ts states it: a provider answers
 // for the state, pixels and changes of its pictures and keeps nothing for the book. What the book stored is handed back
@@ -79,11 +80,10 @@ enum PictureProviderEvent: Equatable, Sendable {
 enum PictureRepair: Sendable { case allowAccess, launch }
 
 /// Ends with `cancel()` or when it is dropped.
-public final class PictureWatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var end: (() -> Void)?
-    public init(_ end: @escaping () -> Void) { self.end = end }
-    public func cancel() { lock.withLock { let end = self.end; self.end = nil; return end }?() }
+public final class PictureWatch: Sendable {
+    private let end: Mutex<(@Sendable () -> Void)?>
+    public init(_ end: @escaping @Sendable () -> Void) { self.end = Mutex(end) }
+    public func cancel() { end.withLock { end in defer { end = nil }; return end }?() }
     deinit { cancel() }
 }
 
@@ -123,23 +123,25 @@ func forEachPicture<Item: Sendable>(_ items: [Item], atOnce: Int, _ body: @escap
 }
 
 /// Blocking picture work (decoding, encoding), a few at a time and the most urgent first, off Swift's own threads.
-final class PictureWorkQueue: @unchecked Sendable {
+final class PictureWorkQueue: Sendable {
     /// 0 what is on screen, 1 what someone waits for, 2 background work.
     typealias Priority = Int
-    private struct Job { let id: UInt64; var priority: Priority; let start: () -> Void; let cancel: () -> Void }
-    private let lock = NSLock()
-    private var waiting: [Job] = []
-    private var running = 0
-    private var ids: UInt64 = 0
+    private struct Job { let id: UInt64; var priority: Priority; let start: @Sendable () -> Void; let cancel: @Sendable () -> Void }
+    private struct State {
+        var waiting: [Job] = []
+        var running = 0
+        var ids: UInt64 = 0
+    }
+    private let state = Mutex(State())
     private let atOnce: Int
     private let queue = DispatchQueue(label: "imageflow.pictures.work", qos: .userInitiated, attributes: .concurrent)
 
     init(atOnce: Int) { self.atOnce = max(1, atOnce) }
 
     /// How many jobs wait for their turn.
-    var waitingCount: Int { lock.withLock { waiting.count } }
+    var waitingCount: Int { state.withLock { $0.waiting.count } }
 
-    func newID() -> UInt64 { lock.withLock { ids += 1; return ids } }
+    func newID() -> UInt64 { state.withLock { $0.ids += 1; return $0.ids } }
 
     /// `id` names the job for `raise`. A job whose task is cancelled while it waits is never started.
     func run<T: Sendable>(id: UInt64? = nil, priority: Priority = 1, _ body: @escaping @Sendable () throws -> T) async throws -> T {
@@ -153,7 +155,7 @@ final class PictureWorkQueue: @unchecked Sendable {
                         continuation.resume(with: result)
                     }
                 }, cancel: { continuation.resume(throwing: CancellationError()) })
-                lock.withLock { waiting.append(job) }
+                state.withLock { $0.waiting.append(job) }
                 // Cancelled before it was queued: the handler has run already and found nothing.
                 if Task.isCancelled { cancel(id) }
                 startNext()
@@ -163,19 +165,19 @@ final class PictureWorkQueue: @unchecked Sendable {
 
     /// A job queued for the background moves up when its picture is shown.
     func raise(_ id: UInt64, to priority: Priority) {
-        lock.withLock { if let at = waiting.firstIndex(where: { $0.id == id }), priority < waiting[at].priority { waiting[at].priority = priority } }
+        state.withLock { state in if let at = state.waiting.firstIndex(where: { $0.id == id }), priority < state.waiting[at].priority { state.waiting[at].priority = priority } }
     }
 
     private func cancel(_ id: UInt64) {
-        lock.withLock { waiting.firstIndex { $0.id == id }.map { waiting.remove(at: $0) } }?.cancel()
+        state.withLock { state in state.waiting.firstIndex { $0.id == id }.map { state.waiting.remove(at: $0) } }?.cancel()
     }
-    private func finished() { lock.withLock { running -= 1 }; startNext() }
+    private func finished() { state.withLock { $0.running -= 1 }; startNext() }
     private func startNext() {
         while true {
-            let job: Job? = lock.withLock {
-                guard running < atOnce, let at = waiting.indices.min(by: { (waiting[$0].priority, waiting[$0].id) < (waiting[$1].priority, waiting[$1].id) }) else { return nil }
-                running += 1
-                return waiting.remove(at: at)
+            let job: Job? = state.withLock { state in
+                guard state.running < atOnce, let at = state.waiting.indices.min(by: { (state.waiting[$0].priority, state.waiting[$0].id) < (state.waiting[$1].priority, state.waiting[$1].id) }) else { return nil }
+                state.running += 1
+                return state.waiting.remove(at: at)
             }
             guard let job else { return }
             job.start()

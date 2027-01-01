@@ -1,7 +1,9 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import ImageFlowConcurrency
 import Network
+import Synchronization
 
 // The loopback bridge to the ImageFlow plugin in Lightroom Classic (ADR 0011, section 5), as desktop/lightroom/bridge.ts
 // serves it: the plugin can only make requests, so it is the client. It reads the port and token from a file only this
@@ -61,6 +63,7 @@ enum LightroomEvent: Equatable, Sendable {
     case sent(LightroomSent)
 }
 
+/// Unchecked, since a serial queue guards it, on which the system calls it as well: all but the constants and the plugin is for `queue` alone.
 final class LightroomListener: @unchecked Sendable {
     struct Options: Sendable {
         /// The file the plugin reads: `~/Library/Application Support/ImageFlow/lightroom-bridge.json` in the app.
@@ -87,7 +90,7 @@ final class LightroomListener: @unchecked Sendable {
     private struct Poll { let id: UUID; let connection: LightroomConnectionHandler }
 
     private let options: Options
-    // All state below belongs to `queue`; what others may read at any time is copied to `shared`.
+    // All state below belongs to `queue`; what others may read at any time is copied to `shownPlugin`.
     private let queue = DispatchQueue(label: "imageflow.lightroom")
     // Listeners are called here, in order, so that they may ask the listener again.
     private let events = DispatchQueue(label: "imageflow.lightroom.events")
@@ -97,7 +100,7 @@ final class LightroomListener: @unchecked Sendable {
     private var token = ""
     private var port: UInt16 = 0
     private var session: String?
-    private var current: LightroomPlugin? { didSet { let now = current; shared.withLock { sharedPlugin = now } } }
+    private var current: LightroomPlugin? { didSet { let now = current; shownPlugin.withLock { $0 = now } } }
     private var poll: Poll?
     private var deadline = Date.distantPast
     private var timer: DispatchSourceTimer?
@@ -107,27 +110,19 @@ final class LightroomListener: @unchecked Sendable {
     private var watched: [String] = []
     private var connections: [ObjectIdentifier: LightroomConnectionHandler] = [:]
     private var subscribers: [UUID: @Sendable (LightroomEvent) -> Void] = [:]
-    private let shared = NSLock()
-    private var sharedPlugin: LightroomPlugin?
+    private let shownPlugin = Mutex<LightroomPlugin?>(nil)
 
     init(_ options: Options) { self.options = options }
     deinit { listener?.cancel(); timer?.cancel() }
 
     /// The connected plugin, or nil.
-    var plugin: LightroomPlugin? { shared.withLock { sharedPlugin } }
+    var plugin: LightroomPlugin? { shownPlugin.withLock { $0 } }
     /// The photos the plugin is asked to watch.
     var watchedPhotos: [String] { queue.sync { watched } }
     /// Whether a poll is held now.
     var isHolding: Bool { queue.sync { poll != nil } }
 
     // MARK: Start and stop
-
-    /// The first state that says whether the listener runs. Used on `queue` only.
-    private final class Start: @unchecked Sendable {
-        private var waiting: CheckedContinuation<UInt16, Error>?
-        init(_ waiting: CheckedContinuation<UInt16, Error>) { self.waiting = waiting }
-        func end(_ result: Result<UInt16, Error>) { waiting?.resume(with: result); waiting = nil }
-    }
 
     func start() async throws {
         queue.sync { isWanted = true }
@@ -162,13 +157,14 @@ final class LightroomListener: @unchecked Sendable {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            let start = Start(continuation)
+            // The first state that says whether the listener runs.
+            let start = Once(continuation)
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let listener else { return }
                 switch state {
-                case .ready: start.end(.success(listener.port?.rawValue ?? 0))
-                case .failed(let error), .waiting(let error): start.end(.failure(error)); listener.cancel(); self?.failed(listener)
-                case .cancelled: start.end(.failure(CancellationError()))
+                case .ready: start.resume(with: .success(listener.port?.rawValue ?? 0))
+                case .failed(let error), .waiting(let error): start.resume(with: .failure(error)); listener.cancel(); self?.failed(listener)
+                case .cancelled: start.resume(with: .failure(CancellationError()))
                 default: break
                 }
             }

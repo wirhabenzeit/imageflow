@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The original of a source that is not in the book's folder, for a copy that is to have all its files.
 public struct CollectedOriginal: Sendable {
@@ -75,10 +76,12 @@ extension PictureLocator {
     fileprivate var name: String? { switch self { case .photos(_, _, let name), .lightroom(_, _, let name): name } }
 }
 
-private final class MadeOriginals: @unchecked Sendable {
-    private let lock = NSLock()
-    private var files: [String: URL] = [:], count = 0
-    var all: [String: URL] { lock.withLock { files } }
-    func add(_ id: String, _ file: URL) { lock.withLock { files[id] = file } }
-    func answered() -> Int { lock.withLock { count += 1; return count } }
+private final class MadeOriginals: Sendable {
+    private struct State {
+        var files: [String: URL] = [:], count = 0
+    }
+    private let state = Mutex(State())
+    var all: [String: URL] { state.withLock { $0.files } }
+    func add(_ id: String, _ file: URL) { state.withLock { $0.files[id] = file } }
+    func answered() -> Int { state.withLock { $0.count += 1; return $0.count } }
 }

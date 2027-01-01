@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowLocations
+import Synchronization
 
 /// A file that was found or chosen for a source of the book, and that the book can read once it is approved.
 public struct FoundOriginal: Equatable, Sendable {
@@ -202,15 +203,17 @@ extension OpenBookPictures {
 }
 
 /// What was looked for in the folders that were chosen for a book, since it was opened.
-final class ChosenFolders: @unchecked Sendable {
-    private let lock = NSLock()
-    private var looked: Set<String> = [], present: [String] = []
+final class ChosenFolders: Sendable {
+    private struct State {
+        var looked: Set<String> = [], present: [String] = []
+    }
+    private let state = Mutex(State())
     /// Whether there is something new to look for: one of these sources, or a folder.
     func begin(_ missing: Set<String>, in folders: [String]) -> Bool {
-        lock.withLock {
-            defer { (looked, present) = (missing, folders) }
-            return !missing.isEmpty && (folders != present || !missing.isSubset(of: looked))
+        state.withLock { state in
+            defer { (state.looked, state.present) = (missing, folders) }
+            return !missing.isEmpty && (folders != state.present || !missing.isSubset(of: state.looked))
         }
     }
-    func forget() { lock.withLock { (looked, present) = ([], []) } }
+    func forget() { state.withLock { ($0.looked, $0.present) = ([], []) } }
 }

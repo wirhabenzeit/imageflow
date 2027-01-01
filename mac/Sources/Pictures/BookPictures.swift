@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What an open book hears of its pictures.
 enum PictureEvent: Equatable, Sendable {
@@ -43,70 +44,72 @@ struct PictureChanges: Equatable, Sendable {
 }
 
 /// Holds what was not taken yet, merged: a consumer that is busy gets one event for many.
-final class PictureMailbox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var statuses: [(PictureProviderKind, PictureProviderStatus)] = []
-    private var changes = PictureChanges()
-    private var linked: Set<String> = []
-    private var hasThumbnails = false
-    private var renamed: [String: FoundOriginal] = [:]
-    private var progress: PictureProgress??
-    /// Of the libraries and of the files.
-    private var parts: [Source: PictureProgress] = [:]
-    private var isClosed = false
+final class PictureMailbox: Sendable {
     enum Source { case libraries, files }
-    private var waiter: CheckedContinuation<PictureEvent?, Never>?
+    private struct State {
+        var statuses: [(PictureProviderKind, PictureProviderStatus)] = []
+        var changes = PictureChanges()
+        var linked: Set<String> = []
+        var hasThumbnails = false
+        var renamed: [String: FoundOriginal] = [:]
+        var progress: PictureProgress??
+        /// Of the libraries and of the files.
+        var parts: [Source: PictureProgress] = [:]
+        var isClosed = false
+        var waiter: CheckedContinuation<PictureEvent?, Never>?
+
+        /// What it returns is called when the state is not locked any more.
+        mutating func give() -> (@Sendable () -> Void)? {
+            guard let waiter else { return nil }
+            let event: PictureEvent
+            if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
+            else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
+            else if !linked.isEmpty { event = .linked(linked); linked = [] }
+            else if !renamed.isEmpty { event = .renamed(renamed.values.sorted { $0.key < $1.key }); renamed = [:] }
+            else if hasThumbnails { event = .thumbnails; hasThumbnails = false }
+            else if let now = progress { event = .progress(now); progress = nil }
+            else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }
+            else { return nil }
+            self.waiter = nil
+            return { waiter.resume(returning: event) }
+        }
+    }
+    private let state = Mutex(State())
 
     func put(_ event: PictureEvent, from source: Source = .libraries) {
-        lock.withLock { () -> (() -> Void)? in
-            guard !isClosed else { return nil }
+        state.withLock { state -> (@Sendable () -> Void)? in
+            guard !state.isClosed else { return nil }
             switch event {
-            case .status(let kind, let status): statuses.removeAll { $0.0 == kind }; statuses.append((kind, status))
-            case .changed(let more): changes.add(more)
-            case .linked(let more): linked.formUnion(more)
-            case .thumbnails: hasThumbnails = true
-            case .renamed(let found): for own in found { renamed[own.key] = own }
+            case .status(let kind, let status): state.statuses.removeAll { $0.0 == kind }; state.statuses.append((kind, status))
+            case .changed(let more): state.changes.add(more)
+            case .linked(let more): state.linked.formUnion(more)
+            case .thumbnails: state.hasThumbnails = true
+            case .renamed(let found): for own in found { state.renamed[own.key] = own }
             case .progress(let now):
-                parts[source] = now
-                progress = .some(parts.isEmpty ? nil : parts.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) })
+                state.parts[source] = now
+                state.progress = .some(state.parts.isEmpty ? nil : state.parts.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) })
             }
-            return give()
+            return state.give()
         }?()
     }
-    func close() { lock.withLock { () -> (() -> Void)? in isClosed = true; return give() }?() }
+    func close() { state.withLock { $0.isClosed = true; return $0.give() }?() }
 
     /// The next event, or nil once closed.
     func next() async -> PictureEvent? {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let earlier: (() -> Void)? = lock.withLock {
-                    let old = waiter
-                    waiter = continuation
-                    let give = give()
-                    return old == nil ? give : { old?.resume(returning: nil); give?() }
+                let (old, give) = state.withLock { state in
+                    let old = state.waiter
+                    state.waiter = continuation
+                    return (old, state.give())
                 }
-                earlier?()
+                old?.resume(returning: nil)
+                give?()
                 if Task.isCancelled { stop() }
             }
         } onCancel: { stop() }
     }
-    private func stop() { lock.withLock { defer { waiter = nil }; return waiter }?.resume(returning: nil) }
-
-    /// Under the lock; what it returns is called outside it.
-    private func give() -> (() -> Void)? {
-        guard let waiter else { return nil }
-        let event: PictureEvent
-        if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
-        else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
-        else if !linked.isEmpty { event = .linked(linked); linked = [] }
-        else if !renamed.isEmpty { event = .renamed(renamed.values.sorted { $0.key < $1.key }); renamed = [:] }
-        else if hasThumbnails { event = .thumbnails; hasThumbnails = false }
-        else if let now = progress { event = .progress(now); progress = nil }
-        else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }
-        else { return nil }
-        self.waiter = nil
-        return { waiter.resume(returning: event) }
-    }
+    private func stop() { state.withLock { state in defer { state.waiter = nil }; return state.waiter }?.resume(returning: nil) }
 }
 
 /// The time a book's pauses are measured with; a test has its own.
@@ -116,13 +119,12 @@ struct PictureClock: Sendable {
 }
 
 /// The pictures the libraries reported and nobody looked at yet. A report is here before the library's call returns.
-private final class PictureReports: @unchecked Sendable {
+private final class PictureReports: Sendable {
     private struct Waiting { var ids: Set<String>; let since: ContinuousClock.Instant; var last: ContinuousClock.Instant }
-    private let lock = NSLock()
-    private var waiting: [PictureProviderKind: Waiting] = [:]
+    private let waiting = Mutex<[PictureProviderKind: Waiting]>([:])
 
     func add(_ ids: Set<String>, of kind: PictureProviderKind, at time: ContinuousClock.Instant) {
-        lock.withLock {
+        waiting.withLock { waiting in
             var own = waiting[kind] ?? Waiting(ids: [], since: time, last: time)
             own.ids.formUnion(ids)
             own.last = max(own.last, time)
@@ -131,9 +133,9 @@ private final class PictureReports: @unchecked Sendable {
     }
     /// When to look at those of a library, or nil without any.
     func due(_ kind: PictureProviderKind, _ pace: BookPictures.Pace) -> ContinuousClock.Instant? {
-        lock.withLock { waiting[kind].map { min($0.last + pace.quiet, $0.since + pace.most) } }
+        waiting.withLock { waiting in waiting[kind].map { min($0.last + pace.quiet, $0.since + pace.most) } }
     }
-    func take(_ kind: PictureProviderKind) -> Set<String> { lock.withLock { waiting.removeValue(forKey: kind)?.ids ?? [] } }
+    func take(_ kind: PictureProviderKind) -> Set<String> { waiting.withLock { $0.removeValue(forKey: kind)?.ids ?? [] } }
 }
 
 /// The provider pictures of one open book: their states, the previews on their way, and what changes in their libraries.

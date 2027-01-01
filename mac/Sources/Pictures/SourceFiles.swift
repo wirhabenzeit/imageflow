@@ -181,17 +181,19 @@ extension FileSource {
 }
 
 /// Says that something in one of these folders may have changed. A folder, and not the file, survives that the file is replaced.
+///
+/// `@unchecked`: an `FSEventStreamRef` is a bare pointer. It is set here once, and freed when nobody has this any more.
 final class FolderWatch: @unchecked Sendable {
     let folders: Set<String>
     #if os(macOS)
     private let queue = DispatchQueue(label: "imageflow.pictures.folders")
-    private var stream: FSEventStreamRef?
+    private let stream: FSEventStreamRef?
     #endif
 
     init(_ folders: Set<String>, latency: TimeInterval, changed: @escaping @Sendable () -> Void) {
         self.folders = folders
         #if os(macOS)
-        guard !folders.isEmpty else { return }
+        guard !folders.isEmpty else { stream = nil; return }
         final class Callback { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Callback(changed)).toOpaque(), retain: nil,
                                            release: { Unmanaged<Callback>.fromOpaque($0!).release() }, copyDescription: nil)

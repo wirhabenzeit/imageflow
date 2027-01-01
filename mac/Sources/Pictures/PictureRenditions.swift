@@ -1,12 +1,13 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Synchronization
 
 /// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
 /// previews, made by ImageIO. The folder, file names, keys and sizes are those of desktop/photos.ts and
 /// desktop/rendition-cache.ts (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
 /// app is there at once. Those for print have a name of their own (`-print`, `PrintRendition`): earlier versions wrote `-export` with halved colours.
-final class PictureRenditions: @unchecked Sendable {
+final class PictureRenditions: Sendable {
     static let maximumBytes = 512 * 1024 * 1024
     private static let quality = 0.86
 
@@ -85,8 +86,7 @@ final class PictureRenditions: @unchecked Sendable {
     private let work: PictureWorkQueue
     /// Whole originals, each of some hundred megabytes while it is drawn.
     private let printing = PictureWorkQueue(atOnce: 3)
-    private let lock = NSLock()
-    private var making: [String: (job: UInt64, task: Task<URL, Error>)] = [:]
+    private let making = Mutex<[String: (job: UInt64, task: Task<URL, Error>)]>([:])
 
     static func folder(userData: URL) -> URL { userData.appendingPathComponent("Cache/renditions", isDirectory: true) }
 
@@ -148,11 +148,11 @@ final class PictureRenditions: @unchecked Sendable {
 
     private func made(_ name: String, on work: PictureWorkQueue, _ priority: PictureWorkQueue.Priority, _ make: @escaping @Sendable () throws -> URL) async throws -> URL {
         if let file = stored(name) { return file }
-        let task: Task<URL, Error> = lock.withLock {
+        let task: Task<URL, Error> = making.withLock { making in
             if let own = making[name] { work.raise(own.job, to: priority); return own.task }
             let job = work.newID()
             let task = Task { [self] in
-                defer { lock.withLock { _ = making.removeValue(forKey: name) } }
+                defer { self.making.withLock { _ = $0.removeValue(forKey: name) } }
                 return try await work.run(id: job, priority: priority, make)
             }
             making[name] = (job, task)

@@ -76,6 +76,7 @@ public enum FullColorJPEG {
         }
     }
 
+    /// `@unchecked`: the pixels are a bare pointer. Nobody writes to them, and who made them waits for all rows.
     private struct Source: @unchecked Sendable { let pixels: UnsafePointer<UInt8>, stride: Int, width: Int, height: Int }
     /// The code of each symbol, and how many bits it has.
     private struct Codes: Sendable {
