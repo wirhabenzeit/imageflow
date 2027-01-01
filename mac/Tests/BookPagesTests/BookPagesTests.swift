@@ -51,10 +51,7 @@ final class BookPagesTests: XCTestCase {
             report.problem = own.string("problem")
             report.isOutOfDate = own["outOfDate"]?.bool == true
             report.modified = try own.string("modified").map { try Date($0, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)) }
-            let provider: PictureProviderKind = id == "ph-offline" ? .lightroom : .photos
-            let marks = PictureFact.marks(fact.facts.extra, provider)
-            pictures[id] = PagePicture(report: report, digest: report.state == .pending ? nil : digest, preview: own["drawn"]?.bool == true ? drawn : nil, original: nil,
-                                       marks: marks.isEmpty ? nil : try PictureJSON.object(marks).data())
+            pictures[id] = PagePicture(report: report, digest: report.state == .pending ? nil : digest, preview: own["drawn"]?.bool == true ? drawn : nil, original: nil)
         }
         let package = folder.appendingPathComponent("Small.imageflow")
         for (path, text) in [("files/fl-0123456789ab-Track.GPX", "<gpx/>"), ("mirror/files/fl-away.csv", "a,b\n")] {
@@ -125,7 +122,7 @@ final class BookPagesTests: XCTestCase {
         let id = "ph-gone", drawn = try XCTUnwrap(content.pictures.values.first { $0.preview != nil })
         var report = try XCTUnwrap(content.pictures[id]).report
         report.state = .missing
-        content.pictures[id] = PagePicture(report: report, digest: nil, preview: drawn.preview, original: nil, marks: nil)
+        content.pictures[id] = PagePicture(report: report, digest: nil, preview: drawn.preview, original: nil)
         func status(_ synced: PageContent.Synced?) throws -> [String?] {
             content.synced = synced
             let data = try XCTUnwrap(Value(parsing: PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).record)
@@ -159,6 +156,21 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(try self.digest(of: content) { $0.network.reverse() }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.network.append("https://tiles.example") }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.pictures.removeAll() }, digest)
+        // A template may print when and where a photo was taken, never when its file was last changed or how many stars it has.
+        func change(_ fact: @escaping (inout PictureFact) -> Void, modified: Date? = nil) throws -> String {
+            try self.digest(of: content) { content in
+                for (id, picture) in content.pictures {
+                    guard var own = picture.report.fact.flatMap({ try? PictureJSON(parsing: $0) }).flatMap(PictureFact.init(json:)) else { continue }
+                    fact(&own)
+                    var report = PictureReport(recorded: own, isStored: true)
+                    (report.state, report.problem, report.isOutOfDate, report.modified) = (picture.report.state, picture.report.problem, picture.report.isOutOfDate, modified ?? picture.report.modified)
+                    content.pictures[id] = PagePicture(report: report, digest: picture.digest, preview: picture.preview, original: nil)
+                }
+            }
+        }
+        XCTAssertEqual(try change({ $0.facts.extra = ["rating": .number(5)] }, modified: Date()), digest)
+        XCTAssertNotEqual(try change { $0.facts.captured = PictureCapture(dateTime: "2001-01-01T10:00:00", offset: nil) }, digest)
+        XCTAssertNotEqual(try change { $0.facts.latitude = 1; $0.facts.longitude = 2 }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.sheets.removeLast() }, digest)
     }
 

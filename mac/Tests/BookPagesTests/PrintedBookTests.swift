@@ -1,6 +1,7 @@
 import CoreGraphics
 import ImageIO
 import PDFKit
+import ImageFlowPageChannel
 import XCTest
 @testable import ImageFlowBookPages
 @testable import ImageFlowPictures

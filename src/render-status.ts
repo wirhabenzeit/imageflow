@@ -1,11 +1,8 @@
 // What a render page says of the book it drew.
-import type { Rect, SheetMetadata } from './book-geometry';
 import type { CoverResolution } from './cover';
 import type { PrintSide } from './format';
-import type { PageSide, RenderProject } from './project';
+import type { PageSide } from './project';
 import type { TemplateInfo } from './template-info';
-// Declares `window.imageflowPreview`.
-import type {} from './preview';
 
 // A preflight finding. `spread` is the spread id and `where` its readable location, such as "Pages 6–7 · Photo grid".
 // The optional fields give agents a stable `code`, the box/element/source involved, measured values and a repair hint.
@@ -43,24 +40,3 @@ export type RenderStatus = {
   stack?: string;
 };
 export type LayoutFailure = { spread: string; page?: PageSide; message: string; stack?: string };
-
-declare global {
-  interface Window {
-    imageflowLayoutGeometry?: { width: number; height: number; sheets: (Rect & { spread: string })[] };
-    imageflowSheetMetadata?: SheetMetadata[];
-    imageflowTemplate?: TemplateInfo;
-    imageflowRenderStatus?: RenderStatus;
-    imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
-    // Ends the batch that runs, also while it waits for pictures.
-    imageflowStopPanelBatch?: () => void;
-    imageflowRunPanelBatch?: (search: string, revisionData?: RenderProject, revisionId?: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
-    // Set by the native app's `view=declarations` page once the template has loaded: the template's
-    // default format, whichever format the book is in.
-    imageflowDefaultFormat?: string;
-    imageflowPreparePrint?: () => Promise<import('./print-plan').PrintPlan>;
-    // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
-    // is, and how many failed once all are done. The native app's sheet previews ask it, and by a
-    // `sheet-pictures` message its live editor.
-    imageflowSheetPictures?: { drawing: () => boolean; settle: () => Promise<number> };
-  }
-}

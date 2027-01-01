@@ -3,6 +3,7 @@
 // the output resolution and a cancellation signal, limits how many run at once, and waits for all of them, with a
 // timeout, before a Book check or an export page is final. The result is an image owned by the frame: rendering
 // never changes the book's saved content. The book view and thumbnails reuse pictures from their book window's cache.
+import { noteProgress } from './render-page';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { onPage, pageOf } from './page-scope';
 import type { PageSide } from './project';
@@ -162,15 +163,12 @@ function restorePicture() {
   return () => { restoring.delete(restored); done(); };
 }
 
-// When a picture last started or finished drawing; jobs waiting for this frame wait while it moves (render-budget).
-const progress = () => { (globalThis as { imageflowRenderActivity?: number }).imageflowRenderActivity = Date.now(); };
-
 async function slot<T>(work: () => Promise<T>) {
   if (running >= settings.concurrency) await new Promise<void>((resolve) => queue.push(resolve));
   running++;
-  progress();
+  noteProgress();
   try { return await work(); }
-  finally { running--; progress(); queue.shift()?.(); }
+  finally { running--; noteProgress(); queue.shift()?.(); }
 }
 
 export const svgType = 'image/svg+xml';

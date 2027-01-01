@@ -146,8 +146,5 @@ export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: Retu
   return { index, side, page: { [side]: number }, spread: target.spread };
 }
 
-declare global {
-  interface Window {
-    imageflowPreview?: { state: 'ready'; metadata: PreviewMetadata } | { state: 'error'; code: PreviewErrorCode };
-  }
-}
+/** What became of the artwork that a page was asked for. */
+export type PreviewOutcome = { state: 'ready'; metadata: PreviewMetadata } | { state: 'error'; code: PreviewErrorCode };

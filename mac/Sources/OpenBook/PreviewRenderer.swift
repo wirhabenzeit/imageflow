@@ -137,14 +137,6 @@ public enum PreviewImage {
     }
 }
 
-/// One tile of a batch layout preview page: the choice the tile renders (the `spread` the page's
-/// reported geometry names it by — a layout definition, or `"__blank__"` for the blank-page stand-in)
-/// and the rectangle the choice's sheet occupies, in CSS pixels.
-struct PreviewTile: Equatable, Sendable {
-    let id: String
-    let rect: CGRect
-}
-
 /// What one batch layout preview capture produces: each choice's picture.
 public struct PreviewBatchResult: Sendable {
     public let images: [String: CGImage]
@@ -152,11 +144,6 @@ public struct PreviewBatchResult: Sendable {
     public var isOwed = false
     /// What the page spent its time on, for the log.
     public var times = ""
-}
-
-/// What a batch page says of itself: its size, and whether pictures are missing.
-struct PreviewBatchPage: Sendable {
-    let size: CGSize, isOwed: Bool, times: String
 }
 
 /// The strip of colours that a batch page paints just below its tiles (src/capture-sentinel.ts). A picture of the page with the strip of
@@ -194,158 +181,5 @@ public struct PreviewSentinel: Sendable {
         }
         func near(_ a: [Int], _ b: [Int], _ tolerance: Int) -> Bool { zip(a, b).allSatisfy { abs($0 - $1) <= tolerance } }
         return near(colors[0], colors[2], 24) && near(colors[0], first, 64) && near(colors[1], second, 64)
-    }
-}
-
-/// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`): the script that waits for every choice's tile to be rendered and reports where
-/// each landed, and the answer it returns. One batch page holds one container per choice —
-/// `.if-spread-container[data-spread="<choice id>"]`, ImageFlow's blank-page stand-in included as
-/// `"__blank__"` — each drawing the sheet it renders (`.if-sheet`, or `.if-cover-sheet` on the cover's
-/// layouts page); the page reports the laid-out rectangles as `window.imageflowLayoutGeometry.sheets`
-/// (`{ spread, x, y, width, height }`, each entry's `spread` naming the choice) and its state as
-/// `window.imageflowRenderStatus`.
-enum PreviewBatch {
-    /// The outcome of one ready-script poll.
-    enum Answer {
-        /// Every tile rendered with fonts and images settled, at the measured rectangles.
-        case ready([PreviewTile], PreviewBatchPage)
-        /// The page reported a render failure.
-        case failed(String)
-        /// Still rendering, or still navigating to the asked URL; poll again.
-        case rendering
-    }
-
-    /// Parses the ready script's JSON answer, which is one of `{ state: 'ready', tiles: […] }`,
-    /// `{ state: 'error', message }` or `{ state: 'navigate', href }` — or not JSON at all while the
-    /// browser is still loading the page.
-    static func answer(_ raw: String?) -> Answer {
-        guard let raw, let data = raw.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let state = object["state"] as? String else { return .rendering }
-        if state == "error" {
-            return .failed(object["message"] as? String ?? "The layout previews failed to render.")
-        }
-        guard state == "ready", let list = object["tiles"] as? [[String: Any]] else { return .rendering }
-        var tiles: [PreviewTile] = []
-        for entry in list {
-            guard let id = entry["id"] as? String, !id.isEmpty,
-                  let x = (entry["x"] as? NSNumber)?.doubleValue, let y = (entry["y"] as? NSNumber)?.doubleValue,
-                  let width = (entry["width"] as? NSNumber)?.doubleValue,
-                  let height = (entry["height"] as? NSNumber)?.doubleValue,
-                  x.isFinite, y.isFinite, width.isFinite, height.isFinite,
-                  width >= 1, height >= 1 else { continue }
-            tiles.append(PreviewTile(id: id, rect: CGRect(x: x, y: y, width: width, height: height)))
-        }
-        guard !tiles.isEmpty else { return .rendering }
-        let size = CGSize(width: (object["width"] as? NSNumber)?.doubleValue ?? 0, height: (object["height"] as? NSNumber)?.doubleValue ?? 0)
-        return .ready(tiles, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
-    }
-
-    /// The viewport width a batch starts at. The layout page lays its previews out in a four-column grid
-    /// (`bookLayout.layouts` in src/desktop.ts), so this width draws each one-page tile about
-    /// `tilePixelWidth` device pixels wide; growth aside, a capture is a mild resample at worst.
-    static func viewportWidth(tilePixelWidth: Int, backingScale: Double) -> CGFloat {
-        let column = CGFloat(max(1, tilePixelWidth)) / max(1, CGFloat(backingScale))
-        return max(640, (column * 4 + 64).rounded())
-    }
-
-    /// Waits until the batch page at `url` has rendered every choice — the page publishes
-    /// `window.imageflowRenderStatus` 'ready' once its grid is laid out, and by then every choice's
-    /// container (`.if-spread-container[data-spread]`, the blank page's `"__blank__"` stand-in included)
-    /// holds the sheet it draws (`.if-sheet`, or `.if-cover-sheet` on the cover's layouts page) — then
-    /// waits for fonts and images like a sheet render does, and reads every choice's fitted rectangle
-    /// `{ id, x, y, width, height }` from the geometry the page reports: each entry of
-    /// `window.imageflowLayoutGeometry.sheets` is `{ spread, x, y, width, height }`, the `spread` naming
-    /// the choice whose tile the sheet is. A poll that outlives `timeoutMs` answers
-    /// `{ state: 'pending' }` — still rendering, not a failure — so the caller's own deadline decides
-    /// when a slow batch gives up; `timeoutMs` only bounds one evaluation.
-    ///
-    /// `reusing`: the page shows another batch, and draws this one without being loaded again (`imageflowRunPanelBatch` of src/render.tsx, which
-    /// the Electron app's captures use), unless the book's template is another one. `isPainted`: the page's strip of colours tells whether
-    /// it is painted, so the script does not wait for that.
-    static func readyScript(url: String, timeoutMs: Int, reusing: Bool = false, isPainted: Bool = false) -> String {
-        """
-        (async () => {
-          const expected = new URL(\(PreviewImage.jsonLiteral(url)));
-          if (\(reusing)) {
-            performance.clearMarks();
-            performance.mark('tiles.start');
-            const run = window.imageflowRunPanelBatch;
-            if (!run || location.origin !== expected.origin) return JSON.stringify({ state: 'navigate', href: location.href });
-            let book, revision;
-            if (location.pathname !== expected.pathname) {
-              const response = await fetch(expected.pathname + '/data');
-              if (!response.ok) return JSON.stringify({ state: 'navigate', href: location.href });
-              book = await response.json();
-              if (new URL('./', book.template.script).href !== document.baseURI) return JSON.stringify({ state: 'navigate', href: location.href });
-              revision = expected.pathname.split('/').pop();
-              performance.mark('tiles.data');
-            }
-            const { status } = await run(expected.search, book, revision);
-            // Stopped, or another batch came.
-            if (!window.imageflowRenderStatus) return JSON.stringify({ state: 'stopped', message: status.message });
-          }
-          const here = new URL(location.href);
-          if (here.origin !== expected.origin || here.pathname !== expected.pathname ||
-              here.searchParams.get('view') !== expected.searchParams.get('view') ||
-              here.searchParams.get('spread') !== expected.searchParams.get('spread') ||
-              here.searchParams.get('page') !== expected.searchParams.get('page')) {
-            return JSON.stringify({ state: 'navigate', href: here.href });
-          }
-          const deadline = Date.now() + \(timeoutMs);
-          let ready = false;
-          // One container per choice, keyed by data-spread — the blank page's stand-in carries only
-          // that — each holding the sheet it draws: .if-sheet, or .if-cover-sheet on the cover's page.
-          const choices = () => [...document.querySelectorAll('.if-view-layouts .if-spread-container[data-spread]')]
-            .filter((node) => !node.closest('[hidden]'));
-          const sheetOf = (node) => node.querySelector('.if-sheet, .if-cover-sheet');
-          const sheetsDrawn = () => choices().every((node) => {
-            const sheet = sheetOf(node);
-            if (!sheet) return false;
-            const rect = sheet.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          });
-          while (Date.now() < deadline) {
-            const status = window.imageflowRenderStatus;
-            if (status) {
-              if (status.state === 'error') return JSON.stringify({ state: 'error', message: String(status.message ?? 'unknown render error') });
-              if (status.state === 'ready' && sheetsDrawn()) { ready = true; break; }
-            }
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          }
-          if (!ready) return JSON.stringify({ state: 'pending' });
-          await document.fonts.ready;
-          const images = \(isPainted) ? [] : [...document.images];
-          await Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
-            image.addEventListener('load', resolve, { once: true });
-            image.addEventListener('error', resolve, { once: true });
-          })));
-          await Promise.all(images.map((image) => typeof image.decode === 'function' ? image.decode().catch(() => {}) : Promise.resolve()));
-          if (!\(isPainted)) await new Promise((resolve) => {
-            let settled = false;
-            const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
-            const timer = setTimeout(finish, 250);
-            requestAnimationFrame(() => requestAnimationFrame(finish));
-          });
-          // The page measured its sheets at rest before it said ready (window.imageflowLayoutGeometry);
-          // every entry's spread names the choice whose tile that sheet is. A rectangle that is not
-          // finite, or leaves the page the geometry itself reports, is a broken render, not a tile.
-          const geometry = window.imageflowLayoutGeometry;
-          const page = geometry && Number.isFinite(Number(geometry.width)) && Number.isFinite(Number(geometry.height))
-            ? { width: Number(geometry.width), height: Number(geometry.height) } : undefined;
-          const reported = page && Array.isArray(geometry.sheets) ? geometry.sheets : [];
-          const found = reported.map((sheet) => ({ id: String(sheet.spread ?? ''), x: Number(sheet.x), y: Number(sheet.y),
-            width: Number(sheet.width), height: Number(sheet.height) }))
-            .filter((tile) => tile.id && [tile.x, tile.y, tile.width, tile.height].every(Number.isFinite) &&
-              tile.x >= 0 && tile.y >= 0 && tile.width >= 1 && tile.height >= 1 &&
-              tile.x + tile.width <= page.width + 1 && tile.y + tile.height <= page.height + 1);
-          if (!found.length) return JSON.stringify({ state: 'error', message: 'The rendered layouts are not visible.' });
-          const marks = performance.getEntriesByType('mark').filter(({ name }) => name.startsWith('tiles.'));
-          const start = marks.find(({ name }) => name === 'tiles.start')?.startTime ?? 0;
-          const times = marks.map(({ name, startTime }) => name.slice(6) + ' ' + Math.round(startTime - start)).join(', ');
-          return JSON.stringify({ state: 'ready', tiles: found, times, width: page.width, height: page.height,
-            owed: !!document.querySelector('.if-rendered-image[data-rendered="pending"]') });
-        })()
-        """
     }
 }

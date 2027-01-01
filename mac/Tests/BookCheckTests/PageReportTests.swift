@@ -1,5 +1,6 @@
 import Foundation
 @testable import ImageFlowBookCheck
+import ImageFlowBookCore
 import XCTest
 
 /// The Book check of the app, from what its pages say as they say it.
@@ -19,8 +20,11 @@ final class PageReportTests: XCTestCase {
     private static func json(_ value: Any) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self) }
     private static func ready(_ errors: [[String: Any]] = [], _ warnings: [[String: Any]] = []) throws -> String { try json(["state": "ready", "errors": errors, "warnings": warnings]) }
 
+    /// As the app reads the answer of a page.
+    private static func said(_ text: String) throws -> Value { try Value(parsing: [UInt8](text.utf8), replacingHalfCharacters: true) }
+
     private func make(_ status: String, cover: Result<String, any Error>? = nil, types: [CheckFinding] = [], book: [String: Any] = book, map: String? = nil) async throws -> (report: CheckReport, rows: [BookCheckRow]) {
-        try await PageReport.make(status, cover: cover, types: types, book: Data(Self.json(book).utf8), sourceMap: map.map { Data($0.utf8) })
+        try await PageReport.make(Self.said(status), cover: cover.map { cover in Result { try Self.said(cover.get()) } }, types: types, book: Data(Self.json(book).utf8), sourceMap: map.map { Data($0.utf8) })
     }
 
     func testFindingsKeepWhatTheyAre() async throws {

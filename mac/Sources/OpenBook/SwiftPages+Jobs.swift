@@ -1,43 +1,45 @@
 import Foundation
 import ImageFlowBookCheck
+import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
+import ImageFlowPageChannel
 
 /// The Book check and the print of a book that the app edits, each in a hidden page of its own that draws the whole book.
 extension SwiftPages {
     private static let maxRequests = 100_000, maxLength = 32 * 1024 * 1024
     /// Between two looks at a page that still draws.
     private static let pollMs = 5000, printMs = 300_000
-    /// Answers "done" once the book is drawn or could not be, or after a while for how many milliseconds nothing has started or finished drawing.
-    public static let wait = """
-        new Promise((done) => { const start = Date.now(); const look = () => { if (window.imageflowRenderStatus) done('done'); \
-        else if (Date.now() - start >= \(pollMs)) done(String(Date.now() - (window.imageflowRenderActivity || 0))); else setTimeout(look, 50); }; look(); })
-        """
     private struct JobFailure: LocalizedError { let errorDescription: String? }
 
     /// Has a page draw `book`, and `use` it then. `idleMs`: how long it may finish nothing (src/render-budget.ts).
-    private func drawn<Value>(_ book: PageBook, _ view: String, print: Bool = false, idleMs: Int, _ use: (_ page: String) async throws -> Value) async throws -> Value {
+    private func drawn<Made>(_ book: PageBook, _ view: String, print: Bool = false, idleMs: Int, _ use: (_ page: String) async throws -> Made) async throws -> Made {
         let page = (print ? "print-" : "check-") + UUID().uuidString, started = ContinuousClock.now
         jobs.insert(page)
         defer {
             jobs.remove(page)
             host.close(page)
         }
-        var timeoutMs = idleMs + 30_000
-        var reply = await host.open(OpenHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000, url: server.apart.render + "/render/" + book.id + view,
-                                                          network: try await prepare(page, server.apart.render + "/render/" + book.id).network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
+        let script = try RenderAsksStatus(waitMs: Self.pollMs).script(programMs: Self.pollMs), network = try await prepare(page, server.apart.render + "/render/" + book.id).network
+        var reply = await host.open(OpenHiddenPageRequest(page: page, script: script, timeoutMs: idleMs + 30_000, maxLength: 100_000, url: server.apart.render + "/render/" + book.id + view,
+                                                          network: network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
             guard let self else { throw CancellationError() }
             return try await self.answer(url, upload)
         }
         while true {
-            let answer = try Self.value(reply, timedOut: Self.timedOut(idleMs), crashed: "The book did not render: the renderer process of its page ended.")
-            if answer == "done" { return try await use(page) }
-            // Before anything was drawn the page counts from 1970.
-            let quiet = min(Double(answer) ?? 0, (ContinuousClock.now - started) / .milliseconds(1))
-            if quiet > Double(idleMs) { throw JobFailure(errorDescription: Self.timedOut(idleMs)) }
-            timeoutMs = idleMs + Self.pollMs
-            reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000))
+            let state = try RenderAsksStatus.reply(try Self.value(reply, timedOut: Self.timedOut(idleMs), crashed: "The book did not render: the renderer process of its page ended."))
+            if let state, state.state != "drawing" { return try await use(page) }
+            // A page whose program has not run yet does not know how long it is quiet.
+            if state?.quietMs ?? Int((ContinuousClock.now - started) / .milliseconds(1)) > idleMs { throw JobFailure(errorDescription: Self.timedOut(idleMs)) }
+            reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: script, timeoutMs: idleMs + Self.pollMs, maxLength: 100_000))
         }
+    }
+    /// What a page that has drawn answers.
+    private func answer<Ask: RenderAsk>(of page: String, to ask: Ask, timeoutMs: Int = 60_000, timedOut: String, crashed: String) async throws -> Ask.Reply {
+        let text = try Self.value(await host.evaluate(EvaluateHiddenPageRequest(page: page, script: try ask.script(programMs: 0), timeoutMs: timeoutMs, maxLength: Self.maxLength)),
+                                  timedOut: timedOut, crashed: crashed)
+        guard let reply = try await offMain({ try Ask.reply(text) }) else { throw JobFailure(errorDescription: "The page of the book gave no answer.") }
+        return reply
     }
     public static func timedOut(_ idleMs: Int) -> String { "Timed out rendering the book: nothing finished drawing for \(idleMs / 1000) s." }
     private static func value(_ reply: HiddenPageReply, timedOut: String, crashed: String) throws -> String {
@@ -54,12 +56,12 @@ extension SwiftPages {
     // MARK: The Book check
 
     /// What a page that drew `book` says of it. Which findings that makes is for `PageReport`.
-    private func status(_ book: PageBook, _ view: String, timedOut: String, crashed: String) async throws -> String {
+    private func status(_ book: PageBook, _ view: String, timedOut: String, crashed: String) async throws -> Value {
         try await drawn(book, view, idleMs: 120_000) { page in
-            try Self.value(await host.evaluate(EvaluateHiddenPageRequest(page: page, script: PageReport.script, timeoutMs: 60_000, maxLength: Self.maxLength)), timedOut: timedOut, crashed: crashed)
+            try await answer(of: page, to: RenderAsksStatus(saying: "report"), timedOut: timedOut, crashed: crashed).report ?? .null
         }
     }
-    private func coverStatus(_ book: PageBook) async throws -> Result<String, any Error> {
+    private func coverStatus(_ book: PageBook) async throws -> Result<Value, any Error> {
         do {
             return .success(try await status(book, "?view=cover-check", timedOut: "The check of the cover did not end in time.",
                                              crashed: "The check of the cover ended with the renderer process of its page."))
@@ -92,9 +94,8 @@ extension SwiftPages {
         host.printFolder = copy.folder.path
         let printed = copy.folder.appendingPathComponent("printed.pdf"), finished = copy.folder.appendingPathComponent("finished.pdf")
         let plan = try await drawn(copy.book, cover ? "?view=cover" : "?view=print", print: true, idleMs: 180_000) { page in
-            let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: "window.imageflowPreparePrint().then(JSON.stringify)", timeoutMs: Self.printMs, maxLength: Self.maxLength))
-            let text = try Self.value(said, timedOut: "Timed out preparing the PDF.", crashed: "The PDF could not be prepared: the renderer process of its page ended.")
-            let plan = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(PrintPlan.self, from: Data(text.utf8)) }.value
+            let plan = try await answer(of: page, to: RenderAsksPrint(), timeoutMs: Self.printMs, timedOut: "Timed out preparing the PDF.",
+                                        crashed: "The PDF could not be prepared: the renderer process of its page ended.")
             // As Playwright's `page.pdf` turns mm into inches: earlier versions of this app printed with it, and the paper stays the same.
             let inches = { (mm: Double) -> Double in mm * 3.78 / 96 }
             let made = await host.print(PrintHiddenPageRequest(page: page, path: printed.path, timeoutMs: Self.printMs, paperWidthInches: inches(plan.outputWidth),
@@ -108,23 +109,16 @@ extension SwiftPages {
 
     // MARK: Proof
 
-    /// What the page says once it has laid out a proof, or could not.
-    private struct Laid: Decodable { let state: String, message: String?, units: Int?, warnings: [PrintPlan.Finding]?, errors: [PrintPlan.Finding]? }
-    private static let laid = """
-        JSON.stringify(((it) => ({ state: it.state, message: it.message, units: it.units && it.units.length, warnings: it.warnings, errors: it.errors }))(window.imageflowRenderStatus))
-        """
-
-    /// The sheets of a design proof (`printProof` of desktop/export.ts): laid out by the page itself, several spreads to an A4 sheet, or the cover on one of its own.
-    private func proofSheets(_ copy: PrintCopy, _ query: [(String, String)], to file: URL, printing: () -> Void) async throws -> Laid {
+    /// The sheets of a design proof: laid out by the page itself, several spreads to an A4 sheet, or the cover on one of its own.
+    private func proofSheets(_ copy: PrintCopy, _ query: [(String, String)], to file: URL, printing: () -> Void) async throws -> RenderState {
         host.printFolder = copy.folder.path
         var parts = URLComponents()
         parts.queryItems = query.map { URLQueryItem(name: $0, value: $1) }
         // The page reads a plus as a space.
         let text = (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
         return try await drawn(copy.book, "?" + text, print: true, idleMs: 180_000) { page in
-            let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: Self.laid, timeoutMs: 60_000, maxLength: Self.maxLength))
-            let answer = try Self.value(said, timedOut: "Timed out preparing the proof.", crashed: "The proof could not be prepared: the renderer process of its page ended.")
-            let laid = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(Laid.self, from: Data(answer.utf8)) }.value
+            let laid = try await answer(of: page, to: RenderAsksStatus(saying: "findings"), timedOut: "Timed out preparing the proof.",
+                                        crashed: "The proof could not be prepared: the renderer process of its page ended.")
             guard laid.state == "ready" else { return laid }
             printing()
             // The page has a size of its own, A4 one way or the other.
@@ -140,18 +134,17 @@ extension SwiftPages {
         let sheets = copy.folder.appendingPathComponent("proof.pdf"), first = copy.folder.appendingPathComponent("cover.pdf"), bound = copy.folder.appendingPathComponent("finished.pdf")
         progress("Laying out proof…")
         let interior = try await proofSheets(copy, [("view", "proof"), ("per", String(perSheet))] + about, to: sheets) { progress("Printing proof…") }
-        guard interior.state == "ready" else { throw JobFailure(errorDescription: interior.message) }
-        guard interior.units ?? 0 > 0 else { throw JobFailure(errorDescription: "The book has no spreads yet. Add a spread before exporting.") }
-        let (warnings, errors) = (interior.warnings ?? [], interior.errors ?? [])
-        guard cover else { return (sheets, .init(warnings: warnings, errors: errors)) }
+        guard let found = interior.findings else { throw JobFailure(errorDescription: interior.message) }
+        guard found.units > 0 else { throw JobFailure(errorDescription: "The book has no spreads yet. Add a spread before exporting.") }
+        guard cover else { return (sheets, .init(warnings: found.warnings, errors: found.errors)) }
         progress("Laying out cover…")
         let outside = try await proofSheets(copy, [("view", "cover-proof")] + about, to: first) {}
-        guard outside.state == "ready" else {
-            var omitted = PrintPlan.Finding(message: "The proof has no cover: " + (outside.message ?? "It could not be drawn."), code: "proof-cover-unavailable")
+        guard let foundOutside = outside.findings else {
+            var omitted = RenderFinding(message: "The proof has no cover: " + (outside.message ?? "It could not be drawn."), code: "proof-cover-unavailable")
             (omitted.cover, omitted.where) = (true, "Cover")
-            return (sheets, .init(warnings: warnings + [omitted], errors: errors))
+            return (sheets, .init(warnings: found.warnings + [omitted], errors: found.errors))
         }
         try await offMain { try PrintedBook.bind(cover: first, before: sheets, to: bound) }
-        return (bound, .init(warnings: (outside.warnings ?? []) + warnings, errors: (outside.errors ?? []) + errors))
+        return (bound, .init(warnings: foundOutside.warnings + found.warnings, errors: foundOutside.errors + found.errors))
     }
 }

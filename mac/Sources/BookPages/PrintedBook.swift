@@ -1,38 +1,14 @@
 import Foundation
+import ImageFlowPageChannel
 import PDFKit
 
-/// What a page that drew the book for print says of its PDF (`PrintPlan` of src/print-plan.ts, from `window.imageflowPreparePrint`).
-public struct PrintPlan: Decodable, Sendable {
-    /// In points, from the lower left corner.
-    public struct Box: Decodable, Sendable { let x: Double, y: Double, width: Double, height: Double }
-    public struct Page: Decodable, Sendable { let `where`: String, trim: Box, unavailable: Bool }
-    /// A finding of the book, with all that the page says of it (`Issue` of src/desktop.ts): the words of the export are made from it (`ExportReport`).
-    public struct Finding: Decodable, Equatable, Sendable {
-        public enum Detail: Decodable, Equatable, Sendable {
-            case text(String), number(Double)
-            public init(from decoder: Decoder) throws {
-                let value = try decoder.singleValueContainer()
-                if let number = try? value.decode(Double.self) { self = .number(number) } else { self = .text(try value.decode(String.self)) }
-            }
-        }
-        public let message: String, code: String?
-        public var spread: String?, `where`: String?, cover: Bool?, box: String?, element: String?, source: String?, parameter: String?, page: String?
-        public var details: [String: Detail]?, suggestion: String?, sourceKind: String?, state: String?, problem: String?, away: String?
-        public init(message: String, code: String?) { (self.message, self.code) = (message, code) }
-    }
-    /// The output sheet in mm.
-    public let outputWidth: Double, height: Double
-    let pages: [Page], forbidTransparency: Bool, maxFileSize: Int?
-    let warnings: [Finding], errors: [Finding]
-}
-
-/// Checks a PDF Chromium printed, gives its pages the boxes a printer needs, and saves it (`finishBookPdf` and `savePdf` of desktop/export-pdf.ts). Chromium's streams are
+/// Checks a PDF Chromium printed, gives its pages the boxes a printer needs, and saves it. Chromium's streams are
 /// kept as they are. Pages with unavailable originals were marked before they were printed.
 public enum PrintedBook {
     public struct Failure: LocalizedError { public let errorDescription: String? }
     public struct Finished: Sendable {
-        public let warnings: [PrintPlan.Finding], errors: [PrintPlan.Finding]
-        public init(warnings: [PrintPlan.Finding], errors: [PrintPlan.Finding]) { (self.warnings, self.errors) = (warnings, errors) }
+        public let warnings: [RenderFinding], errors: [RenderFinding]
+        public init(warnings: [RenderFinding], errors: [RenderFinding]) { (self.warnings, self.errors) = (warnings, errors) }
     }
 
     /// Reads `printed` and writes the finished PDF to `file`. `fontNames`: the PostScript names of the template's fonts. Not for the main thread.
@@ -53,7 +29,7 @@ public enum PrintedBook {
             page.setBounds(CGRect(x: own.trim.x, y: own.trim.y, width: own.trim.width, height: own.trim.height), for: .trimBox)
         }
         guard pdf.write(to: file) else { throw Failure(errorDescription: "The PDF could not be written.") }
-        var errors = plan.errors + found.map { PrintPlan.Finding(message: $0, code: "pdf-resource") }
+        var errors = plan.errors + found.map { RenderFinding(message: $0, code: "pdf-resource") }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         if let limit = plan.maxFileSize, size > limit {
             errors.append(.init(message: "The PDF is \(Int((Double(size) / 1e6).rounded(.up))) MB; the format allows \(limit / 1_000_000) MB.", code: "pdf-file-size"))
@@ -61,7 +37,7 @@ public enum PrintedBook {
         return Finished(warnings: plan.warnings, errors: errors)
     }
 
-    /// The sheets of a proof with that of its cover before them (`printProof` of desktop/export.ts).
+    /// The sheets of a proof with that of its cover before them.
     public static func bind(cover: URL, before sheets: URL, to file: URL) throws {
         guard let pdf = PDFDocument(url: sheets), let first = PDFDocument(url: cover)?.page(at: 0) else { throw Failure(errorDescription: "Chromium did not produce the pages of the proof.") }
         pdf.insert(first, at: 0)

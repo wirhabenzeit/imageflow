@@ -4,16 +4,6 @@ import ImageFlowTemplateCompiler
 /// The page that runs a compiled template to learn what it declares: `view=declarations` of src/render.tsx, in the built editor app. Nothing serves it: each of
 /// its requests is answered here, from that app and the one template, and all others are refused. It is given no photo, text or file of the book, and draws nothing.
 public struct DeclarationsPage: Sendable {
-    /// Waits until the template has loaded or failed, and answers with the JSON that `DefaultFormatDeclarations(reported:)` reads.
-    public static let script = """
-        new Promise((done) => { const look = () => {
-          const status = window.imageflowRenderStatus;
-          if (window.imageflowDefaultFormat !== undefined) done(JSON.stringify({ info: window.imageflowTemplate, defaultFormatId: window.imageflowDefaultFormat }));
-          else if (status) done(JSON.stringify(status.state === 'error' ? { error: status.message, issues: status.declarationIssues } : { error: 'The template did not load.' }));
-          else setTimeout(look, 20);
-        }; look(); })
-        """
-
     public let url: String
     private let scheme: String
     private let host: String
@@ -44,7 +34,7 @@ public struct DeclarationsPage: Sendable {
         self.data = data
     }
 
-    /// What the page needs of `RenderProject` (src/desktop.ts).
+    /// What the page needs of `RenderProject` (src/project.ts).
     private struct Book: Encodable {
         struct Project: Encodable {
             struct Named: Encodable { let id: String }

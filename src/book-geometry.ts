@@ -37,3 +37,5 @@ export type SheetMetadata = {
   targets: BookGeometry['targets'];
   setTargets?: BookGeometry['setTargets'];
 };
+/** Where the layouts of a batch are, in CSS pixels of their page. */
+export type LayoutPlaces = { width: number; height: number; sheets: (Rect & { spread: string })[] };

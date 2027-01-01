@@ -20,7 +20,7 @@ import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import type { BookGeometry, Rect, SheetMetadata } from './book-geometry';
+import type { BookGeometry, LayoutPlaces, Rect, SheetMetadata } from './book-geometry';
 import { editorOrigin } from './origins';
 import type { Issue, RenderStatus } from './render-status';
 import type { TemplateInfo } from './template-info';
@@ -78,6 +78,7 @@ import { pictureTimeoutMs } from './render-budget';
 import { pendingNetwork, pictureFailureSuggestion } from './network-access';
 import { coverProofLayout, proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from './proof-sheet';
 import { isUnavailableSource } from './source-diagnostics';
+import { answerApp, beginDrawing, drawn, finishDrawing } from './render-page';
 import { pageView } from './render-views';
 import type { PageView } from './render-views';
 import './render.css';
@@ -94,17 +95,8 @@ const afterPaint = () => new Promise<void>((resolve) => {
   const observer = new ResizeObserver(() => port2.postMessage(null));
   observer.observe(document.documentElement);
 });
-let resolveRenderReady: ((result: { status: RenderStatus; preview: Window['imageflowPreview'] }) => void) | undefined;
-function resetRenderReady() {
-  window.imageflowRenderStatus = undefined;
-  window.imageflowPreview = undefined;
-  window.imageflowRenderReady = new Promise((resolve) => { resolveRenderReady = resolve; });
-}
 function publish(status: RenderStatus) {
-  window.imageflowRenderStatus = status;
-  (globalThis as { imageflowRenderActivity?: number }).imageflowRenderActivity = Date.now();
-  resolveRenderReady?.({ status, preview: window.imageflowPreview });
-  resolveRenderReady = undefined;
+  finishDrawing(status);
   if (window.parent !== window) post(status);
 }
 
@@ -714,7 +706,6 @@ function measureSheetMetadata({ spread, sheet, widthMm, heightMm }: LaidSheet, f
   };
 }
 
-type LayoutPlaces = { width: number; height: number; sheets: (Rect & { spread: string })[] };
 // Lays the layout previews out in columns, and says where each landed. A page's preview takes one column, a spread's two.
 const previewColumns = { pad: 6, gap: 26, count: 4, between: 10 };
 function layOutPreviews(root: HTMLElement, sheets: LaidSheet[]): LayoutPlaces {
@@ -1756,7 +1747,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   });
   if (offerBlank) sheets.push({ spread: '__blank__', sheet: containers[containers.length - 1].querySelector<HTMLElement>('.if-sheet')! });
   const places = layOutPreviews(root, sheets);
-  window.imageflowLayoutGeometry = places;
+  drawn.layouts = places;
   await finishLayoutPreviews(root, shared, places.height);
   if (!shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: anchors.anchors });
@@ -2219,7 +2210,7 @@ function coverArtworkPreview(root: HTMLElement, sheet: HTMLElement, cover: Exclu
   const metadata: CoverPreviewMetadata = { cover: true, width, height, widthMm: crop.width, heightMm: crop.height, bounds,
     interiorPages: cover.interiorPages, ...(cover.status === 'provisional' ? { previewPages: cover.previewPages } : {}),
     ...(detail ? { detail } : {}), ...(guides ? { guides: true } : {}), ...(labels ? { labels: true } : {}) };
-  window.imageflowPreview = { state: 'ready', metadata };
+  drawn.preview = { state: 'ready', metadata };
 }
 
 const unavailableSuggestion = (state: SourceStatus | undefined) => state?.away ? awaySuggestion(state.away)
@@ -2327,7 +2318,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   const sheets = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].map((container) =>
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   const places = layOutPreviews(root, sheets);
-  window.imageflowLayoutGeometry = places;
+  drawn.layouts = places;
   await finishLayoutPreviews(root, shared, places.height);
   if (!shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
@@ -2489,7 +2480,7 @@ function coverTextEditor(root: HTMLElement, book: RenderProject, info: TemplateI
 }
 
 export async function startRender(root: HTMLElement) {
-  resetRenderReady();
+  answerApp();
   let info: TemplateInfo | undefined;
   // Profiling builds time each step of a render as imageflow.render.<step>, from the end of the previous step.
   let stepStart = performance.now();
@@ -2509,10 +2500,9 @@ export async function startRender(root: HTMLElement) {
     let book: RenderProject = await response.json();
     const query = new URLSearchParams(location.search);
     const view = pageView(query, book.mode);
-    // For the native app's export: called once before the page is printed.
     if (book.mode === 'export') {
-      window.imageflowPreparePrint = async () => {
-        const status = window.imageflowRenderStatus;
+      drawn.print = async () => {
+        const { status } = drawn;
         if (status?.state !== 'ready') throw new Error(status?.message ?? 'The book is not drawn yet.');
         const surface = view === 'cover' ? 'cover' : undefined;
         const plan = printPlan(status, surface);
@@ -2577,9 +2567,8 @@ export async function startRender(root: HTMLElement) {
     const format = resolveFormat(template.format);
     step('template');
     performance.mark('tiles.template');
-    window.imageflowTemplate = info;
     if (view === 'declarations') {
-      window.imageflowDefaultFormat = defaultFormatId(declaredData);
+      drawn.declarations = { info, defaultFormatId: defaultFormatId(declaredData) };
       return;
     }
     if (view === 'editor') {
@@ -2623,8 +2612,7 @@ export async function startRender(root: HTMLElement) {
         if (!parseSentinel(query.get('sentinel'))) throw new Error('The layout previews need a sentinel.');
         configureRenderedImages({ restoredOnly: query.get('pictures') === 'restored' });
         if (navigate) {
-          resetRenderReady();
-          window.imageflowLayoutGeometry = undefined;
+          beginDrawing();
           history.replaceState(null, '', '/render/' + currentRevision + '?' + query.toString());
         }
         for (const old of document.querySelectorAll('.if-capture-sentinel')) old.remove();
@@ -2654,16 +2642,14 @@ export async function startRender(root: HTMLElement) {
         running = run.catch(() => {});
         return { run, myRun };
       };
-      window.imageflowStopPanelBatch = () => { batchRun++; stopBatch(); };
-      window.imageflowRunPanelBatch = async (search: string, revisionData?: RenderProject, revisionId?: string) => {
-        const { run, myRun } = startBatch(new URLSearchParams(search), true, revisionData, revisionId);
+      drawn.stopLayouts = () => { batchRun++; stopBatch(); };
+      drawn.showLayouts = async (query, next) => {
+        const { run, myRun } = startBatch(query, true, next?.book, next?.revision);
         try {
           await run;
         } catch (error) {
           if (myRun === batchRun) publish({ state: 'error', message: error instanceof Error ? error.message : 'The template could not be rendered.', template: info });
         }
-        if (myRun !== batchRun) return { status: { state: 'error', message: 'Batch superseded.' }, preview: undefined };
-        return { status: window.imageflowRenderStatus ?? { state: 'error', message: 'Batch superseded.' }, preview: window.imageflowPreview };
       };
       await startBatch(query, false).run;
       return;
@@ -2679,13 +2665,13 @@ export async function startRender(root: HTMLElement) {
       if (!isCover && !book.project.spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
       // Not in the live editor, where it would take time from whoever works there.
       configureRenderedImages({ layoutCopies: window.parent === window });
-      window.imageflowSheetPictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
+      drawn.pictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
       // Allows hidden preview renderers (HiddenPagePreviewRenderer.sheet) to switch spreads in-place without
       // reloading HTML, React, fonts, or the template bundle on every sheet of a book.
-      (window as unknown as { imageflowRunSheetPreview?: (search: string) => Promise<boolean> }).imageflowRunSheetPreview = async (search: string) => {
-        const next = new URLSearchParams(search).get('spread') ?? '';
+      drawn.showSheet = async (query) => {
+        const next = query.get('spread') ?? '';
         if (!next) return false;
-        window.imageflowRenderStatus = undefined;
+        beginDrawing();
         await new Promise<void>((resolve) => {
           const request = ++latestUpdate;
           updateQueue = updateQueue.then(async () => {
@@ -2696,7 +2682,7 @@ export async function startRender(root: HTMLElement) {
               await afterPaint();
             } catch (error) {
               const message = error instanceof Error ? error.message : 'The sheet could not be rendered.';
-              window.imageflowRenderStatus = { state: 'error', message };
+              drawn.status = { state: 'error', message };
             }
             resolve();
           });
@@ -2767,7 +2753,7 @@ export async function startRender(root: HTMLElement) {
         if (!root.clientWidth || !targetSheet.offsetWidth) return;
         const metadata = measureSheetMetadata(currentLaid, format);
         // For the native app, which keeps it beside the picture of the sheet.
-        window.imageflowSheetMetadata = [metadata];
+        drawn.metadata = metadata;
         post({ type: 'sheet-geometry', spread: targetId, revision: renderedRevision, metadata });
       };
       const remeasure = () => {
@@ -2943,7 +2929,7 @@ export async function startRender(root: HTMLElement) {
           flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])),
           anchors: index.anchors, titles: sheetTitles, photoResolution: photos.resolution,
         };
-        window.imageflowRenderStatus = sheetStatus;
+        drawn.status = sheetStatus;
         for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
           container.hidden = container.dataset.spread !== targetId;
         }
@@ -2995,7 +2981,7 @@ export async function startRender(root: HTMLElement) {
             await afterPaint();
             if (request !== latestUpdate) return;
             post({ type: 'sheet-ready', spread: spreadId, revision: revisionId });
-            publish(window.imageflowRenderStatus!);
+            publish(drawn.status!);
           } catch (error) {
             if (request !== latestUpdate) return;
             const message = error instanceof Error ? error.message : 'The sheet could not be rendered.';
@@ -3023,7 +3009,7 @@ export async function startRender(root: HTMLElement) {
           paintProvisionalEmpty();
         } else if (data?.type === 'sheet-pictures') {
           // The native app keeps a picture of the sheet that leaves the editor, and asks whether its pictures are in it.
-          const { drawing, settle } = window.imageflowSheetPictures!;
+          const { drawing, settle } = drawn.pictures!;
           const answer = (state: 'drawn' | 'drawing' | 'failed') => event.ports[0]?.postMessage(state);
           if (drawing()) answer('drawing');
           else void Promise.all([settle(), afterPaint()]).then(([failed]) => answer(drawing() ? 'drawing' : failed ? 'failed' : 'drawn'));
@@ -3111,7 +3097,7 @@ export async function startRender(root: HTMLElement) {
       window.addEventListener('resize', fitSheet);
       await afterPaint();
       post({ type: 'sheet-ready', spread: targetId, revision: initialRevision });
-      publish(window.imageflowRenderStatus!);
+      publish(drawn.status!);
       return;
     }
     // A book's exterior cover renders on its own.
@@ -3426,14 +3412,14 @@ export async function startRender(root: HTMLElement) {
       const sentinel = parseSentinel(query.get('sentinel'));
       frame.dataset.previewArtwork = query.get('sentinel') ?? '';
       if (sentinel) paintSentinel(sentinel, metadata.height);
-      window.imageflowPreview = { state: 'ready', metadata };
+      drawn.preview = { state: 'ready', metadata };
     } else if (artwork) {
       const { frame, metadata } = renderArtwork(root, sheets, spreads, sequence, format, artwork, template.spreads, book.fixture);
       const sentinel = parseSentinel(query.get('sentinel'));
       frame.dataset.previewArtwork = query.get('sentinel') ?? '';
       if (sentinel) paintSentinel(sentinel, metadata.height);
       await settle(decodable(frame));
-      window.imageflowPreview = { state: 'ready', metadata };
+      drawn.preview = { state: 'ready', metadata };
     } else if (proof) {
       makeProofPages(root, sheets, sequence, format, spreads, where, errors, proof);
       await Promise.allSettled([...document.querySelectorAll<HTMLElement>('.if-proof-page')].flatMap((page) => decodable(page)).map((img) => img.decode()));
@@ -3452,7 +3438,7 @@ export async function startRender(root: HTMLElement) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The template could not be rendered.';
-    if (error instanceof PreviewError) window.imageflowPreview = { state: 'error', code: error.code };
+    if (error instanceof PreviewError) drawn.preview = { state: 'error', code: error.code };
     root.hidden = true;
     const layoutFailures = error instanceof LayoutRenderError ? [...error.failures].map(([spread, details]) => ({ spread, ...details }))
       : error instanceof SpreadError ? [{ spread: error.spread, ...failure(error) }] : undefined;

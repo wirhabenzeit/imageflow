@@ -2,13 +2,15 @@ import CoreGraphics
 import Foundation
 import ImageFlowAgentTools
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowOpenBook
+import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageIO
 
-/// The drawings a check of an agent asks for: whole books, and images of their artwork (`withRenderedBook` and `captureBookPreview` of desktop/preview.ts).
+/// The drawings a check of an agent asks for: whole books, and images of their artwork.
 extension SwiftPages {
     /// `other` as its pages show it, or would with another compiled template.
     func drawing(of other: BookSnapshot, fixture: Data?, template: URL?) async throws -> any DrawnBook {
@@ -56,9 +58,10 @@ extension SwiftPages {
             view.close()
         }
         try await wait(for: view)
-        let status = try await said(by: view, "JSON.stringify(window.imageflowRenderStatus)"), preview = try await said(by: view, "JSON.stringify(window.imageflowPreview ?? null)")
-        let drawing = { (image: Data?, problem: String?) in CheckDrawing(status: status, preview: preview == Data("null".utf8) ? nil : preview, image: image, problem: problem) }
-        guard page.request != nil, let shown = try? JSONDecoder().decode(Preview.self, from: preview), shown.state == "ready", let size = shown.metadata else { return drawing(nil, nil) }
+        let text = try await said(by: view, try RenderAsksStatus(saying: "report").script(programMs: 0))
+        guard let state = try await offMain({ try RenderAsksStatus.reply(text) }), let status = state.report else { throw CheckDrawingFailure("The book renderer stopped before it was ready.") }
+        let preview = state.preview, drawing = { (image: Data?, problem: String?) in CheckDrawing(status: status, preview: preview, image: image, problem: problem) }
+        guard page.request != nil, let shown: Preview = try? preview?.decoded(), shown.state == "ready", let size = shown.metadata else { return drawing(nil, nil) }
         do {
             let (image, problem) = try await image(of: page, size, on: view, sentinel)
             return drawing(image, problem)
@@ -74,18 +77,17 @@ extension SwiftPages {
 
     private func wait(for view: HiddenView) async throws {
         do { try await view.loaded(timeout: .milliseconds(Self.idleMs)) } catch { throw try Self.failure(of: (error as? HiddenPageFailure)?.reply) }
-        let started = ContinuousClock.now
+        let started = ContinuousClock.now, script = try RenderAsksStatus(waitMs: 5000).script(programMs: 5000)
         while true {
-            let answer = String(decoding: try await said(by: view, Self.wait), as: UTF8.self)
-            if answer == "done" { return }
-            // Before anything was drawn the page counts from 1970.
-            if min(Double(answer) ?? 0, (ContinuousClock.now - started) / .milliseconds(1)) > Double(Self.idleMs) { throw CheckDrawingFailure(isTimeout: true, Self.timedOut(Self.idleMs)) }
+            let state = try RenderAsksStatus.reply(try await said(by: view, script))
+            if let state, state.state != "drawing" { return }
+            if state?.quietMs ?? Int((ContinuousClock.now - started) / .milliseconds(1)) > Self.idleMs { throw CheckDrawingFailure(isTimeout: true, Self.timedOut(Self.idleMs)) }
         }
     }
-    private func said(by view: HiddenView, _ script: String) async throws -> Data {
+    private func said(by view: HiddenView, _ script: String) async throws -> String {
         let reply = await view.evaluate(script, timeout: .milliseconds(Self.idleMs))
         guard reply.failure == nil else { throw try Self.failure(of: reply) }
-        return Data((reply.value ?? "").utf8)
+        return reply.value ?? ""
     }
     private static func failure(of reply: HiddenPageReply?) throws -> CheckDrawingFailure {
         try Task.checkCancellation()
@@ -111,7 +113,7 @@ extension SwiftPages {
             _ = try await said(by: view, """
                 Promise.all([new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 250); }), new Promise((done) => setTimeout(done, \(waitMs)))]).then(() => 'ready')
                 """)
-            problem = String(decoding: try await said(by: view, Self.problem(sentinel, Int(width), Int(height))), as: UTF8.self)
+            problem = try await said(by: view, Self.problem(sentinel, Int(width), Int(height)))
             guard problem.isEmpty else { continue }
             let png = try await view.capture(area, scale: 1, timeout: .seconds(30)), isJPEG = page.isJPEG
             let image = try await offMain { () throws -> Data? in

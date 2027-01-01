@@ -1,25 +1,19 @@
 import Foundation
 import ImageFlowBookCore
 
-/// The Book check of the app, from what the pages that drew the book say of it. A page only says what it found (`window.imageflowRenderStatus` of src/desktop.ts): which finding that is,
+/// The Book check of the app, from what the pages that drew the book say of it. A page only says what it found (`RenderStatus` of src/render-status.ts, the `report` of a `RenderState`): which finding that is,
 /// and what Book check says of it, is decided here, for the app's panel as for the agents' tools.
 public enum PageReport {
     private struct Unreadable: LocalizedError { let errorDescription: String? = "What the check of the book found could not be read." }
 
-    /// Asks a page for its status, as JSON, with what a report is made from.
-    public static let script = """
-        JSON.stringify((({ state, message, stack, errors, warnings, layoutFailures, declarationIssues }) => \
-        ({ state, message, stack, errors, warnings, layoutFailures, declarationIssues }))(window.imageflowRenderStatus))
-        """
-
     /// - Parameters:
-    ///   - status: what the page that drew the spreads answered to `script`.
+    ///   - status: what the page that drew the spreads says.
     ///   - cover: likewise of the page of the cover, or why there is no answer. Nil for a book without one.
     ///   - types: what is wrong with the template's types, which no page knows. They come first.
     ///   - book: what was drawn (`PageBook.data`). It can be megabytes long: this does not run on the caller's actor.
     ///   - sourceMap: of the template's bundle, by which a layout that threw names its line.
-    public static func make(_ status: String, cover: Result<String, any Error>?, types: [CheckFinding], book: Data, sourceMap: Data?) async throws -> (report: CheckReport, rows: [BookCheckRow]) {
-        let status = try read(Data(status.utf8)), panel = CheckPanel(book: try read(book)), typeIssues = types.map(Issue.init)
+    public static func make(_ status: Value, cover: Result<Value, any Error>?, types: [CheckFinding], book: Data, sourceMap: Data?) async throws -> (report: CheckReport, rows: [BookCheckRow]) {
+        let status = try record(status), panel = CheckPanel(book: try record(Value(parsing: [UInt8](book), replacingHalfCharacters: true))), typeIssues = types.map(Issue.init)
         func report(_ state: String, _ findings: [Value]) -> CheckReport { CheckReport(state: state, issues: types + findings.compactMap(\.record).map(CheckFinding.init)) }
         guard status.string("state") == "ready" else {
             let failures = RenderFindings.failures(of: status, sourceMap.flatMap(SourceMapResolver.init))
@@ -36,19 +30,19 @@ public enum PageReport {
     }
 
     /// What was found on the cover. That it could not be drawn is an error on it: the spreads are checked all the same.
-    private static func outside(_ cover: Result<String, any Error>) throws -> (errors: [Issue], warnings: [Issue]) {
+    private static func outside(_ cover: Result<Value, any Error>) throws -> (errors: [Issue], warnings: [Issue]) {
         let message: String
         switch cover {
-        case .success(let text):
-            let status = try read(Data(text.utf8))
+        case .success(let said):
+            let status = try record(said)
             if status.string("state") == "ready" { return (Issue.all(status["errors"]), Issue.all(status["warnings"])) }
             message = status.string("message") ?? ""
         case .failure(let error): message = error.localizedDescription
         }
         return ([Issue(Record(["message": .string(message), "code": .text("render-failed"), "cover": .bool(true), "where": .text("Cover")]))], [])
     }
-    private static func read(_ data: Data) throws -> Record {
-        guard let record = try Value(parsing: [UInt8](data), replacingHalfCharacters: true).record else { throw Unreadable() }
+    private static func record(_ value: Value) throws -> Record {
+        guard let record = value.record else { throw Unreadable() }
         return record
     }
 }

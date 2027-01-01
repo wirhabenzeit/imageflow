@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCore
 
 /// A page of the render app that a check has drawn (src/render.tsx).
 public struct CheckPage: Sendable {
@@ -18,11 +19,11 @@ public struct CheckPage: Sendable {
 
 /// What became of it.
 public struct CheckDrawing: Sendable {
-    /// `imageflowRenderStatus` and `imageflowPreview` of the page, as JSON.
-    public let status: Data, preview: Data?
+    /// `report` and `preview` of the page (`RenderState`).
+    public let status: Value, preview: Value?
     /// The image that was asked for, or why there is none.
     public let image: Data?, problem: String?
-    public init(status: Data, preview: Data? = nil, image: Data? = nil, problem: String? = nil) { (self.status, self.preview, self.image, self.problem) = (status, preview, image, problem) }
+    public init(status: Value, preview: Value? = nil, image: Data? = nil, problem: String? = nil) { (self.status, self.preview, self.image, self.problem) = (status, preview, image, problem) }
 }
 
 /// The page did not get as far as saying what it drew.

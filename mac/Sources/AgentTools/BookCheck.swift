@@ -186,7 +186,7 @@ actor BookCheck {
         func read(_ data: Data) throws -> Record {
             do { return try Value(parsing: [UInt8](data), replacingHalfCharacters: true).record ?? Record() } catch { throw AgentFailure("AUTHORING_FAILED", error.localizedDescription) }
         }
-        let status = try read(drawing.status), preview = try drawing.preview.map(read)
+        let status = drawing.status.record ?? Record(), preview = drawing.preview.map { $0.record ?? Record() }
         if status.isEmpty { throw Failure(code: "render-failed", message: "The book renderer stopped before it was ready.") }
         if status["state"] == .text("error") {
             throw Failure(code: preview?["state"] == .text("error") ? preview?.string("code") ?? "render-failed" : "render-failed", message: status.string("message") ?? "", template: status["template"],

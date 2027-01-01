@@ -9,7 +9,7 @@ import ImageFlowBookCore
 public struct DefaultFormatDeclarations: Sendable {
     public let template: Template
 
-    /// Reads what a page answered that ran the template (`DeclarationsPage.script`), which code of the template's author can have written:
+    /// Reads what a page answered that ran the template (`ReportedDeclarations`), which code of the template's author can have written:
     /// - `{ "info", "defaultFormatId" }`: the declarations, and which format is the default one by the template itself, **not** copied from the declarations, or it checks nothing.
     ///   Declarations in another format throw `notDefaultFormat`.
     /// - `{ "error", "issues" }`: why it did not load, thrown as a `TemplateDeclarationFault`, as are declarations that are not of the right form.

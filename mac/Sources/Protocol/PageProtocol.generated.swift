@@ -25,6 +25,233 @@ public enum PageErrorCode: String, Codable, Equatable, Sendable {
     case unavailable
 }
 
+public struct PageActionResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public init(ok: Bool) {
+        self.ok = ok
+    }
+}
+
+public struct SheetPlace: Codable, Equatable, Sendable {
+    public let kind: String
+    public let id: String
+    public var page: String? = nil
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(kind: String, id: String, page: String? = nil, x: Double, y: Double, width: Double, height: Double) {
+        self.kind = kind
+        self.id = id
+        self.page = page
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct SheetPlaces: Codable, Equatable, Sendable {
+    public let spread: String
+    public let places: [SheetPlace]
+    public init(spread: String, places: [SheetPlace]) {
+        self.spread = spread
+        self.places = places
+    }
+}
+
+public struct RenderFinding: Codable, Equatable, Sendable {
+    public let message: String
+    public var code: String? = nil
+    public var spread: String? = nil
+    public var `where`: String? = nil
+    public var cover: Bool? = nil
+    public var box: String? = nil
+    public var element: String? = nil
+    public var source: String? = nil
+    public var parameter: String? = nil
+    public var page: String? = nil
+    public var details: [String: Value]? = nil
+    public var suggestion: String? = nil
+    public var sourceKind: String? = nil
+    public var state: String? = nil
+    public var problem: String? = nil
+    public var away: String? = nil
+    public init(message: String, code: String? = nil, spread: String? = nil, `where`: String? = nil, cover: Bool? = nil, box: String? = nil, element: String? = nil, source: String? = nil, parameter: String? = nil, page: String? = nil, details: [String: Value]? = nil, suggestion: String? = nil, sourceKind: String? = nil, state: String? = nil, problem: String? = nil, away: String? = nil) {
+        self.message = message
+        self.code = code
+        self.spread = spread
+        self.`where` = `where`
+        self.cover = cover
+        self.box = box
+        self.element = element
+        self.source = source
+        self.parameter = parameter
+        self.page = page
+        self.details = details
+        self.suggestion = suggestion
+        self.sourceKind = sourceKind
+        self.state = state
+        self.problem = problem
+        self.away = away
+    }
+}
+
+public struct PrintPlanBox: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct PrintPlanPage: Codable, Equatable, Sendable {
+    public let `where`: String
+    public let trim: PrintPlanBox
+    public let unavailable: Bool
+    public init(`where`: String, trim: PrintPlanBox, unavailable: Bool) {
+        self.`where` = `where`
+        self.trim = trim
+        self.unavailable = unavailable
+    }
+}
+
+public struct PrintPlan: Codable, Equatable, Sendable {
+    public let outputWidth: Double
+    public let height: Double
+    public let pages: [PrintPlanPage]
+    public let forbidTransparency: Bool
+    public var maxFileSize: Int? = nil
+    public let warnings: [RenderFinding]
+    public let errors: [RenderFinding]
+    public init(outputWidth: Double, height: Double, pages: [PrintPlanPage], forbidTransparency: Bool, maxFileSize: Int? = nil, warnings: [RenderFinding], errors: [RenderFinding]) {
+        self.outputWidth = outputWidth
+        self.height = height
+        self.pages = pages
+        self.forbidTransparency = forbidTransparency
+        self.maxFileSize = maxFileSize
+        self.warnings = warnings
+        self.errors = errors
+    }
+}
+
+public struct RenderFindingsReport: Codable, Equatable, Sendable {
+    public let units: Int
+    public let warnings: [RenderFinding]
+    public let errors: [RenderFinding]
+    public init(units: Int, warnings: [RenderFinding], errors: [RenderFinding]) {
+        self.units = units
+        self.warnings = warnings
+        self.errors = errors
+    }
+}
+
+public struct RenderState: Codable, Equatable, Sendable {
+    public let state: String
+    public var quietMs: Int? = nil
+    public var message: String? = nil
+    public var findings: RenderFindingsReport? = nil
+    public var report: Value? = nil
+    public var preview: Value? = nil
+    public init(state: String, quietMs: Int? = nil, message: String? = nil, findings: RenderFindingsReport? = nil, report: Value? = nil, preview: Value? = nil) {
+        self.state = state
+        self.quietMs = quietMs
+        self.message = message
+        self.findings = findings
+        self.report = report
+        self.preview = preview
+    }
+}
+
+public struct RenderedSheet: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let pictures: String
+    public var places: SheetPlaces? = nil
+    public init(x: Double, y: Double, width: Double, height: Double, pictures: String, places: SheetPlaces? = nil) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.pictures = pictures
+        self.places = places
+    }
+}
+
+public struct RenderedSheetReply: Codable, Equatable, Sendable {
+    public let state: String
+    public var message: String? = nil
+    public var times: String? = nil
+    public var sheet: RenderedSheet? = nil
+    public init(state: String, message: String? = nil, times: String? = nil, sheet: RenderedSheet? = nil) {
+        self.state = state
+        self.message = message
+        self.times = times
+        self.sheet = sheet
+    }
+}
+
+public struct RenderedTile: Codable, Equatable, Sendable {
+    public let id: String
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public init(id: String, x: Double, y: Double, width: Double, height: Double) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct RenderedLayouts: Codable, Equatable, Sendable {
+    public let width: Double
+    public let height: Double
+    public let tiles: [RenderedTile]
+    public let isOwed: Bool
+    public init(width: Double, height: Double, tiles: [RenderedTile], isOwed: Bool) {
+        self.width = width
+        self.height = height
+        self.tiles = tiles
+        self.isOwed = isOwed
+    }
+}
+
+public struct RenderedLayoutsReply: Codable, Equatable, Sendable {
+    public let state: String
+    public var message: String? = nil
+    public var times: String? = nil
+    public var layouts: RenderedLayouts? = nil
+    public init(state: String, message: String? = nil, times: String? = nil, layouts: RenderedLayouts? = nil) {
+        self.state = state
+        self.message = message
+        self.times = times
+        self.layouts = layouts
+    }
+}
+
+public struct ReportedDeclarations: Codable, Equatable, Sendable {
+    public var info: Value? = nil
+    public var defaultFormatId: String? = nil
+    public var error: String? = nil
+    public var issues: Value? = nil
+    public init(info: Value? = nil, defaultFormatId: String? = nil, error: String? = nil, issues: Value? = nil) {
+        self.info = info
+        self.defaultFormatId = defaultFormatId
+        self.error = error
+        self.issues = issues
+    }
+}
+
 public struct CanvasGuideShape: Codable, Equatable, Sendable {
     public let kind: String
     public let x: Double
@@ -128,13 +355,6 @@ public struct EditBarReport: Codable, Equatable, Sendable {
     }
 }
 
-public struct PageActionResult: Codable, Equatable, Sendable {
-    public let ok: Bool
-    public init(ok: Bool) {
-        self.ok = ok
-    }
-}
-
 public struct PagePong: Codable, Equatable, Sendable {
     public let text: String
     public init(text: String) {
@@ -194,34 +414,6 @@ public struct PageMarks: Codable, Equatable, Sendable {
     public let spread: String
     public let places: [PageMarkedPlace]
     public init(spread: String, places: [PageMarkedPlace]) {
-        self.spread = spread
-        self.places = places
-    }
-}
-
-public struct SheetPlace: Codable, Equatable, Sendable {
-    public let kind: String
-    public let id: String
-    public var page: String? = nil
-    public let x: Double
-    public let y: Double
-    public let width: Double
-    public let height: Double
-    public init(kind: String, id: String, page: String? = nil, x: Double, y: Double, width: Double, height: Double) {
-        self.kind = kind
-        self.id = id
-        self.page = page
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-    }
-}
-
-public struct SheetPlaces: Codable, Equatable, Sendable {
-    public let spread: String
-    public let places: [SheetPlace]
-    public init(spread: String, places: [SheetPlace]) {
         self.spread = spread
         self.places = places
     }
@@ -764,6 +956,66 @@ public struct PageAsksPresentationZoom: PageAsk {
     public let command: String
     public init(command: String) {
         self.command = command
+    }
+}
+
+public struct RenderAsksStatus: RenderAsk {
+    public typealias Reply = RenderState
+    public static let operation = "status"
+    public var waitMs: Int? = nil
+    public var saying: String? = nil
+    public init(waitMs: Int? = nil, saying: String? = nil) {
+        self.waitMs = waitMs
+        self.saying = saying
+    }
+}
+
+public struct RenderAsksSheet: RenderAsk {
+    public typealias Reply = RenderedSheetReply
+    public static let operation = "sheet"
+    public let address: String
+    public let reusing: Bool
+    public let timeoutMs: Int
+    public let picturesMs: Int
+    public init(address: String, reusing: Bool, timeoutMs: Int, picturesMs: Int) {
+        self.address = address
+        self.reusing = reusing
+        self.timeoutMs = timeoutMs
+        self.picturesMs = picturesMs
+    }
+}
+
+public struct RenderAsksLayouts: RenderAsk {
+    public typealias Reply = RenderedLayoutsReply
+    public static let operation = "layouts"
+    public let address: String
+    public let reusing: Bool
+    public let timeoutMs: Int
+    public init(address: String, reusing: Bool, timeoutMs: Int) {
+        self.address = address
+        self.reusing = reusing
+        self.timeoutMs = timeoutMs
+    }
+}
+
+public struct RenderAsksPrint: RenderAsk {
+    public typealias Reply = PrintPlan
+    public static let operation = "print"
+    public init() {
+    }
+}
+
+public struct RenderAsksDeclarations: RenderAsk {
+    public typealias Reply = ReportedDeclarations
+    public static let operation = "declarations"
+    public init() {
+    }
+}
+
+public struct RenderAsksStop: RenderAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "stop"
+    public init() {
     }
 }
 

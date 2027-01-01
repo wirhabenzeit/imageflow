@@ -568,7 +568,8 @@ final class ZoomAppTests: CanvasTestCase {
         try (String(contentsOf: template, encoding: .utf8) + """
 
             if (typeof window !== 'undefined') {
-              Object.defineProperty(window, 'imageflowSheetPictures', { get: () => ({ drawing: () => false, settle: async () => 1 }), set() {} });
+              const sheet = window.imageflowRender?.sheet;
+              if (sheet) window.imageflowRender.sheet = async (asked) => { const reply = await sheet(asked); if (reply.sheet) reply.sheet.pictures = 'failed'; return reply; };
             }
 
             """).write(to: template, atomically: true, encoding: .utf8)
