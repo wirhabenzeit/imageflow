@@ -14,5 +14,10 @@ export function describeLoadError(error: unknown, providers: Record<string, stri
   if (origin && /fetch|network|load failed/i.test(message)) {
     return site + ' could not be reached (' + url + '). Check the internet connection, and that this book may load from ' + origin + '.';
   }
+  // maplibre-contour says only "timed out", of whichever tile it waited for.
+  if (isTimeout(message)) return 'A map site did not answer in time. Try again, and check the internet connection if it happens again.';
   return message;
 }
+
+/** Whether a map failed to load because a site took too long, which may be different the next time. */
+export const isTimeout = (message: string) => /\btimed out\b/i.test(message);

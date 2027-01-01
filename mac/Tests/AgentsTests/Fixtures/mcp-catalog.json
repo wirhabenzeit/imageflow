@@ -1277,6 +1277,14 @@
              "page"
             ],
             "description": "One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread."
+           },
+           "page": {
+            "type": "string",
+            "enum": [
+             "left",
+             "right"
+            ],
+            "description": "The same as side: left or right."
            }
           },
           "required": [
@@ -1499,7 +1507,7 @@
       "type": "object",
       "properties": {
        "spread": {
-        "description": "Spread to measure: ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.",
+        "description": "Spread to measure: ID or its unique start (6+ characters), or a $ref of the draft.",
         "$ref": "#/$defs/__schema3"
        },
        "cover": {
@@ -2553,14 +2561,17 @@
           }
          ]
         },
-        "description": "Up to 100 operations, applied in order as one atomic step: either all succeed or none is saved."
+        "description": "Preview and inspect can address inserted spreads by $ref."
+       },
+       "template": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "description": "Folder of changed and new template/ files, such as inbox/draft."
        }
       },
-      "required": [
-       "operations"
-      ],
       "additionalProperties": false,
-      "description": "Render unsaved commands. Preview and inspect can address inserted spreads by $ref."
+      "description": "Render unsaved commands or template files."
      },
      "fixtures": {
       "type": "object",
@@ -2721,7 +2732,7 @@
     "additionalProperties": false,
     "$defs": {
      "__schema0": {
-      "description": "Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.",
+      "description": "Spread ID or its unique start (6+ characters), or a $ref of the draft.",
       "$ref": "#/$defs/__schema3"
      },
      "__schema1": {
@@ -2747,7 +2758,7 @@
       ]
      },
      "__schema4": {
-      "description": "Exact spread ID, or a $ref defined earlier in this batch.",
+      "description": "Spread ID or its unique start (6+ characters), or a $ref defined earlier in this batch.",
       "$ref": "#/$defs/__schema3"
      },
      "__schema5": {
@@ -3768,6 +3779,10 @@
         },
         "description": "Spreads inserted, removed, moved or changed, in book order."
        },
+       "affectedSpreadCount": {
+        "type": "number",
+        "description": "Instead of affectedSpreads when a change affects every spread of a book with more than 12."
+       },
        "renumbered": {
         "type": "string",
         "description": "Spreads that only moved pages, e.g. \"41 spreads, now pages 5–86\"."
@@ -3789,6 +3804,32 @@
        "reflow": {
         "type": "boolean",
         "description": "Whether text may reflow on other spreads."
+       },
+       "template": {
+        "type": "object",
+        "properties": {
+         "folder": {
+          "type": "string"
+         },
+         "replaced": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "added": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "required": [
+         "folder",
+         "replaced",
+         "added"
+        ],
+        "additionalProperties": {}
        }
       },
       "required": [
@@ -3796,7 +3837,7 @@
        "committed"
       ],
       "additionalProperties": {},
-      "description": "Present when the check rendered unsaved draft operations."
+      "description": "For a draft check."
      },
      "fixtures": {
       "type": "object",
@@ -3882,7 +3923,7 @@
      "__schema3": {
       "type": "boolean",
       "const": true,
-      "description": "The image shows unsaved draft operations."
+      "description": "Shows an unsaved draft."
      },
      "__schema4": {
       "type": "boolean",
@@ -4957,7 +4998,7 @@
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
      },
      "__schema1": {
-      "description": "Exact spread ID, or a $ref defined earlier in this batch.",
+      "description": "Spread ID or its unique start (6+ characters), or a $ref defined earlier in this batch.",
       "$ref": "#/$defs/__schema17"
      },
      "__schema2": {
@@ -5350,6 +5391,10 @@
        "type": "string"
       },
       "description": "Spreads inserted, removed, moved or changed, in book order."
+     },
+     "affectedSpreadCount": {
+      "type": "number",
+      "description": "Instead of affectedSpreads when a change affects every spread of a book with more than 12."
      },
      "renumbered": {
       "type": "string",

@@ -12,6 +12,19 @@ public enum AgentTemplate: Sendable {
     case fault(TemplateFault)
     /// Nobody can say, which is not the template's fault. The text is for the agent.
     case unavailable(String)
+
+    /// Its declarations, what is wrong with it, and how the first two checks of a book ended.
+    var outcome: (declared: Template?, findings: [AgentDiagnostic], checks: AgentChecks) {
+        func checks(_ bundle: AgentCheckOutcome, _ declarations: AgentCheckOutcome) -> AgentChecks {
+            AgentChecks(bundle: bundle, declarations: declarations, layout: .notRun, typescript: .notRun, fixtures: .notRun, print: .notRun)
+        }
+        switch self {
+        case .declared(let declarations): return (declarations.template, [], checks(.passed, .passed))
+        case .fault(let fault): return (nil, fault.diagnostics, fault.isCompileError ? checks(.failed, .notRun) : checks(.passed, .failed))
+        case .unavailable(let why):
+            return (nil, [AgentDiagnostic(code: "template-not-read", stage: .template, severity: .error, message: why, suggestion: "This says nothing about the template. Try again.")], checks(.notRun, .notRun))
+        }
+    }
 }
 
 /// One state of a book, for the tools that change nothing: the book, its template and the revision all belong together.
@@ -27,14 +40,10 @@ struct BookReading: Sendable {
     init(_ state: BookState, revision: String, _ template: AgentTemplate) throws {
         (book, history, self.revision) = (state.snapshot, state.history, revision)
         let project = Array(book.project), photos = Array(book.photos)
-        var findings: [AgentDiagnostic] = [], declared: Template?, outcomes = (bundle: AgentCheckOutcome.notRun, declarations: AgentCheckOutcome.notRun)
-        switch template {
-        case .declared(let declarations): (declared, outcomes) = (declarations.template, (.passed, .passed))
-        case .fault(let fault): (findings, outcomes) = (fault.diagnostics, fault.isCompileError ? (.failed, .notRun) : (.passed, .failed))
-        case .unavailable(let why): findings = [AgentDiagnostic(code: "template-not-read", stage: .template, severity: .error, message: why, suggestion: "This says nothing about the template. Try again.")]
-        }
+        let declared: Template?
+        var findings: [AgentDiagnostic]
+        (declared, findings, checks) = template.outcome
         inspection = BookInspection(try declared.map { try LiveBook(project: project, photos: photos, template: $0) } ?? LiveBook.withoutTemplate(project: project, photos: photos), hasTemplate: declared != nil)
-        checks = AgentChecks(bundle: outcomes.bundle, declarations: outcomes.declarations, layout: .notRun, typescript: .notRun, fixtures: .notRun, print: .notRun)
         var hash: String?
         do { hash = try Self.templateHash(book.url(of: "template")) } catch { findings.append(Self.unavailable("template", error)) }
         identity = try Self.identity(saved: inspection.savedTemplate, declared, hash: hash)

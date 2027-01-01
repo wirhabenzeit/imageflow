@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contactSheetLayout } from '../src/authoring-artwork';
-import { artworkTarget, parsePreviewRequest, PreviewError } from '../src/preview';
+import { artworkTarget, parsePreviewRequest, PreviewError, shortSpreadId } from '../src/preview';
 import { mm, pageSequence, printFormat } from '../src/format';
 
 test('contact sheets stay bounded for all grid sizes, narrow pages and minimum resolution', () => {
@@ -62,5 +62,19 @@ test('detail previews and element inspection accept explicit facing pages withou
         ends: 'inside-covers', pageCount: { min: 2, max: 20, step: 2 } });
       assert.equal(artworkTarget([{ id: 'one' }], pageSequence(['spread'], format), parsePreviewRequest(preview).target as typeof preview.target).side, page);
     }
+  }
+});
+
+test('a spread is named by the shortest start of its ID that no other spread has', () => {
+  const ids = ['3f2a91c0-aaaa', '3f2a91c0-abbb', '77aa00bb-cccc', 'map', 'mapping-one', 'mapping'];
+  assert.deepEqual(ids.map((_, index) => shortSpreadId(ids, index)), ['3f2a91c0-aa', '3f2a91c0-ab', '77aa00', 'map', 'mapping-', 'mapping']);
+});
+
+test('a page of a spread is named with page as well as with side', () => {
+  const spreads = [{ id: 'one' }], sequence = pageSequence(['spread'], printFormat({ label: 'Facing', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
+    ends: 'inside-covers', pageCount: { min: 2, max: 20, step: 2 } }));
+  for (const page of ['left', 'right'] as const) {
+    const { target } = parsePreviewRequest({ target: { spread: 'one', page } });
+    assert.equal(artworkTarget(spreads, sequence, target as { spread: string; page: typeof page }).side, page);
   }
 });

@@ -92,6 +92,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.editBar.settings.photo = sections.photo
         sections.contents.onRemove = { [weak self] photo, set in self?.remove(photo, from: set) }
         sections.parameters.onReset = { [weak self] in self?.reset($0) }
+        sections.parameters.onApplyToBothPages = { [weak self] in self?.applyToBothPages($0, $1, $2, isEntered: $3) }
         sections.photo.onOpenCaption = { [weak book] in book?.editorBridge.performEditBarAction(.caption) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
@@ -368,6 +369,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let state = sections.parameters.state
         guard !fields.isEmpty else { return }
         change(fields.map { .resetParameter($0.target) }, label: (state.page != nil ? "Page" : state.spreadId == coverID.text ? "Cover" : "Spread") + " settings reset")
+    }
+    /// One step: a value that was only entered goes to the page of the control with it.
+    private func applyToBothPages(_ field: InspectorModel.Field, _ facing: ParameterAddress, _ value: Value, isEntered: Bool) {
+        if isEntered { sections.parameters.revert(field.target.editPath) }
+        change((isEntered ? [field.target, facing] : [facing]).map { .setParameter($0, to: value) }, label: field.label + " updated on both pages")
     }
     /// What the user chose in the form is of the sheet it shows.
     private func change(_ operations: [EditOperation], label: String) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frameTimer } from '../src/rendered-image';
+import { drawWithRetry, frameTimer, isTimeout } from '../src/rendered-image';
 
 // Animation frames delivered by hand: `frames(...times)` runs the callbacks waiting at each time.
 function animationFrames() {
@@ -39,4 +39,36 @@ test('a stopped drawing timer never expires', () => {
   stop();
   frames(start + 200, start + 400);
   assert.equal(expired, false);
+});
+
+test('a drawing that timed out is tried once more, any other failure is not', async () => {
+  const signal = new AbortController().signal;
+  const run = async (...results: (string | Error)[]) => {
+    let calls = 0;
+    const outcome = await drawWithRetry(() => {
+      const result = results[calls++];
+      if (result instanceof Error) throw result;
+      return result;
+    }, signal).catch((error: Error) => error.message);
+    return [outcome, calls];
+  };
+  const named = Object.assign(new Error('The map site is slow.'), { name: 'TimeoutError' });
+  assert.deepEqual(await run(new Error('timed out'), 'map'), ['map', 2]);
+  assert.deepEqual(await run(named, 'map'), ['map', 2]);
+  assert.deepEqual(await run(named, new Error('timed out again'), 'map'), ['timed out again', 2], 'never a third time');
+  assert.deepEqual(await run(new Error('Bad response: 404'), 'map'), ['Bad response: 404', 1]);
+});
+
+test('a drawing that is no longer wanted is not tried again', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(drawWithRetry(() => { calls++; controller.abort(); throw new Error('timed out'); }, controller.signal));
+  assert.equal(calls, 1);
+});
+
+test('a timeout is known by its name or its message', () => {
+  assert.equal(isTimeout({ message: 'timed out' }), true, 'libraries reject with plain objects');
+  assert.equal(isTimeout(new DOMException('signal timed out', 'TimeoutError')), true);
+  assert.equal(isTimeout(new Error('504 Gateway Timeout')), true);
+  for (const other of [undefined, null, 'aborted', new Error('Failed to fetch')]) assert.equal(isTimeout(other), false);
 });

@@ -96,6 +96,26 @@ final class DocumentEditsAppTests: AppTestCase {
 
     // MARK: Layouts and settings
 
+    func testASettingIsAppliedToBothPagesInOneStep() async throws {
+        let (folder, document, book) = try await openBook()
+        try await select("settlements", book)
+        // Both layouts have "align".
+        let left = ParameterAddress(sheet: "settlements", page: .left, key: "align"), revision = await document.session.current.snapshot.revision
+        try await edit("prepared", document) {
+            Task { await document.editing.edit([.switchLayout("settlements", page: .right, to: "photoFramed"), .setParameter(left, to: .text("facing"))], label: "Prepared", basedOn: revision) }
+        }
+        let form = book.inspector.sections.parameters
+        try await wait(for: "the setting of the other page") { form.visibleFields.contains { $0.target == left && $0.facing?.value == .text("own") } }
+        let start = try project(of: folder), setting = try XCTUnwrap(form.settings.state(forKey: "align"))
+        try await edit("both pages", document) { form.applyToBothPages(setting) }
+        XCTAssertEqual(document.editing.undoLabel, setting.field.label + " updated on both pages")
+        let pages = try XCTUnwrap(spread("settlements", folder)["pages"] as? [String: [String: Any]])
+        for side in ["left", "right"] { XCTAssertEqual((pages[side]?["params"] as? [String: Any])?["align"] as? String, "facing", side) }
+        try await wait(for: "no difference") { !setting.differsFromFacing }
+        try await edit("undo", document) { document.undo() }
+        assertSame(try project(of: folder), start, "One step")
+    }
+
     func testAnotherLayoutIsChosenInThePickerAndInTheSidebar() async throws {
         let (folder, document, book) = try await openBook(), start = try project(of: folder)
         try await select("coast", book)

@@ -1122,20 +1122,24 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
                 public enum Side: String, Codable, CaseIterable, Sendable { case left, right, page }
                 public var spread: String
                 public var side: Side?
-                public init(spread: String, side: Side? = nil) {
+                public var page: AgentPageSide?
+                public init(spread: String, side: Side? = nil, page: AgentPageSide? = nil) {
                     self.spread = spread
                     self.side = side
+                    self.page = page
                 }
-                static let form = AgentForm(required: ["spread"], known: ["spread", "side"], isOpen: false)
+                static let form = AgentForm(required: ["spread"], known: ["spread", "side", "page"], isOpen: false)
                 public init(from decoder: Decoder) throws {
                     let fields = try AgentReader(decoder, Self.form)
                     self.spread = try fields.required("spread")
                     self.side = try fields.optional("side")
+                    self.page = try fields.optional("page")
                 }
                 public func encode(to encoder: Encoder) throws {
                     var fields = AgentWriter(encoder)
                     try fields.required("spread", spread)
                     try fields.optional("side", side)
+                    try fields.optional("page", page)
                 }
             }
             public struct Page: Codable, Equatable, Sendable {
@@ -1386,18 +1390,22 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
         }
     }
     public struct Draft: Codable, Equatable, Sendable {
-        public var operations: [AgentValue]
-        public init(operations: [AgentValue]) {
+        public var operations: [AgentValue]?
+        public var template: String?
+        public init(operations: [AgentValue]? = nil, template: String? = nil) {
             self.operations = operations
+            self.template = template
         }
-        static let form = AgentForm(required: ["operations"], known: ["operations"], isOpen: false)
+        static let form = AgentForm(required: [], known: ["operations", "template"], isOpen: false)
         public init(from decoder: Decoder) throws {
             let fields = try AgentReader(decoder, Self.form)
-            self.operations = try fields.required("operations")
+            self.operations = try fields.optional("operations")
+            self.template = try fields.optional("template")
         }
         public func encode(to encoder: Encoder) throws {
             var fields = AgentWriter(encoder)
-            try fields.required("operations", operations)
+            try fields.optional("operations", operations)
+            try fields.optional("template", template)
         }
     }
     public struct Fixtures: Codable, Equatable, Sendable {
@@ -2043,38 +2051,72 @@ public struct CheckBookResult: AgentResult {
         }
     }
     public struct Draft: Codable, Equatable, Sendable {
+        public struct Template: Codable, Equatable, Sendable {
+            public var folder: String
+            public var replaced: [String]
+            public var added: [String]
+            /// What a later version adds, or docs/mcp.md alone describes.
+            public var more: AgentMap<AgentValue>
+            public init(folder: String, replaced: [String], added: [String], more: AgentMap<AgentValue> = [:]) {
+                self.folder = folder
+                self.replaced = replaced
+                self.added = added
+                self.more = more
+            }
+            static let form = AgentForm(required: ["folder", "replaced", "added"], known: ["folder", "replaced", "added"], isOpen: true)
+            public init(from decoder: Decoder) throws {
+                let fields = try AgentReader(decoder, Self.form)
+                self.folder = try fields.required("folder")
+                self.replaced = try fields.required("replaced")
+                self.added = try fields.required("added")
+                more = try fields.rest()
+            }
+            public func encode(to encoder: Encoder) throws {
+                var fields = AgentWriter(encoder)
+                try fields.required("folder", folder)
+                try fields.required("replaced", replaced)
+                try fields.required("added", added)
+                try fields.rest(more)
+            }
+        }
         public var applied: Bool
         public var changes: [String]?
         public var unchanged: [String]?
         public var affectedSpreads: [String]?
+        public var affectedSpreadCount: Double?
         public var renumbered: String?
         public var affectedCover: Bool
         public var references: AgentMap<String>?
         public var reflow: Bool?
+        public var template: Template?
         /// What a later version adds, or docs/mcp.md alone describes.
         public var more: AgentMap<AgentValue>
-        public init(applied: Bool, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, affectedCover: Bool = false, more: AgentMap<AgentValue> = [:]) {
+        public init(applied: Bool, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, template: Template? = nil, affectedCover: Bool = false, more: AgentMap<AgentValue> = [:]) {
             self.applied = applied
             self.changes = changes
             self.unchanged = unchanged
             self.affectedSpreads = affectedSpreads
+            self.affectedSpreadCount = affectedSpreadCount
             self.renumbered = renumbered
             self.affectedCover = affectedCover
             self.references = references
             self.reflow = reflow
+            self.template = template
             self.more = more
         }
-        static let form = AgentForm(required: ["applied", "committed"], known: ["applied", "committed", "changes", "unchanged", "affectedSpreads", "renumbered", "affectedCover", "references", "reflow"], isOpen: true, constants: ["committed": .bool(false)])
+        static let form = AgentForm(required: ["applied", "committed"], known: ["applied", "committed", "changes", "unchanged", "affectedSpreads", "affectedSpreadCount", "renumbered", "affectedCover", "references", "reflow", "template"], isOpen: true, constants: ["committed": .bool(false)])
         public init(from decoder: Decoder) throws {
             let fields = try AgentReader(decoder, Self.form)
             self.applied = try fields.required("applied")
             self.changes = try fields.optional("changes")
             self.unchanged = try fields.optional("unchanged")
             self.affectedSpreads = try fields.optional("affectedSpreads")
+            self.affectedSpreadCount = try fields.optional("affectedSpreadCount")
             self.renumbered = try fields.optional("renumbered")
             self.affectedCover = try fields.flag("affectedCover")
             self.references = try fields.optional("references")
             self.reflow = try fields.optional("reflow")
+            self.template = try fields.optional("template")
             more = try fields.rest()
         }
         public func encode(to encoder: Encoder) throws {
@@ -2084,10 +2126,12 @@ public struct CheckBookResult: AgentResult {
             try fields.optional("changes", changes)
             try fields.optional("unchanged", unchanged)
             try fields.optional("affectedSpreads", affectedSpreads)
+            try fields.optional("affectedSpreadCount", affectedSpreadCount)
             try fields.optional("renumbered", renumbered)
             try fields.flag("affectedCover", affectedCover)
             try fields.optional("references", references)
             try fields.optional("reflow", reflow)
+            try fields.optional("template", template)
             try fields.rest(more)
         }
     }
@@ -2199,6 +2243,7 @@ public struct ApplyBookChangesResult: AgentResult {
     public var changes: [String]?
     public var unchanged: [String]?
     public var affectedSpreads: [String]?
+    public var affectedSpreadCount: Double?
     public var renumbered: String?
     public var affectedCover: Bool
     public var references: AgentMap<String>?
@@ -2211,7 +2256,7 @@ public struct ApplyBookChangesResult: AgentResult {
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
     public var more: AgentMap<AgentValue>
-    public init(state: AgentState, revision: String?, committed: AgentCommitted, dryRun: Bool? = nil, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, revisionMoved: AgentRevisionMoved? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, affectedCover: Bool = false, replayed: Bool = false, more: AgentMap<AgentValue> = [:]) {
+    public init(state: AgentState, revision: String?, committed: AgentCommitted, dryRun: Bool? = nil, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, revisionMoved: AgentRevisionMoved? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, affectedCover: Bool = false, replayed: Bool = false, more: AgentMap<AgentValue> = [:]) {
         self.state = state
         self.revision = revision
         self.committed = committed
@@ -2219,6 +2264,7 @@ public struct ApplyBookChangesResult: AgentResult {
         self.changes = changes
         self.unchanged = unchanged
         self.affectedSpreads = affectedSpreads
+        self.affectedSpreadCount = affectedSpreadCount
         self.renumbered = renumbered
         self.affectedCover = affectedCover
         self.references = references
@@ -2231,7 +2277,7 @@ public struct ApplyBookChangesResult: AgentResult {
         self.notice = notice
         self.more = more
     }
-    static let form = AgentForm(required: ["state", "revision", "committed"], known: ["state", "revision", "committed", "dryRun", "changes", "unchanged", "affectedSpreads", "renumbered", "affectedCover", "references", "reflow", "revisionMoved", "replayed", "checkpointId", "requestFingerprint", "history", "notice"], isOpen: true)
+    static let form = AgentForm(required: ["state", "revision", "committed"], known: ["state", "revision", "committed", "dryRun", "changes", "unchanged", "affectedSpreads", "affectedSpreadCount", "renumbered", "affectedCover", "references", "reflow", "revisionMoved", "replayed", "checkpointId", "requestFingerprint", "history", "notice"], isOpen: true)
     public init(from decoder: Decoder) throws {
         let fields = try AgentReader(decoder, Self.form)
         self.state = try fields.required("state")
@@ -2241,6 +2287,7 @@ public struct ApplyBookChangesResult: AgentResult {
         self.changes = try fields.optional("changes")
         self.unchanged = try fields.optional("unchanged")
         self.affectedSpreads = try fields.optional("affectedSpreads")
+        self.affectedSpreadCount = try fields.optional("affectedSpreadCount")
         self.renumbered = try fields.optional("renumbered")
         self.affectedCover = try fields.flag("affectedCover")
         self.references = try fields.optional("references")
@@ -2262,6 +2309,7 @@ public struct ApplyBookChangesResult: AgentResult {
         try fields.optional("changes", changes)
         try fields.optional("unchanged", unchanged)
         try fields.optional("affectedSpreads", affectedSpreads)
+        try fields.optional("affectedSpreadCount", affectedSpreadCount)
         try fields.optional("renumbered", renumbered)
         try fields.flag("affectedCover", affectedCover)
         try fields.optional("references", references)

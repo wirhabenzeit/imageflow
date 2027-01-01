@@ -64,9 +64,16 @@ public struct InspectorModel: Equatable, Sendable {
         public let when: ControlCondition?
         /// nil where the choice is the bar's.
         public let bar: BarPlace?
+        /// The same setting of the other page of the sheet, and what it is there.
+        public struct Facing: Equatable, Sendable {
+            public let target: ParameterAddress, value: Value
+            public init(target: ParameterAddress, value: Value) { self.target = target; self.value = value }
+        }
+        /// nil unless the layout of the other page declares a setting of this name with the same choices and shows it now.
+        public var facing: Facing?
 
-        public init(target: ParameterAddress, parameter: Parameter, label: String, description: String? = nil, value: Value, when: ControlCondition? = nil, bar: BarPlace? = nil) {
-            self.target = target; self.parameter = parameter; self.label = label; self.description = description; self.value = value; self.when = when; self.bar = bar
+        public init(target: ParameterAddress, parameter: Parameter, label: String, description: String? = nil, value: Value, when: ControlCondition? = nil, bar: BarPlace? = nil, facing: Facing? = nil) {
+            self.facing = facing; self.target = target; self.parameter = parameter; self.label = label; self.description = description; self.value = value; self.when = when; self.bar = bar
         }
         /// `compactParameter`: whether the control fits a toolbar.
         public var isCompact: Bool {

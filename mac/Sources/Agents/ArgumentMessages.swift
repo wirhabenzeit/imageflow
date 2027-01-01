@@ -21,15 +21,17 @@ struct ArgumentMessages {
         }
         func error(_ message: String) -> String { path.isEmpty ? message : path + ": " + message }
         if let misplaced = misplacedKeys(issue) { return error(misplaced) }
+        // A preview calls it that as well.
+        let hint = issue.unknownKeys?.contains("side") == true ? ". Name the page of a split sheet with page: \"left\" or \"right\"." : ""
 
         let isDraft = issue.path.first == .key("draft"), steps = Array(isDraft ? issue.path.dropFirst() : issue.path[...])
-        guard steps.count > 1, steps[0] == .key("operations"), case .index(let index) = steps[1] else { return error(Self.start(of: issue.message, 300)) }
+        guard steps.count > 1, steps[0] == .key("operations"), case .index(let index) = steps[1] else { return error(Self.start(of: issue.message, 300) + hint) }
         let batch = (isDraft ? arguments?.object?.object("draft") : arguments?.object)?.array("operations")?.items ?? []
         let given = batch.indices.contains(index) ? batch[index].object?.string("op") : nil
         let operationNames = AgentSchema.commandNames
         let name = given.flatMap { given in operationNames.first { ExactString($0) == ExactString(given) } }
         if name == nil && steps.count > 2 && steps[2] == .key("op") { return error("Choose an op from " + operationNames.joined(separator: ", ") + ".") }
-        return error((name.map { $0 + " — " } ?? "") + Self.start(of: issue.message, 300))
+        return error((name.map { $0 + " — " } ?? "") + Self.start(of: issue.message, 300) + hint)
     }
     /// `slice(0, count)`. Half a character at the end, which a Swift string cannot hold, becomes U+FFFD.
     private static func start(of text: String, _ count: Int) -> String {

@@ -246,6 +246,16 @@ public final class TemplatePages: TemplateDeclarationsSource {
     /// The last one that was not the default.
     private var inFormat: (bundle: URL, format: String, answer: Data)?
 
+    /// What a template declares that is compiled into `bundle` and that the book does not have, as a book that names it by the same ID would read it.
+    public func declarations(of bundle: URL) async throws -> DefaultFormatDeclarations {
+        guard let book else { throw BookError.closed }
+        let page = UUID().uuidString.lowercased(), templateID = await Self.templateID(of: book.session.current.snapshot)
+        opened += 1
+        defer { host.close(page) }
+        let answer = try await Self.answer(of: bundle, templateID, nil, host, page)
+        return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
+    }
+
     private struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named, format: String? }
     nonisolated private static func project(of book: BookSnapshot) async -> Project? { try? JSONDecoder().decode(Project.self, from: book.project) }
     nonisolated private static func templateID(of book: BookSnapshot) async -> String { await project(of: book)?.template.id ?? "" }
@@ -256,9 +266,11 @@ public final class TemplatePages: TemplateDeclarationsSource {
     public func problem() async -> String? { await failure()?.localizedDescription }
 
     /// The same for the Book check.
-    public func report() async -> CheckReport? {
+    public func report() async -> CheckReport? { Self.report(of: await failure()) }
+    /// The same of an error of `declarations(of:)`.
+    public static func report(of failure: Error?) -> CheckReport? {
         let issues: [CheckFinding]
-        switch await failure() {
+        switch failure {
         case nil: return nil
         case let fault as TemplateDeclarationFault where fault.issues.isEmpty:
             issues = [.init(code: "template-load-failed", stage: "template", severity: "error", message: fault.message,

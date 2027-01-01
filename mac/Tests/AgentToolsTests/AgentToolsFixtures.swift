@@ -63,7 +63,18 @@ final class TestWindow: AgentWindow, @unchecked Sendable {
         return lock.withLock { fault.map(AgentTemplate.fault) ?? declared }
     }
     func pictures() async -> [String: AgentPicture] { lock.withLock { photos } }
-    func types() async -> AgentTypes { AgentTypes([], total: 0, files: []) }
+    /// What the template would be with the files of a draft, and what of those the window was asked for.
+    var drafted: (@Sendable ([String: Data]) -> AgentTemplate)?, draftedFiles: [[String: Data]] = []
+    static let draftedBundle = URL(fileURLWithPath: "/drafted.js")
+    func template(with files: [String: Data]) async -> (template: AgentTemplate, bundle: URL?) {
+        lock.withLock { draftedFiles.append(files) }
+        return (drafted?(files) ?? .unavailable("No template"), Self.draftedBundle)
+    }
+    var typed: [[String: Data]] = []
+    func types(with files: [String: Data]) async -> AgentTypes {
+        lock.withLock { typed.append(files) }
+        return AgentTypes([], total: 0, files: [])
+    }
     var sdkState: AuthoringSDK.State?
     func sdk() async -> AuthoringSDK.State? { lock.withLock { sdkState } }
     var packages: @Sendable () async throws -> PackageBuild = { throw TemplatePackagesFailure.unavailable("No npm") }
@@ -71,7 +82,10 @@ final class TestWindow: AgentWindow, @unchecked Sendable {
     /// Without it there are no pages to draw a book on.
     var page: TestPage?
     func looks() async -> Int? { lock.withLock { page?.looks } }
-    func drawing(of book: BookSnapshot, fixture: Data?) async throws -> any DrawnBook {
+    /// The templates the books were drawn with.
+    var templates: [URL?] = []
+    func drawing(of book: BookSnapshot, fixture: Data?, template: URL?) async throws -> any DrawnBook {
+        lock.withLock { templates.append(template) }
         guard let page = lock.withLock({ page }) else { throw CheckDrawingFailure("No pages") }
         return page.book(book, fixture)
     }

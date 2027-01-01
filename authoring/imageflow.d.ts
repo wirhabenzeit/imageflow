@@ -834,11 +834,21 @@ export type BoundGeometry = {
   css: typeof geometry.css;
 };
 
+/**
+ * `ctx.geometry` of a page layout: everything but `spread()`, which throws there. Call `page()` without a side: a page
+ * layout can be on either one, and naming the facing page throws when the page is drawn, which no type check can see.
+ * It can be passed to helpers that take a `BoundGeometry`.
+ */
+export type PageGeometry = Omit<BoundGeometry, 'spread'> & {
+  /** Not in a page layout: it has no spread. Use `page('trim' | 'safe' | 'bleed')`. */
+  spread(onlyInSpreadLayouts: never): Rect;
+};
+
 /** Where a render is shown: see `RenderContext.view`. More views may be added; compare with a view by name. */
 export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
 
 /** The context passed to `render`, typed from a spread declared with the `spread` builder or `spreadFor`. */
-export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = {
+export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters, G extends BoundGeometry = BoundGeometry> = {
   params: ValuesOf<S>;
   document: ParameterValues<D>;
   /** Each box's values; a photo set's are its `items`, the first `max` in saved order. */
@@ -889,7 +899,7 @@ export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
    */
   facing(): FacingPage | undefined;
   /** The geometry helpers for this spread's format: `<ctx.PhotoBox id="hero" rect={ctx.geometry.page('left', 'bleed')} />`. */
-  geometry: BoundGeometry;
+  geometry: G;
   /**
    * `PhotoBox` limited to this layout's photo box IDs: `<ctx.PhotoBox id="hero" />` fails type checking for unknown IDs.
    * For a photo set, `item` names the item to draw: `<ctx.PhotoBox id="phones" item={item.id} />` for each of
@@ -1076,7 +1086,7 @@ export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> 
   controls?: Controls<keyof P & string>;
   boxes?: B & BoxesChecked<B>;
   elements?: E & ElementsChecked<E, D, P>;
-  render(context: RenderContext<{ label: string; parameters: P; boxes: B; elements: E }, D> & (IsPage extends true ? { side: 'left' | 'right' | 'page' } : {})): ImageFlowNode;
+  render(context: RenderContext<{ label: string; parameters: P; boxes: B; elements: E }, D, IsPage extends true ? PageGeometry : BoundGeometry> & (IsPage extends true ? { side: 'left' | 'right' | 'page' } : {})): ImageFlowNode;
   /** Places other spreads can refer to through `ctx.book`, declared from this spread's values. */
   anchors?(context: AnchorContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof B]: BoxContext<B[K]> }>): readonly AnchorDeclaration[];
   /**

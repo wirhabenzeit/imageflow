@@ -5,6 +5,11 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.16.1
+
+- **Maps with contour lines** (the Lines style) wait up to 45 s for an elevation tile instead of 10 s (`timeoutMs` in
+  `map-styles.ts`), and a map that timed out says so (`TimeoutError`, in `map.tsx`), so ImageFlow draws it once more.
+
 ## 0.16.0
 
 - **Level with facing page** (`ctx.facing()` and `ctx.geometry.mirror()`): **Framed photo** (`photoFramed`) and

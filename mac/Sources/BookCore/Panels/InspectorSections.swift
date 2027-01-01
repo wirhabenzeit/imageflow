@@ -15,9 +15,8 @@ extension LiveBook {
         if let layout = shown.layout {
             // Settings that the editor of an element owns are edited there.
             let elsewhere = onPage + layout.elements.entries.flatMap { $0.value.editor?.layoutParameters ?? [] }, values = layout.parameters.resolved(shown.parameters(of: .layout))
-            add("layout", shown.isCover ? .cover : .layout, shown.place.settingsTitle, layout.controls.items(for: layout.parameters, values) { key in
-                elsewhere.contains { sameBytes($0, key) } ? nil : shown.address(.layout, key)
-            }, values)
+            let items = layout.controls.items(for: layout.parameters, values) { key in elsewhere.contains { sameBytes($0, key) } ? nil : shown.address(.layout, key) }
+            add("layout", shown.isCover ? .cover : .layout, shown.place.settingsTitle, items.facing(settings(facing: selection)), values)
 
             var marked: [InspectorModel.Item] = []
             let edited = shown.edited(by: selection, template)
@@ -54,6 +53,14 @@ extension LiveBook {
 }
 
 extension LiveBook {
+    /// The settings that the other page of the selected one has now, but for those that an editor of its template owns.
+    private func settings(facing selection: InspectorSelection) -> [InspectorModel.Field] {
+        guard let page = selection.page else { return [] }
+        let other = InspectedState(InspectorSelection(sheet: selection.sheet, page: page == .left ? .right : .left), in: self)
+        guard let layout = other.layout else { return [] }
+        let values = layout.parameters.resolved(other.parameters(of: .layout)), elsewhere = layout.elements.entries.flatMap { $0.value.editor?.layoutParameters ?? [] }
+        return layout.controls.items(for: layout.parameters, values) { key in elsewhere.contains { sameBytes($0, key) } ? nil : other.address(.layout, key) }.visible(with: values).fields
+    }
     /// The layout of a sheet or of one of its pages; nil for a blank one, or one the template does not have.
     public func layout(of sheet: ExactString, page: PageSide?) -> (id: String, layout: Layout)? {
         let shown = InspectedState(InspectorSelection(sheet: sheet, page: page), in: self)
@@ -153,6 +160,21 @@ extension Layout {
 private extension InspectorModel.Field {
     init(_ target: ParameterAddress, _ parameter: Parameter, _ value: Value, label: String? = nil, description: String? = nil, when: ControlCondition? = nil, bar: BarPlace? = nil) {
         self.init(target: target, parameter: parameter, label: label ?? parameter.label, description: description.flatMap { $0.isEmpty ? nil : $0 }, value: value, when: when, bar: bar)
+    }
+}
+
+private extension [InspectorModel.Item] {
+    /// Each with its like among `others`, the settings of the other page. What a setting is called and its default may differ: it is the same if it can have the same values.
+    func facing(_ others: [InspectorModel.Field]) -> Self {
+        if others.isEmpty { return self }
+        return map { item in
+            switch item {
+            case .group(let group): return .group(.init(label: group.label, description: group.description, when: group.when, items: group.items.facing(others)))
+            case .field(var field):
+                field.facing = others.first { $0.target.key == field.target.key && $0.parameter.kind == field.parameter.kind }.map { .init(target: $0.target, value: $0.value) }
+                return .field(field)
+            }
+        }
     }
 }
 

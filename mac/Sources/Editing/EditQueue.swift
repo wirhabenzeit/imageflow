@@ -195,9 +195,10 @@ public final class EditQueue: Sendable {
         } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }
     }
 
-    /// `book` as it would be after these operations, which it does not get. Throws as `plan` does.
-    public func draft(_ operations: [EditOperation], of book: BookSnapshot, context: RulesContext) async throws -> (report: EditReport, book: BookSnapshot) {
+    /// `book` as it would be after these operations, which it does not get. Throws as `plan` does. `template`: what the template is taken to declare, instead of what it does.
+    public func draft(_ operations: [EditOperation], of book: BookSnapshot, context: RulesContext, by template: DefaultFormatDeclarations? = nil) async throws -> (report: EditReport, book: BookSnapshot) {
         do {
+            let rules = template.map { SwiftBookRules(template: $0) } ?? rules
             let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: book, context: context)
             return (change.report, book.applying(change))
         } catch let error as CancellationError { throw error } catch { throw EditRefusal(error) }

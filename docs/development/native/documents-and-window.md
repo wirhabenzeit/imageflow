@@ -244,6 +244,7 @@ answers in between. A layout is chosen only while the picker shows the sheet and
   new pictures (`LayoutPickerModel.patience`). The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
 - **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
 - **Reset to Template Defaults** is in the context menu of the settings (`reset_parameter`). It leaves what is edited on the page.
+- **Apply to Both Pages** is in the context menu of a setting that the other page has too, with the same choices (`InspectorModel.Field.facing`). It gives that page the value on show, in one step of Undo, also one that was only typed. A line under the setting says where the two differ.
 
 **One selected asset** takes the place of the sheet's sections (`InspectorAsset`, `AssetInspectorView`) until its × is pressed, a sheet is chosen or an editor is opened. A photo has title, credit, alternative text and caption, each with the way back to what its original says; when and with what it was
 taken, its size and up to what size it prints; and where it is placed. A text has its length, the fields of its header and what is wrong with them, its syntax, the beginning, and where it is placed. What was typed goes to the asset it was typed for, whatever is selected by then.

@@ -34,7 +34,7 @@ extension AgentSchema {
         "focus": object(placement.only("centerX", "centerY")).says("The point to keep visible when the photo is cropped to other layouts.").optional,
     ]).rule(.boxSource, "A box has one source, and only photos have crops or focus.")
 
-    private static let spread = spreadReference.says("Exact spread ID, or a $ref defined earlier in this batch.").shared
+    private static let spread = spreadReference.says("Spread ID or its unique start (6+ characters), or a $ref defined earlier in this batch.").shared
     private static let box = id.says("Box ID, as the spread's layout declares it.").shared
     private static let page = oneOf("left", "right").optional.says("Split-sheet page; omit for unsplit units.").shared
     private static let address: Fields = ["spread": spread.optional, "page": page, "cover": onlyTrue.optional.says("Target the exterior cover. Omit spread and page.").shared]

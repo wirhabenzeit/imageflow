@@ -2,7 +2,7 @@ import ImageFlowBookCore
 
 /// The rules between fields and on texts that JSON Schema has no keyword for. The last three are those between the arguments of a tool, which have messages of their own.
 enum WrittenRule {
-    case notInherited, batchReference, somePage, contactSheetEdge, boxOrElement, coverFixture, address, coverWithoutPages, someEnd, boxSource, parameterTarget
+    case notInherited, batchReference, sideOrPage, someDraft, somePage, contactSheetEdge, boxOrElement, coverFixture, address, coverWithoutPages, someEnd, boxSource, parameterTarget
     case inspectBook, checkBook, importSources
 
     func issues(_ value: JSON, _ message: String) -> [ArgumentIssue] {
@@ -24,6 +24,8 @@ enum WrittenRule {
         }
         guard let fields = value.object else { return true }
         switch self {
+        case .sideOrPage: return !(fields.has("side") && fields.has("page"))
+        case .someDraft: return fields.has("operations") || fields.has("template")
         case .somePage: return fields.has("left") || fields.has("right")
         case .contactSheetEdge: return fields.object("target")?.has("spreads") != true || (fields.number("maxEdge") ?? 0) >= 128
         case .boxOrElement: return !(Self.isGiven(fields["box"]) && Self.isGiven(fields["element"]))
@@ -72,8 +74,8 @@ enum WrittenRule {
         var issues: [ArgumentIssue] = []
         func refuse(_ message: String, at path: String...) { issues.append(ArgumentIssue(path: path.map { .key($0) }, message: message, effect: .goesOn)) }
         let hasRevision = isGiven(request["expectedRevision"]), hasDraft = request.has("draft")
-        if request.has("fixtures") && ["cover", "preview", "inspect", "draft"].contains(where: request.has) {
-            refuse("Fixture checks cannot be combined with cover, preview, inspect or draft.", at: "fixtures")
+        if request.has("fixtures") && (["cover", "preview", "inspect"].contains(where: request.has) || request.object("draft")?.has("operations") == true) {
+            refuse("Fixture checks cannot be combined with cover, preview, inspect or draft operations.", at: "fixtures")
         }
         let target = request.object("preview")?.object("target")
         if let target, target.has("page"), !target.has("spread"), !hasRevision { refuse("Page-number previews require the inspected input revision.", at: "expectedRevision") }

@@ -14,6 +14,8 @@ public final class ParameterInspector {
     @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
     /// Has the template's defaults count again for these settings.
     @ObservationIgnored public var onReset: (([InspectorModel.Field]) -> Void)?
+    /// Gives both pages of the sheet the value that one of them shows: `isEntered` if that is not in the book yet.
+    @ObservationIgnored public var onApplyToBothPages: ((_ field: InspectorModel.Field, _ facing: ParameterAddress, _ value: Value, _ isEntered: Bool) -> Void)?
     public let fold = PanelFold("inspector.parametersCollapsed")
 
     public private(set) var state = InspectorForm.empty
@@ -69,6 +71,13 @@ public final class ParameterInspector {
         return isEnabled && fields.contains { $0.value != $0.parameter.defaultValue } ? fields : []
     }
 
+    /// The other page of the sheet gets what this setting shows.
+    public func applyToBothPages(_ setting: SettingState) {
+        guard isEnabled, setting.differsFromFacing, let facing = setting.field.facing else { return }
+        let entered = setting.uncommitted
+        onApplyToBothPages?(setting.field, facing.target, entered ?? setting.current, entered != nil)
+    }
+
     /// What was entered and is not committed yet, with its field.
     public var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings.uncommitted }
     /// Types `text` into the field of that key without committing it; false when the form has no such field.
@@ -95,15 +104,19 @@ public struct ParameterSectionView: View {
                     ChoiceControl(label: axis.label, options: axis.options.map { ($0.value, $0.label) }, current: axis.current) { model.choose($0, on: axis) }
                 }
                 .disabled(!model.isEnabled)
-                if !model.visibleFields.isEmpty { SettingsView(settings: model.settings).id(ObjectIdentifier(model.settings)) }
+                if !model.visibleFields.isEmpty { SettingsView(settings: model.settings).id(ObjectIdentifier(model.settings)).environment(model) }
                 else if state.axes.isEmpty, state.notice == nil { Text("No adjustable parameters").foregroundStyle(.secondary) }
             }
             .panelControls()
         }
-        .contextMenu {
-            if let reset = model.onReset, !state.sheet.items.isEmpty {
-                Button("Reset to Template Defaults") { reset(model.resettable) }.disabled(model.resettable.isEmpty)
-            }
+        .contextMenu { ResetSettingsButton(model: model) }
+    }
+}
+struct ResetSettingsButton: View {
+    let model: ParameterInspector
+    var body: some View {
+        if let reset = model.onReset, !model.state.sheet.items.isEmpty {
+            Button("Reset to Template Defaults") { reset(model.resettable) }.disabled(model.resettable.isEmpty)
         }
     }
 }

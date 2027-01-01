@@ -90,6 +90,25 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertEqual(counts, [2, 1])
     }
 
+    func testOtherFilesAreLookedAtWithoutChangingTheTemplate() async throws {
+        let checker = Checker(), (session, _, index) = try await open("one"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache), two = ["index.tsx": Data("two".utf8)]
+        guard case .bundle(let own) = await template.current(), case .bundle(let other) = await template.outcome(with: two) else { return XCTFail("not compiled") }
+        XCTAssertNotEqual(own, other)
+        XCTAssertEqual(compiler.asked, ["one", "two"])
+        guard case .report(let report) = await template.types(with: two) else { return XCTFail("no report") }
+        XCTAssertEqual(report.problems.map(\.message), ["two"])
+        guard case .fault = await template.outcome(with: ["index.tsx": Data("fault".utf8)]) else { return XCTFail("no fault") }
+        // The book has what it had, a file beside the others is another template, and the draft is there at once when it becomes the book's.
+        guard case .bundle(own) = await template.current() else { return XCTFail("changed") }
+        guard case .bundle(let more) = await template.outcome(with: ["new.ts": Data()]) else { return XCTFail("not compiled") }
+        XCTAssertNotEqual(more, own)
+        let count = compiler.asked.count
+        try Data("two".utf8).write(to: index)
+        await session.checkOutside()
+        guard case .bundle(other) = await template.current() else { return XCTFail("another one") }
+        XCTAssertEqual(compiler.asked.count, count)
+    }
+
     func testAChangeEndsTheTypeCheckAndAFailureIsNotKept() async throws {
         let checker = Checker(), (session, plain, index) = try await open("hang types"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache)
         // As in a window.

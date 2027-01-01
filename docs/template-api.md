@@ -51,7 +51,7 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 ### Editing
 
-- Edit `template/` TSX, CSS and assets directly with your workspace tools.
+- Edit `template/` TSX, CSS and assets directly with your workspace tools. The open book shows each edit at once. For a larger change, try it as a draft first (see Verifying).
 - Edit registered Markdown at its source location; linked Markdown stays outside the package.
 - Edits to Markdown and `template/` files are not Undo steps in ImageFlow, and the book's history records their names, not their contents: only `apply_book_changes` and `import_sources` saves can be undone in the app. A `rename_source` is recorded in the book's history, but is not an Undo step. Before a larger pass over texts or template files, such as a proofreading or translation pass, keep a copy of the files you change (or use the book's git repository, if it has one) and tell the user how to go back.
 - Use `apply_book_changes` for sheet/page changes in `project.json` and metadata changes in `photos.json`. See [Project commands and preview targets](#project-commands-and-preview-targets) for examples. Address split-page content with `page: 'left' | 'right'` beside `spread`; unaddressed content commands return `SPREAD_SHOWN_AS_PAGES`.
@@ -70,6 +70,7 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 - Call `check_book` with a spread preview after every edit. Images include whole-book text flow. Layout errors carry the spread and template source line; text that runs out of its box or overlaps other text is reported per block.
 - Set `typescript: true` to type-check template sources against the installed runtime. Type errors do not suppress usable images.
 - Preview a new or unused layout before saving it: call `check_book` with `draft.operations` (an `insert_spread` with a `ref`) and target the preview at its `$ref`. Then apply the same operations with `apply_book_changes` to save them. A book whose page count the format does not take yet (one spread added to a book that grows in steps of four pages) gets a `page-sequence` warning that names the pages to fill before export; save it anyway, and fit the page count before export, where it is an error.
+- Try changed template files before they are live: put them into a folder in `inbox/`, laid out as inside `template/` (`inbox/draft/index.tsx` for `template/index.tsx`), and call `check_book` with `draft: { template: "inbox/draft" }`. Only the changed and new files go there. Add `operations` to place a new layout in the same draft, `typescript: true` to check its types, or `fixtures` (without `operations`) to stress-test it. The open book stays as it is. When it looks right, move the files into `template/` yourself. New packages and new `network` sites need the live template.
 - Use `preview.target.spreads` for a contact sheet of up to 12 spreads, and `box` or `element` targets for close-ups. `guides` and `labels` add trim, safe-area and box outlines.
 - Stress-test layouts with `check_book` `fixtures`: synthetic typical, long, empty, portrait-photo, valid-GPX and malformed-file content per format, with a coverage matrix and a bannered fixture contact sheet that is never the saved book. Coverage names the checks that did not run. `params` and `document` test settings at other values than their defaults, such as `{ "photoEdge": "bleed" }`.
 - To choose photos, call `inspect_book` with `view: "sources"`, `unplaced: true` or `captured: { from, to }`, and `sheet: {}`: an image of up to 48 photos, uncropped, with their IDs and capture times. Photo records carry the original's `width` and `height` in pixels where they are known.
@@ -81,7 +82,7 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 ## Project commands and preview targets
 
-Pass these operations to `apply_book_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
+Pass these operations to `apply_book_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. With `draft.template`, they may use what changed template files declare ([Authoring workflow](#verifying)). A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
 
 Use layout, format and parameter IDs from `get_authoring_context`; use spread and source IDs from `inspect_book`. A command that creates a spread can name it with `"ref":"chapter"`. Later commands and draft preview targets refer to it with the string `"$chapter"`. Use an earlier spread ID or reference in `after`, or use `null` to insert at the start. With no `after`, inserts append, before the closing page of a book that has to close on one, and duplicates follow the original.
 
@@ -114,7 +115,7 @@ Pass `cover: true` where a layout, box, or element operation would otherwise nam
 
 Spread and page inserts can supply initial `params`, `boxes` and `elements` by ID. In a page pair, omit a side to leave it blank. See [Page layouts](#page-layouts) and [Switching layouts](#switching-layouts) for compatible placements and saved content.
 
-The result's `affectedSpreads` lists the inserted, removed, moved or changed spreads in book order. The spreads after an insert, removal or move only change page numbers. They are counted in `renumbered`, such as `"41 spreads, now pages 5–86"`, and are not listed. A layout that prints other spreads' page numbers, such as a contents page, can change without being listed: check it when `renumbered` is present. A replayed request (same `idempotencyKey`) leaves `renumbered` out.
+The result's `affectedSpreads` lists the inserted, removed, moved or changed spreads in book order. The spreads after an insert, removal or move only change page numbers. A change that affects every spread of a book with more than 12, such as another title or book setting, has `affectedSpreadCount` instead of the list. The renumbered ones are counted in `renumbered`, such as `"41 spreads, now pages 5–86"`, and are not listed. A layout that prints other spreads' page numbers, such as a contents page, can change without being listed: check it when `renumbered` is present. A replayed request (same `idempotencyKey`) leaves `renumbered` out.
 
 ### Parameter and list operations
 
@@ -165,7 +166,7 @@ Put one of these objects in `check_book.preview.target`. Page-number targets and
 | Target | Example |
 | --- | --- |
 | Whole spread | `{"spread":"arrival"}` |
-| One side of a spread | `{"spread":"arrival","side":"left"}` |
+| One page of a spread | `{"spread":"arrival","page":"left"}`; `side` means the same |
 | Page by its positive book page number | `{"page":3}` |
 | Box close-up, optionally on a split page | `{"spread":"$pair","page":"right","box":"hero"}` |
 | Element close-up, optionally on a split page | `{"spread":"$pair","page":"left","element":"map"}` |
@@ -173,7 +174,7 @@ Put one of these objects in `check_book.preview.target`. Page-number targets and
 | The exterior cover, or one of its boxes or elements | `{"cover":true}`, `{"cover":true,"box":"hero"}` |
 | Contact sheet of up to 12 spreads | `{"spreads":["arrival","$pair"],"columns":2}` |
 
-A preview target, `inspect.spread` and `inspect_book`'s `spread` may name a spread by the start of its ID, at least six characters that only one spread starts with; commands need the whole ID or a `$ref`. A spread that does not exist fails with `SPREAD_NOT_FOUND`, and another target the book does not have, such as a page number or a box that is not drawn, with `PREVIEW_TARGET_NOT_FOUND`.
+A preview target, `inspect.spread` and `inspect_book`'s `spread` may name a spread by the start of its ID, at least six characters that only one spread starts with. Commands may too, in `spread`, `after`, and the `from` and `to` of `swap_content`. A spread that does not exist fails with `SPREAD_NOT_FOUND`, and another target the book does not have, such as a page number or a box that is not drawn, with `PREVIEW_TARGET_NOT_FOUND`.
 
 Use `side:"page"` for a format without facing pages. Close-ups and `inspect_book` element requests use `page:"left"` or `"right"` to locate a box or element on a split sheet. Contact sheets need a `preview.maxEdge` of at least 128 pixels.
 
@@ -432,7 +433,7 @@ export default defineTemplate({
 
 A page layout's `label` names its tile in the sidebar, which shows about 10 characters at a usual width; see [Layout families](#layout-families) for naming short labels. `page()` sets `span: 'page'` and types the layout's parameters, boxes, elements, edit paths and document parameters like `spread()`. Page and spread layouts share the `spreads` record, so every layout ID must be unique. A page can declare the same parameters, controls, boxes, elements, anchors, credits, family and variant tags as a spread. Optional `sides: ['left']` or `sides: ['right']` restricts a facing page's placement; omit it to allow both sides.
 
-Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
+Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. In a `page()` layout `ctx.geometry.spread()` is also a type error. `ctx.geometry.page('right')` is not, since the same layout may be on the right: on the left page it throws. Leave the side out, and the area is that of the page being drawn. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
 
 `ctx.pageNumbers` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements directly, and can inspect the facing page's measured layout on a split sheet through `ctx.facing()`. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
 
@@ -496,13 +497,38 @@ type FacingPage = {
 - **Two-pass rendering and cycles.** ImageFlow renders spreads in a single pass when no page calls `ctx.facing()`. When one side of a split sheet calls `ctx.facing()`, ImageFlow measures the opposite page after fonts settle and re-renders only the requesting page with the measured `FacingPage` (deferring `<RenderedImage>` starts until pass 2 settles). Call `ctx.facing()` only when the current parameters actually need it (for example inside `if (ctx.params.photoHeight === 'facing')`), so pages using a fixed setting skip the second pass and do not form a cycle. If both sides of a sheet call `ctx.facing()`, both keep `undefined` and the Book check warns `facing-cycle`.
 - **Previews and invalidation.** Layout-picker previews measure the selected sheet's facing page when a candidate calls `ctx.facing()`, and any change to the facing page's layout, parameters or photos re-renders the sheet. Fixtures render a page opposite a blank page, so `ctx.facing()` returns `undefined` there and tests the fallback.
 
+### A page in the other colour theme
+
+A template that keeps its colours in CSS variables can turn a single page dark in a light book. The variables have to be set again on the page's own root, above everything that reads them, and so do the properties that were already computed further up, such as `color`. A component that chooses colours in JavaScript does not see the variables: give it the page's theme.
+
+```tsx
+// styles.css: .theme-light { --paper: #f5f1e8; --ink: #1f2b25; }  .theme-dark { --paper: #1b1c1a; --ink: #ece6da; }
+//             .sheet { background: var(--paper); color: var(--ink); }
+night: page({
+  label: 'Night', boxes: { body: box.markdown('Story') },
+  parameters: { theme: p.enum({ label: 'Colours', default: 'dark', options: { book: 'As the book', dark: 'Dark', light: 'Light' } }) },
+  elements: { map: element('Map', { parameters: mapParameters }) },
+  render: ctx => {
+    const theme = ctx.params.theme === 'book' ? ctx.document.theme : ctx.params.theme;
+    const safe = ctx.geometry.page('safe');
+    const map = { ...safe, height: safe.height / 2 };
+    return <Page className={'sheet theme-' + theme}>
+      <MapView values={ctx.elements.map.params} rect={map} theme={theme} Element={ctx.Element} />
+      <ctx.MarkdownBox id="body" rect={{ ...safe, y: safe.y + map.height + 6, height: safe.height - map.height - 6 }} />
+    </Page>;
+  },
+}),
+```
+
+The starter's `MapView` has such a `theme` prop, and its **Book** and **Lines** styles follow it. Check the page opposite a light one: a dark background should run to the bleed on its three outer sides and end at the fold.
+
 ### Choosing pages in the editor
 
 Click either half of a sheet to select that side. The Inspector shows **Left page** or **Right page** once a spread is split, with that page's settings and content. Left/right arrows move through pages; thumbnails, reorder, duplicate and delete still operate on whole sheets.
 
 The layout browser shows all designs in one grid: two double-page designs or four single-page designs fit across, with equal gaps. A patterned blank-page tile sits in the same grid. Choosing a page design splits a full spread: the selected side gets the chosen design, and the facing side restores its remembered page or starts blank. With a whole sheet selected, the target is the left page. Dragging a layout onto a half uses the drop position. Page designs keep the same positions when the selected side changes. Designs with a side restriction remain visible but disabled on the other side. A page preview shows one page; assistive descriptions explain content moves and replacements without hover tooltips.
 
-Choosing a spread layout merges the two pages into one layout. **Blank page** clears the selected full-sheet side's layout while keeping its stored content. **Book → Swap Pages** exchanges the complete page states; it is enabled only when each layout permits the opposite side. Each action is one Undo step. See [Switching layouts](#switching-layouts) for content transfer rules.
+Choosing a spread layout merges the two pages into one layout. **Blank page** clears the selected full-sheet side's layout while keeping its stored content. **Book → Swap Pages** exchanges the complete page states; it is enabled only when each layout permits the opposite side. Each action is one Undo step. When both page layouts declare a setting with the same key and the same choices, the Inspector says under it where the facing page has another value, and its context menu has **Apply to Both Pages**; labels and defaults may differ. See [Switching layouts](#switching-layouts) for content transfer rules.
 
 Opening and closing units in a `single-pages` format use ordinary page layouts that allow the required side, without creating a split sheet. A template with only page designs can start a facing book and add sheets: a full sheet begins with a design on an allowed side and a blank facing page. The platform blank-page choice is currently offered for full-sheet positions.
 
@@ -554,6 +580,20 @@ Once any photo box of a template, on a spread or the cover, declares `shows: 'ca
 Descriptions appear with the parameter's type, range, `step`, `unit` and options in `get_authoring_context` (under `template`) and in `inspect_book`'s parameter view. In the editor, a field shows its parameter's description only as its hover tooltip, so the settings stay uncluttered; write it for agents first. A `description` on a `controls` entry is shown under the field instead and replaces it there; control descriptions have the same limits. Descriptions never change defaults, allowed values or saved data. Put units in `unit`, not in the description.
 
 Scopes: `parameters` at template level (document), on a spread definition (spread instance), on a box or element (element instance). Values are stored in `project.json` at the matching scope. There is no inheritance between scopes.
+
+#### One setting for many layouts
+
+A setting that many layouts share is a constant that each of them spreads into its `parameters`. There is no declaration that adds a parameter to every layout: each layout says what it has, and its `render` has to use it.
+
+```ts
+const photoEdge = p.enum({ label: 'Photo edge', default: 'bleed', options: { bleed: 'To the edge', margin: 'With a margin' } });
+const shared = { photoEdge };
+
+photo: page({ label: 'Photo', parameters: { ...shared }, /* … */ }),
+story: page({ label: 'Story', parameters: { ...shared, heading: p.string({ label: 'Heading', default: '' }) }, /* … */ }),
+```
+
+Keep the key and the choices the same everywhere: the value then stays when the user switches between these layouts, and **Apply to Both Pages** in the Inspector is offered on a sheet with two of them. Where the whole book should have one value, declare it once in the template's `parameters` instead and read `ctx.document`. For a book value with exceptions, give the layouts a choice such as `book`, and fall back to `ctx.document` for it.
 
 ## List parameters
 
@@ -1206,6 +1246,7 @@ import { RenderedImage } from 'imageflow';
 - **Too many pixels:** in a check or export, a raster picture with more than 1.25× the pixels the output asks for is scaled down to what it asks for before it is placed, and the check reports `rendered-image-oversized`. Drawing more than the target resolution only makes drawing slower; the PDF never gets the extra pixels.
 - **Resolution:** a raster picture covers the box (`object-fit: cover`), so draw it at `width × pixelRatio` by `height × pixelRatio` pixels. A picture with fewer pixels on either axis fails with `rendered-image-failed`, since it would print blurred or stretched.
 - **Failure:** throw or reject with a message, such as `Error('The map style could not be loaded.')`. The box shows the message, and the Book check reports `rendered-image-failed` for the element, so export stops instead of printing the page without its picture. Decide readiness yourself: the starter's map resolves on MapLibre's `idle` event and rejects on any `error` event, so a style or tile that failed to load fails the picture.
+- **Timeouts inside `draw`:** when something `draw` waits for takes too long, reject with an error whose `name` is `'TimeoutError'`, as `fetch(url, { signal: AbortSignal.timeout(20_000) })` does by itself. ImageFlow also recognises a message that says "timed out" or "timeout". It then calls `draw` once more, within the time the picture has left, and if that fails too, reports `details.timedOut: 1` and that it may be temporary. Libraries may have shorter limits of their own than a picture has: `maplibre-contour` gives up on an elevation tile after 10 s unless `DemSource` gets a longer `timeoutMs`, as in the starter.
 - **Network:** `draw` may reach the template's declared [`network`](#element-editors) origins once the user has allowed them; otherwise its requests are blocked and the picture fails. Its requests, WebGL contexts, workers and timers are not `render-impure`.
 - `label` names the picture in messages (default `'Picture'`); `alt`, `className` and `style` apply to the box, whose class is `if-rendered-image` with `data-rendered="pending" | "ready" | "failed"`.
 
@@ -1270,6 +1311,59 @@ For the fonts helper's family/style arguments, see [Fonts and output](#fonts-and
 - Options: `font(stack)` chooses label classes/faces, `text(label, stack)` filters label text, `color(color, use)` maps paints (including CSS variables), `layers(layer)` filters layers, `avoid: [{ at: [longitude, latitude], radius }]` suppresses nearby basemap labels, and `className` styles the SVG root. Radius is CSS pixels.
 
 The helper draws backgrounds, fills, flat extrusions, lines and symbol text. It omits icons, fill patterns, raster imagery, hillshade, line offsets and blur. It uses MapLibre's internal feature/style data, so keep the tested dependency version pinned and verify before upgrading. It does not provide a general rotated or pitched camera. Tracks, markers, custom labels and insets belong in your layout as SVG overlays. The starter demonstrates label fonts, terrain contours and theme-aware palettes.
+
+### Shaded terrain
+
+The helper omits hillshade, since shading has no vector form. Draw it as a raster picture of its own below the vector map, and leave the vector map's background out. This needs a terrain source in `network`, here Mapterhorn's, which the starter uses for its contour lines.
+
+```tsx
+import { RenderedImage } from 'imageflow';
+import type { MapView } from 'maplibre-svg';
+
+// Pixels cannot follow CSS variables: the colours are fixed here, to match the page's theme.
+const reliefColours = {
+  light: { paper: '#f5f1e8', shadow: '#8d8674', highlight: '#ffffff' },
+  dark: { paper: '#1b1c1a', shadow: '#000000', highlight: '#5d5a50' },
+};
+
+export function Relief({ view, theme }: { view: MapView; theme: keyof typeof reliefColours }) {
+  const colours = reliefColours[theme];
+  return <RenderedImage label="Terrain" output="raster" inputs={{ view, colours }} style={{ position: 'absolute', inset: 0 }}
+    draw={async ({ width, height, pixelRatio, signal }) => {
+      const module = await import('maplibre-gl'), maplibre = module.default ?? module;
+      const holder = document.createElement('div');
+      holder.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:${height}px`;
+      document.body.append(holder);
+      const map = new maplibre.Map({
+        container: holder, center: [view.longitude, view.latitude], zoom: view.zoom, pixelRatio, maxCanvasSize: [16384, 16384],
+        interactive: false, attributionControl: false, fadeDuration: 0, canvasContextAttributes: { preserveDrawingBuffer: true },
+        style: {
+          version: 8,
+          sources: { terrain: { type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12 } },
+          layers: [
+            { id: 'paper', type: 'background', paint: { 'background-color': colours.paper } },
+            { id: 'relief', type: 'hillshade', source: 'terrain', paint: { 'hillshade-shadow-color': colours.shadow, 'hillshade-highlight-color': colours.highlight, 'hillshade-accent-color': colours.shadow, 'hillshade-exaggeration': .4 } },
+          ],
+        },
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          map.on('error', event => reject(event.error));
+          map.once('idle', () => resolve());
+        });
+        const picture = new OffscreenCanvas(map.getCanvas().width, map.getCanvas().height);
+        picture.getContext('2d')!.drawImage(map.getCanvas(), 0, 0);
+        return picture;
+      } finally {
+        map.remove();
+        holder.remove();
+      }
+    }} />;
+}
+```
+
+Place `<Relief>` before the vector picture in the same `<ctx.Element>` and give both the same `view`. In the vector picture, `layers: layer => layer.type !== 'background'` lets the terrain show through; fills such as woods and water cover it unless they are left out too or translucent. Use the same paper colour as the page, so the picture has no visible edge, and pass the theme of the page rather than that of the book where a page has its own ([Page layouts](#a-page-in-the-other-colour-theme)). This terrain source answers 404 where it has no data, such as on the open sea, which fails the picture: the starter's `map-styles.ts` shows how to treat that as sea level. Credit it in the layout's `credits`. In an export, the picture is drawn at the format's resolution.
 
 Run `check_book` with `typescript: true`, then inspect page previews and export a PDF to check vector paths, labels, attribution and bundled fonts. MCP Book check does not run PDF print preflight. See [Rendered images](#rendered-images) for host SVG handling, font limitations, caching and failures.
 
@@ -1666,7 +1760,7 @@ Report findings only with `issue()`. A `data-issue="…"` attribute written by h
 
 `geometry` computes rectangles in millimetres in spread coordinates: x from the left page's trim edge (the right page starts at the trim width), y from the top trim edge. In a format without facing pages the sheet is one page, and x starts at its left trim edge. Pass a rectangle to a platform component's `rect` prop (`PhotoBox`, `MarkdownBox`, `Element`, `Text`), or `geometry.css(rect)` to any node's `style`, to position it absolutely inside `<Spread>` or `<Page>` as appropriate. Properties in `style` win over the ones `rect` sets, so `rect={area} style={{ height: 'auto' }}` lets a block grow.
 
-A `page()` layout uses **page-local coordinates**, starting at its own left trim edge on either side. In that context, `ctx.geometry.page(area?)` takes no side, `ctx.geometry.design(canvas).page(...)` maps design coordinates to the current page, and `ctx.geometry.spread()` or a request for the facing page throws. Safe and bleed insets mirror from `ctx.side`. `<Page>` exposes that side as `data-side`. See [Page layouts](#page-layouts).
+A `page()` layout uses **page-local coordinates**, starting at its own left trim edge on either side. In that context, `ctx.geometry.page(area?)` takes no side, `ctx.geometry.design(canvas).page(...)` maps design coordinates to the current page, and `ctx.geometry.spread()` is a type error that throws when it runs, as a request for the facing page does. Safe and bleed insets mirror from `ctx.side`. `<Page>` exposes that side as `data-side`. See [Page layouts](#page-layouts).
 
 For a spread layout, `ctx.geometry` holds the same helpers with the spread's format already applied: `ctx.geometry.page(side, area?)` (`ctx.geometry.page(area?)` without facing pages), `ctx.geometry.spread(area?)`, `ctx.geometry.design(canvas)` and `ctx.geometry.mirror(rect)`, plus `inset`, `grid` and `css`. The functions below remain available for helpers outside `render`. The helpers return plain numbers, so ordinary CSS and inline styles stay available, and nothing scales type.
 

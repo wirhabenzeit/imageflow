@@ -6,7 +6,7 @@ import { identifier } from './project';
 import type { RenderStatus, TemplateInfo } from './desktop';
 
 export const maxPreviewEdge = 1600;
-export const previewTargets = 'Use {spread} for a spread, {spread, side} for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family\'s picker.';
+export const previewTargets = 'Use {spread} for a spread, {spread, page: "left"} or "right" for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family\'s picker.';
 const owner = identifier.refine((id) => id.length <= 256);
 const paddingMm = z.number().min(0).max(20).default(2).describe('Margin around the box or element, in millimetres.');
 // `spread` validates the spread target. Draft checks also accept `$alias` batch references, resolved before rendering.
@@ -16,7 +16,8 @@ export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
   return z.strictObject({
     target: z.union([
       z.strictObject({ spread: spreadId, side: z.enum(['left', 'right', 'page']).optional()
-        .describe('One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread.') })
+        .describe('One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread.'),
+        page: z.enum(['left', 'right']).optional().describe('The same as side: left or right.') })
         .describe('A spread or one of its pages.'),
       z.strictObject({ page: z.int().positive().describe('Page number as printed in the book.') })
         .describe('The spread that holds this page. Requires expectedRevision.'),
@@ -110,6 +111,15 @@ export function parsePreviewRequest(value: unknown) {
   return parsed.data;
 }
 
+/** The shortest start of a spread's ID that names only this spread, at least six characters: what the tools take for it. */
+export function shortSpreadId(ids: readonly string[], index: number) {
+  const id = ids[index];
+  for (let length = 6; length < id.length; length++) {
+    if (!ids.some((other, i) => i !== index && other.startsWith(id.slice(0, length)))) return id.slice(0, length);
+  }
+  return id;
+}
+
 export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: ReturnType<typeof pageSequence>,
   target: Exclude<ReturnType<typeof parsePreviewRequest>['target'], { spreads: string[] } | { cover: true } | { picker: true }>): { index: number; side: PrintSide; page: UnitPages; spread: string } {
   if ('page' in target && !('spread' in target)) {
@@ -123,7 +133,7 @@ export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: Retu
   if (index < 0) throw new PreviewError('spread-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
   const { span, page } = sequence.spreads[index];
   // A unit without facing pages is one page; a single-page layout in a facing format is drawn as a spread.
-  const side = ('side' in target ? target.side : 'page' in target ? target.page : undefined) ?? (page.number !== undefined ? 'page' : span === 'page' ? 'spread' : span);
+  const side = ('side' in target ? target.side : undefined) ?? ('page' in target ? target.page : undefined) ?? (page.number !== undefined ? 'page' : span === 'page' ? 'spread' : span);
   if (page.number !== undefined) {
     if (side !== 'page') throw new PreviewError('preview-target-not-found', 'Page ' + target.spread + ' has no ' + side + ' side: this format has no facing pages.');
     return { index, side, page, spread: target.spread };

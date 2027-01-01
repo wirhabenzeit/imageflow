@@ -19,5 +19,6 @@ test('MapLibre tile errors keep their provider and status', () => {
 test('only an unreachable site mentions that the book may need to be allowed to load from it', () => {
   const text = describeLoadError(new TypeError('Failed to fetch https://tiles.openfreemap.org/planet.'), providers);
   assert.equal(text, 'OpenFreeMap (map tiles) could not be reached (https://tiles.openfreemap.org/planet). Check the internet connection, and that this book may load from https://tiles.openfreemap.org.');
+  assert.match(describeLoadError(new Error('timed out'), providers), /did not answer in time/, 'maplibre-contour, which does not say of what');
   assert.equal(describeLoadError(new Error('Style is not done loading'), providers), 'Style is not done loading');
 });

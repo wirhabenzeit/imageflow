@@ -10,10 +10,10 @@ import ImageIO
 
 /// The drawings a check of an agent asks for: whole books, and images of their artwork (`withRenderedBook` and `captureBookPreview` of desktop/preview.ts).
 extension SwiftPages {
-    /// `other` as its pages show it.
-    func drawing(of other: BookSnapshot, fixture: Data?) async throws -> any DrawnBook {
+    /// `other` as its pages show it, or would with another compiled template.
+    func drawing(of other: BookSnapshot, fixture: Data?, template: URL?) async throws -> any DrawnBook {
         do {
-            let (book, end) = try await forCheck(other, fixture: fixture)
+            let (book, end) = try await forCheck(other, fixture: fixture, template: template)
             return Drawing(pages: self, book: book, remove: end)
         } catch {
             if error is CancellationError || Task.isCancelled { throw CancellationError() }

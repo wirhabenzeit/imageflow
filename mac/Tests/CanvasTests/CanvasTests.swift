@@ -480,6 +480,33 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertEqual(view.state.book.values["bleed"], .bool(true), "the state still carries the book's values for the sidebar's Book settings")
     }
 
+    func testASettingIsAppliedToBothPagesWithWhatWasTyped() throws {
+        let view = ParameterInspector(), left = ParameterAddress(sheet: "coast", page: .left, key: "heading"), right = ParameterAddress(sheet: "coast", page: .right, key: "heading")
+        func item(facing: Value?) -> InspectorModel.Item {
+            .field(.init(target: left, parameter: Parameter(.string(maxLength: nil, isMarkdown: false), label: "Heading"), label: "Heading", value: .text("Hello"), facing: facing.map { .init(target: right, value: $0) }))
+        }
+        var applied: [(ParameterAddress, Value, Bool)] = []
+        view.onApplyToBothPages = { applied.append(($1, $2, $3)) }
+        view.apply(form([item(facing: .text("Hello"))]))
+        let heading = try XCTUnwrap(view.settings.state(forKey: "heading"))
+        XCTAssertFalse(heading.differsFromFacing)
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.count, 0, "they are the same")
+        view.apply(form([item(facing: .text("Other"))]))
+        XCTAssertTrue(heading.differsFromFacing)
+        XCTAssertTrue(view.settings.state(forKey: "heading") === heading, "the controls stay when the other page changes")
+        view.applyToBothPages(heading)
+        heading.text = "Typed"
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.map(\.0), [right, right])
+        XCTAssertEqual(applied.map(\.1), [.text("Hello"), .text("Typed")])
+        XCTAssertEqual(applied.map(\.2), [false, true])
+        view.apply(form([item(facing: nil)]))
+        XCTAssertFalse(heading.differsFromFacing)
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.count, 2)
+    }
+
     func testCommittingAControlReportsKeyValueAndScope() throws {
         let view = ParameterInspector()
         var reported: [(String, Value, String)] = []

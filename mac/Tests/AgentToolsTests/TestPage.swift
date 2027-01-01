@@ -18,6 +18,7 @@ final class TestPage: @unchecked Sendable {
     private let answer: @Sendable (Drawn) throws -> CheckDrawing
     init(_ answer: @escaping @Sendable (Drawn) throws -> CheckDrawing) { self.answer = answer }
 
+    func answer(to drawn: Drawn) throws -> CheckDrawing { try answer(drawn) }
     func book(_ book: BookSnapshot, _ fixture: Data?) -> any DrawnBook { Book(host: self, book: book, fixture: fixture) }
     private struct Book: DrawnBook {
         let host: TestPage, book: BookSnapshot, fixture: Data?

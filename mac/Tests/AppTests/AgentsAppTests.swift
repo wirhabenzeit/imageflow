@@ -446,6 +446,38 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(last["revision"] as? String, revision)
     }
 
+    /// The draft's files are compiled and drawn in a page of their own: the live template, its book and the open window keep what they have.
+    func testAnEditOfTheTemplateIsTriedAsADraft() async throws {
+        let (document, _) = try await connected(dial: true), before = try data(document, "project"), live = try String(contentsOf: template(document), encoding: .utf8)
+        let draft = document.fileURL!.appendingPathComponent("inbox/draft"), revision = try await handle().revision
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        func write(_ code: String) throws { try code.write(to: draft.appendingPathComponent("index.tsx"), atomically: true, encoding: .utf8) }
+        func check(_ more: [String: Any] = [:]) async throws -> Answer {
+            try await ask("check_book", ["expectedRevision": revision, "draft": ["template": "inbox/draft"].merging(more) { $1 }, "preview": ["target": ["spread": more.isEmpty ? "dial" : "$new"]]])
+        }
+        XCTAssertTrue(live.contains("  dial: "), "The layout that the draft has twice")
+        try write(live.replacingOccurrences(of: "  dial: ", with: "  tried: spread({ label: 'Tried', render: (ctx) => <Paper context={ctx}><div style={{ position: 'absolute', inset: 0, background: 'rgb(200, 0, 0)' }} /></Paper> }),\n  dial: "))
+        let tried = try await check(["operations": [["op": "insert_spread", "definition": "tried", "ref": "new"]]])
+        XCTAssertEqual(tried.fields["state"] as? String, "ready", "\(tried.fields)".prefix(900).description)
+        let made = try XCTUnwrap(tried.fields["draft"] as? [String: Any]), files = try XCTUnwrap(made["template"] as? [String: Any])
+        XCTAssertEqual(made["applied"] as? Bool, true)
+        XCTAssertEqual([files["folder"] as? String, (files["replaced"] as? [String])?.joined()], ["inbox/draft", "index.tsx"])
+        let red = colour(try XCTUnwrap(tried.picture), 0.25, 0.5)
+        XCTAssertTrue(red[0] > 150 && red[1] < 80 && red[2] < 80, "The new layout is in the picture: \(red)")
+
+        try write(live + "\n}")
+        let broken = try await check(), problem = try XCTUnwrap((broken.fields["diagnostics"] as? [[String: Any]])?.first)
+        XCTAssertEqual([broken.fields["state"] as? String, problem["code"] as? String, (problem["location"] as? [String: Any])?["path"] as? String], ["error", "template-compile-error", "inbox/draft/index.tsx"])
+
+        XCTAssertEqual(try String(contentsOf: template(document), encoding: .utf8), live)
+        XCTAssertEqual(try data(document, "project"), before)
+        let context = try await ask("get_authoring_context").fields, spreads = (context["template"] as? [String: Any])?["spreads"] as? [String: Any]
+        XCTAssertNotNil(spreads?["dial"])
+        XCTAssertNil(spreads?["tried"], "The live template does not have the draft's layout")
+        let last = try await handle()
+        XCTAssertEqual(last.revision, revision)
+    }
+
     /// A text, a file and a photo that are elsewhere, each in its place: `check_book` draws them as saved, as a draft and as pictures (docs/decisions/0019-book-format-8-source-locations.md).
     func testABookWithLinkedSourcesIsCheckedSavedAndAsADraft() async throws {
         let (document, _) = try await connected(dial: true, track: true)

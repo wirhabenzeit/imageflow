@@ -17,7 +17,7 @@ actor BookCheck {
         /// The originals, as far as their sources say how large they are.
         var sizes: [ExactString: PhotoOriginal?] = [:]
     }
-    /// The book is the saved one after operations, which gave spreads these names.
+    /// The book is the saved one after operations, which gave spreads these names, or is drawn with a template that it does not have.
     struct Draft: Sendable { let references: Record, affectedSpreads: [String] }
 
     struct Outcome: Sendable {
@@ -43,12 +43,16 @@ actor BookCheck {
     private let window: any AgentWindow
     /// The one that is checked: of a draft, as it would be.
     let book: BookSnapshot
+    /// The compiled template it is drawn with; nil for its own.
+    private let template: URL?
     /// How long fixtures are drawn for: the call has a deadline, and may have waited.
     let fixtureBudget: Duration
     /// The window's pages for `book`, from the first drawing on.
     private var own: (any DrawnBook)?
 
-    init(window: any AgentWindow, book: BookSnapshot, fixtureBudget: Duration = .seconds(60)) { (self.window, self.book, self.fixtureBudget) = (window, book, fixtureBudget) }
+    init(window: any AgentWindow, book: BookSnapshot, template: URL? = nil, fixtureBudget: Duration = .seconds(60)) {
+        (self.window, self.book, self.template, self.fixtureBudget) = (window, book, template, fixtureBudget)
+    }
 
     func run(_ call: Call) async throws -> Outcome {
         do {
@@ -72,7 +76,7 @@ actor BookCheck {
         let inspect = try call.inspect.map { try Self.naming($0, target: false) { try Self.resolved($0, call.draft) } }
 
         var report: Record
-        if call.fixtures != nil, let baseline = call.baseline { report = baseline } else {
+        if call.fixtures != nil, call.draft == nil, let baseline = call.baseline { report = baseline } else {
             report = try await check(Subject(project: saved.project, mark: call.draft == nil ? nil : "draft", synthetic: nil), preview: preview, inspect: inspect, cover: call.cover)
         }
         let isOfCover = call.cover || preview?.record("target")["cover"] != nil, isLasting = report["state"] == .text("ready") && call.draft == nil && !isOfCover && inspect == nil
@@ -196,7 +200,7 @@ actor BookCheck {
     /// The synthetic book of a fixture is drawn once.
     private func drawn(_ subject: Subject, on page: CheckPage) async throws -> (CheckDrawing, sources: Data) {
         if let (book, marking) = subject.synthetic {
-            let drawn = try await window.drawing(of: book, fixture: Value.record(marking).data)
+            let drawn = try await window.drawing(of: book, fixture: Value.record(marking).data, template: template)
             do {
                 let drawing = try await drawn.draw(page)
                 await drawn.end()
@@ -208,7 +212,7 @@ actor BookCheck {
         }
         let drawn: any DrawnBook
         if let own { drawn = own } else {
-            drawn = try await window.drawing(of: book, fixture: nil)
+            drawn = try await window.drawing(of: book, fixture: nil, template: template)
             own = drawn
         }
         return (try await drawn.draw(page), drawn.sources)

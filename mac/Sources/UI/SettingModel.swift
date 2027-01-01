@@ -149,6 +149,9 @@ public final class SettingState {
         list?.show(next.value)
     }
 
+    /// Whether the other page of the sheet has this setting with another value than is shown here.
+    public var differsFromFacing: Bool { field.facing.map { $0.value != uncommitted ?? current } ?? false }
+
     /// The user has begun to change the value and it is not committed.
     public var isChanging: Bool { entry != nil && !isRejected || list?.isChanging == true }
 

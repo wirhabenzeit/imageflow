@@ -1,7 +1,7 @@
 // Compile-time checks of the authoring types, run by `npm run build` (`tsc -p tests/types`). Each
 // `@ts-expect-error` is a declaration a template author must be told about; the build fails if it compiles.
 import { box, Choice, defineTemplate, memoize, mm, p, printFormat, Page, Spread, spreadFor } from 'imageflow';
-import type { DocumentEditorProps, ElementEditorProps, LayoutPickerProps, PhotoBoxState, PhotoRender, VariantTags } from 'imageflow';
+import type { BoundGeometry, DocumentEditorProps, ElementEditorProps, LayoutPickerProps, PhotoBoxState, PhotoRender, RenderContext, VariantTags } from 'imageflow';
 
 const format = printFormat({ label: 'F', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
   pageCount: { min: 2, max: 20, step: 2 }, ends: 'inside-covers' });
@@ -557,7 +557,15 @@ defineTemplate({ id: 'page-builder', version: '1', contract: 1, format,
       const side: 'left' | 'right' | 'page' = ctx.side;
       // @ts-expect-error page builders reject box IDs the layout does not declare
       const unknown = <ctx.PhotoBox id="missing" />;
-      return <Page><ctx.PhotoBox id="hero" rect={ctx.geometry.page('safe')} /></Page>;
+      // @ts-expect-error A page layout has no spread: this throws when the page is drawn.
+      ctx.geometry.spread();
+      // @ts-expect-error Nor one with an area.
+      ctx.geometry.spread('bleed');
+      // A layout that looks at its side first may name it, and helpers shared with spread layouts still take it.
+      const named = ctx.side === 'left' ? ctx.geometry.page('left', 'safe') : ctx.geometry.page('safe');
+      const shared = (geometry: BoundGeometry, context: RenderContext) => geometry.inset(geometry.page(), 5);
+      shared(ctx.geometry, ctx);
+      return <Page><ctx.PhotoBox id="hero" rect={named} /></Page>;
     },
   }) }),
 });

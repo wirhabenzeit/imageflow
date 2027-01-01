@@ -56,7 +56,7 @@ extension AgentSchema {
     ] + overlays
     private static let imageFlags: Fields = [
         "mimeType": mimeType,
-        "draft": onlyTrue.optional.says("The image shows unsaved draft operations.").shared,
+        "draft": onlyTrue.optional.says("Shows an unsaved draft.").shared,
         "fixture": onlyTrue.optional.says("The image shows synthetic fixtures, never the saved book.").shared,
     ]
     private static let image = union([
@@ -89,6 +89,7 @@ extension AgentSchema {
         "changes": array(string).optional.says("One line per change, as shown in Undo."),
         "unchanged": array(string).optional,
         "affectedSpreads": array(string).optional.says("Spreads inserted, removed, moved or changed, in book order."),
+        "affectedSpreadCount": number.optional.says("Instead of affectedSpreads when a change affects every spread of a book with more than 12."),
         "renumbered": string.optional.says("Spreads that only moved pages, e.g. \"41 spreads, now pages 5–86\"."),
         "affectedCover": onlyTrue.optional,
         "references": record(string).optional.says("Spread IDs created for $alias batch references."),
@@ -140,7 +141,9 @@ extension AgentSchema {
         "superseded": superseded,
         "image": image.optional,
         "typecheck": open(["files": array(string), "totalDiagnostics": number, "truncated": boolean, "elapsedMs": number]).optional,
-        "draft": open(["applied": boolean, "committed": constant(.bool(false))] + changes).optional.says("Present when the check rendered unsaved draft operations."),
+        "draft": open(["applied": boolean, "committed": constant(.bool(false))] + changes + [
+            "template": open(["folder": string, "replaced": array(string), "added": array(string)]).optional,
+        ]).optional.says("For a draft check."),
         "fixtures": open([:]).optional.says("Fixture coverage matrix and findings, present when fixtures were requested."),
         "revisionMoved": revisionMoved, "notice": string.optional,
     ])
