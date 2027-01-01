@@ -1,5 +1,5 @@
 import Foundation
-@testable import ImageFlowAgentTools
+@testable import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowPageChannel
@@ -116,7 +116,7 @@ final class ExportReportTests: XCTestCase {
         do {
             _ = try await ExportReport.exportCheck(Self.finished([]), book: Data("[]".utf8))
             XCTFail("a book is a record")
-        } catch let failure as AgentFailure { XCTAssertEqual(failure.code, "AUTHORING_FAILED") }
+        } catch { XCTAssertEqual(error.localizedDescription, "What the export found could not be read.") }
     }
     func testAFindingOfTheAppSaysWhereItIs() async throws {
         let empty: [String: Any] = ["code": "photo-box-empty", "spread": "one", "page": "left", "box": "hero", "where": "Pages 2–3"]
@@ -192,7 +192,7 @@ final class ExportReportTests: XCTestCase {
         XCTAssertEqual(copied.copy, "Pages 2–3 · It broke.")
     }
     func testAMessageNamesASourceInPlaceOfItsPathAndID() {
-        func named(_ message: String, _ id: String, _ path: String? = nil, _ name: String = "The coast") -> String { CheckPanel.named(message, id: id, path: path, name: name) }
+        func named(_ message: String, _ id: String, _ path: String? = nil, _ name: String = "The coast") -> String { SourceNames.named(message, id: id, path: path, name: name) }
         XCTAssertEqual(named("photos/ph-1.jpg is gone, and ph-1 too.", "ph-1", "photos/ph-1.jpg"), "The coast is gone, and The coast too.")
         // Part of a longer name is another one.
         XCTAssertEqual(named("ph-1b, ph-1.jpg, a/ph-1 and xph-1 stay; (ph-1) does not.", "ph-1"), "ph-1b, ph-1.jpg, a/ph-1 and xph-1 stay; (The coast) does not.")
@@ -204,10 +204,13 @@ final class ExportReportTests: XCTestCase {
         XCTAssertEqual(named("ph-1", "ph-1", nil, "ph-1 $1 \\0"), "ph-1 $1 \\0")
         XCTAssertEqual(named("a+b.md and aab.md", "x-1", "a+b.md", "Arrival"), "Arrival and aab.md")
         XCTAssertEqual(named("Nothing named.", "ph-1", ""), "Nothing named.")
+        XCTAssertEqual(named("Cover photo is missing photo cover.", "cover", nil, "Harbour"), "Cover photo is missing photo Harbour.")
+        XCTAssertEqual(named("files/map-route.gpx cannot be read (map).", "map", "files/map-route.gpx", "route.gpx"), "route.gpx cannot be read (map).")
+        XCTAssertEqual(named("Original missing: /a/alps.jpg", "alps", "/a/alps.jpg", "alps.jpg"), "Original missing: alps.jpg")
     }
     func testFileNamesWithoutTheIDTheyAreStoredUnder() {
         for (path, name) in [("photos/ph-0123456789ab-coast.jpg", "coast.jpg"), ("tx-0123-4567-ab-a.md", "a.md"), ("a/fl-0123456789ab-", ""), ("a/ph-0123-coast.jpg", "ph-0123-coast.jpg"), ("a/xx-0123456789ab-b", "xx-0123456789ab-b"),
-                             ("plain.md", "plain.md"), ("folder/", "")] { XCTAssertEqual(CheckPanel.fileName(path), name, path) }
+                             ("plain.md", "plain.md"), ("folder/", "")] { XCTAssertEqual(SourceNames.fileName(path), name, path) }
     }
 
     // MARK: Originals that are elsewhere

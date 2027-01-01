@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookRules
 import ImageFlowEditing
@@ -133,7 +134,7 @@ extension AgentBook {
         let checked = try await inTurn { try await read { try await self.checked(check, $0) } }
         await tellSuperseded(&superseded, checked.revision)
         let inspection = checked.more["render"]?.value.record?["inspection"]?.record
-        var fields = AgentFailure.record([("project", .text(ExactString(asked.project))), ("state", .text(ExactString(checked.state.rawValue))), ("checks", try AgentValue(encoding: checked.checks).value)])
+        var fields = Record.of([("project", .text(ExactString(asked.project))), ("state", .text(ExactString(checked.state.rawValue))), ("checks", try AgentValue(encoding: checked.checks).value)])
         fields.set("revision", checked.revision.map { .text(ExactString($0)) } ?? .null)
         fields.set("diagnostics", .list(try checked.diagnostics.map { try AgentValue(encoding: $0).value }))
         if let superseded { fields.set("superseded", try AgentValue(encoding: superseded).value) }
@@ -155,6 +156,6 @@ extension CheckBookResult.Draft {
 }
 private extension BookCheck.Draft {
     init(_ report: EditReport) {
-        self.init(references: AgentFailure.record(report.references.map { (ExactString($0.name), .text(ExactString($0.spread))) }), affectedSpreads: report.affectedSpreads)
+        self.init(references: Record.of(report.references.map { (ExactString($0.name), .text(ExactString($0.spread))) }), affectedSpreads: report.affectedSpreads)
     }
 }

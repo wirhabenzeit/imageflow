@@ -69,16 +69,16 @@ final class LineChannel: Sendable {
 
     /// Writes a line. Throws for one that is too long, also together with what the other end has not taken yet; nothing is written then.
     func send(_ bytes: [UInt8]) throws {
-        let isTaken: Bool = try state.withLock { state in
-            guard state.isOpen, !state.isEnding else { return false }
+        try state.withLock { state in
+            guard state.isOpen, !state.isEnding else { return }
             guard state.waiting + bytes.count + 1 <= longestReply else { throw LinkError.tooLarge }
             state.waiting += bytes.count + 1
-            return true
-        }
-        guard isTaken else { return }
-        writes.async {
-            self.write(bytes + [UInt8(ascii: "\n")])
-            self.state.withLock { $0.waiting -= bytes.count + 1 }
+            // With the lock, so that what was taken is in the queue before the end of the channel, which closes the socket there: its number may be another file's after that.
+            // `async` only adds to the queue, and nothing that holds the lock waits for it.
+            writes.async {
+                self.write(bytes + [UInt8(ascii: "\n")])
+                self.state.withLock { $0.waiting -= bytes.count + 1 }
+            }
         }
     }
     private func write(_ bytes: [UInt8]) {

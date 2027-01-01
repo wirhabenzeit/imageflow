@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowEditing
 
@@ -19,7 +20,7 @@ struct RequestRecord: Sendable {
     /// `requestFingerprint` of desktop/authoring-service.ts.
     static func fingerprint(_ tool: String, _ arguments: Value) -> String {
         let kept = (arguments.record ?? Record()).removing(["project"]).removing(["idempotencyKey"]).removing(["dryRun"])
-        let request = AgentFailure.record([("arguments", .record(kept)), ("tool", .text(ExactString(tool)))])
+        let request = Record.of([("arguments", .record(kept)), ("tool", .text(ExactString(tool)))])
         return SHA256.hash(data: JSONText.compact(sorted(.record(request)))).map { String(format: "%02x", $0) }.joined()
     }
     private static func sorted(_ value: Value) -> Value {
@@ -28,7 +29,7 @@ struct RequestRecord: Sendable {
         case .record(let record):
             // As JavaScript sorts: by UTF-16 units.
             let entries = record.entries.sorted { $0.key.text.utf16.lexicographicallyPrecedes($1.key.text.utf16) }
-            return .record(AgentFailure.record(entries.map { ($0.key, sorted($0.value)) }))
+            return .record(Record.of(entries.map { ($0.key, sorted($0.value)) }))
         default: return value
         }
     }
@@ -44,14 +45,14 @@ struct RequestRecord: Sendable {
                                                   ("session", .text(ExactString(client.session))), ("client", .text(ExactString(Self.cut(client.name, 120))))]
             if let sources {
                 fields.append(("sources", .list(sources.map { .text(ExactString($0)) })))
-                return Data(JSONText.compact(.record(AgentFailure.record(fields))))
+                return Data(JSONText.compact(.record(Record.of(fields))))
             }
             fields.append(("changes", .list(changes.prefix(limit).map { .text(ExactString($0)) })))
             fields.append(("affectedSpreads", .list(report.affectedSpreads.prefix(limit).map { .text(ExactString($0)) })))
-            fields.append(("references", .record(AgentFailure.record(report.references.prefix(limit).map { (ExactString($0.name), .text(ExactString($0.spread))) }))))
+            fields.append(("references", .record(Record.of(report.references.prefix(limit).map { (ExactString($0.name), .text(ExactString($0.spread))) }))))
             if report.affectsCover { fields.append(("affectedCover", .bool(true))) }
             if isCut { fields.append(("truncated", .bool(true))) }
-            let bytes = JSONText.compact(.record(AgentFailure.record(fields)))
+            let bytes = JSONText.compact(.record(Record.of(fields)))
             // The rest of a line has at most 2 KiB.
             if bytes.count <= 62 << 10 || limit == 0 { return Data(bytes) }
             (limit, isCut) = (limit / 2, true)

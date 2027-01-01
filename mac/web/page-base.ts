@@ -2,7 +2,7 @@
 // app (src/page-channel.ts), and what the page says and answers without knowing what it shows.
 //
 // Template code does not run in this document. It runs in frames of another origin, which cannot reach
-// `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in mac/README.md.
+// `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in docs/development/native/pages-and-editor.md.
 import { createPageChannel, type PageChannel } from '../../src/page-channel';
 import { sheetPlaces } from '../../src/sheet-places';
 import type { SheetMetadata } from '../../src/desktop';

@@ -1,4 +1,5 @@
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// The findings that each agent was last given of a book, so that a reply lists only what is new since: `diagnosticsSince` of desktop/authoring-service.ts.

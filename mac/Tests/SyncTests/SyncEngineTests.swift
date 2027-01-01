@@ -539,4 +539,28 @@ class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(divergence.versions.first?.mac, "Laptop")
         XCTAssertEqual(divergence.mac, "Studio")
     }
+
+    /// The record is not changed under a sync, which goes by it as it was found.
+    func testStartAndStopWaitForASyncThatIsUnderWay() async throws {
+        let (one, _) = try await pair(), isHeld = Locked(false), goOn = Locked(false)
+        try await one.title("Mine")
+        one.store.step = { now, _ in
+            guard now == .before, !goOn.value else { return }
+            isHeld.change { $0 = true }
+            while !goOn.value { try await Task.sleep(for: .milliseconds(3)) }
+        }
+        let syncing = Task { try await one.engine.sync() }
+        await eventually("it is held up") { isHeld.value }
+        let stopping = Task { try await one.engine.stop() }
+        await eventually("the stop waits") { await one.engine.turns.count() == 1 }
+        let meanwhile = try await one.record
+        XCTAssertNotEqual(meanwhile.isEnabled, false)
+        goOn.change { $0 = true }
+        try await inSync(syncing.value)
+        try await stopping.value
+        let record = try await one.record
+        XCTAssertEqual(record.isEnabled, false)
+        let again = try await inSync(one.engine.start())
+        XCTAssertEqual(again.pulled + again.pushed, [])
+    }
 }

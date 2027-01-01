@@ -16,10 +16,10 @@ concurrency:
 
 jobs:
   native:
-    # The native Mac app's Swift tests, with saves that wait for the disk as the app's do. The checks that drive the app
-    # itself need an unlocked Mac and stay local (`npm run test:mac`).
+    # The checks that drive the packaged app itself need an unlocked Mac and stay local (`npm run test:mac`).
     runs-on: macos-latest
-    timeout-minutes: 30
+    # As the job of a version commit (packaged.yml): without a cached build, compiling takes most of it.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,16 +29,18 @@ jobs:
           node-version: '22.x'
           cache: npm
       - run: npm ci
-      # As mac/bundle.sh builds it for the app, which the tests need whole. Xcode has the rest in .build/xcode, which is not kept: it builds anew after a checkout.
+      # As mac/bundle.sh builds it for the app, and as `swift test` does (scripts/mac-suites.mjs). Xcode has the rest in .build/xcode, which is not kept: it builds anew after a checkout.
       - name: Cache the agent helper
         uses: actions/cache@v5
         with:
-          path: .build/mac-agent-helper
-          key: ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          path: |
+            .build/mac-agent-helper
+            mac/AgentHelper/.build
+          key: ${{ runner.os }}-${{ runner.arch }}-agent-helper-and-tests-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
           # Also the build of another version of the packages: SwiftPM builds again what differs.
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-agent-helper-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
-            ${{ runner.os }}-${{ runner.arch }}-agent-helper-
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-and-tests-${{ hashFiles('mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-agent-helper-and-tests-
       - name: Cache CEF and Sparkle
         uses: actions/cache@v5
         with:
@@ -48,11 +50,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-app-sdks-${{ hashFiles('mac/bundle.sh') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-app-sdks-
-      - run: npm run build
-      - run: npm run test:mac:headless
-      # What a future iPad app would share still compiles without AppKit.
-      - name: Compile the portable modules for iPadOS
-        run: node mac/check-ios.mjs
-      # Run the native app-hosted tests (`ImageFlowAppTests`) nightly against the real app + CEF.
-      - name: Run the in-app tests
-        run: xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ImageFlowApp -destination 'platform=macOS' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO test
+      # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
+      - name: Run the Swift tests with nothing left out, and the in-app tests
+        run: |
+          swift --version && xcrun --show-sdk-version
+          node scripts/mac-suites.mjs nightly

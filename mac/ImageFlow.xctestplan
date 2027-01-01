@@ -135,6 +135,14 @@
       "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
+        "identifier" : "BookCheckTests",
+        "name" : "BookCheckTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:",
         "identifier" : "TemplateCompilerTests",
         "name" : "TemplateCompilerTests"
       }

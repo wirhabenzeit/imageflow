@@ -87,6 +87,8 @@ actor BookFileSources {
     private var isEditing = false, isClosed = false, wasAsked = false
     /// How many files were read for a photo, and how many of them needed a preview; for tests.
     private(set) var reads = 0
+    /// Whether it looks for files again now and then; for tests.
+    var polls: Bool { poll.map { !$0.isCancelled } ?? false }
 
     init(store: PicturePreviewStore, facts: PictureFactStore, mailbox: PictureMailbox, pace: Pace = Pace(), mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void) {
         (self.store, self.facts, self.mailbox, self.pace, self.mirror) = (store, facts, mailbox, pace, mirror)
@@ -185,6 +187,8 @@ actor BookFileSources {
         let running = [worker, poll, lookAgain].compactMap { $0 }
         for task in running { task.cancel() }
         for task in running { await task.value }
+        // Also a look that `open` or `retry` asked for: what it has found may still go to the mirror, which `flush` waits for.
+        await turn.ended()
         await flush()
     }
 
@@ -199,7 +203,8 @@ actor BookFileSources {
         watch = folders.isEmpty ? nil : FolderWatch(folders, latency: pace.quiet) { [weak self] in Task { await self?.heard() } }
     }
     private func startPolling() {
-        guard poll == nil, !sources.isEmpty else { return }
+        // It may have been closed while it was opened.
+        guard poll == nil, !sources.isEmpty, !isClosed else { return }
         poll = Task { [weak self, pace] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: pace.poll)

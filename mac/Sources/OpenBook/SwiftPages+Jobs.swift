@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCheck
 import ImageFlowBookPages
 import ImageFlowPageChannel
 
@@ -52,35 +53,19 @@ extension SwiftPages {
 
     // MARK: The Book check
 
-    /// What `window.imageflowCheckReport()` answers (src/check-report.ts).
-    struct Drawn: Decodable {
-        struct Finding: Decodable {
-            /// The sites that wait for the user's permission, with spaces between them.
-            struct Details: Decodable { let networkPending: String? }
-            let code: String?, stage: String?, severity: String, message: String, suggestion: String?, location: FindingPlace?, occurrences: [FindingPlace]?, details: Details?
+    /// What a page that drew `book` says of it. Which findings that makes is for `PageReport`.
+    private func status(_ book: PageBook, _ view: String, timedOut: String, crashed: String) async throws -> String {
+        try await drawn(book, view, idleMs: 120_000) { page in
+            try Self.value(await host.evaluate(EvaluateHiddenPageRequest(page: page, script: PageReport.script, timeoutMs: 60_000, maxLength: Self.maxLength)), timedOut: timedOut, crashed: crashed)
         }
-        let state: String, diagnostics: [Finding]
-        /// The rows of the panel (src/check-panel.ts), which also hold what the app found itself.
-        let panel: [BookCheckRow]
-        var report: CheckReport { CheckReport(state: state, issues: diagnostics.map {
-            CheckFinding(code: $0.code, stage: $0.stage, severity: $0.severity, message: $0.message, suggestion: $0.suggestion, location: $0.location, occurrences: $0.occurrences,
-                         needsPermission: $0.details?.networkPending?.isEmpty == false ? true : nil)
-        }) }
     }
-    /// What the app found itself, as the page's panel takes it.
-    private struct Found: Encodable { let code: String?, message: String, path: String?, line: Int?, column: Int? }
-
-    /// What a page said of the cover, as JSON (`CoverStatus` of src/check-report.ts).
-    private func coverStatus(_ book: PageBook) async throws -> String {
+    private func coverStatus(_ book: PageBook) async throws -> Result<String, any Error> {
         do {
-            return try await drawn(book, "?view=cover-check", idleMs: 120_000) { page in
-                let script = "JSON.stringify((({ state, message, errors, warnings }) => ({ state, message, errors, warnings }))(window.imageflowRenderStatus))"
-                let reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: script, timeoutMs: 60_000, maxLength: Self.maxLength))
-                return try Self.value(reply, timedOut: "The check of the cover did not end in time.", crashed: "The check of the cover ended with the renderer process of its page.")
-            }
+            return .success(try await status(book, "?view=cover-check", timedOut: "The check of the cover did not end in time.",
+                                             crashed: "The check of the cover ended with the renderer process of its page."))
         } catch {
             if error is CancellationError || Task.isCancelled { throw error }
-            return String(decoding: try JSONEncoder().encode(["state": "error", "message": error.localizedDescription]), as: UTF8.self)
+            return .failure(error)
         }
     }
 
@@ -90,20 +75,10 @@ extension SwiftPages {
             let (book, end) = try await forCheck()
             defer { end() }
             // The cover is a page of its own, as in an export.
-            let outside = cover ? try await coverStatus(book) : "undefined"
-            return try await drawn(book, "?view=check", idleMs: 120_000) { page in
-                let found = types.map { Found(code: $0.code, message: $0.message, path: $0.location?.path, line: $0.location?.line, column: $0.location?.column) }
-                let script = "window.imageflowCheckReport(" + String(decoding: try JSONEncoder().encode(found), as: UTF8.self) + ", \(outside)).then(JSON.stringify)"
-                let reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: script, timeoutMs: 60_000, maxLength: Self.maxLength))
-                let text = try Self.value(reply, timedOut: "The Book check did not end in time.", crashed: "The Book check ended with the renderer process of its page.")
-                // Not on the main thread: it can be large.
-                return try await Task.detached(priority: .userInitiated) {
-                    let drawn = try JSONDecoder().decode(Drawn.self, from: Data(text.utf8))
-                    var report = drawn.report
-                    report.issues = types + (report.issues ?? [])
-                    return BookReport(report: report, rows: drawn.panel)
-                }.value
-            }
+            let outside = cover ? try await coverStatus(book) : nil
+            let inside = try await status(book, "?view=check", timedOut: "The Book check did not end in time.", crashed: "The Book check ended with the renderer process of its page.")
+            let made = try await PageReport.make(inside, cover: outside, types: types, book: book.data, sourceMap: book.template.bundle.files["template.js.map"])
+            return BookReport(report: made.report, rows: made.rows)
         } catch {
             if error is CancellationError || Task.isCancelled { return nil }
             return BookReport(CheckReport(state: "error", issues: types + [CheckFinding(code: "authoring-check-failed", stage: "render", severity: "error", message: error.localizedDescription)]))

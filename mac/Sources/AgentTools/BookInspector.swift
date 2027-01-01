@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowLocations
 import ImageFlowPictures

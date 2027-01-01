@@ -282,15 +282,10 @@ final class BookDocumentController: NSDocumentController {
     /// AppKit's own reviews of unsaved documents, before it asks the app's delegate. That one closes the books (`quit`).
     override func reviewUnsavedDocuments(withAlertTitle title: String?, cancellable: Bool, delegate: Any?, didReviewAllSelector selector: Selector?,
                                          contextInfo: UnsafeMutableRawPointer?) {
-        goOn(delegate, selector, contextInfo)
+        answerAppKit(delegate, selector, from: self, true, contextInfo)
     }
     override func closeAllDocuments(withDelegate delegate: Any?, didCloseAllSelector selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        goOn(delegate, selector, contextInfo)
-    }
-    /// AppKit's, though not in its headers: it closes every document without asking.
-    @objc func closeAllDocuments() { AppKitRefusals.note() }
-    private func goOn(_ delegate: Any?, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
-        IFInvokeBoolDelegateCallback(delegate, selector, self, true, contextInfo)
+        answerAppKit(delegate, selector, from: self, true, contextInfo)
     }
 
     /// Closes every book, and asks about each that cannot be saved. False when the user cancels. Until then no book is opened; afterwards those are that

@@ -1,4 +1,4 @@
-// The tests that need a Mac. This is the only list of their steps in CI: the version commits (packaged.yml), the releases (release.yml)
+// The tests that need a Mac. This is the only list of their steps in CI: the version commits (packaged.yml), the releases (release.yml), the nightly run (desktop-full.yml)
 // and `npm run test:pr` (scripts/local-mac-tests.mjs) all run it. The `test:mac:*` commands of package.json run single parts of it by hand.
 //
 //   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves .build/mac/ImageFlow.app and, but on a hosted Mac, the release build

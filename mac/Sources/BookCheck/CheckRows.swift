@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowPageChannel
 
-/// Book check's rows (src/issue-groups.ts): one for each problem of the book, with every place it occurs at.
+/// Book check's rows: one for each problem of the book, with every place it occurs at.
 struct CheckRow {
     let key: String, level: BookCheckRow.Level, text: CheckText
     var items: [Issue]
@@ -26,14 +26,14 @@ struct CheckRow {
             + found.notes.map { CheckRow(key: "info " + $0.reason.rawValue, level: .info, text: CheckText($0.text), items: $0.placed, note: $0) }
     }
 
-    /// `rowMessages`: the messages of a row that has no words of its own, each once.
+    /// The messages of a row that has no words of its own, each once.
     func messages(_ readable: (Issue) -> String) -> [String] {
         if level == .info || text.detail != nil { return [] }
         return items.map { issue in ExactString(issue.fields.truthy("problem").map { Value.written($0).withStop } ?? readable(issue)) }.unique
             .filter { ExactString($0.text.withoutStop) != ExactString(text.title) }.map(\.text)
     }
 
-    /// `occurrenceText`: what tells one place of a problem from the others, from the finding's values: "170 ppi, needs 180". Without any, its own message, unless the row says
+    /// What tells one place of a problem from the others, from the finding's values: "170 ppi, needs 180". Without any, its own message, unless the row says
     /// it once for all of them. `messages`: those of the row.
     func place(of issue: Issue, _ messages: [String], _ readable: (Issue) -> String) -> String? {
         let details = issue.details
@@ -49,7 +49,7 @@ struct CheckRow {
         }
     }
 
-    /// `issueKeys`: a key for each finding, by which it is found again after the book changed: its code and place, not its measured values, and its number among those that
+    /// A key for each finding, by which it is found again after the book changed: its code and place, not its measured values, and its number among those that
     /// share them. By row and item.
     static func keys(of rows: [CheckRow]) -> [[String]] {
         var seen: [ExactString: Int] = [:]
@@ -162,16 +162,16 @@ struct CheckText {
     ]
 }
 
-/// The rows with everything that is said of each place worked out, as the app's panel takes them (`checkPanel` of src/check-panel.ts, `BookCheckRow`).
+/// The rows with everything that is said of each place worked out, as the app's panel takes them (`BookCheckRow`).
 struct CheckPanel {
     /// What was drawn (`RenderProject`): its project, photos and sources.
     let book: Record
 
     func rows(_ errors: [Issue], _ warnings: [Issue]) -> [BookCheckRow] {
-        let rows = CheckRow.all(errors, warnings)
+        let rows = CheckRow.all(errors, warnings), names = SourceNames(of: errors + warnings, in: book), readable = names.message(of:)
         return zip(rows, CheckRow.keys(of: rows)).map { row, keys in
             let messages = row.messages(readable)
-            let items = zip(row.items, keys).map { issue, key in item(issue, key, row.place(of: issue, messages, readable)) }
+            let items = zip(row.items, keys).map { issue, key in item(issue, key, row.place(of: issue, messages, readable), names) }
             return BookCheckRow(key: row.key, level: row.level, title: row.text.title, detail: row.text.detail, fix: row.text.fix, messages: messages, away: row.note?.reason.rawValue,
                                 scoped: row.note.map { scoped($0, row.items) }, items: items)
         }
@@ -180,16 +180,30 @@ struct CheckPanel {
     private func scoped(_ note: AwayNote, _ items: [Issue]) -> [String: String] {
         Dictionary(items.compactMap(\.sheet).unique.map { sheet in (sheet.text, AwayNote(note.reason, items.filter { $0.sheet == sheet }).text) }) { one, _ in one }
     }
-    private func item(_ issue: Issue, _ key: String, _ text: String?) -> BookCheckRow.Item {
+    private func item(_ issue: Issue, _ key: String, _ text: String?, _ names: SourceNames) -> BookCheckRow.Item {
         func said(_ key: ExactString) -> String? { issue.fields.truthy(key)?.text?.text }
+        let path = said("path"), line = issue.fields.whole("line"), file = path.map { " (" + [$0, line.map(String.init)].compactMap { $0 }.joined(separator: ":") + ")" }
         return BookCheckRow.Item(key: key, spread: said("spread"), cover: issue.isOnCover ? true : nil, page: said("page"), box: said("box"), element: said("element"),
-                                 source: source(of: issue).map { .init(kind: $0.kind, id: issue.source?.text ?? "", name: $0.name) }, text: text.flatMap { $0.isEmpty ? nil : $0 }, copy: issue.text)
+                                 source: names.source(of: issue).map { .init(kind: $0.kind, id: issue.source?.text ?? "", name: $0.name) }, text: text.flatMap { $0.isEmpty ? nil : $0 }, copy: issue.text + (file ?? ""),
+                                 path: path, line: line, column: issue.fields.whole("column"))
+    }
+}
+
+/// What the sources of a book are called where a finding names one.
+struct SourceNames {
+    private let book: Record
+    /// Of the texts that the findings name, which are read once.
+    private let headings: [ExactString: String]
+    init(of issues: [Issue], in book: Record) {
+        let references = book.record("project").record("texts"), texts = book.record("texts")
+        headings = Dictionary(issues.compactMap(\.source).unique.compactMap { id in
+            texts[id]?.text.flatMap { TextExcerpt($0.text, dialect: references[id]?.record?.string("dialect")).heading }.map { (id, $0) }
+        }) { one, _ in one }
+        self.book = book
     }
 
-    // MARK: Names
-
-    /// `sourceOf`. A text goes by its file: its first heading, which the page names it by, takes a parser of Markdown.
-    private func source(of issue: Issue) -> (kind: String, name: String, path: String?)? {
+    /// A photo goes by its title; a text by its first heading, as in the asset strip, or else by its file.
+    func source(of issue: Issue) -> (kind: String, name: String, path: String?)? {
         guard let source = issue.source, !source.text.isEmpty else { return nil }
         let kind = issue.fields.truthy("sourceKind")?.text, project = book.record("project")
         let photo = book.record("photos")[source]?.record, status = book.record("sources")[ExactString("photo:" + source.text)]?.record
@@ -197,20 +211,21 @@ struct CheckPanel {
             return ("photo", (photo?.truthy("title") ?? status?.truthy("name")).map(Value.written) ?? source.text, status?.record("locator").string("path"))
         }
         func path(in registry: ExactString) -> String? { project.record(registry)[source].map { $0.text?.text ?? $0.record?.string("path") ?? "" } }
-        if kind == nil || kind == "markdown", let path = path(in: "texts") { return ("text", Self.fileName(path), path) }
+        if kind == nil || kind == "markdown", let path = path(in: "texts") { return ("text", headings[source] ?? Self.fileName(path), path) }
         return path(in: "files").map { ("file", Self.fileName($0), $0) }
     }
-    /// `readableFileName`: without the ID that ImageFlow stores a copy under.
+    /// The name of a file without the ID that ImageFlow stores a copy under.
     static func fileName(_ path: String) -> String {
         let name = path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).last.map { String(decoding: $0, as: UTF8.self) } ?? path
         return name.prefixMatch(of: #/(?:ph|tx|fl)-[a-f0-9\-]{12}-/#).map { String(name[$0.range.upperBound...]) } ?? name
     }
 
-    private func readable(_ issue: Issue) -> String {
+    /// The message of a finding with the name of its source.
+    func message(of issue: Issue) -> String {
         guard let source = source(of: issue), let id = issue.source else { return issue.message }
         return Self.named(issue.message, id: id.text, path: source.path, name: source.name)
     }
-    /// `namedMessage`: a message with the name of its source in place of its stored path and ID. An ID that is only letters may be a word of the message as well ("text", "a"),
+    /// A message with the name of its source in place of its stored path and ID. An ID that is only letters may be a word of the message as well ("text", "a"),
     /// so it counts as the ID only after the kind of thing it names.
     static func named(_ message: String, id: String, path: String?, name: String) -> String {
         let path = path.flatMap { $0.isEmpty ? nil : $0 }

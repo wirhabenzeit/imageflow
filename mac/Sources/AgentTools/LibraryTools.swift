@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowLibrary
 import ImageFlowTemplateCompiler

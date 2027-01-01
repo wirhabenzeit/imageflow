@@ -52,6 +52,10 @@ extension SyncScheduler {
     /// What a user is asked about who is asked now.
     var asked: SyncStorageID { storage.id ?? SyncStorageID(remote: SyncRemote(MemoryStore()), account: nil) }
     var waitingFolders: Set<URL> { closedFolders }
+    func isConnected(_ id: OpenBookID) -> Bool { books[id]?.engine != nil || books[id]?.saves != nil }
+    func hearsSaves(_ id: OpenBookID) -> Bool { books[id]?.saves.map { !$0.isCancelled } ?? false }
+    /// One after the other, before anything else has its turn.
+    func use(_ storages: [SyncStorage]) { for storage in storages { use(storage) } }
     func plan(_ id: OpenBookID) -> SyncPlan? { books[id]?.plan }
     /// Nothing runs; and what is waited for next.
     func rest(_ id: OpenBookID) -> (isResting: Bool, until: TimeInterval?) {

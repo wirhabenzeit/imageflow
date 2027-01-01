@@ -3,7 +3,7 @@ import Foundation
 @testable import ImageFlowBookCore
 
 /// How long the core takes on a book of 400 spreads and 10,000 photos. Not a check: it runs only when asked for, and in a
-/// release build says something about the app (mac/README.md has the command).
+/// release build says something about the app (docs/development/native/document-core.md has the command).
 final class BookCoreMeasurements: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_CORE_MEASURE"] == "1", "Set IMAGEFLOW_BOOK_CORE_MEASURE=1 to measure.")

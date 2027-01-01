@@ -1,12 +1,12 @@
 import Foundation
 import ImageFlowBookCore
 
-/// Where a stack names a line of the template, by the source map of its bundle (desktop/source-location.ts, whose `SourceMap` is Node's).
-struct SourceMapResolver {
-    struct Place: Equatable {
+/// Where a stack names a line of the template, by the source map of its bundle.
+package struct SourceMapResolver {
+    package struct Place: Equatable {
         /// From the book's folder, such as `template/index.tsx`; line and column count from 1.
-        let path: String, line: Int, column: Int
-        var location: Record { Record(["path": .string(path), "line": .count(line), "column": .count(column)]) }
+        package let path: String, line: Int, column: Int
+        package var location: Record { Record(["path": .string(path), "line": .count(line), "column": .count(column)]) }
     }
     /// The start of a piece of a generated line, and where it comes from; all count from 0.
     struct Segment: Equatable { let column: Int, source: Int, originalLine: Int, originalColumn: Int }
@@ -16,7 +16,7 @@ struct SourceMapResolver {
     let lines: [[Segment]]
 
     /// `map`: the JSON of a source map, version 3. Nil for one that cannot be read.
-    init?(_ map: Data) {
+    package init?(_ map: Data) {
         guard let map = try? JSONParser.parse(map).object, let sources = map.array("sources")?.items, let mappings = map.string("mappings") else { return nil }
         self.sources = sources.map(\.string)
         lines = Self.lines(of: mappings)
@@ -55,7 +55,7 @@ struct SourceMapResolver {
     }
 
     /// The first frame of `stack` in the template's bundle that comes from a file of the template.
-    func place(in stack: String?) -> Place? {
+    package func place(in stack: String?) -> Place? {
         guard let stack else { return nil }
         for frame in stack.matches(of: #/\/template\/template\.js:([0-9]+):([0-9]+)/#) {
             guard let line = Int(frame.output.1), let column = Int(frame.output.2), lines.indices.contains(line - 1),

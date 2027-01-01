@@ -1,6 +1,6 @@
 import AppKit
-import ImageFlowAgentTools
 import ImageFlowAppSupport
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowOpenBook

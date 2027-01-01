@@ -33,6 +33,10 @@ public struct ArchiveCheck: Sendable {
 
     /// Copies of the downloaded archive in `folder`, which cost nothing where the disk can clone. Sparkle has the file in a folder with a name of chance, removes it when it likes and does not say where it
     /// is, so this is made while Sparkle waits, and looked at afterwards.
+    ///
+    /// Sparkle 2.11.1 has no public way to do without it. `SPUUpdaterDelegate` is told of the download, of the unpacking and of the installing (`didDownloadUpdate`, `willExtractUpdate`, `didExtractUpdate`,
+    /// `willInstallUpdate`) with the item of the feed alone, without the file or the unpacked app, and none of them can refuse: they return nothing. What can (`shouldProceedWithUpdate`) comes before the
+    /// download. So the archive is unpacked twice, here and by Sparkle's helper, which has the signature it checked itself.
     public func copies(from folder: URL, to work: URL) -> [URL] {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])?.compactMap { $0 as? URL } ?? []

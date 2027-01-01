@@ -1,7 +1,7 @@
 // What the user does on the sheet, as the app is asked for it: the operations of a batch (mac/Sources/Agents/CommandSchemas.swift), what Undo
 // calls the edit, and what it is meant for (`EditBasis`). An edit says what the user did and never what the book then
 // is, so it holds for the book as the app has it by then; the app refuses it where the sheet, its layout, or what the
-// box held is another one (mac/README.md, "Edits from the page").
+// box held is another one (docs/development/native/documents-and-window.md, "Edits from the page").
 import type { CaptionRequest, EditOperation } from '../../../src/desktop';
 import type { EditBasis } from './hostEdits';
 import type { EditTarget } from '../../../src/editing';

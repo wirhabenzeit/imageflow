@@ -94,6 +94,20 @@ const sidebar: DefaultTheme.Sidebar = {
       ],
     },
     {
+      text: 'How the native app works',
+      items: [
+        { text: 'Overview', link: '/development/native/' },
+        { text: 'Template code', link: '/development/native/template-code' },
+        { text: 'Pages and the live editor', link: '/development/native/pages-and-editor' },
+        { text: 'Pictures and linked files', link: '/development/native/pictures' },
+        { text: 'Documents and the window', link: '/development/native/documents-and-window' },
+        { text: 'The book store', link: '/development/native/book-store' },
+        { text: 'The rules of a book', link: '/development/native/document-core' },
+        { text: 'Sync', link: '/development/native/sync' },
+        { text: 'Agents', link: '/development/native/agents' },
+      ],
+    },
+    {
       text: 'Decisions',
       items: [
         { text: '0001 Rendering', link: '/decisions/0001-rendering' },

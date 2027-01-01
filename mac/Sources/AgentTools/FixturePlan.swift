@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// What a fixture fills a layout with.
@@ -182,7 +183,7 @@ struct FixturePlan {
         guard let layout = declared, layout.declared["formats"]?.list.map({ $0.contains(.text(format)) }) ?? true else {
             throw AgentFailure("LAYOUT_NOT_FOUND", "Cover layout \(cover.layout) is unavailable for \(format).")
         }
-        try request.values.check(template, AgentFailure.record([(cover.layout, .record(layout.declared))]))
+        try request.values.check(template, Record.of([(cover.layout, .record(layout.declared))]))
         (layouts, formats, cases) = ([cover.layout], [format], request.cases ?? FixtureCase.allCases)
         for fixture in cases.unique {
             if let reason = fixture.reasonAgainst(layout) { skipped.append(Self.skip(layout: cover.layout, format: format, fixture: fixture, reason)) } else {
@@ -203,7 +204,7 @@ struct FixturePlan {
         layouts = (request.layouts ?? declared.keys.filter { params.isEmpty || has($0) }).unique
         cases = request.cases?.unique ?? FixtureCase.allCases
         // None has them: the error names settings of every layout.
-        try request.values.check(template, layouts.isEmpty ? declared : AgentFailure.record(layouts.compactMap { id in declared[id].map { (id, $0) } }))
+        try request.values.check(template, layouts.isEmpty ? declared : Record.of(layouts.compactMap { id in declared[id].map { (id, $0) } }))
         if !params.isEmpty, request.values.document.isEmpty {
             // A named layout without any of them would only repeat a check at its defaults.
             skipped += layouts.filter { !has($0) }.map { Self.skip(layout: $0, "It has none of the settings in params.") }

@@ -68,7 +68,7 @@ public enum SyncScheduleError: Error, Equatable, LocalizedError {
 }
 
 /// Decides when the app's books sync (desktop/sync-auto.ts, desktop/sync-service.ts), carries out what the user asks for, and says how all of it stands. The app has one, for as long
-/// as it runs. It draws nothing, answers nothing in the user's place, and knows neither AppKit nor CloudKit nor the network. mac/README.md has the times and what the app has to do.
+/// as it runs. It draws nothing, answers nothing in the user's place, and knows neither AppKit nor CloudKit nor the network. docs/development/native/sync.md has the times and what the app has to do.
 ///
 /// - Opening and closing: `willOpen`, then `opened` or `failedToOpen`; `willClose`, then `closed` or `closeWasCancelled`. In this order, and awaited.
 /// - What the user does: SyncActions.swift.
@@ -83,7 +83,8 @@ public actor SyncScheduler {
     /// Whose remote each book synced with, by its ID, for as long as the app runs. `sync.json` says it of books that began to sync with an account (`SyncRecord.account`).
     var accounts: [String: String] = [:]
     private var overviewListeners: [UUID: AsyncStream<SyncOverview>.Continuation] = [:]
-    private var listening: [Task<Void, Never>] = []
+    /// Those that hear the signals and the closed books, until `shutDown`. Whoever makes the scheduler sets them, not yet on the actor.
+    private let listening = Mutex<[Task<Void, Never>]>([])
 
     private(set) var closedBooks: ClosedBookSyncs!
     private let openClosed: @Sendable (URL) async throws -> SyncableBook
@@ -109,16 +110,15 @@ public actor SyncScheduler {
         }
         let heard = signals.signals()
         scheduler.withLock { [weak self] in $0.value = self }
-        Task { [weak self] in
-            await self?.listen([
-                Task { [weak self] in for await signal in heard { await self?.receive(signal) } },
-                Task { [weak self] in for await (folder, state) in changes { await self?.closed(folder, is: state) } },
-            ])
-        }
+        let tasks = [
+            Task { [weak self] in for await signal in heard { await self?.receive(signal) } },
+            Task { [weak self] in for await (folder, state) in changes { await self?.closed(folder, is: state) } },
+        ]
+        listening.withLock { $0 = tasks }
     }
     private struct Weak { weak var value: SyncScheduler? }
-    private func listen(_ tasks: [Task<Void, Never>]) { listening += tasks }
-    deinit { for task in listening { task.cancel() } }
+    private nonisolated func stopListening() { for task in listening.withLock({ $0 }) { task.cancel() } }
+    deinit { stopListening() }
 
     /// Makes what syncs a book with the storage there is now.
     private var engineMaker: Result<@Sendable (SyncableBook, _ movesOriginals: Bool) -> SyncEngine, any Error> {
@@ -148,6 +148,8 @@ public actor SyncScheduler {
         var run: Task<Void, Never>?, originals: Task<Void, Never>?, timer: Task<Void, Never>?
         /// Which `run` and which `originals` these are: one that was cut off has nothing to say any more.
         var runNumber = 0, originalsNumber = 0
+        /// How often it was connected (`connect`). The newest counts.
+        var connections = 0
         /// How many syncs have begun by themselves.
         var begun = 0
         var following: Task<Void, Never>?, saves: Task<Void, Never>?
@@ -199,9 +201,12 @@ public actor SyncScheduler {
     /// The book has a window now, and syncs from here on if it does on this Mac.
     public func opened(_ opening: Opening, _ syncable: SyncableBook) async -> OpenBookID {
         let id = OpenBookID(), book = Book(id, syncable, opening.reservation, timing), session = syncable.session
-        books[id] = book
+        // Before anything here knows the book, and would connect it, too.
         book.status.notice = (try? await session.syncRecord())?.abandoned.flatMap { $0.atOpen == true ? $0 : nil }
+        books[id] = book
         await connect(book)
+        // The app may have begun to end meanwhile.
+        guard books[id] === book, !isQuitting else { return id }
         book.saves = Task { [weak self] in
             // The first says how the book is now.
             var durable: BookRevision??
@@ -305,10 +310,12 @@ public actor SyncScheduler {
         syncClosedAgain()
     }
 
-    /// Gives a book what syncs it with the storage there is.
+    /// Gives a book what syncs it with the storage there is. Of several that are under way the last one does, which has read what is newest.
     func connect(_ book: Book) async {
+        book.connections += 1
+        let number = book.connections
         let session = book.book.session, bookID = await session.bookID?.lowercased(), record = try? await session.syncRecord(), question = await session.question
-        guard books[book.id] === book, !book.isClosing else { return }
+        guard books[book.id] === book, !book.isClosing, !isQuitting, book.connections == number else { return }
         // The storage may be another one again.
         book.cutOff()
         book.engine = nil
@@ -693,8 +700,11 @@ public actor SyncScheduler {
     @discardableResult
     public func shutDown() async -> Bool {
         isQuitting = true
-        for task in listening { task.cancel() }
-        for book in books.values { book.cutOff() }
+        stopListening()
+        for book in books.values {
+            book.cutOff()
+            book.saves?.cancel()
+        }
         let open = books.values.compactMap(\.before), closedBooks = closedBooks!
         let isInTime = await clock.within(timing.quitting) {
             for task in open { await task.value }

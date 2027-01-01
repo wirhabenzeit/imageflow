@@ -10,18 +10,6 @@ final class BookReportTests: XCTestCase {
                      occurrences: places.map { FindingPlace(path: $0.0, line: $0.1) })
     }
 
-    func testFindingsFromThePageKeepWhatTheyAre() throws {
-        let answer = """
-            { "state": "ready", "panel": [], "diagnostics": [ { "code": "overflow", "severity": "error", "message": "The photo is larger than its box." },
-              { "severity": "warning", "message": "A text was cut.", "details": { "networkPending": "tiles.openstreetmap.org" } } ] }
-            """
-        let found = try XCTUnwrap(JSONDecoder().decode(SwiftPages.Drawn.self, from: Data(answer.utf8)).report.issues)
-        XCTAssertEqual(found.count, 2)
-        XCTAssertEqual(found[0].code, "overflow")
-        XCTAssertEqual(found[0].needsPermission, nil)
-        XCTAssertEqual(found[1].needsPermission, true, "a finding that waits for the user's permission says so")
-    }
-
     func testAReportWithoutAPageHasItsRows() {
         let report = BookReport(CheckReport(state: "ready", issues: [
             finding("empty-box", "error", message: "A box holds nothing.", at: [("Pages 4–5", 12)]),

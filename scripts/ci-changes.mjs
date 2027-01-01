@@ -4,10 +4,11 @@
 // The native app's Swift package (`mac/ImageFlow.xctestplan`): its libraries hold a user's book, so every change
 // to them is tested before it merges. Outside `mac/` its tests read the installed esbuild. The same suite tests the helper that agents start
 // (`mac/AgentHelper`, a package of its own that builds on this one). scripts/mac-suites.mjs has its steps and this file decides it.
-// It also compiles the app (mac/build.sh), so what that reads counts as well,
+// It also compiles the app (mac/build.sh), so what that reads counts as well: its pages (mac/web), and the scripts that say what the app is called, which version it has and
+// what its pages and the app say to each other,
 // and builds the portable modules for iPadOS (mac/check-ios.mjs), so a change to that check runs it.
-const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key|check-ios)\.mjs|web\/build\.mjs|Info\.plist|ImageFlow\.xctestplan)$/, /^mac\/(?:Config|entitlements|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^package-lock\.json$/,
-  /^scripts\/(?:ci-changes|local-mac-tests|mac-suites)\.mjs$/];
+const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key|check-ios)\.mjs|Info\.plist|ImageFlow\.xctestplan)$/, /^mac\/(?:Config|entitlements|web|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^package-lock\.json$/,
+  /^scripts\/(?:ci-changes|local-mac-tests|mac-suites|mac-identity|generate-version|generate-page-protocol|page-protocol-swift|released-templates|template-hash)\.mjs$/];
 
 export function swiftRelevant(files) {
   return files.length === 0 || files.some((file) => swiftFiles.some((pattern) => pattern.test(file)));

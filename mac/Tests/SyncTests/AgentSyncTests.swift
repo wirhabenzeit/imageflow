@@ -101,7 +101,7 @@ final class AgentSyncTests: ScheduleTestCase {
         await eventually("the conflict is known") { await self.pass(10, self.app); return await self.state() == "diverged" }
         let said = await tool.noticeForWrite(), notice = try XCTUnwrap(said)
         XCTAssertTrue(notice.hasPrefix("This book has conflicting edits on two Macs, so it does not sync by itself. Call resolve_sync_conflicts"), notice)
-        let written = AgentValue(.record(AgentFailure.record([("state", .text("ready"))]))), failed = AgentValue(.record(AgentFailure.record([("state", .text("error"))])))
+        let written = AgentValue(.record(Record(["state": .text("ready")]))), failed = AgentValue(.record(Record(["state": .text("error")])))
         let untold = await tool.told(notice, in: failed, to: agent)
         XCTAssertNil(field("sync", of: untold))
         let answer = await tool.told(notice, in: written, to: agent), sync = field("sync", of: answer)?.record

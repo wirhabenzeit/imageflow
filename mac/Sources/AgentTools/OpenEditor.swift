@@ -1,4 +1,5 @@
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// What the window of a book says when an agent wants to edit it.
@@ -29,7 +30,7 @@ public struct OpenEditor: Equatable, Sendable {
         let meanwhile = keepsBook ? "Nothing can be saved while it is open."
             : "Changes that leave \(kept) and book-wide settings alone (no title, format, document parameters, photo metadata, or inserting, moving or removing spreads) can be saved meanwhile."
         let fields: [(String, String?)] = [("label", label), ("spread", spread), ("page", page), ("field", field)]
-        let editor = AgentFailure.record(fields.compactMap { key, value in value.map { (ExactString(key), Value.text(ExactString($0))) } })
+        let editor = Record.of(fields.compactMap { key, value in value.map { (ExactString(key), Value.text(ExactString($0))) } })
         return AgentFailure("EDIT_IN_PROGRESS", "Finish editing in ImageFlow (\(label)\(place)), then retry. No changes were made. " + meanwhile, ["activeEditor": AgentValue(.record(editor))])
     }
 

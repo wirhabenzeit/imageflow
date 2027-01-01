@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// What ImageFlow ships for agents that write templates: the reference topics, the examples, and what this version can do. The files are those of the agent skill,

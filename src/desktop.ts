@@ -11,7 +11,7 @@ import type { CoverFormat, CoverResolution } from './cover';
 // Declares `window.imageflowPreview`.
 import type {} from './preview';
 
-// The native app answers its pages at addresses of their own (mac/README.md, "Pages of an open book"): `PageOrigins.https`, or `PageOrigins.app` in WebKit, which gives an app no `https`
+// The native app answers its pages at addresses of their own (docs/development/native/pages-and-editor.md, "Pages of an open book"): `PageOrigins.https`, or `PageOrigins.app` in WebKit, which gives an app no `https`
 // to answer. The viewer has its own (viewer/desktop-shim.ts), and a test in Node has no location.
 const at = (globalThis as { location?: { protocol: string; hostname: string } }).location;
 const nativeOrigins = [{ editor: 'https://editor', render: 'https://render' }, { editor: 'imageflow-editor://editor', render: 'imageflow-render://render' }];
@@ -241,7 +241,6 @@ export type Issue = {
   // or the note a message adds, and, for an original that is elsewhere, where (#308).
   sourceKind?: import('./source-locations').SourceKind; state?: import('./source-locations').SourceState; problem?: string; away?: import('./source-locations').SourceAway;
 };
-export const issueText = ({ message, where, page }: Issue) => [where, page ? page + ' page' : undefined, message].filter(Boolean).join(' · ');
 export type RenderStatus = {
   state: 'ready'; template: TemplateInfo; pages: number;
   units: { side: PrintSide; spread: string; where: string }[];
@@ -281,8 +280,6 @@ declare global {
     // Set by the native app's `view=declarations` page once the template has loaded: the template's
     // default format, whichever format the book is in.
     imageflowDefaultFormat?: string;
-    /** The Book check's findings of this render, once it has a status (view=check). */
-    imageflowCheckReport?: (found?: readonly import('./check-panel').PanelIssue[], cover?: import('./check-report').CoverStatus) => Promise<(import('./check-report').CheckReport & { panel: import('./check-panel').CheckPanelRow[] }) | undefined>;
     imageflowPreparePrint?: () => Promise<import('./print-plan').PrintPlan>;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
     // is, and how many failed once all are done. The native app's sheet previews ask it, and by a

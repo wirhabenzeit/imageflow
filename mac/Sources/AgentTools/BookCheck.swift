@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// One check of a book (`checkProject` of desktop/check.ts, and `check_book` in desktop/authoring-service.ts): which pages the window draws, and what that means. A report is
@@ -132,8 +133,7 @@ actor BookCheck {
         if !failure.declarations.isEmpty { return RenderFindings.declarations(failure.declarations) }
         let map = failure.layouts.isEmpty && failure.stack == nil ? nil : own?.sourceMap.flatMap(SourceMapResolver.init)
         if !failure.layouts.isEmpty { return RenderFindings.layoutFailures(failure.layouts, map) }
-        return [.record(Record(["code": .string(failure.code), "stage": .text(failure.isOfPreview ? "preview" : "render"), "severity": .text("error"), "message": .string(failure.message),
-                                "location": map?.place(in: failure.stack).map { .record($0.location) }]))]
+        return [RenderFindings.failure(failure.message, code: failure.code, stage: failure.isOfPreview ? "preview" : "render", stack: failure.stack, map)]
     }
     /// `spreadByPrefix`: the spread an ID names: itself, or the only one that starts with it, at least six characters long.
     private static func spread(_ id: ExactString, among ids: [ExactString]) throws -> ExactString {

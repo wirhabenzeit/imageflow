@@ -3,7 +3,6 @@
 #import "Bridge.h"
 
 #import <AppKit/AppKit.h>
-#import <objc/message.h>
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 #import <IOSurface/IOSurface.h>
@@ -1872,13 +1871,6 @@ void IFStopCEF(void) {
     gCEFShutDown = true;
     IFRemoveTempCache();
   }
-}
-
-void IFInvokeBoolDelegateCallback(id _Nullable delegate, SEL _Nullable selector, id sender, BOOL result, void * _Nullable contextInfo) {
-  if (!delegate || !selector || ![delegate respondsToSelector:selector]) {
-    return;
-  }
-  ((void (*)(id, SEL, id, BOOL, void *))objc_msgSend)(delegate, selector, sender, result, contextInfo);
 }
 
 }  // extern "C"

@@ -128,4 +128,21 @@ final class TurnsTests: BookTestCase {
         XCTAssertEqual(String(decoding: made.snapshot.project, as: UTF8.self), Self.project("Wanted"))
         await session.close()
     }
+
+    /// An edit may be open for hours, and syncs give up waiting for it again and again.
+    func testWhoGivesUpWaitingForOpenEditsLeavesNothing() async throws {
+        let edits = OpenEdits(), edit = try OpenEdit(edits)
+        for _ in 0..<3 {
+            do { try await edits.ended(by: .now + .milliseconds(5)); XCTFail("It is open.") } catch { XCTAssertEqual(error as? SyncRefusal, .heldBack) }
+        }
+        try await until("nobody waits") { edits.waiting == 0 }
+        let cancelled = Task { try await edits.ended() }, patient = Task { try await edits.ended() }
+        try await until("both wait") { edits.waiting == 2 }
+        cancelled.cancel()
+        do { try await cancelled.value; XCTFail("It was cancelled.") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(edits.waiting, 1)
+        edit.end()
+        try await patient.value
+        XCTAssertEqual(edits.waiting, 0)
+    }
 }

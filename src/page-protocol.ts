@@ -1,7 +1,7 @@
 // Every message between the editor page and the native Mac app that shows it, as one schema (#542). The app's Swift
 // types are generated from this file (`npm run generate:protocol`) and TypeScript infers its types from it, so a shape is
 // written here and nowhere else. How messages travel is src/page-channel.ts on the page's side and
-// mac/Sources/Protocol/PageChannel.swift on the app's; mac/README.md describes both.
+// mac/Sources/Protocol/PageChannel.swift on the app's; docs/development/native/pages-and-editor.md describes both.
 //
 // The app checks what the page sends against the generated types. The page takes what the app sends as it is: the app
 // is what it trusts. This file is not part of the page (only its types are), so the page carries no schema library.

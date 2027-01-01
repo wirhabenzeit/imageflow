@@ -107,4 +107,45 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(tools.tools.count, AgentTool.allCases.count)
         XCTAssertEqual(tools.served("list_projects"), "list_books")
     }
+
+    /// Nobody closes it: it ends with whoever had it, and the app hears of that.
+    func testALinkThatNobodyHasAnyMoreClosesItsConnection() async throws {
+        let place = try Place(self), clients = Box(0)
+        _ = try place.listener(self, onClients: { now in clients.change { $0 = now.count } })
+        var link: AgentLink? = AgentLink(connectionFile: place.file, version: "1", tools: ServedTools(contract))
+        weak let left = link
+        _ = try await link?.call("list_books", none, as: "Test")
+        XCTAssertEqual(clients.value, 1)
+        link = nil
+        try await eventually("it is gone") { left == nil }
+        try await eventually("the app has nobody") { clients.value == 0 }
+    }
+
+    /// The number of a closed socket is soon another file's: nothing that was still to be sent may go there.
+    func testNothingIsWrittenOnceTheSocketIsClosed() async throws {
+        @Sendable func pair() -> (Int32, Int32) {
+            var ends: [Int32] = [-1, -1]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+            for end in ends { UnixSocket.prepare(end) }
+            return (ends[0], ends[1])
+        }
+        for _ in 0..<200 {
+            let (own, other) = pair(), channel = LineChannel(own, longestLine: 1000, longestReply: 1 << 20, stall: 1), next = Box<(Int32, Int32)?>(nil)
+            channel.start(line: { _ in true }, broken: {}, closed: { let ends = pair(); next.change { $0 = ends } })
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 { group.addTask { for _ in 0..<50 { try? channel.send(Array("{}".utf8)) } } }
+                group.addTask { close(other) }
+            }
+            try await eventually("it is closed") { next.value != nil }
+            let (one, two) = try XCTUnwrap(next.value)
+            XCTAssertNoThrow(try channel.send(Array("{}".utf8)))
+            var byte: UInt8 = 0
+            for end in [one, two] {
+                _ = fcntl(end, F_SETFL, O_NONBLOCK)
+                XCTAssertEqual(read(end, &byte, 1), -1)
+            }
+            close(one)
+            close(two)
+        }
+    }
 }

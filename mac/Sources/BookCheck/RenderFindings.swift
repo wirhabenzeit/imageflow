@@ -1,19 +1,19 @@
 import ImageFlowBookCore
 
-/// What a check says of a book that a page has drawn, or could not draw (src/check-report.ts). Each finding is an `AuthoringDiagnostic`, as JSON.
-enum RenderFindings {
+/// What a check says of a book that a page has drawn, or could not draw. Each finding is an `AuthoringDiagnostic`, as JSON.
+package enum RenderFindings {
     enum Severity: String { case error, warning }
 
-    /// `issueDiagnostic`.
+    /// One finding of a page.
     static func finding(_ issue: Issue, _ severity: Severity) -> Value {
-        let location = AgentFailure.record((["spread", "cover", "box", "element", "page", "source", "parameter", "where"] as [ExactString]).compactMap { key in
+        let location = Record.of((["spread", "cover", "box", "element", "page", "source", "parameter", "where"] as [ExactString]).compactMap { key in
             issue[key].flatMap { $0 == .text("") ? nil : (key, $0) }
         })
         return .record(Record(["code": issue["code"] ?? .string("layout-" + severity.rawValue), "stage": .text("render"), "severity": .string(severity.rawValue), "message": issue["message"],
                                "location": location.isEmpty ? nil : .record(location), "details": issue.details.isEmpty ? nil : issue["details"], "suggestion": issue.fields.truthy("suggestion")]))
     }
 
-    /// `emptyBoxes`: empty photo boxes as one finding with their places, where there are several. It stays where the first of them was.
+    /// Empty photo boxes as one finding with their places, where there are several. It stays where the first of them was.
     static func joiningEmptyBoxes(_ findings: [Value]) -> [Value] {
         func isEmptyBox(_ finding: Value) -> Bool { finding.record?.string("code") == "photo-box-empty" }
         let empty = findings.filter(isEmptyBox)
@@ -24,7 +24,7 @@ enum RenderFindings {
         return findings.enumerated().compactMap { $0 == first ? .record(joined) : isEmptyBox($1) ? nil : $1 }
     }
 
-    /// `loadingPreviews`: placed photos that were drawn as empty frames because their previews are still being fetched.
+    /// Placed photos that were drawn as empty frames because their previews are still being fetched.
     static func loadingPreviews(in project: Record, sources: Record) -> [Value] {
         let pending = Set(sources.entries.filter { $0.key.text.starts(withBytesOf: "photo:") && $0.value.record?.truthy("pending") != nil }.compactMap { $0.value.record?["id"]?.text })
         if pending.isEmpty { return [] }
@@ -41,13 +41,25 @@ enum RenderFindings {
         let found = AwayNote.take(from: errors, warnings)
         return found.errors.map { finding($0, .error) } + joiningEmptyBoxes(found.warnings.map { finding($0, .warning) }) + found.notes.map(\.diagnostic)
     }
-    /// `renderDiagnostics`.
-    static func all(of status: Record, project: Record, sources: Record) -> [Value] {
+    /// Of a book that was drawn.
+    package static func all(of status: Record, project: Record, sources: Record) -> [Value] {
         all(Issue.all(status["errors"]), Issue.all(status["warnings"])) + loadingPreviews(in: project, sources: sources)
     }
 
-    /// `layoutFailureDiagnostics`: each layout that failed, with its spread and the line of the template that threw.
-    static func layoutFailures(_ failures: [Record], _ map: SourceMapResolver?) -> [Value] {
+    /// A book that could not be drawn: each layout that failed, or what is wrong with the template's declarations, or else the failure itself.
+    static func failures(of status: Record, _ map: SourceMapResolver?) -> [Value] {
+        let layouts = status.list("layoutFailures").compactMap(\.record), declared = status.list("declarationIssues").compactMap(\.record)
+        return !layouts.isEmpty ? layoutFailures(layouts, map) : !declared.isEmpty ? declarations(declared) : [failure(status.string("message") ?? "", stack: status.string("stack"), map)]
+    }
+    /// A failure that names no spread. Where no line of the template is in its stack, the fault is ImageFlow's own, and the place in its code is all there is to report.
+    package static func failure(_ message: String, code: String = "render-failed", stage: String = "render", stack: String?, _ map: SourceMapResolver?) -> Value {
+        let place = map?.place(in: stack), own = place == nil ? stack?.firstMatch(of: #/\/assets\/([A-Za-z0-9_.\-]+\.js:[0-9]+:[0-9]+)/#).map { String($0.output.1) } : nil
+        return .record(Record(["code": .string(code), "stage": .string(stage), "severity": .text("error"), "message": .string(message + (own.map { " (in ImageFlow itself, at \($0))" } ?? "")),
+                               "location": place.map { .record($0.location) }]))
+    }
+
+    /// Each layout that failed, with its spread and the line of the template that threw.
+    package static func layoutFailures(_ failures: [Record], _ map: SourceMapResolver?) -> [Value] {
         failures.map { failure in
             let place = map?.place(in: failure.string("stack"))
             var location = Record(["spread": failure["spread"], "page": failure.truthy("page")])
@@ -58,8 +70,8 @@ enum RenderFindings {
         }
     }
 
-    /// `declarationDiagnostics`.
-    static func declarations(_ issues: [Record]) -> [Value] {
+    /// What the template declares against its API.
+    package static func declarations(_ issues: [Record]) -> [Value] {
         issues.map { issue in
             let path = issue.string("path") ?? "", isID = path == "id"
             return .record(Record(["code": .string(isID ? "template-id-mismatch" : "template-declaration-invalid"), "stage": .text("template"), "severity": .text("error"),

@@ -1,8 +1,8 @@
 // The menu of the sheet that is open, as a right click or the menu key asks for it: the window's own commands for the
 // spread (New, Duplicate, Move, Swap, Delete), the layouts its place in the book offers, and Check This Spread, which
 // the app itself adds where its Book check found something there. The choice leaves the page as it came: the window
-// carries the spread commands out, and a layout goes to it as a choice of its Layouts panel would (mac/README.md,
-// "Menus of the page").
+// carries the spread commands out, and a layout goes to it as a choice of its Layouts panel would (docs/development/
+// native/documents-and-window.md, "Menus of the page").
 import { commandState, emptyMenuState } from '../../../src/commands';
 import type { BookMenuState, ContextMenuItem, ContextMenuResult, SpreadCommand, TemplateInfo } from '../../../src/desktop';
 import type { pageSequence } from '../../../src/format';

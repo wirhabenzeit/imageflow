@@ -1,4 +1,4 @@
-/// One problem of the book with every place it occurs at, as src/check-panel.ts makes it from the shared grouping (src/issue-groups.ts).
+/// One problem of the book with every place it occurs at, as `CheckPanel` (Sources/BookCheck) makes it.
 public struct BookCheckRow: Decodable, Equatable, Sendable {
     /// `info` is only good to know: it is listed last and counted nowhere.
     public enum Level: String, Decodable, Sendable { case error, warning, info }
@@ -38,7 +38,7 @@ public struct BookCheckRow: Decodable, Equatable, Sendable {
     public var title: String
     public var detail: String?, fix: String?
     public var messages: [String]
-    /// Why originals are elsewhere (src/away-originals.ts).
+    /// Why originals are elsewhere (`AwayNote` of Sources/BookCheck).
     public var away: String?
     /// The title of such a row when only one sheet's places are listed, by sheet.
     public var scoped: [String: String]?
@@ -73,7 +73,7 @@ extension BookCheckRow {
         }
     }
 
-    /// Rows of such findings, one per problem, worded as src/issue-groups.ts words a problem it has no text for.
+    /// Rows of such findings, one per problem, worded as `CheckText` (Sources/BookCheck) words a problem it has no text for.
     public static func grouped(_ findings: [Plain]) -> [BookCheckRow] {
         var rows: [BookCheckRow] = []
         for (number, finding) in findings.enumerated() {
