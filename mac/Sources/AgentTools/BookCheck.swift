@@ -4,7 +4,7 @@ import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
 
-/// One check of a book (`checkProject` of desktop/check.ts, and `check_book` in desktop/authoring-service.ts): which pages the window draws, and what that means. A report is
+/// One check of a book: which pages the window draws, and what that means. A report is
 /// an `AuthoringCheckResult`, as JSON.
 actor BookCheck {
     struct Call: Sendable {

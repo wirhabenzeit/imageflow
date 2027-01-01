@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the user allowed the template of a book (ADR 0006), read from `approvals.json`. Its form is that of desktop/source-access.ts: the member `trust:book` says that the user
+/// What the user allowed the template of a book (ADR 0006), read from `approvals.json`. The member `trust:book` says that the user
 /// trusts the book, `network:<site>` that its template has been allowed this site. Trust is the book's, not that of one version of its template.
 public struct TemplateTrust: Equatable, Sendable {
     private static let mark = "trust:book", network = "network:"
@@ -64,7 +64,7 @@ public struct TemplateSites: Equatable, Sendable {
     }
 }
 
-/// Which sites the template of an open book may reach, and when the user is asked, as `editorNetwork` of desktop/document-session.ts has it. It asks and writes nothing itself,
+/// Which sites the template of an open book may reach, and when the user is asked. It asks and writes nothing itself,
 /// and has something recorded only for a book that the user trusts. That a template is ImageFlow's own says nothing about the book: once it is changed, the book is one like any other.
 public struct TemplateGate: Equatable, Sendable {
     public struct Step: Equatable, Sendable {

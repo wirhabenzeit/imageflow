@@ -3,8 +3,8 @@ import { sheetPages } from '../../../src/format';
 import type { ResolvedFormat } from '../../../src/format';
 
 /**
- * The canvas guides of a sheet as parts of it, for the native app, which draws them over its own canvas: what `Guides`
- * of App.tsx and `CoverGuides.tsx` draw. A fold is a line: it has no width.
+ * The canvas guides of a sheet as parts of it, for the native app, which draws them over its own canvas.
+ * A fold is a line: it has no width.
  */
 export type CanvasGuide = { kind: 'trim' | 'safe' | 'fold' | 'avoid'; x: number; y: number; width: number; height: number };
 

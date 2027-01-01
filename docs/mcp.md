@@ -413,7 +413,6 @@ Layout findings use one envelope: `code`, `severity`, `stage`, `message`, an opt
 | `text-lang-invalid` | First box of the chain and its source; `path`. A warning: the text's `lang` header is not a BCP 47 language tag, so the text is set in the language of its box. |
 | `photo-resolution-low` | Photo box and source; `ppi`, `minimumPpi`, `boxWidthMm`, `boxHeightMm`. |
 | `photo-missing`, `photo-decode-failed` | Photo box and source. |
-| `photo-render-failed` | Photo box whose `render` callback threw; the message quotes the error. The other boxes of the spread render. |
 | `photo-preview-loading` | Placed photos whose previews a provider is still handing over, drawn as empty frames of their size; `details.photos`. A warning for all of them together: their resolution is not checked yet. |
 | `source-unavailable`, `project-input` | Originals that are elsewhere: one warning per reason, with its `occurrences` when any is placed (`source-unavailable`), and one `project-input` warning while none is (described under [Authoring workflow](#authoring-workflow)). |
 | `photo-box-empty` | A photo box with no photo, which prints nothing (a full-bleed one, a blank page); `box`. Several are one warning with their `occurrences` (`spread`, `page`, `box`, `where`), as for originals that are elsewhere. A cover check reports the cover's empty boxes under the same code. |

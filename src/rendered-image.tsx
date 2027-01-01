@@ -324,11 +324,11 @@ function boxSize(node: HTMLElement): [width: number, height: number] {
  * ready the box shows a quiet placeholder; a failure shows on the page and is a Book check error, so a missing
  * picture never becomes an incomplete print silently.
  */
-// `pictureModule`: the template file that places the picture, set by the bundle (desktop/picture-scopes.ts); not API.
+// `pictureModule`: the template file that places the picture, set by the bundle (mac/Sources/TemplateCompiler/HostModules.swift); not API.
 export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '', className, style, layoutPreview, standIn, pictureModule }:
   RenderedImageProps & { pictureModule?: string }) {
   const [standing, setStanding] = useState(false);
-  // Pictures are cached by their source file and its imports (picture-scopes.ts), so other template edits keep them.
+  // Pictures are cached by their source file and its imports (`pictureScopes`), so other template edits keep them.
   const scope = (pictureModule !== undefined ? settings.pictureScopes?.[pictureModule] : undefined) ?? settings.templateHash ?? '';
   const wrapper = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);

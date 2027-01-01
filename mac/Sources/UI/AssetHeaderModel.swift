@@ -4,12 +4,12 @@ import Observation
 
 // MARK: - View options
 
-/// The strip's View settings, the native counterpart of src/photo-view.ts's `PhotoView`. Persisted per book.
+/// The strip's View settings. Persisted per book.
 public struct AssetViewOptions: Codable, Equatable, Sendable {
     public enum PhotoSort: String, Codable, CaseIterable, Sendable { case capture, name, importOrder }
     public enum TextSort: String, Codable, CaseIterable, Sendable { case name, importOrder }
     public enum Grouping: String, Codable, Sendable { case none, day, gap }
-    /// What a photo has from its library, by the names that its provider declares (src/source-properties.ts).
+    /// What a photo has from its library, by the names that its provider declares.
     public enum Mark: String, Codable, CaseIterable, Sendable {
         case stars, flag, color, heart
         public var title: String { switch self { case .stars: "Show Stars"; case .flag: "Show Flags"; case .color: "Show Color Labels"; case .heart: "Show Favorites" } }
@@ -21,7 +21,7 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
     /// Minutes without a photo that start a new group while grouping by time gap (1…10080).
     public var gapMinutes = 120
     public var showCaptureTime = false
-    /// Whether the tiles carry a badge for where an asset comes from (photo-view.ts `showSource`).
+    /// Whether the tiles carry a badge for where an asset comes from.
     public var showSourceIndicators = true
     /// The marks that the tiles do not show.
     public var hiddenMarks: Set<Mark> = []

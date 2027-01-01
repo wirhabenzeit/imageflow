@@ -17,7 +17,7 @@ public protocol SyncedBook: Sendable {
     func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String
 }
 
-/// What this Mac last synced of a book: `lastSynced` of `sync.json` (`syncedSchema`, desktop/sync-pull.ts). The records are by photo id.
+/// What this Mac last synced of a book: `lastSynced` of `sync.json`. The records are by photo id.
 public struct SyncedRecord: Codable, Equatable, Sendable {
     public var commitId: String
     public var bookId: String?

@@ -29,7 +29,7 @@ public struct LiveSession: Sendable {
         return edit
     }
 
-    /// Takes over a state of the book that no command made (`ProjectSession.record`), as one step; nil when it is the same.
+    /// Takes over a state of the book that no command made, as one step; nil when it is the same.
     ///
     /// `changesSources`: the step is an import or takes sources out, so Undo and Redo change what the book lists. Without
     /// it, a source that came with the step stays listed when it is undone. Not `isUndoable`: where a source is was put

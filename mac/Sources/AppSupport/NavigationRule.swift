@@ -1,8 +1,7 @@
 import Foundation
 
 /// Where one of the app's web views may navigate. The book's template runs in these views, so only the app decides
-/// where the page itself goes: the rule Electron has for its windows (`will-frame-navigate` in
-/// desktop/document-session.ts, `will-navigate` and `will-redirect` on its render windows).
+/// where the page itself goes.
 ///
 /// - The top-level page may load the one URL the app sent the view to (`page`), and nothing else.
 /// - A frame inside it may load an empty document (`about:blank`, `about:srcdoc`), which keeps the origin of the

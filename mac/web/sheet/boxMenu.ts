@@ -1,4 +1,4 @@
-// The menu of a photo or text box of the sheet, as a right click asks for it (App.tsx, `canvasMenu`): what is done with
+// The menu of a photo or text box of the sheet, as a right click asks for it: what is done with
 // the box's content, which are edits of the page, and what is about its file or the book's panels, which the window
 // does (`hostWindow` of mac/web/page-menus.ts).
 import { showsInLightroom, showsInPhotos } from '../../../src/asset-menu';

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Says that an update is ready (src/UpdateNotice.tsx), over a corner of a window, until the user restarts the app or answers Later: then in no window any more.
+/// Says that an update is ready, over a corner of a window, until the user restarts the app or answers Later: then in no window any more.
 public struct UpdateNoticeView: View {
     private let state: UpdatesState
     public init(state: UpdatesState) { self.state = state }

@@ -1,4 +1,4 @@
-/// Everything that takes a while, as one share for the icon in the Dock (desktop/dock-progress.ts): what runs at the same time counts together, and a stage that cannot be counted keeps the last share.
+/// Everything that takes a while, as one share for the icon in the Dock: what runs at the same time counts together, and a stage that cannot be counted keeps the last share.
 public struct CombinedProgress: Equatable, Sendable {
     private var tasks: [String: (done: Int, total: Int)] = [:]
     public init() {}

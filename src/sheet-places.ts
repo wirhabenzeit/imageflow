@@ -1,7 +1,7 @@
 import type { SheetMetadata } from './book-geometry';
 import type { PageEvents } from './page-protocol';
 
-/** Where a drop on a sheet can land, as the native app is told: `locate` of App.tsx without a page. */
+/** Where a drop on a sheet can land, as the native app is told. */
 export function sheetPlaces({ spread, boxes, setTargets = [] }: SheetMetadata): PageEvents['places'] {
   const at = ({ page, x, y, width, height }: { page?: 'left' | 'right'; x: number; y: number; width: number; height: number }) => ({ ...(page ? { page } : {}), x, y, width, height });
   return { spread, places: [

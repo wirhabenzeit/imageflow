@@ -1,7 +1,6 @@
 import Foundation
 
-/// The previews of pictures whose original is not a file on this Mac, and the sync proxies: the very store of
-/// desktop/proxy-store.ts, `<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`, so that a user of the Electron app
+/// The previews of pictures whose original is not a file on this Mac, and the sync proxies (`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`), so that a user of the Electron app
 /// keeps every preview, and either app reads what the other wrote. It is a cache: what `prune` evicts comes again.
 ///
 /// A digest names a preview, it does not check one (`PictureDigest`): of a file photo it is the original's.
@@ -120,7 +119,7 @@ struct FileStamp: Equatable, Sendable {
         created = max(0, nanoseconds(info.st_birthtimespec))
     }
 
-    /// desktop/file-stamp.ts: without the device number, which a restart may change.
+    /// As the Electron app writes it: without the device number, which a restart may change.
     var text: String { "\(inode):\(size):\(modified):\(changed)" }
 }
 

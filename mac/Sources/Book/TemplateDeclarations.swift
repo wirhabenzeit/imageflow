@@ -3,7 +3,7 @@ import ImageFlowBookCore
 
 /// What a book's template declares, read in the template's **default** format, whatever format the book chose.
 ///
-/// The declarations (`TemplateInfo` of src/desktop.ts) name the format they are in, but not which one is the default. With those of the format the book chose, every
+/// The declarations (`TemplateInfo` of src/template-info.ts) name the format they are in, but not which one is the default. With those of the format the book chose, every
 /// state of the book without a choice of its own, such as the one Undo returns to, would be judged by the wrong format, and
 /// nothing would tell. So this type is all `SwiftBookRules` takes, and it is made only of an answer that says both.
 public struct DefaultFormatDeclarations: Sendable {

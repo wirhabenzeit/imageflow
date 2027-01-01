@@ -27,7 +27,7 @@ public struct BookCheckpoint: Sendable {
         (self.before, self.after) = ([before.project, before.photos].map(digest), [after.project, after.photos].map(digest))
     }
 
-    /// As `checkpointRecordSchema` of desktop/persistence.ts has them.
+    /// In the form in which the Electron app reads and writes them.
     static func lines(_ checkpoints: [BookCheckpoint]) throws -> [String] {
         let clock = ISO8601DateFormatter()
         clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageFlowConcurrency
 
-/// The two photos of the synthetic books in which layouts are tried (`fixtureAssets` of desktop/fixtures.ts): a graded sky over a ground, with a grid, so that a crop and
+/// The two photos of the synthetic books in which layouts are tried: a graded sky over a ground, with a grid, so that a crop and
 /// a distortion can be seen.
 public enum SyntheticPhotos {
     private static let photos = [(id: "fixture-photo-landscape", name: "landscape-3x2", width: 2400, height: 1600), (id: "fixture-photo-portrait", name: "portrait-2x3", width: 1600, height: 2400)]

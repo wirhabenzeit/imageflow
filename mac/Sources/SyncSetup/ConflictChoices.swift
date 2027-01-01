@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowSync
 
-/// What the user chooses while a divergence is on the screen (src/SyncConflictDialog.tsx): a side for each conflict, and whether this Mac's version is kept beside the book.
+/// What the user chooses while a divergence is on the screen: a side for each conflict, and whether this Mac's version is kept beside the book.
 public struct ConflictChoices: Sendable {
     public private(set) var divergence: SyncDivergence
     public private(set) var sides: [String: MergeSide]

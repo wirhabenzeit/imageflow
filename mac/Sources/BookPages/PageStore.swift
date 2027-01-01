@@ -2,8 +2,8 @@ import CryptoKit
 import Foundation
 import Synchronization
 
-/// What the pages keep of maps and other drawn pictures while the app runs, so that a page that comes with an edit never draws the same map again
-/// (desktop/preview-picture-cache.ts). All books share it. One picture is held once, however many names it has. Checks and exports never use it.
+/// What the pages keep of maps and other drawn pictures while the app runs, so that a page that comes with an edit never draws the same map again.
+/// All books share it. One picture is held once, however many names it has. Checks and exports never use it.
 public final class PageStore: Sendable {
     private struct Picture { let bytes: Data, type: String; var names: Int }
     private struct Entry { let hash: String; var used: UInt64; var owners: Set<String> }

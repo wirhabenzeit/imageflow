@@ -1,6 +1,6 @@
 import Foundation
 
-/// A file in a book's folder that the book does not use any more (`leftoverFiles` of desktop/leftover-files.ts). An import that is undone, and an asset that is removed, leave
+/// A file in a book's folder that the book does not use any more. An import that is undone, and an asset that is removed, leave
 /// their copies for Undo and Redo, and nothing takes them away once those are gone. They are only listed: what becomes of one is for the user to say.
 public struct UnusedFile: Identifiable, Equatable, Sendable {
     /// In the book's folder, as `photos/ph-….jpg`.

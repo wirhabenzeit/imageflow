@@ -3,8 +3,7 @@
 import Foundation
 import Synchronization
 
-/// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it: the pattern
-/// desktop/network-gate.ts reads, and matched as the page's security policy matches it.
+/// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it, and matched as the page's security policy matches it.
 public struct HiddenPageOrigin: Equatable, Sendable {
     /// "http" also allows https, as a policy source does.
     public let scheme: String
@@ -140,7 +139,7 @@ public enum HiddenPageProxy: Equatable, Sendable {
     static let nowhere = "127.0.0.1:9"
     /// The allowed origins are reached directly.
     case fixed(bypass: String)
-    /// The system sends one of them through a proxy of its own: a script, as Electron's (desktop/network-gate.ts).
+    /// The system sends one of them through a proxy of its own: a script.
     case script(String)
 
     /// `route` is how the system reaches an origin: "PROXY host:port" or "SOCKS5 host:port", or nil for directly. `served`: what the app itself serves, reached directly.
@@ -206,8 +205,8 @@ public final class HiddenPageRule: Sendable {
     private let scheme: String
     private let host: String
     private let appSchemes: Set<String>
-    /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do
-    /// (desktop/preview-picture-cache.ts). No other page sends anything.
+    /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do.
+    /// No other page sends anything.
     private let storesPictures: Bool
     /// The document the app sends the page to, and whether it has gone there.
     @MainActor private var destination: String

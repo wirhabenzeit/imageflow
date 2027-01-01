@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowConcurrency
 import Synchronization
 
-/// Syncs books that are not open: one whose window closed before its last version was sent, or that was changed without a window (desktop/sync-closed.ts).
+/// Syncs books that are not open: one whose window closed before its last version was sent, or that was changed without a window.
 ///
 /// There is no second way to a book's files: each is opened as a `BookSession` like any other, with its lock, and synced by a `SyncEngine`. So a book that is open anywhere is left to
 /// whoever has it. One book at a time, and each for a limited time; what is left then goes on with the next sync, here or when the book is opened.

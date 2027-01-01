@@ -114,7 +114,7 @@ extension ApplyBookChangesArguments: BookWrite {
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<ApplyBookChangesResult> {
         .edit(PreparedEdit(operations: edit, label: label, savedAs: nil, context: await facts(book, place.window), book: book, sources: nil, answer: { ApplyBookChangesResult($0, isDryRun: false) }))
     }
-    /// `ledgerReplay` of desktop/authoring-service.ts.
+    /// The answer to a request that was carried out before: what it did then, from the history of the book.
     func replay(_ save: SavedCheckpoints.Checkpoint, in book: BookSnapshot) -> ApplyBookChangesResult {
         let references = (save.mcp?["references"]?.record?.entries ?? []).compactMap { entry in entry.value.text.map { (entry.key.text, $0.text) } }
         return ApplyBookChangesResult(state: .ready, revision: nil, committed: .bool(true), dryRun: false, changes: save.texts("changes"), affectedSpreads: save.texts("affectedSpreads"),

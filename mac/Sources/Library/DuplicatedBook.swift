@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 
-/// What a duplicate has that the book has not (`saveDocumentCopy` of desktop/source-actions.ts).
+/// What a duplicate has that the book has not.
 public enum DuplicatedBook {
     /// A source that is not in the book's folder, with its original: a file to copy, or the contents of a text.
     public struct Original: Sendable {

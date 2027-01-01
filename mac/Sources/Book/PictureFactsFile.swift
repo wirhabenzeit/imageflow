@@ -7,7 +7,7 @@ import Foundation
 /// The bytes are the ones Electron writes: `{assets, version}` and what else was there, keys in order, indented by two spaces.
 package enum PictureFactsFile {
     package static let name = "assets-meta.json"
-    /// As in desktop/asset-facts.ts, which reads nothing larger and writes over no other version.
+    /// The Electron app reads nothing larger, and like this one writes over no other version.
     package static let maximumSize = 16 << 20
     static let version = 1
 

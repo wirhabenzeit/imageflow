@@ -6,7 +6,7 @@ import ImageFlowConcurrency
 import Synchronization
 
 /// Rebuilds a template's saved packages with the user's npm (`NpmInstaller`), the app's esbuild and its TypeScript: `rebuildTemplateDependencies` of the Electron
-/// app (desktop/dependency-install.ts and desktop/dependencies.ts), file for file. No code of a package runs.
+/// app, file for file. No code of a package runs.
 public struct NpmTemplatePackages: TemplatePackages {
     private let cache: URL
     private let compiler: EsbuildTemplateCompiler

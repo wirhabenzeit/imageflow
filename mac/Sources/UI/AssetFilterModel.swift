@@ -24,7 +24,7 @@ public enum AssetColorLabel: String, CaseIterable, Codable, Sendable {
     public var title: String { rawValue.capitalized }
 }
 
-/// The strip's filter, the native counterpart of src/photo-filter.ts's `PhotoFilter`: placement and source
+/// The strip's filter: placement and source
 /// for photos and texts alike, curation marks for photos.
 public struct AssetFilter: Equatable, Codable, Sendable {
     public enum Placement: String, Codable, CaseIterable, Sendable { case all, unused, placed }
@@ -77,7 +77,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         }
     }
 
-    /// In the Electron pills' order (photo-filter.ts `orderedSources`).
+    /// In the Electron pills' order.
     public static func orderedSources(_ sources: Set<SourceProvider>) -> [SourceProvider] { SourceProvider.allCases.filter(sources.contains) }
 
     /// A short description of what is in effect, for the Filter button's tooltip and accessibility value.
@@ -106,7 +106,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    /// One removable chip of the bar, the native counterpart of a photo-filter.ts `FilterChip`.
+    /// One removable chip of the bar.
     public struct Chip: Equatable, Identifiable, Sendable {
         public let key: String
         public var id: String { key }
@@ -120,7 +120,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         }
     }
 
-    /// The chips of this filter, in the popover's order (photo-filter.ts `filterChips`).
+    /// The chips of this filter, in the popover's order.
     public func chips(for kind: AssetKind) -> [Chip] {
         var chips: [Chip] = []
         func add(_ key: String, _ label: String, _ title: String, origins: [SourceProvider]? = nil, _ change: (inout AssetFilter) -> Void) {

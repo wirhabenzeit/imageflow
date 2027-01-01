@@ -28,7 +28,7 @@ public final class CopyTurn: Sendable {
     }
 }
 
-/// Copy into Book… (`collectSources` of desktop/source-actions.ts): originals that are outside the book are copied into its folder, and the book then has the copies. It is no step of Undo, as in
+/// Copy into Book…: originals that are outside the book are copied into its folder, and the book then has the copies. It is no step of Undo, as in
 /// the Electron app: the originals stay where they are, and Locate… can go back to one.
 extension BookEditing {
     /// Which of these originals cannot be read now, so that no copy of them is offered.

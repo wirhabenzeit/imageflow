@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Whether this copy of the app can be updated (desktop/update-environment.ts). Says why not, or nil.
+/// Whether this copy of the app can be updated. Says why not, or nil.
 public enum UpdateLocation {
     public static let moveToApplications = "Move ImageFlow to Applications, eject its disk image, and reopen it to receive updates."
     public static let unwritable = "ImageFlow cannot update in this read-only or restricted location. Move it to Applications or ~/Applications and reopen it, or ask an administrator for help."

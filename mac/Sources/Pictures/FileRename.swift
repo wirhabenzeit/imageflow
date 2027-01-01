@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowLocations
 
-/// Another name for a text or parameter file that is stored in a book, looked at before anything is changed (`renameSource` of desktop/source-actions.ts). The copy keeps the id in front
+/// Another name for a text or parameter file that is stored in a book, looked at before anything is changed. The copy keeps the id in front
 /// of its name, its folder and its extension.
 public struct FileRename: Equatable, Sendable {
     /// Relative to the book, as the book has them.

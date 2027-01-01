@@ -279,7 +279,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
             issues = [.init(code: "template-load-failed", stage: "template", severity: "error", message: fault.message,
                             suggestion: "Fix the code of template/index.tsx that runs when the template is loaded.")]
         case let fault as TemplateDeclarationFault:
-            // As the authoring check words them (desktop/check.ts).
+            // As the authoring check words them.
             issues = fault.issues.map { issue in
                 CheckFinding(code: issue.path == "id" ? "template-id-mismatch" : "template-declaration-invalid", stage: "template", severity: "error",
                              message: (issue.path.isEmpty ? "" : issue.path + ": ") + issue.message,

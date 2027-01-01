@@ -57,7 +57,7 @@ public struct AgentTypes: Sendable {
     public static func failed(_ code: String, _ message: String) -> AgentTypes {
         AgentTypes([AgentDiagnostic(code: code, stage: .template, severity: .error, message: message)], total: 1, files: [])
     }
-    /// The files of the template the check looks at (`readSources` of desktop/typecheck-worker.ts). JSON is left out: it is only looked at where it is imported.
+    /// The files of the template the check looks at. JSON is left out: it is only looked at where it is imported.
     /// `files`: others in it or beside them, by their path in the template.
     public static func sources(of book: BookSnapshot?, with files: some Sequence<String> = []) -> [String] {
         Set(book?.resources.keys.map { $0 } ?? []).union(files.map { "template/" + $0 }).filter { path in

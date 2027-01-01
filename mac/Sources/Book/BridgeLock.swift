@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Both take a lock of the kernel on `<books>/writers/<inode>-<birth>.lock` before anything else is done with a book that is
 /// opened for editing, and hold it until the book is closed. The bridge takes it with `/usr/bin/lockf`, which is `flock`, as
-/// here (desktop/shared-lock.ts, where the choice of the file and of its name is reasoned). The kernel drops it when the
+/// here. The kernel drops it when the
 /// process ends, however it ends.
 ///
 /// It is beside the lock of the state folder (`FileLock.writer`), not instead of it: that one is found only once it is clear

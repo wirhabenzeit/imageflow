@@ -1,6 +1,6 @@
 import Foundation
 
-/// Files that were chosen for a book, looked at before anything is changed (`importIntoProject` of desktop/project.ts): which it can take, which it has, and what
+/// Files that were chosen for a book, looked at before anything is changed: which it can take, which it has, and what
 /// each becomes in it.
 public struct FileImport: Equatable, Sendable {
     public struct File: Equatable, Sendable {
@@ -147,7 +147,7 @@ public struct FileImport: Equatable, Sendable {
         }
     }
 
-    /// That of Obsidian for a file in one of its vaults (desktop/providers/file-apps). Nothing in the folders above is listed.
+    /// That of Obsidian for a file in one of its vaults. Nothing in the folders above is listed.
     private static func dialect(of file: String) -> String? {
         var folder = (file as NSString).deletingLastPathComponent
         while true {

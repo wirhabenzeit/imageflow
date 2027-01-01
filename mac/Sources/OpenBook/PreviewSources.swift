@@ -35,7 +35,7 @@ extension SwiftPages: PreviewSource {
     }
 }
 
-/// What a check changes of the pages of a book (mac/checks/template-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
+/// What a check changes of the pages of a book (mac/Tests/AppTests): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
 /// for their workers, so that only the app's own filter is left to refuse something.
 public enum TestPages {
     /// Read once, as the app starts.

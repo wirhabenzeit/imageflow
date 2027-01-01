@@ -16,7 +16,7 @@ public struct PhotoMarks: Sendable {
     }
 }
 
-/// What a snapshot says of the photos of a book, made from what this Mac knows and from the snapshots it follows (`push` of desktop/sync-engine.ts).
+/// What a snapshot says of the photos of a book, made from what this Mac knows and from the snapshots it follows.
 public enum PushedFacts {
     /// The entries of `assets-meta.json` that are valid, by photo; none of a file that is damaged or of a newer version.
     public static func read(_ file: [UInt8]?) -> Record {

@@ -3,7 +3,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowPageChannel
 
-/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves (src/export-errors.ts).
+/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves.
 public enum ExportReport {
     /// The question names the first few errors; Book check lists them all.
     private static let mostErrors = 8

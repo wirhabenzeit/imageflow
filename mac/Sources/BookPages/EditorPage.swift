@@ -11,7 +11,7 @@ public final class EditorPage: Sendable {
         url.queryItems = [URLQueryItem(name: "spread", value: spread)]
         return url.string!
     }
-    /// `{ info }`: what the template declares, in the format of the book, as `TemplateInfo` of src/desktop.ts.
+    /// `{ info }`: what the template declares, in the format of the book, as `TemplateInfo` of src/template-info.ts.
     public typealias Template = @Sendable () async throws -> Data
 
     private let server: BookPageServer, scope: String, template: Template
@@ -49,7 +49,7 @@ public final class EditorPage: Sendable {
     }
     private static func failure(_ message: String) -> PageAnswer { json((try? JSONEncoder().encode(["error": message])) ?? Data("{}".utf8), status: 500) }
 
-    /// `editorPolicy` of desktop/csp.ts.
+    /// The content security policy of the editor's page: it runs no code but the app's.
     private static func policy(render: String) -> String {
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob: "
             + "\(render); frame-src \(render); frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

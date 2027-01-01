@@ -12,11 +12,11 @@ import { renderAt } from './origins';
 import { renderId } from './policy';
 
 /*
- * A synced book made ready for the app's renderer, as `loadProject`, `renderData` and `projectSummary` make an open
- * book ready (desktop/project.ts): the state blob's manifests, its texts and files from content blobs, its template
+ * A synced book made ready for the app's renderer, as the app makes an
+ * open book ready (mac/Sources/BookPages/PageBook.swift): the state blob's manifests, its texts and files from content blobs, its template
  * compiled in the page, and its photos drawn from their 1400 px previews. The result goes to the render origin's Cache
  * Storage through the bridge (bridge.ts), and its service worker (public/sw.js) serves it below /render/<id>/, as
- * desktop/main.ts serves imageflow://render/render/<id>/.
+ * the app serves imageflow://render/render/<id>/.
  */
 
 export type Store = {
@@ -159,9 +159,4 @@ export function packageBook(compiled: CompiledBook, network: string[] = []) {
     photoSizes: Object.fromEntries(Object.entries(photos).map(([photoId, { width, height }]) => [photoId, { width, height }])),
   };
   return { summary, entries, transfer, records: compiled.records };
-}
-
-/** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
-export async function prepareBook(bookId: string, state: State, store: Store, network: string[] = [], revision?: string) {
-  return packageBook(await compileBook(bookId, state, store, revision), network);
 }

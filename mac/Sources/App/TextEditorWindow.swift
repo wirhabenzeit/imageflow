@@ -4,7 +4,7 @@ import ImageFlowConcurrency
 import ImageFlowUI
 import SwiftUI
 
-/// The windows in which texts of one book are edited, each text in one (desktop/markdown-windows.ts).
+/// The windows in which texts of one book are edited, each text in one.
 @MainActor
 final class TextEditors {
     private weak var book: BookWindowController?

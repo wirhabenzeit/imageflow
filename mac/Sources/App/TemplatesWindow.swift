@@ -5,7 +5,7 @@ import ImageFlowUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Templates (src/TemplateSettings.tsx): the library that new books are made from.
+/// Templates: the library that new books are made from.
 @MainActor
 final class TemplatesWindow: NSWindowController {
     let state = TemplatesState()

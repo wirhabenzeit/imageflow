@@ -3026,7 +3026,7 @@ export async function startRender(root: HTMLElement) {
           // The host's On-this-spread list selects a box or element (the native Inspector): the frame only
           // names where it is drawn, in its own viewport's CSS pixels, and the app's own click handling opens
           // the editor. A point inside the node wins that nothing the app would open instead covers it — a
-          // node declared later (drawn on top, App.tsx locate's findLast), or a marked node that is not the
+          // node declared later (drawn on top), or a marked node that is not the
           // box's own (an inline text over a photo opens the text editor first, exactly as a real click there
           // would); own nodes (their edits or owner name this box) let the click through to it.
           const request = Number(data.request);

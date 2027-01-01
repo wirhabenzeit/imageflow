@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-// The contract of a library that holds pictures of a book, as desktop/source-provider.ts states it: a provider answers
+// The contract of a library that holds pictures of a book (docs/decisions/0011-lightroom-classic.md): a provider answers
 // for the state, pixels and changes of its pictures and keeps nothing for the book. What the book stored is handed back
 // with each reference. Files (in the book or linked) are not providers here: `BookFileSources` reads them.
 

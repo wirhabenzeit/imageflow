@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Reads and writes the Markdown files that the text editor edits outside the book (desktop/markdown-file.ts).
+/// Reads and writes the Markdown files that the text editor edits outside the book.
 ///
 /// A linked original is written **in place**, and not replaced as the book's own files are: it keeps its inode, permissions, extended attributes (Finder tags), creation date and hard links. That
 /// cannot be done in one step, so what is to be written is recorded in the book's state first, with what was there. If the app ends in the middle, `recover` finishes it when the book is opened again,

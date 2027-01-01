@@ -179,8 +179,7 @@ public actor SwiftBookRules: BookRules {
         return known.compactMapValues { $0 }
     }
 
-    /// The files of a step whose book moved on since, as `ProjectSession.undo` of desktop/project-session.ts puts them
-    /// together: photos, texts and files listed since stay listed, and all are where they are now. What the step itself took
+    /// The files of a step whose book moved on since are put together from both: photos, texts and files listed since stay listed, and all are where they are now. What the step itself took
     /// out of the book goes again when it is repeated. What it added goes when it is taken back only if the step says so
     /// (`BookStep.takesSourcesBack`). Files are only written where the book lists a text (`textEdits`).
     public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {

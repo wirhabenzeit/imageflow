@@ -2,7 +2,7 @@ import ImageFlowAgents
 import ImageFlowBookCheck
 import ImageFlowBookCore
 
-/// The findings that each agent was last given of a book, so that a reply lists only what is new since: `diagnosticsSince` of desktop/authoring-service.ts.
+/// The findings that each agent was last given of a book, so that a reply lists only what is new since.
 struct ReportedFindings {
     private var known: [(session: String, findings: Set<String>)] = []
     private static let maximumSessions = 64

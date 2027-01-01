@@ -10,7 +10,7 @@ public struct AgentFailure: Error, Equatable {
     public let details: AgentMap<Value>
     public init(_ code: String, _ message: String, _ details: AgentMap<Value> = [:]) { (self.code, self.message, self.details) = (code, message, details) }
 
-    /// `authoringErrorResult` of desktop/authoring-errors.ts.
+    /// As a tool answers it.
     public var result: Value { Value.record(Record([("state", .text("error")), ("error", error)])) }
     var error: Value { .record(Record(details.entries.map { ($0.key, $0.value) } + [("code", .string(code)), ("message", .string(message))])) }
 
@@ -35,7 +35,7 @@ public struct TemplateFault: Sendable {
     public let diagnostics: [AgentDiagnostic]
     public init(isCompileError: Bool, _ diagnostics: [AgentDiagnostic]) { (self.isCompileError, self.diagnostics) = (isCompileError, diagnostics) }
 
-    /// `unplannable` of desktop/authoring-service.ts.
+    /// As the agent that asked for the change is told.
     var failure: AgentFailure {
         var reason = "."
         if let first = diagnostics.first(where: { $0.severity == .error }) {

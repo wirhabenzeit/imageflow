@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 
-/// Makes a book of this Mac of one that is only on the remote (`cloneFromRemote` of desktop/sync-engine.ts). It is a synced book from its first moment: opened, it goes on where
+/// Makes a book of this Mac of one that is only on the remote. It is a synced book from its first moment: opened, it goes on where
 /// the remote is. Its originals stay there until they are asked for (`SyncEngine.fetchOriginals`).
 ///
 /// `SyncRemote.library` lists the books, with `cover(of:)` and `mac(of:)`.

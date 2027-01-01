@@ -1,5 +1,5 @@
 // The first script of the page that presents a book in the native app (mac/Sources/App/BookPresentation.swift): it brings the message channel to the app,
-// and defines `window.imageflow` (`PresentationHost` of src/desktop.ts) for src/PresentationWindow.tsx and src/Presentation.tsx: the book, read from the app
+// and defines `window.imageflow` (`PresentationHost` of src/page-hosts.ts) for src/PresentationWindow.tsx and src/Presentation.tsx: the book, read from the app
 // at addresses of the page's own, and news of it. Nothing here changes the book.
 import type { ProjectSummary } from '../../src/book-summary';
 import type { PresentationHost } from '../../src/page-hosts';

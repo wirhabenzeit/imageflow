@@ -5,7 +5,7 @@ import ImageFlowBook
 /// What a template says of itself when it is loaded, in its default format.
 public struct DeclaredTemplate: Sendable {
     public let template: Template
-    /// `TemplateInfo` of src/desktop.ts as it was reported.
+    /// `TemplateInfo` of src/template-info.ts as it was reported.
     let info: Record
 
     /// Reads the answer of `DeclarationsPage`. Throws what is wrong with the template.

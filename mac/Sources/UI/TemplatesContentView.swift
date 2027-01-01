@@ -2,7 +2,7 @@ import ImageFlowLibrary
 import Observation
 import SwiftUI
 
-/// The template library as its window shows it (src/TemplateSettings.tsx).
+/// The template library as its window shows it.
 @MainActor @Observable
 public final class TemplatesState {
     /// nil while they are read for the first time.

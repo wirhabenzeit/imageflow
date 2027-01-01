@@ -1,7 +1,7 @@
 #if os(macOS)
 import Foundation
 
-/// The apps ImageFlow can add itself to, by their names in src/desktop.ts (`McpClientTarget`).
+/// The apps ImageFlow can add itself to.
 public enum AgentApp: String, CaseIterable, Sendable {
     case claude, codex, claudeCode = "claude-code", opencode, pi, antigravity
 
@@ -48,7 +48,7 @@ public struct AgentAppFailure: LocalizedError, Equatable {
     init(_ text: String) { errorDescription = text }
 }
 
-/// Adds ImageFlow to agent apps through their own programs, and reads from their own files whether they have it, as desktop/mcp-setup.ts does. It writes none of these files itself.
+/// Adds ImageFlow to agent apps through their own programs, and reads from their own files whether they have it. It writes none of these files itself.
 public struct AgentApps: Sendable {
     /// The user's folder, `~/Library/Application Support` and the folders of apps. Tests have others.
     let home: URL, appData: URL

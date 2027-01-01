@@ -2,7 +2,7 @@
 import Foundation
 import ImageFlowBookCore
 
-/// The type declarations of installed packages, as `vendor/types/` keeps them (`vendorTypes` in desktop/dependencies.ts). TypeScript itself says which file an import
+/// The type declarations of installed packages, as `vendor/types/` keeps them. TypeScript itself says which file an import
 /// means and which files that one reaches: its command line program, which here reads the installed packages and nothing else, and writes nothing.
 struct PackageTypes: Sendable {
     let executable: URL
@@ -129,7 +129,7 @@ struct PackageTypes: Sendable {
     }
 }
 
-/// `tsconfig.json` of a template, which only code editors read, with the saved declarations in it (`updateTsconfig` in desktop/dependencies.ts).
+/// `tsconfig.json` of a template, which only code editors read, with the saved declarations in it.
 enum EditorConfiguration {
     /// Nil for a template without one, or with one that is not plain JSON.
     static func updated(_ template: URL, _ entries: [String: String], hasGlobals: Bool) -> Data? {

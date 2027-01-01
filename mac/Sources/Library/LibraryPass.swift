@@ -60,7 +60,7 @@ struct LibrarySyncMemory: Sendable {
     var hasJoined = false
 }
 
-/// One reconciliation of the library with a remote: `syncTemplateLibrary` of desktop/template-library-sync.ts, over the same records.
+/// One reconciliation of the library with a remote, over the same records.
 ///
 /// First it sends what has changed here since the change that this Mac and the remote last had in common, then it takes in what the remote has. Of changes that two Macs made after the same one, the one that was stored last
 /// holds on every Mac. That says nothing where this Mac has not seen the change of the other one: its own may be much older, and is only stored now. So the higher version holds then, and nothing is removed that was not seen.

@@ -1,8 +1,7 @@
 import Foundation
 
 /// What each import of a template means: a file of the template, a package saved in `vendor/`, or a module the app gives.
-/// Nothing else can be reached. The rules are those of `bundleTemplate` (desktop/project.ts), and for the files behind a
-/// relative path those of esbuild, which looks them up on the disk there.
+/// Nothing else can be reached. The files behind a relative path are looked for as esbuild does on a disk.
 struct TemplateResolver: Sendable {
     /// Where the template is for the compiler. Not a folder that exists: every file is handed over.
     static let root = "/imageflow-book/template"

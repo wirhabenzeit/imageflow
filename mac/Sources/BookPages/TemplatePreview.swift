@@ -3,7 +3,7 @@ import ImageFlowBookCore
 import ImageFlowPictures
 import ImageIO
 
-/// The picture that a template shows of itself, as the Book check asks about it (`readTemplatePreview` of desktop/template-preview-file.ts): how large it is, or
+/// The picture that a template shows of itself, as the Book check asks about it: how large it is, or
 /// why the library would not show it.
 enum TemplatePreview {
     private static let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"]

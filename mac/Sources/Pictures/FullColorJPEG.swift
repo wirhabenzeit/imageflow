@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Writes a JPEG with the colours at full resolution (4:4:4), which ImageIO does not do at any quality and has no option for: it halves them both ways, so that a thin
-/// red line on blue gets blurred edges in print. The quality is that of libjpeg's scale, which the Electron app's print has (desktop/photos.ts): the tables of the
+/// red line on blue gets blurred edges in print. The quality is that of libjpeg's scale, which the Electron app's print has: the tables of the
 /// standard's annex K, scaled as libjpeg does, and its fixed codes, which make a file 1 to 2 % longer than codes of its own would.
 ///
 /// Each row of blocks is coded by itself, on all cores, and ends with a restart marker.

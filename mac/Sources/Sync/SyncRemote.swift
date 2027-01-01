@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowConcurrency
 
-/// The storage that books sync through, over any `SyncStore`: `StoreRemote` of desktop/sync-remote.ts, with the layout of
+/// The storage that books sync through, over any `SyncStore`, with the layout of
 /// docs/decisions/0012-sync-backend-and-library.md, section 4. Commits and blobs are immutable, each book under its own prefix, and the heads are
 /// derived from the commits (`tips`), so two Macs that push at once make two tips instead of a torn head file.
 ///

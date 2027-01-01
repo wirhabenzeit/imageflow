@@ -1,4 +1,4 @@
-// The app's render server (desktop/main.ts `serve`) in the browser, on the render origin: answers what a render frame
+// The app's render server in the browser, on the render origin: answers what a render frame
 // asks for below /render/<id>/ from what the viewer sent the bridge (bridge.ts) to put in Cache Storage, and asks the
 // bridges for previews not fetched yet. Everything else goes to the network: the scripts, and the frame's own page at
 // /render/<id>, which the Worker serves with its Content Security Policy (worker.ts). That policy cannot come from

@@ -8,7 +8,7 @@ public struct UnreachableOriginal: Equatable, Sendable {
     public let key: String, name: String, place: Place
 }
 
-/// What Copy into Book is about to copy (`collectSources` of desktop/source-actions.ts): the originals of sources that are not in the book's folder.
+/// What Copy into Book is about to copy: the originals of sources that are not in the book's folder.
 public struct BookCopies: Sendable {
     public struct Item: Sendable {
         public let kind: FileSource.Kind, id: String

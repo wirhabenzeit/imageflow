@@ -1,6 +1,6 @@
 import Foundation
 
-/// The keys of a book as this Mac last saw them, with the token to ask for what changed since (desktop/sync-key-index.ts).
+/// The keys of a book as this Mac last saw them, with the token to ask for what changed since.
 public struct KeyIndex: Equatable, Sendable {
     public var token: Data
     public var entries: [String: StoreObject]

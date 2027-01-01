@@ -131,7 +131,7 @@ export const appAsks = {
   /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
    * (mac/web/sheet/canvasGuides.ts). Sent when it changes. */
   canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
-  /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
+  /** One of `spreadCommands` (src/commands.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
   /** A layout chosen on the page for this spread, or for one of its pages, as a choice of the window's Layouts panel: the app works out what it changes.
@@ -185,7 +185,7 @@ export const pageAsks = {
   selectPage: asks({ spread: string, page }, done),
   /** Outlines the box of the Book check finding that is looked at, on its sheet (the cover is `.cover`); without one, nothing any more. */
   showFinding: asks({ spread: string.optional(), box: string.optional(), page: page.optional() }, done),
-  /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
+  /** Of the page of a presentation: one of the zoom commands of the View menu (src/commands.ts), whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;
 

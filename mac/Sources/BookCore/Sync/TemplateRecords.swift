@@ -1,6 +1,6 @@
 import Foundation
 
-// The template library of the user in a remote, beside the books (src/template-library-sync.ts, and section 6 of docs/decisions/0012). Nothing there is ever replaced: a change is a record of its own, and a template an archive
+// The template library of the user in a remote, beside the books (docs/decisions/0012-sync-backend-and-library.md, section 6). Nothing there is ever replaced: a change is a record of its own, and a template an archive
 // that is named by its digest.
 
 /// One change of a template: another version, or its removal. It is stored once under `key` and never changed.

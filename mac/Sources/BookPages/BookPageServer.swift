@@ -36,7 +36,7 @@ public struct PageOrigins: Equatable, Sendable {
 }
 
 /// Answers every request of the pages that show books: the built app, a book's data, its photos and its template, and the drawn pictures they keep. Nothing listens
-/// on a port: the browser asks the app for `https://render/…` (`PageOrigins`), and the app asks here. The addresses are those of the render server in desktop/project.ts.
+/// on a port: the browser asks the app for `https://render/…` (`PageOrigins`), and the app asks here.
 public final class BookPageServer: Sendable {
     public struct Upload: Sendable {
         public let type: String, body: Data

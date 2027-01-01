@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowPictures
 
-/// How the photos, texts and parameter files of a book are, as its pages are told (`sources`, `texts` and `files` of desktop/project.ts).
+/// How the photos, texts and parameter files of a book are, as its pages are told.
 struct PageSources {
     private(set) var statuses: [(String, Value)] = [], texts: [(String, Value)] = [], files: [(String, Value)] = []
 
@@ -92,7 +92,7 @@ struct PageSources {
             if let text { texts.append((source.id, .string(text))) }
             return
         }
-        // `extname` and `fileName` of desktop/project.ts.
+        // A file that is stored in the book has its ID before its name, which the user does not see.
         let name = path.split(separator: "/").last.map(String.init) ?? path, dot = name.lastIndex(of: ".").flatMap { $0 > name.startIndex ? $0 : nil }
         let prefix = name.range(of: "^fl-[0-9a-f-]{12}-", options: .regularExpression)
         var file: [(String, Value)] = [("name", .string(prefix.map { String(name[$0.upperBound...]) } ?? name)), ("extension", .string(dot.map { name[$0...].lowercased() } ?? ""))]

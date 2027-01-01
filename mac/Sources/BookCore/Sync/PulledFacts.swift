@@ -1,4 +1,4 @@
-/// What becomes of a book's `assets-meta.json` with a pull (`mergePulledFacts` and `readAssetFacts` of desktop/).
+/// What becomes of a book's `assets-meta.json` with a pull.
 public enum PulledFacts {
     /// By photo, of those in `photos` and of those the file has now; nil for a fact that goes. The fact of a photo whose original changed here (`keepLocal`) stays.
     /// Else the snapshot's counts, with the time of this Mac's where that knows the time zone better.

@@ -4,7 +4,7 @@ import ImageFlowBookCore
 /// A store held in memory: for tests, and the reference for what a store has to do.
 public actor MemoryStore: SyncStore {
     public enum Kind: Sendable {
-        /// The one of desktop/sync-store.ts: it copies, and has no change feed.
+        /// It copies, and has no change feed.
         case plain
         /// With what `SyncRemote` meets over iCloud: a change feed and batches, and no copies.
         case likeCloudKit

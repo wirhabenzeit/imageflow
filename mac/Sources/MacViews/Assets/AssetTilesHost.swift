@@ -116,7 +116,7 @@ extension AssetDragItem {
 enum AssetAppIcons {
     /// Of the apps that photos come from, where they are on this Mac, asked for once.
     static let images: [AssetSource: CGImage] = {
-        // Lightroom Classic where its installer puts it, as desktop/main.ts looks for it.
+        // Lightroom Classic where its installer puts it.
         let apps = [(AssetSource.lightroom, "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app"), (.photos, "/System/Applications/Photos.app")]
         return Dictionary(uniqueKeysWithValues: apps.compactMap { source, path in
             guard FileManager.default.fileExists(atPath: path) else { return nil }

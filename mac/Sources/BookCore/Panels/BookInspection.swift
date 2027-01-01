@@ -1,4 +1,4 @@
-/// What a saved book holds, as `inspect_book` lists it (desktop/authoring-service.ts): its spreads, its cover, and its sources with the pages that show them.
+/// What a saved book holds, as `inspect_book` lists it: its spreads, its cover, and its sources with the pages that show them.
 public struct BookInspection: Sendable {
     private let book: LiveBook
     /// Without the template (one that does not load) neither layouts nor page numbers are known.

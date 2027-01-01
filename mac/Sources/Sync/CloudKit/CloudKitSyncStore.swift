@@ -3,7 +3,7 @@ import ImageFlowConcurrency
 import ImageFlowSync
 import Synchronization
 
-/// The store over the user's private iCloud database: `CloudKitStore` of desktop/sync-store-cloudkit.ts, with the same zones, names and fields, as the
+/// The store over the user's private iCloud database, with the zones, names and fields of the Electron app, as the
 /// books in it that nobody has converted are still those of ImageFlow 1.1 (docs/decisions/0020-sync-format-3.md).
 ///
 /// | key | zone | record |
@@ -395,7 +395,7 @@ private struct Staged {
                 if bytes.count <= CloudKitSyncStore.inlineLimit { (value, size, file) = (.data(bytes), bytes.count, nil); return }
             }
             // Beside the source, where on APFS a clone takes no space, also for a book on another volume than the startup disk. Books ignore the name, and the Electron app
-            // sweeps such files after a crash (`uploadClonePrefix` of desktop/sync-store.ts). Where the folder cannot be written, in the temporary folder.
+            // sweeps such files after a crash. Where the folder cannot be written, in the temporary folder.
             var staging = source.deletingLastPathComponent().appendingPathComponent(".imageflow-upload-\(UUID().uuidString.lowercased()).tmp")
             var code = Self.clone(source, to: staging)
             if [EACCES, EPERM, EROFS].contains(code) {

@@ -11,7 +11,7 @@ public enum WindowState: Sendable {
     case editing(OpenEditor)
 }
 
-/// Where the user is in the middle of an edit: `ActiveBookEditor` of src/desktop.ts.
+/// Where the user is in the middle of an edit.
 public struct OpenEditor: Equatable, Sendable {
     public let label: String
     /// The spread or the cover (`.cover`), and which of its pages; nil for an editor that is about no sheet, or no known one.
@@ -23,7 +23,7 @@ public struct OpenEditor: Equatable, Sendable {
     private var keepsBook: Bool { spread == nil || label == "crop editor" }
     private var isOnCover: Bool { spread == EditFootprint.cover }
 
-    /// `agentLease` of desktop/document-session.ts.
+    /// Why an agent has to wait with its change.
     var failure: AgentFailure {
         var place = field.map { " for " + $0 } ?? ""
         if isOnCover { place += " on the cover" } else if let spread { place += " on spread " + spread + (page.map { " (\($0) page)" } ?? "") }

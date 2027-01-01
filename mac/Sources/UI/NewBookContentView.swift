@@ -2,7 +2,7 @@ import ImageFlowLibrary
 import Observation
 import SwiftUI
 
-/// What New Book offers and what is chosen there (src/StarterPicker.tsx).
+/// What New Book offers and what is chosen there.
 @MainActor @Observable
 public final class NewBookState {
     public struct Group: Identifiable, Equatable { public let title: String, templates: [LibraryTemplate]; public var id: String { title } }

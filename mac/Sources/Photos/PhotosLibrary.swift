@@ -3,10 +3,9 @@ import ImageFlowBookCore
 import Synchronization
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.
-// `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
-// desktop/native/photos.mm) and a fake for tests (Sources/PhotosFake) are interchangeable.
+// `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift) and a fake for tests (Sources/PhotosFake) are interchangeable.
 
-/// The access to the library, by the names of desktop/photos-library.ts.
+/// The access to the library, by names.
 public enum PhotosAccess {
     /// Whether photos can be read: all of them, or those the user chose (`limited`, on an iPad only). A photo that was not chosen is one that the library does not have.
     public static func canRead(_ status: String) -> Bool { status == "authorized" || status == "limited" }
@@ -14,7 +13,7 @@ public enum PhotosAccess {
 
 /// What happened in the library, as a subscriber hears it, on any thread.
 public enum PhotosEvent: Equatable, Sendable {
-    /// The access to the library changed to this status (the names of desktop/photos-library.ts `PhotosAccess`).
+    /// The access to the library changed to this status (a name of `PhotosAccess`).
     case status(String)
     /// Tracked photos (their local identifiers) changed; `*` stands for all of them.
     case changed([String])
@@ -74,8 +73,7 @@ public struct PhotosImageResult: Equatable, Sendable {
     public init(width: Int, height: Int) { (self.width, self.height) = (width, height) }
 }
 
-/// The Photos library as the app needs it (the methods of `PhotosLibrary` in
-/// desktop/photos-library.ts that PhotoKit answers). Failures are `AppFailure`s whose `code` is `<domain>:<code>`
+/// The Photos library as the app needs it. Failures are `AppFailure`s whose `code` is `<domain>:<code>`
 /// of the NSError: `PHPhotosErrorDomain:3169` for a network error,
 /// `ImageFlowPhotos:3072` for a cancelled request, `ImageFlowPhotos:3311` without access; `underlying` is the network
 /// error an iCloud download failed with.

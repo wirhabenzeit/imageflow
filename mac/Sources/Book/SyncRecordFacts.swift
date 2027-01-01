@@ -1,7 +1,7 @@
 import Foundation
 
 extension StateFolder {
-    /// The record of the book's sync (`syncStateSchema`, desktop/sync-pull.ts).
+    /// The record of the book's sync.
     package struct Sync {
         /// A pull was begun and not finished: the book on disk is half one version and half another.
         package let unfinished: Bool

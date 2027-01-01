@@ -38,7 +38,7 @@ public struct LayoutTileSources: Equatable, Sendable {
 }
 
 extension LiveBook {
-    /// `layoutPreviewKey` (src/layout-preview.ts), the same bytes: two states of a book with the same key have the same
+    /// Two states of a book with the same key have the same
     /// tiles for this sheet. nil for a sheet the book does not have.
     ///
     /// A layout can read what the sheet holds, also in states that do not show, the document's parameters and files, and

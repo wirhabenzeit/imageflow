@@ -1,7 +1,7 @@
 import Foundation
 import ImageIO
 
-/// The picture that a template brings of itself (`preview` in defineTemplate): the rules of desktop/template-preview-file.ts for one that the library shows.
+/// The picture that a template brings of itself (`preview` in defineTemplate), as the library shows it.
 enum TemplatePicture {
     private static let types = ["png": "public.png", "jpg": "public.jpeg", "jpeg": "public.jpeg", "webp": "org.webmproject.webp"]
     private static let largest = 2 << 20

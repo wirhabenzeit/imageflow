@@ -33,7 +33,7 @@ public struct TemplateTypeReport: Codable, Equatable, Sendable {
     public init(problems: [Problem], total: Int? = nil) { (self.problems, self.total) = (problems, total ?? problems.count) }
 }
 
-/// Why there is no report. The words are those of desktop/typecheck.ts and its worker.
+/// Why there is no report.
 public enum TemplateTypeCheckFailure: Error, Equatable, Sendable, LocalizedError {
     /// The checker is not in this app, or cannot be started.
     case unavailable(String)

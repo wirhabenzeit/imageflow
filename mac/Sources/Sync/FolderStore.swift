@@ -1,6 +1,6 @@
 import Foundation
 
-/// The store over a plain folder: `FolderStore` of desktop/sync-store-folder.ts, and the same folder for both. For tests,
+/// The store over a plain folder. For tests,
 /// development and perhaps an external drive; not for a folder that a sync service manages.
 ///
 /// A key is a path below the root.

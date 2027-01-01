@@ -22,7 +22,7 @@ enum PicturePreview {
     }
 
     /// The bytes without the segments a renderer writes anew each time (EXIF, XMP, comments; not the colour profile), so
-    /// that two renders of the same pixels are equal. `strippedPreview` of desktop/provided-photos.ts, byte for byte.
+    /// that two renders of the same pixels are equal. The Electron app leaves the same bytes.
     static func stripped(_ data: Data) throws -> Data {
         let bytes = [UInt8](data)
         switch type(of: data) {

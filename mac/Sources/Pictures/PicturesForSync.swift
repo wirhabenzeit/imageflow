@@ -1,11 +1,11 @@
 import Foundation
 
-/// What the sync of a book has to know of its pictures (`ObservedPhotos` of desktop/sync-engine.ts), as plain values.
+/// What the sync of a book has to know of its pictures, as plain values.
 public struct PicturesForSync: Equatable, Sendable {
     public struct File: Equatable, Sendable { public let digest: String, url: URL }
     /// The marks a library shows of a photo now (ADR 0014).
     public struct Marks: Equatable, Sendable {
-        /// The SHA-256 of all of them together, as the Electron app makes it (`declaredProperties` of src/source-properties.ts).
+        /// The SHA-256 of all of them together, as the Electron app makes it.
         public let digest: String
         /// Those there are, by their key in `extra`, as a JSON object.
         public let values: Data

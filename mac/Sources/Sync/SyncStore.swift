@@ -1,8 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// The object store that sync is built on (docs/decisions/0012-sync-backend-and-library.md, section 2): `SyncStore` of
-/// desktop/sync-store.ts. `SyncRemote` does everything sync needs with these few operations, so a transport is only this.
+/// The object store that sync is built on (docs/decisions/0012-sync-backend-and-library.md, section 2). `SyncRemote` does everything sync needs with these few operations, so a transport is only this.
 ///
 /// Keys are paths with `/` (`StoreKey`); a prefix is the start of a key and not a folder. mac/Tests/SyncTests/StoreConformance.swift
 /// is the contract as tests, and every store has to pass it.

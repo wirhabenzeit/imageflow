@@ -154,8 +154,7 @@ public struct LiveBook: Sendable {
 
     // MARK: Going back
 
-    /// This earlier (or later) state in a book that is at `now`, as `ProjectSession.undo` of desktop/project-session.ts
-    /// puts it together. The book's ID and where its sources are do not go back, and sources added since stay listed, but
+    /// This earlier (or later) state in a book that is at `now`. The book's ID and where its sources are do not go back, and sources added since stay listed, but
     /// for those of the step's own `membership`: it added or removed them, so they are listed if they were in this state.
     /// A photo that comes back is listed after those there are now, a text or file where it was.
     public func restored(over now: LiveBook, membership: SourceMembership = SourceMembership()) throws -> LiveBook {
@@ -184,7 +183,7 @@ public struct LiveBook: Sendable {
     }
 }
 
-/// The photos, texts and files that a step added to the book or took out of it (`membership` of desktop/project-session.ts).
+/// The photos, texts and files that a step added to the book or took out of it.
 public struct SourceMembership: Equatable, Sendable {
     let photos: [ExactString], texts: [ExactString], files: [ExactString]
     public init() { photos = []; texts = []; files = [] }

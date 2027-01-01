@@ -21,7 +21,7 @@ public struct UncollectedOriginals: LocalizedError, Equatable {
 }
 
 extension OpenBookPictures {
-    /// The originals of all that the book links or has from a library (`collectSources` of desktop/source-actions.ts). Those a library makes go into `folder`, which is the caller's to delete.
+    /// The originals of all that the book links or has from a library. Those a library makes go into `folder`, which is the caller's to delete.
     /// `mirrored`: the copy that the book keeps of a linked text or file whose original is away. All or nothing: throws the names of those that cannot be had.
     public func collect(into folder: URL, mirrored: @escaping @Sendable (_ key: String) -> Data?, progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> [CollectedOriginal] {
         var found: [CollectedOriginal] = [], missing: [String] = []

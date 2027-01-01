@@ -23,15 +23,14 @@ export const assetFactSchema = object({
   /** When this replica last observed the original at this digest, as an ISO instant. */
   verified: z.iso.datetime(),
   /**
-   * For a photo without a file: the provider's two tokens (desktop/source-provider.ts) its stored facts and preview
+   * For a photo without a file: the provider's two tokens its stored facts and preview
    * were read at. The host hands them back to the provider and compares them; it never reads them.
    */
   revisions: object({ revision: z.string(), contentRevision: z.string().optional() }).optional(),
   /** For a photo without a file: its provider's title, caption, credit and alt text. */
   provided: providedSchema.optional(),
   /**
-   * For a photo without a file: what its provider keeps with the fact. The host reads the keys the provider declares in
-   * src/source-properties.ts (its curation marks, ADR 0014), through those specs only; every other key is the provider's own.
+   * For a photo without a file: what its provider keeps with the fact. The host reads its curation marks only (ADR 0014); every other key is the provider's own.
    */
   extra: z.record(z.string(), z.unknown()).optional(),
 });

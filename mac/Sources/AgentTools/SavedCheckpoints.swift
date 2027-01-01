@@ -17,7 +17,7 @@ struct RequestRecord: Sendable {
         fingerprint = Self.fingerprint(tool.rawValue, arguments)
     }
 
-    /// `requestFingerprint` of desktop/authoring-service.ts.
+    /// Tells whether a request with a key that was used is the same request. Which book it names, the key and whether it is a dry run do not count.
     static func fingerprint(_ tool: String, _ arguments: Value) -> String {
         let kept = (arguments.record ?? Record()).removing(["project"]).removing(["idempotencyKey"]).removing(["dryRun"])
         let request = Record([("arguments", .record(kept)), ("tool", .string(tool))])
@@ -34,7 +34,7 @@ struct RequestRecord: Sendable {
         }
     }
 
-    /// What a line of the history has under `mcp`. The lists are cut so that a line stays below the 64 KiB Electron reads: `checkpointLine` of desktop/persistence.ts.
+    /// What a line of the history has under `mcp`. The lists are cut so that a line stays below the 64 KiB Electron reads.
     /// `sources`: of an import or a new name, which have those and nothing else.
     func saved(_ report: EditReport, sources: [String]? = nil) -> Data {
         let changes = report.messages.map { Self.cut($0, 300) }
@@ -65,7 +65,7 @@ struct RequestRecord: Sendable {
     }
 }
 
-/// The history of a book's saves, read: `readSaveLedger` of desktop/persistence.ts, and what `list_book_checkpoints` says of it.
+/// The history of a book's saves, read, and what `list_book_checkpoints` says of it.
 struct SavedCheckpoints {
     struct Checkpoint {
         let id: String, time: String, origin: ListBookCheckpointsResult.Checkpoint.Origin, label: String
@@ -132,7 +132,7 @@ struct SavedCheckpoints {
         return result
     }
 
-    /// `checkpointView` of desktop/authoring-service.ts. `isWhole`: with what an agent's save changed, and not only how much.
+    /// A save as the list shows it. `isWhole`: with what an agent's save changed, and not only how much.
     private static func view(_ save: Checkpoint, _ outside: [String], isWhole: Bool) throws -> ListBookCheckpointsResult.Checkpoint {
         let files = save.pull?["files"]?.list?.compactMap { $0.text?.text } ?? []
         let changed = manifests.indices.filter { save.before[$0] != save.after[$0] }.map { manifests[$0] } + files

@@ -7,7 +7,6 @@ import type { RenderStatus } from './render-status';
 import type { TemplateInfo } from './template-info';
 
 export const maxPreviewEdge = 1600;
-export const previewTargets = 'Use {spread} for a spread, {spread, page: "left"} or "right" for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family\'s picker.';
 const owner = identifier.refine((id) => id.length <= 256);
 const paddingMm = z.number().min(0).max(20).default(2).describe('Margin around the box or element, in millimetres.');
 // `spread` validates the spread target. Draft checks also accept `$alias` batch references, resolved before rendering.

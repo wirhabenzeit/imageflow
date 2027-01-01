@@ -6,7 +6,7 @@ import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 
-/// What agents see of an open book's sync, and `resolve_sync_conflicts`: `executeResolveSyncConflicts` of desktop/agent-sync.ts over the app's own `ConflictResolver`.
+/// What agents see of an open book's sync, and `resolve_sync_conflicts`, over the app's own `ConflictResolver`.
 ///
 /// An agent decides under the rules of the user's sheet. A decision is about conflicts that this agent was shown, here or in `list_books` and `inspect_book`, and holds only while both
 /// versions still have there what they had then: the contract names a conflict by its place alone, so what was shown is remembered for each connection. Otherwise nothing is done, and the
@@ -47,7 +47,7 @@ public actor AgentSync {
 
     // MARK: Beside a write
 
-    /// What an agent that writes now has to know: the book has changes of another Mac to fetch, or differs on two Macs (`beforeAgentWrite` of desktop/agent-sync.ts). Unlike Electron,
+    /// What an agent that writes now has to know: the book has changes of another Mac to fetch, or differs on two Macs. Unlike Electron,
     /// this fetches nothing: `SyncScheduler` takes such changes as soon as it hears of them.
     public func noticeForWrite() async -> String? { await standing()?.noticeForWrite }
     /// The answer of a write that began with this notice.
@@ -262,7 +262,7 @@ public actor AgentSync {
         conflicts.prefix(3).map(\.label).joined(separator: "; ") + (conflicts.count > 3 ? "; and \(conflicts.count - 3) more" : "")
     }
     private static func words(_ copies: [URL]) -> String { copies.isEmpty ? "" : " Saved a conflict copy at " + copies.map(\.path).joined(separator: ", ") + "." }
-    /// `validateConflictChoices` of desktop/agent-sync.ts.
+    /// Refuses choices for conflicts that there are not.
     private static func check(_ choices: AgentMap<AgentSyncSide>?, among conflicts: [MergeConflict]) throws {
         let known = conflicts.map(\.id), exact = Set(known.map { ExactString($0) }), unknown = (choices?.entries ?? []).map(\.key).filter { !exact.contains($0) }
         guard !unknown.isEmpty else { return }
@@ -271,7 +271,7 @@ public actor AgentSync {
                            ["unknownIds": .list(unknown.map { .text($0) }), "currentIds": .list(known.map { .string($0) })])
     }
 
-    /// `wrapError` of desktop/document-session.ts.
+    /// As the agent is told what stopped the sync.
     private func failure(_ error: any Error) throws -> AgentFailure {
         switch error {
         case is CancellationError:

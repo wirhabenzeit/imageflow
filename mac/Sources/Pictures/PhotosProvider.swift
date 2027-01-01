@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// Pictures in the Photos library of this Mac (ADR 0013), read through a `PhotosSource`: PhotoKit, or a fake
-/// in tests. What it writes into a book is what desktop/providers/photos.ts writes, to the letter: a revision that came
+/// in tests. What it writes into a book is what the Electron app writes, to the letter: a revision that came
 /// out differently would fetch every preview of every book again.
 ///
 /// - The content revision is the last edit with the size and whether the photo renders from RAW; the revision adds the

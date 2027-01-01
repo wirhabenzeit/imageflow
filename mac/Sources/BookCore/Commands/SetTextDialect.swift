@@ -1,5 +1,5 @@
 /// `set_text_dialect`: what a text is written in besides Markdown, such as `obsidian` (src/dialects); null is plain Markdown. A dialect this version does not know is kept, as the book keeps it.
-/// The TypeScript rules have no such operation: there the editor changes the book itself (src/SourceInspector.tsx), so agents are not offered it.
+/// The TypeScript rules have no such operation: there the editor changes the book itself, so agents are not offered it.
 struct SetTextDialect: BookCommand {
     static let name = "set_text_dialect"
     static let shape = OperationShape([OperationShape.required("text", .id), OperationShape.required("dialect", .nullable(Check { value in

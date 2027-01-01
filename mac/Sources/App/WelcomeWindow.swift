@@ -7,7 +7,7 @@ import ImageFlowUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Welcome (src/StartWindow.tsx): what the app starts with when no book is asked for.
+/// Welcome: what the app starts with when no book is asked for.
 @MainActor
 final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     let state = WelcomeState()

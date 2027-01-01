@@ -23,8 +23,7 @@ public struct SourceProblem: LocalizedError, Equatable {
     init(_ text: String) { errorDescription = text }
 }
 
-/// Looks for the originals of a book in a folder that the user chose, and at a file chosen for one of them (`relinkFolder` and `relocateSource` of
-/// desktop/source-actions.ts).
+/// Looks for the originals of a book in a folder that the user chose, and at a file chosen for one of them.
 struct SourceSearch: Sendable {
     let folder: String
     let locations: SourceLocations
@@ -81,7 +80,7 @@ struct SourceSearch: Sendable {
             return found
         }
     }
-    /// The most entries in a folder that is searched without the user: a whole vault, not a whole disk (`chosenFolderEntries` of desktop/source-actions.ts).
+    /// The most entries in a folder that is searched without the user: a whole vault, not a whole disk.
     static let largestChosenFolder = 200_000
 
     private func look(for missing: [FileSource], among candidates: [String], digests: [String: Set<String>], isInPlace: (FileSource) -> Bool) -> (found: [FoundOriginal], ambiguous: [FileSource]) {
@@ -169,8 +168,7 @@ extension OpenBookPictures {
     }
 
     /// Linked originals of the book that are missing here or were never allowed, in the folders that the user chose for it with Locate Folder…; and those of the folders that are too large and should be
-    /// forgotten. One on a disk that is not connected is away and not missing: a backup of it is not to take its place. Each source is looked for once, and all again when a folder is there that was not: so a book of which something is away costs one search (`locateInChosenFolders` of
-    /// desktop/source-actions.ts).
+    /// forgotten. One on a disk that is not connected is away and not missing: a backup of it is not to take its place. Each source is looked for once, and all again when a folder is there that was not: so a book of which something is away costs one search.
     public func originalsInChosenFolders(mirrored: @escaping @Sendable () -> [String: String], project: Data, photos: Data, place: PicturesPlace) async -> (found: [FoundOriginal], tooLarge: [String]) {
         let search = SourceSearch(folder: place.folder.path, locations: place.locations, store: store)
         let linked = FileSource.all(project: project, photos: photos, place.locations).filter(\.isLinked)

@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowBookCore
 
-/// `project.json` and `photos.json` of a new book (`createBook` of desktop/main.ts).
+/// `project.json` and `photos.json` of a new book.
 enum NewBookDocuments {
     static func of(_ declared: DeclaredTemplate, hash: String, title: String, withOpeningSpreads: Bool) -> [String: Data] {
         let firstLayout = declared.template.layouts.keys.first

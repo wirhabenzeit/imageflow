@@ -33,7 +33,7 @@ export function projectSheet(metrics: SheetMetrics | undefined, meta: SheetMetad
 export type Located = {
   sheet?: string;
   side?: PageSide;
-  /** The box or element drawn on top, which its own editor opens on (App.tsx, `top`). */
+  /** The box or element drawn on top, which its own editor opens on. */
   top?: BookGeometry['boxes'][number];
   /** The smallest marked node under the pointer, which a popover opens on. */
   target?: BookGeometry['targets'][number];

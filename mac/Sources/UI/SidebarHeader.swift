@@ -94,7 +94,7 @@ public struct SidebarView: View {
     }
 }
 
-/// The book's title, renamed in place (src/BookTitle.tsx).
+/// The book's title, renamed in place.
 struct BookTitleField: View {
     @Bindable var model: SidebarHeaderModel
     @FocusState private var hasFocus: Bool

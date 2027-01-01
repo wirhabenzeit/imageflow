@@ -7,7 +7,7 @@ import ImageFlowLibrary
 import ImageFlowTemplateCompiler
 import Synchronization
 
-/// The tools for the template library (desktop/library-tools.ts): agents list it, read what is in it, and save the template of an open book into it. They answer with results where the Templates
+/// The tools for the template library: agents list it, read what is in it, and save the template of an open book into it. They answer with results where the Templates
 /// window asks the user, and never allow a template its sites. What a call names is looked up among what the library has: no argument becomes a path.
 public struct LibraryTools: Sendable {
     private let library: TemplateLibrary, trust: LibraryTrust
@@ -104,7 +104,7 @@ public struct LibraryTools: Sendable {
         if let link = snapshot.links.keys.min() { throw AgentFailure("AUTHORING_FAILED", link + " is a symbolic link. Templates must contain their files.") }
         return snapshot.files
     }
-    /// `templateFolder` of desktop/document-actions.ts: a link would lead out of the book.
+    /// The book's template. A link would lead out of the book.
     private static func folder(of book: URL) throws -> URL {
         let folder = book.appendingPathComponent("template", isDirectory: true)
         var info = stat()

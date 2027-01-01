@@ -36,7 +36,7 @@ extension OpenBookPictures {
         var wanted = provided.filter { found.all[$0.id] == nil }
         let total = wanted.count
         if total > 0 { progress(0, total) }
-        // One that changed while it was made is another picture than the library has now, and is asked for again (desktop/materialized-photos.ts).
+        // One that changed while it was made is another picture than the library has now, and is asked for again.
         for _ in 0..<Self.attempts where !wanted.isEmpty && !Task.isCancelled {
             let changed = PrintOriginals(), locators = Dictionary(wanted.map { ($0.id, $0.locator) }, uniquingKeysWith: { first, _ in first })
             await makeOriginals(of: wanted, staging: folder) { id, made in

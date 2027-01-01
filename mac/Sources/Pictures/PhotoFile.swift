@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// What a photo file says of itself, and its preview: the part of desktop/photos.ts and src/photo-metadata.ts that the editor needs.
+/// What a photo file says of itself, and its preview, as far as the editor needs it.
 enum PhotoFile {
     static let unsupported = PictureProblem(state: .unreadable, text: "Original unavailable: Use JPEG, PNG, WebP, AVIF or HEIC images.")
     private static let types: Set<String> = ["public.jpeg", "public.png", "org.webmproject.webp", "public.avif", "public.avci", "public.heic", "public.heif"]

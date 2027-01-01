@@ -46,11 +46,11 @@ public struct PageContent: Sendable {
     }
 }
 
-/// A book as its pages load it: `RenderProject` and `ProjectSummary` of src/desktop.ts. It never changes; an edit makes another one.
+/// A book as its pages load it: `RenderProject` of src/project.ts and `ProjectSummary` of src/book-summary.ts. It never changes; an edit makes another one.
 public final class PageBook: Sendable {
     /// Part of the address of its pages.
     public let id: String
-    /// What a page draws the book from (`renderData` of desktop/project.ts).
+    /// What a page draws the book from.
     public let data: Data
     /// What the editor knows of it (`projectSummary`); empty of a book for print or a check.
     public let summary: Data

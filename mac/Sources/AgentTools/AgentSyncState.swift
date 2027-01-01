@@ -22,7 +22,7 @@ public struct BookSyncAccess: Sendable {
     }
 }
 
-/// `sync` in the answers of `list_books`, `inspect_book` and `resolve_sync_conflicts`: `agentSyncState` of desktop/agent-sync.ts, whose words docs/mcp.md has. What this app tells apart and
+/// `sync` in the answers of `list_books`, `inspect_book` and `resolve_sync_conflicts`, whose words docs/mcp.md has. What this app tells apart and
 /// Electron does not is the nearest of them, with the reason in `detail`.
 struct AgentSyncState {
     enum Name: String {
@@ -107,7 +107,7 @@ extension SyncDivergence {
 }
 
 extension ResolveSyncConflictsResult.Conflict {
-    /// `toAgentConflict` of desktop/agent-sync.ts.
+    /// `winner`: the side that is taken where nobody chooses.
     init(_ conflict: MergeConflict, winner: MergeSide) {
         self.init(id: conflict.id, kind: Kind(rawValue: conflict.kind.rawValue)!, location: conflict.location, label: conflict.label, localSummary: conflict.localSummary,
                   remoteSummary: conflict.remoteSummary, winner: winner == .local ? .local : .remote)

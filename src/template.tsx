@@ -1725,7 +1725,7 @@ export function CoverSheet({ book, template, cover, geometry: resolved, interior
   </div>;
 }
 
-// `lazyPhotos` leaves photo sources in data-src until spreads come near the viewport.
+// `lazyPhotos` leaves photo sources in data-src for the page to load at the size it shows them, as the presentation and the proof do.
 export function SpreadView(props: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
   page: RenderContext['pageNumbers']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;

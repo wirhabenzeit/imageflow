@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
 
-/// `fixtures` of `check_book` (`fixtureCheck` of desktop/authoring-service.ts): synthetic books in place of the user's, which stays as it is.
+/// `fixtures` of `check_book`: synthetic books in place of the user's, which stays as it is.
 extension BookCheck {
     typealias Saved = (project: Record, photos: Record)
 
@@ -145,7 +145,7 @@ extension BookCheck {
     }
 }
 
-/// What is said of fixtures (desktop/fixtures.ts). Their findings name the layout, the case and the format in place of a spread.
+/// What is said of fixtures. Their findings name the layout, the case and the format in place of a spread.
 enum FixtureFindings {
     static let notEvaluated = [
         "Photo resolution: synthetic photos stand in for real originals, so photo-resolution-low findings are omitted.",

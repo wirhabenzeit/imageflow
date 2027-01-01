@@ -4,7 +4,7 @@ import ImageFlowSyncSetup
 import Observation
 import SwiftUI
 
-/// A book in the Welcome window: one that was opened on this Mac, one that syncs with it, or both, or one that only the storage has (src/StartWindow.tsx).
+/// A book in the Welcome window: one that was opened on this Mac, one that syncs with it, or both, or one that only the storage has.
 public struct WelcomeBook: Identifiable, Equatable, Sendable {
     public enum Action: String, CaseIterable, Sendable {
         case open = "Open", download = "Download…", cancelDownload = "Cancel Download", showInFinder = "Show in Finder", rename = "Rename…", locate = "Locate…", manageSync = "Manage Synced Books…", remove = "Remove from Recents"

@@ -79,7 +79,7 @@ public final class AppSettingsState {
     public var lightroomError: String?
     public var lightroomNotice: String?
     public var isLightroomBusy = false
-    /// The access to the Photos library, as desktop/photos-library.ts names it.
+    /// The access to the Photos library, by its name in `PhotosAccess`.
     public var photosAccess: String?
     public var photosIcon: URL?
 
