@@ -165,9 +165,8 @@ extension BookSession {
         await clearSign()
         await noteHome()
         await lookAtNames()
-        #if os(macOS)
+        watcher?.cancel()
         watcher = nil
-        #endif
         lock = nil
         acrossApps = nil
         handle.close()

@@ -75,7 +75,7 @@ actor BookFileSources {
     private var worker: Task<Void, Never>?
     private var progress = PictureProgress(done: 0, total: 0)
 
-    private var watch: FolderWatch?
+    private var watch: (folders: Set<String>, task: Task<Void, Never>)?
     private var hearsAll = true
     private var poll: Task<Void, Never>?
     private var lookAgain: Task<Void, Never>?
@@ -93,6 +93,8 @@ actor BookFileSources {
     init(store: PicturePreviewStore, facts: PictureFactStore, mailbox: PictureMailbox, pace: Pace = Pace(), mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void) {
         (self.store, self.facts, self.mailbox, self.pace, self.mirror) = (store, facts, mailbox, pace, mirror)
     }
+
+    deinit { watch?.task.cancel() }
 
     /// The linked texts and parameter files as they are known now. From here on every change of them is told, also one that `open` finds: whoever asked may have drawn a
     /// text that was not looked for yet.
@@ -162,7 +164,8 @@ actor BookFileSources {
         queued = queued.filter { sources[$0.key] != nil }
         isAway = isAway.filter { sources[$0] != nil }
         memory.keep(photos, linked: Set(sources.values.filter { $0.kind != .photo }.map(\.key)))
-        follow()
+        // Watched before it is looked at: a change in between is heard.
+        await turn.add { await self.follow() }.value
         await look(tell: false)
         startPolling()
     }
@@ -183,6 +186,7 @@ actor BookFileSources {
     }
     func close() async {
         isClosed = true
+        watch?.task.cancel()
         watch = nil
         let running = [worker, poll, lookAgain].compactMap { $0 }
         for task in running { task.cancel() }
@@ -194,13 +198,19 @@ actor BookFileSources {
 
     // MARK: Following the files
 
-    private func follow() {
-        let linked = Set(sources.values.compactMap { $0.isLinked ? locations.allowed($0.key, at: $0.written) : nil }.map { (($0.place.resolve()?.url.path ?? $0.place.path) as NSString).deletingLastPathComponent })
+    private func follow() async {
+        let places = sources.values.compactMap { $0.isLinked ? locations.allowed($0.key, at: $0.written)?.place : nil }
         let own = sources.values.contains { !$0.isLinked } ? [folder + "/" + FileSource.Kind.photo.folder] : []
-        let folders = linked.union(own)
-        guard folders != watch?.folders ?? [] else { return }
-        hearsAll = folders.allSatisfy(FolderWatch.hears)
-        watch = folders.isEmpty ? nil : FolderWatch(folders, latency: pace.quiet) { [weak self] in Task { await self?.heard() } }
+        let (folders, areHeard) = await offMain {
+            let folders = Set(places.map { (($0.resolve()?.url.path ?? $0.path) as NSString).deletingLastPathComponent }).union(own)
+            return (folders, folders.allSatisfy(FolderChanges.tells))
+        }
+        guard !isClosed, folders != watch?.folders ?? [] else { return }
+        hearsAll = areHeard
+        watch?.task.cancel()
+        watch = folders.isEmpty ? nil : (folders, Task { [weak self, changes = FolderChanges.stream(in: folders, latency: pace.quiet)] in
+            for await _ in changes { await self?.heard() }
+        })
     }
     private func startPolling() {
         // It may have been closed while it was opened.
@@ -240,17 +250,17 @@ actor BookFileSources {
     private func lookNow(tell: Bool) async {
         guard !isClosed, place != nil else { return }
         let (folder, locations, all) = (folder, locations, sources.values.sorted { $0.key < $1.key })
-        // A book that is being moved: the session says where it is, or that it is gone.
-        guard FileManager.default.fileExists(atPath: folder) else { return }
         let known = Set(all.filter { $0.kind == .photo && facts.fact($0.id) != nil }.map(\.id))
-        let seen = await offMain {
-            all.map { source -> Seen in
+        let seen = await offMain { () -> [Seen]? in
+            // A book that is being moved: the session says where it is, or that it is gone.
+            guard FileManager.default.fileExists(atPath: folder) else { return nil }
+            return all.map { source -> Seen in
                 let found = source.find(in: folder, locations)
                 guard source.kind == .photo, !known.contains(source.id), case .success(let file) = found else { return Seen(source: source, found: found, head: nil) }
                 return Seen(source: source, found: found, head: PhotoFile.facts(of: file.file))
             }
         }
-        guard !isClosed, self.folder == folder, self.locations == locations else { return }
+        guard let seen, !isClosed, self.folder == folder, self.locations == locations else { return }
         var texts: [Seen] = []
         for own in seen where sources[own.source.key] == own.source {
             if case .success = own.found { isAway.remove(own.source.key) } else { isAway.insert(own.source.key) }
@@ -332,6 +342,7 @@ actor BookFileSources {
     private func read(_ source: FileSource, _ found: FileSource.Found) async {
         let key = source.key, store = store, pace = pace, folder = folder, locations = locations
         reads += 1
+        func find() async -> Result<FileSource.Found, PictureProblem> { await offMain(priority: .utility) { source.find(in: folder, locations) } }
         func read() async -> Result<PhotoFile.Contents, PictureProblem> {
             do { return .success(try await work.run(priority: 2) { try PhotoFile.read(found.file, into: store) }) } catch {
                 return .failure(error as? PictureProblem ?? PictureProblem(state: .unreadable, text: "Original unavailable: " + error.localizedDescription))
@@ -341,9 +352,9 @@ actor BookFileSources {
         if (try? result.get().isWhole) != true, !Task.isCancelled {
             // It may be that its app still writes it.
             try? await Task.sleep(for: pace.half)
-            if case .success(let now) = source.find(in: folder, locations), now.stamp == found.stamp, case .failure = result { result = await read() }
+            if case .success(let now) = await find(), now.stamp == found.stamp, case .failure = result { result = await read() }
         }
-        let now = source.find(in: folder, locations)
+        let now = await find()
         reading[key] = nil
         progress.done += 1
         guard !isClosed, sources[key] == source, self.folder == folder, self.locations == locations else { return }
