@@ -43,12 +43,16 @@ public struct FollowerBook: Equatable, Sendable {
     /// queue save first (`EditQueue.saveNow`). A photo is no reason, whichever file it is: whoever follows the photos says how they are.
     public let needsReload: Bool
     public let snapshot: BookSnapshot
+    /// The books there were between the one the follower got before and this one, which it was too slow for. Whoever reads the book as it is now may have got one of them.
+    /// nil if that is not known: it is the first, or too many were missed.
+    let passed: [BookSnapshot]?
 
     public static func == (a: FollowerBook, b: FollowerBook) -> Bool {
         a.number == b.number && a.revision == b.revision && a.project == b.project && a.photos == b.photos && a.history == b.history && a.needsReload == b.needsReload
     }
 
-    init(_ snapshot: BookSnapshot, _ history: BookHistoryState, number: Int, needsReload: Bool) {
+    init(_ snapshot: BookSnapshot, _ history: BookHistoryState, number: Int, needsReload: Bool, passed: [BookSnapshot]? = nil) {
+        self.passed = passed
         (revision, project, photos) = (snapshot.revision, snapshot.project, snapshot.photos)
         (self.number, self.history, self.needsReload, self.snapshot) = (number, history, needsReload, snapshot)
     }

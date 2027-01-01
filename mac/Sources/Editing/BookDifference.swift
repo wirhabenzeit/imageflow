@@ -7,24 +7,31 @@ import ImageFlowBookRules
 public struct BookDifference: Sendable {
     /// A `LiveChange` with the new data of the changed sheets, as JSON.
     public let change: String
-    /// The sheets that may look different; nil for all of them.
+    /// The sheets that may look different; nil for all of them. Also one that is the same in both, but was another in a book in between: what was read then may still be on show.
     public let sheets: Set<String>?
-    /// Whether what is said of the photos, texts and files may be another: which there are, and on which pages each is.
+    /// Whether what is said of the photos, texts and files may be another, or was in between: which there are, and on which pages each is.
     public let concernsSources: Bool
     public init(change: String, sheets: Set<String>?, concernsSources: Bool = true) { (self.change, self.sheets, self.concernsSources) = (change, sheets, concernsSources) }
 }
 
 extension EditQueue {
-    /// nil when it cannot be said, as without the template's declarations: then everything may be different.
+    /// `new` is the book that a follower got after `old`; a follower that missed too many of those in between is to read everything anew (`FollowerBook.needsReload`). nil when it cannot be said, as without the template's declarations: then everything may be different.
     public func difference(from old: FollowerBook, to new: FollowerBook) async -> BookDifference? {
         guard let (before, after) = try? await rules.books(old.snapshot, new.snapshot) else { return nil }
         let change = LiveChange(from: before, to: after)
         // What is in a text or in the template shows on sheets that are the same in both.
         func others(_ book: BookSnapshot) -> [String: Data] { book.documents.filter { $0.key != "project.json" && $0.key != "photos.json" } }
-        let isElsewhere = new.needsReload && (others(old.snapshot) != others(new.snapshot) || old.snapshot.resources != new.snapshot.resources)
-        let sheets = isElsewhere ? nil : change.sheets(from: before, to: after)
-        return BookDifference(change: String(decoding: JSONText.compact(.record(change.record(with: after))), as: UTF8.self), sheets: sheets,
-                              concernsSources: change.concernsSources(from: before, to: after))
+        var sheets = Set<String>?.some([]), concernsSources = false, last = (snapshot: old.snapshot, book: before)
+        // An edit and its Undo leave no difference, and yet a panel may have been read in between.
+        for next in (new.passed ?? []) + [new.snapshot] {
+            guard let (_, book) = try? await rules.books(last.snapshot, next) else { return nil }
+            let step = new.passed?.isEmpty == false ? LiveChange(from: last.book, to: book) : change
+            let isElsewhere = new.needsReload && (others(last.snapshot) != others(next) || last.snapshot.resources != next.resources)
+            sheets = isElsewhere ? nil : step.sheets(from: last.book, to: book).flatMap { sheets?.union($0) }
+            concernsSources = concernsSources || step.concernsSources(from: last.book, to: book)
+            last = (next, book)
+        }
+        return BookDifference(change: String(decoding: JSONText.compact(.record(change.record(with: after))), as: UTF8.self), sheets: new.passed == nil ? nil : sheets, concernsSources: concernsSources)
     }
 }
 
