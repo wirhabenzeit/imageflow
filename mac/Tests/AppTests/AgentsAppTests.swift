@@ -469,6 +469,18 @@ final class AgentsAppTests: AppTestCase {
         let alone = try await picker(component, choose: "Of the template")
         XCTAssertEqual(alone.reply.code, "PREVIEW_TARGET_NOT_FOUND")
         XCTAssertNil(alone.reply.picture)
+
+        // Labels too wide for a row make the choice a menu, whose options are chosen in the same way.
+        let wide = "Framed, with a wide margin of white paper on all four sides of the photo", menu = try await picker(declared.replacingOccurrences(of: "'Framed'", with: "'\(wide)'"), choose: wide)
+        XCTAssertEqual(menu.image["chosen"] as? String, drawn.image["chosen"] as? String, "\(menu.reply.fields)".prefix(900).description)
+
+        // A single choice is drawn as the same one among `choices`: with its label, and its options in the order of the picker rather than of the layouts.
+        let turned = "{ tag: 'style', options: { shaped: 'Shaped', framed: 'Framed', bleed: 'Full bleed' } }"
+        let single = try await picker("choice: " + turned, choose: "Framed"), several = try await picker(component + ", choices: [{ label: 'Photo style', " + turned.dropFirst(2) + "]", choose: "Framed")
+        XCTAssertEqual([single.image["picker"] as? String, several.image["picker"] as? String], ["choice", "choices"])
+        XCTAssertEqual(try XCTUnwrap(single.reply.picture?.tiffRepresentation), try XCTUnwrap(several.reply.picture?.tiffRepresentation))
+        let names = try await picker("choice: " + turned, choose: "Round")
+        XCTAssertTrue("\(names.reply.error)".contains("Shaped, Framed, Full bleed"), "\(names.reply.error)")
     }
 
     /// The draft's files are compiled and drawn in a page of their own: the live template, its book and the open window keep what they have.

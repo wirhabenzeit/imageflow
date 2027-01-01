@@ -54,7 +54,7 @@ import { bookIndex, chooseFormat, defaultFormatId, pageTitles, CoverSheet, cover
 import type { AnchorLookup, FacingPage, FacingResolution, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
-import { axisOptions, declaredInTemplate, editorLayoutPreviews, editorLayoutTarget, familyLayouts } from './layouts';
+import { axisOptions, declaredInTemplate, editorLayoutPreviews, editorLayoutTarget, familyLayouts, pickerAxes } from './layouts';
 import type { VariantTags } from './layouts';
 import { markedEdits, markedNodes, numberOccurrences } from './edit-targets';
 import { declaredName, declaredNode, declaredNodes, findDeclared, notDrawnMessage, onPage, ownerOf, ownTarget, pageAttribute, pageOf } from './page-scope';
@@ -2475,9 +2475,9 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   const ids = familyLayouts(template.spreads, familyId);
   if (!family.picker) throw new PreviewError('preview-target-not-found', 'The layout family ' + familyId + ' has no picker: the sidebar shows each of its layouts.');
   // What the host draws: the component where it can, over any axes beside it that are the fallback of a host that cannot.
-  const { choice, choices, label = family.label } = family.picker;
+  const axes = pickerAxes(family);
   const Picker = book.without?.includes('picker-components') ? undefined : family.picker.component;
-  if (!Picker && !choice && !choices?.length) {
+  if (!Picker && !axes.length) {
     throw new PreviewError('preview-target-not-found', 'The picker of ' + family.label + ' is a component, which this app does not draw, and declares no choices: the settings show no picker. Declare picker.choices.');
   }
   if (target.current !== undefined && !ids.includes(target.current)) {
@@ -2508,21 +2508,16 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
     width: width + 'px', padding: '8px', background: '#f5f5f5', colorScheme: 'only light' });
   window.document.body.append(frame);
   const failures: unknown[] = [];
+  const axisControls = () => axes.map((axis) => ({ axis, ...axisOptions(template.spreads, familyId, draft, axis, axes) }));
   function Host() {
     const [, update] = React.useReducer((value: number) => value + 1, 0);
     React.useEffect(() => { refresh = update; return () => { refresh = undefined; }; }, []);
     if (Picker) return React.createElement(Picker, {
       variants, current: draft, saved, choose, find, document, format, readOnly: false, commit: () => {}, cancel: () => {},
     });
-    if (choice) {
-      const options = ids.map((id) => ({ value: id, label: choice.options[String(template.spreads[id].variant?.[choice.tag])] ?? id }));
-      return React.createElement(Choice<string>, { label, hideLabel: true, value: draft, options, onChange: choose });
-    }
-    // `choices`: one control per axis, labelled, as the settings draw them.
-    return React.createElement('div', null, choices!.map((axis) => {
-      const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis, choices);
-      return React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose });
-    }));
+    // One control per axis, labelled, as the settings draw them.
+    return React.createElement('div', null, axisControls().map(({ axis, options, shown }) =>
+      React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose })));
   }
   const react = createRoot(frame, { onUncaughtError: (error) => failures.push(error), onCaughtError: (error) => failures.push(error) });
   flushSync(() => react.render(React.createElement(Host)));
@@ -2534,20 +2529,29 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   failed();
   let chosen: string | undefined;
   if (target.choose !== undefined) {
-    const name = (node: Element) => (node.getAttribute('aria-label') ?? node.getAttribute('title') ?? (node as HTMLElement).innerText ?? node.textContent ?? '').trim();
-    const controls = [...frame.querySelectorAll('button, [role="radio"], [role="option"], [role="tab"], [role="button"], [role="checkbox"], [role="switch"], input, label')];
     const wanted = target.choose.trim().toLowerCase();
-    const control = controls.find((node) => name(node).toLowerCase() === wanted);
-    if (!control) {
-      const names = [...new Set(controls.map(name).filter(Boolean))];
+    const among = <T,>(controls: T[], name: (control: T) => string) => {
+      const control = controls.find((control) => name(control).trim().toLowerCase() === wanted);
+      if (control) return control;
+      const names = [...new Set(controls.map((control) => name(control).trim()).filter(Boolean))];
       throw new PreviewError('preview-target-not-found', 'The picker has no control labelled ' + target.choose + '.' +
         (names.length ? ' Its controls: ' + names.join(', ') + '.' : ''));
+    };
+    let click: (() => void) | undefined;
+    if (Picker) {
+      const control = among([...frame.querySelectorAll<HTMLElement>('button, [role="radio"], [role="option"], [role="tab"], [role="button"], [role="checkbox"], [role="switch"], input, label')],
+        (node) => node.getAttribute('aria-label') ?? node.getAttribute('title') ?? node.innerText ?? node.textContent ?? '');
+      if (!(control as HTMLButtonElement).disabled && control.getAttribute('aria-disabled') !== 'true') click = () => control.click();
+    } else {
+      // By what the options say: whether `Choice` draws them as a row or as a menu depends on the width.
+      const option = among(axisControls().flatMap(({ options, shown }) => options.map((option) => ({ ...option, shown: option.value === shown }))), ({ label }) => label);
+      click = () => { if (!option.shown) choose(option.value); };
     }
-    if ((control as HTMLButtonElement).disabled || control.getAttribute('aria-disabled') === 'true') {
+    if (!click) {
       notices.push('The control ' + target.choose + ' is disabled, so clicking it changes nothing.');
     } else {
       const before = draft;
-      flushSync(() => (control as HTMLElement).click());
+      flushSync(click);
       failed();
       chosen = draft;
       if (draft === before && !notices.length) notices.push('Clicking ' + target.choose + ' kept ' + draft + '.');
@@ -2559,7 +2563,7 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   const height = Math.max(1, Math.ceil(frame.getBoundingClientRect().height));
   frame.style.height = height + 'px';
   const metadata: PickerPreviewMetadata = { kind: 'picker', width, height, spread: sheet.id, ...(target.page ? { page: target.page } : {}),
-    family: familyId, picker: Picker ? 'component' : choice ? 'choice' : 'choices', variants, current: saved,
+    family: familyId, picker: Picker ? 'component' : family.picker.choices?.length ? 'choices' : 'choice', variants, current: saved,
     ...(chosen !== undefined ? { chosen } : {}), ...(notices.length ? { notices } : {}) };
   return { frame, metadata };
 }
