@@ -172,7 +172,7 @@ Differences from the Electron app, all in what a template hardly does:
 
 ### Rebuilding packages
 
-A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../../decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** makes it anew. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
+A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../../decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** makes it anew; in a book that is open for reading only `BookTemplate.rebuildPackages()` refuses it, whoever asks, before anything is built or written. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
 the other two interfaces; a platform without packages passes none. `NpmTemplatePackages` (macOS) writes the same bytes as the Electron app, so a book that goes back and forth does not change:
 
 - **npm** is the user's own (`Npm.Search`): the first `npm` on the app's `PATH`, else in the usual places, version managers first: nvm (`$NVM_DIR` or `~/.nvm`: the default version, else the newest), fnm (`$FNM_DIR` or its usual folders: the default version), Volta, mise and asdf (their

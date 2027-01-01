@@ -454,6 +454,9 @@ final class CheckBookTests: AgentToolsTestCase {
             let refusal = try await book.call { try await $0.rebuildPackages(asked) }.refusal
             XCTAssertEqual(refusal, AgentFailure(code, failure.localizedDescription))
         }
+        book.window.packages = { throw BookError.readOnly }
+        let unwritable = try await book.call { try await $0.rebuildPackages(asked) }.refusal
+        XCTAssertEqual(unwritable?.code, "READ_ONLY")
         // npm goes on, and the next call asks for the same.
         book.window.packages = {
             try await Task.sleep(for: .seconds(60))

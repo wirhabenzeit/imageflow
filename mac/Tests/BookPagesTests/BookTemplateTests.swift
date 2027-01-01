@@ -149,13 +149,13 @@ final class BookTemplateTests: XCTestCase {
     }
 
     private var cache: TemplateBundleCache { TemplateBundleCache(folder: work.appendingPathComponent("cache")) }
-    private func open(_ template: String, in name: String = "Book") async throws -> (BookSession, BookTemplate, URL) {
+    private func open(_ template: String, in name: String = "Book", access: BookAccess = .edit) async throws -> (BookSession, BookTemplate, URL) {
         let folder = work.appendingPathComponent(name + ".imageflow"), index = folder.appendingPathComponent("template/index.tsx")
         try FileManager.default.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(project.utf8).write(to: folder.appendingPathComponent("project.json"))
         try Data("{}".utf8).write(to: folder.appendingPathComponent("photos.json"))
         try Data(template.utf8).write(to: index)
-        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state of " + name)), rules: Rules(), outsideChanges: .watched)
+        let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state of " + name)), rules: Rules(), outsideChanges: .watched, access: access)
         sessions.append(session)
         return (session, BookTemplate(session, compiler: compiler, cache: cache), index)
     }
@@ -294,6 +294,31 @@ final class BookTemplateTests: XCTestCase {
         // The first is the book as it was when `updates` was asked, or later.
         let last = await updates.next(), changes = (last?.steps ?? []).map { $0.paths.filter { $0.hasPrefix("template/") }.count }.filter { $0 > 0 }
         XCTAssertEqual(changes.count, 3, "each rebuild that brought something was one change")
+    }
+
+    /// The volume takes writes: what refuses is how the book was opened. Nothing is written for the editors of the template, asked of npm or staged before that.
+    func testABookForReadingOnlyIsNotRebuiltNorWrittenTo() async throws {
+        let packages = Packages(), skill = "imageflow-templates/SKILL.md", skills = work.appendingPathComponent("skills"), folder = work.appendingPathComponent("Book.imageflow"), old = folder.appendingPathComponent(".claude/skills/" + skill)
+        for (file, words) in [(skills.appendingPathComponent(skill), "New"), (old, "Old")] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(words.utf8).write(to: file)
+        }
+        let (session, _, _) = try await open("one", access: .readOnly)
+        packages.build = PackageBuild(vendor: ["manifest.json": Data("1".utf8)], lockfile: Data("lock".utf8), editorConfiguration: Data("{}".utf8))
+        let template = BookTemplate(session, compiler: compiler, packages: packages, sdk: AuthoringSDK(types: work.appendingPathComponent("no types"), skills: skills), cache: cache)
+        func tree() throws -> [String: Data?] {
+            try Dictionary(uniqueKeysWithValues: FileManager.default.subpathsOfDirectory(atPath: folder.path).map { ($0, try? Data(contentsOf: folder.appendingPathComponent($0))) })
+        }
+        let before = try tree(), isOffered = await template.canRebuildPackages
+        XCTAssertTrue(session.isReadOnly)
+        XCTAssertFalse(isOffered)
+        do {
+            _ = try await template.rebuildPackages()
+            XCTFail("It was rebuilt")
+        } catch { XCTAssertEqual(error as? BookError, .readOnly) }
+        XCTAssertEqual(packages.asked, 0)
+        XCTAssertEqual(try tree(), before)
+        XCTAssertEqual(try String(contentsOf: old, encoding: .utf8), "Old")
     }
 
     func testARebuildSaysWhatItDidNotWriteBesideTheBundle() async throws {

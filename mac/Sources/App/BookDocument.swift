@@ -345,7 +345,7 @@ final class BookDocument: NSDocument {
     // MARK: - Commands
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
+        if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !session.isReadOnly && !isRebuildingPackages }
         if let offered = offersSync(item.action) ?? offersBookCommand(item.action) { return offered }
         guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), editing.history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }

@@ -101,7 +101,7 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 - **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
   they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
 - **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.
-- **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated.
+- **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated. Its template’s packages are not rebuilt.
 - **Quitting and closing** ask first if a book is being exported, and quitting also while originals are still being uploaded or a book is downloading.
 
 ### Editing in the window

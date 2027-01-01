@@ -265,12 +265,14 @@ public actor BookTemplate {
 
     // MARK: Packages
 
-    /// Whether this app can rebuild the packages of a template, and is not doing so.
-    public var canRebuildPackages: Bool { packages != nil && rebuild == nil && !isEnded }
+    /// Whether this app can rebuild the packages of this template, and is not doing so. Those of a book that is open for reading only stay as they are.
+    public var canRebuildPackages: Bool { packages != nil && rebuild == nil && !isEnded && !session.isReadOnly }
 
     /// Makes the saved bundle of the template's packages anew and puts it into the book, which is one change of the template: it is compiled again once, if anything
     /// in it is different. Whoever asks while a rebuild is under way gets the result of that one. It may take minutes, and the book can be edited meanwhile.
     public func rebuildPackages() async throws -> PackageBuild {
+        // Before anything is installed, or written for editors.
+        guard !session.isReadOnly else { throw BookError.readOnly }
         if let rebuild { return try await rebuild.value }
         guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot install template packages.") }
         let task = Task { [session, sdk] in
