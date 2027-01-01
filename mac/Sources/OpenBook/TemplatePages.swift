@@ -46,7 +46,8 @@ public final class TemplatePages: TemplateDeclarationsSource {
     private let host: HiddenPageHost, origins: PageOrigins
     private var book: (session: BookSession, template: BookTemplate, rules: SwiftBookRules)?
     private var isEnded = false
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// There is a book, or there will be none any more.
+    private let changes = StateChanges()
     private var following: Task<Void, Never>?
     private var looking: Task<Void, Never>?
     private var reading: Reading?
@@ -62,7 +63,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
     public func begin(_ session: BookSession, _ template: BookTemplate, _ rules: SwiftBookRules) {
         following?.cancel()
         (book, isEnded) = ((session, template, rules), false)
-        wake()
+        changes.note()
         following = Task { [weak self, updates = session.updates] in
             for await update in updates where BookTemplate.isConcerned(by: update) { self?.look() }
         }
@@ -73,11 +74,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         following?.cancel()
         looking?.cancel()
         stopReading()
-        wake()
-    }
-    private func wake() {
-        for one in waiting { one.resume() }
-        waiting = []
+        changes.note()
     }
 
     /// The template has changed. Until the new declarations are there an edit is judged by those before, as one a moment earlier was; so it is if there never are any.
@@ -129,7 +126,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         while true {
             guard let book else {
                 if isEnded { throw BookError.closed }
-                await withCheckedContinuation { waiting.append($0) }
+                try await changes.next()
                 continue
             }
             let templateID = await Self.templateID(of: book.session.current.snapshot), outcome = await book.template.current()

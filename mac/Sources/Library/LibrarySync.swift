@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowSync
 import ImageFlowSyncSchedule
 
@@ -46,7 +47,8 @@ public actor LibrarySync {
 
     private var run: Task<Void, Never>?, timer: (at: TimeInterval, task: Task<Void, Never>)?
     /// Passes, and those who wait for one.
-    private var begun = 0, ended = 0, waiting: [CheckedContinuation<Void, Never>] = []
+    private var begun = 0, ended = 0
+    private let changes = StateChanges()
     /// One more pass once this one has ended, and this long after it; at once if the user has asked for it.
     private var again: TimeInterval?, isAsked = false
     /// Failures in a row, of passes and of single templates. Nothing goes by itself before `rests`, which the user and a change of the library end if the storage was only full.
@@ -116,7 +118,7 @@ public actor LibrarySync {
         let mine = begun + 1
         (again, isAsked) = (0, true)
         next()
-        while ended < mine, !isOver, storage.id == asked { await withCheckedContinuation { waiting.append($0) } }
+        while ended < mine, !isOver, storage.id == asked { do { try await changes.next() } catch { break } }
         return status
     }
     /// Sync Templates Here: the library and this storage become one, whatever that synced with before. `asked`: the storage that the user saw.
@@ -140,13 +142,8 @@ public actor LibrarySync {
         isOver = true
         dropTimer()
         run?.cancel()
-        guard run != nil else { return wake() }
-        let limit = Task { [timing] in
-            try? await Task.sleep(for: .seconds(timing.quitting))
-            wake()
-        }
-        await withCheckedContinuation { waiting.append($0) }
-        limit.cancel()
+        guard run != nil else { return changes.note() }
+        try? await changes.next(within: .seconds(timing.quitting))
     }
 
     // MARK: One pass after the other
@@ -205,7 +202,7 @@ public actor LibrarySync {
     private func end(_ outcome: LibrarySyncOutcome, _ error: Error?, _ memory: LibrarySyncMemory, _ asked: SyncStorageID) {
         run = nil
         ended = begun
-        defer { wake() }
+        defer { changes.note() }
         var status = status
         status.isSyncing = false
         // Also of a pass that failed after it.
@@ -250,10 +247,5 @@ public actor LibrarySync {
         if again == nil { soon(wait) } else { next() }
     }
     /// Somebody who asked for a pass waits for its end. For the tests.
-    var isAwaited: Bool { !waiting.isEmpty }
-    private func wake() {
-        let all = waiting
-        waiting = []
-        for one in all { one.resume() }
-    }
+    var isAwaited: Bool { changes.count > 0 }
 }
