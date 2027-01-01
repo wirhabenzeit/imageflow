@@ -30,19 +30,25 @@ New books carry the [template skill](../skills/imageflow-templates/SKILL.md) in 
 
 **Skills over MCP:** the bridge also serves the `imageflow-templates` skill to clients that support MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), which needs protocol revision 2026-07-28. Claude Code 2.1.331 or later loads it from the ImageFlow server without an install, as `imageflow:imageflow-templates` for a server added with `claude mcp add`. The feature is in public beta, and [Claude Code's documentation](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) lists where it is unsupported, among them `claude -p`, cloud sessions and servers set up in the Claude Desktop app.
 
-The served skill is the installed app's, also while ImageFlow is closed. Its files are in `skills/` beside the bridge, outside `app.asar`; a bridge without that folder, such as `.build/mcp-bridge.cjs` in a development checkout, serves its tools alone. A bridge that outlives an update reads the new files when it reconnects to the app, or after a read finds a changed file: that read fails and the next one succeeds. The plugin and new books carry copies of their own, so Claude Code can list the skill more than once; they stay for the clients and sessions without skills over MCP. A unit test keeps the skill within the limits Claude Code gives for scanned skills, 100 KB per file and 400 KB in all.
+The served skill is the installed app's, also while ImageFlow is closed: the bridge reads it from `Contents/Resources/skills` of the app it is in, and again when it connects to an app that was updated. The plugin and new books carry copies of their own, so Claude Code can list the skill more than once; they stay for the clients and sessions without skills over MCP. A unit test keeps the skill within the limits Claude Code gives for scanned skills, 100 KB per file and 400 KB in all.
 
-Agents need no separate Node.js installation. Every configuration starts the bridge with ImageFlow’s own executable in Node mode (`ELECTRON_RUN_AS_NODE=1`), so the bridge always matches the installed app. A bridge an agent started before ImageFlow updated keeps running its old code, so it serves the tools and argument schemas the running app reports on every new connection, rather than its own copy, and tells the agent with `notifications/tools/list_changed` when they differ: new tools and arguments work without restarting the agent. [Bridges and apps of different versions](#bridges-and-apps-of-different-versions) says what such a pair does with tool names and errors. The configuration has this form:
+The bridge is a small program inside the app, `Contents/Helpers/imageflow-mcp`, so agents need neither Node.js nor anything else installed, and a bridge that an agent starts always matches the installed app. One that was started before ImageFlow updated keeps running its old code, so it serves the tools and argument schemas the running app reports on every new connection, rather than its own copy, and tells the agent with `notifications/tools/list_changed` when they differ: new tools and arguments work without restarting the agent. [Bridges and apps of different versions](#bridges-and-apps-of-different-versions) says what such a pair does with tool names and errors. The configuration that **Copy** gives has this form, and **Add** enters the same command and arguments:
 
 ```json
 {
-  "command": "/Applications/ImageFlow.app/Contents/MacOS/ImageFlow",
-  "args": ["/Applications/ImageFlow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs", "--connection", "~/Library/Application Support/ImageFlow/mcp-connection.json"],
-  "env": { "ELECTRON_RUN_AS_NODE": "1" }
+  "mcpServers": {
+    "imageflow": {
+      "args": ["--connection", "~/Library/Application Support/ImageFlow/mcp-connection.json"],
+      "command": "/Applications/ImageFlow.app/Contents/Helpers/imageflow-mcp",
+      "env": {}
+    }
+  }
 }
 ```
 
 The configuration contains absolute paths, and `~` above stands for your home folder. If you move ImageFlow.app, add it to your agents again. The Claude Desktop extension then reports the moved app when it starts.
+
+**Added by ImageFlow 1.1 or earlier:** such an entry starts `Contents/MacOS/ImageFlow` with `ELECTRON_RUN_AS_NODE=1` and the path of an `mcp-bridge.cjs`. It goes on working until ImageFlow 1.3.0, as the app then becomes its bridge. No update rewrites the entry: **Settings… → Agents** shows it as one of another copy of ImageFlow, and **Update** replaces it.
 
 **Access:** turn on **Agent access**. No book has to be open for that: agents reach the books that are open when they call, and can change the editable ones. Keep ImageFlow open while using its tools. Settings is a separate window, so the book stays editable while it is open.
 
@@ -50,7 +56,7 @@ The pane shows attached client names. Turning access off closes their app connec
 
 Access is remembered until you turn it off. Quitting ImageFlow closes the connection and removes the connection file; the next launch writes a new one with new credentials, and the existing client configuration reconnects. Agents reach only the books open at the time, and each reopened book gets a new book handle. While ImageFlow is not running, or access is off, calls fail with `CONNECTION_UNAVAILABLE`.
 
-The connection file contains a local Unix socket address and a random access token. It has mode `0600`, and its socket lives in a private `0700` temporary directory. The connection currently supports macOS and Unix systems. The bridge uses the official MCP TypeScript SDK’s stdio transport. [SDK documentation](https://ts.sdk.modelcontextprotocol.io/v2/)
+The connection file contains a local Unix socket address and a random access token. It has mode `0600`, and its socket lives in a private `0700` temporary directory. The bridge uses the official [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)’s stdio transport.
 
 ### Bridges and apps of different versions
 
