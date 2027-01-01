@@ -5,6 +5,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowAppSupport
+import ImageFlowLiveEditor
 import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest

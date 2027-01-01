@@ -61,7 +61,7 @@ final class LatePicturesAppTests: AppTestCase {
         try await wait(for: "every preview kept") { try await self.kept(next.book).count == 3 }
     }
 
-    /// The preview of a sheet that leaves the editor is a picture of the live one (`LiveSheetSnapshot`), which asks its page whether the template still draws ("sheet-pictures").
+    /// The preview of a sheet that leaves the editor is a picture of the live one (`SheetCapture`), which asks its page whether the template still draws (`prepareCapture`).
     func testASheetThatIsLeftBeforeItsPictureIsThereGetsItLater() async throws {
         let gate = Gate(), folder = try lateBook(gate), (_, book) = try await open(folder)
         try await previewed(book)

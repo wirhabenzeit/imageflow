@@ -105,7 +105,7 @@ extension BookWindowController {
     func editorCoordinatorDidChange() {
         historyChanged()
         stateChanges.note()
-        previews.windowChanged()
+        previewsMayGoOn()
     }
     /// The user has selected a sheet: another one, or the same again.
     func editorSelectionDidMove(changed: Bool) {
@@ -113,6 +113,7 @@ extension BookWindowController {
             previews.tileClock = TileClock(sheet: workspace.requestedIndex ?? 0)
             // An edit that is still on its way goes without the selection: the user has chosen another sheet since.
             (sheetToSelect, hasSelectedSinceEdit) = (nil, true)
+            caption.leave()
         }
         selectionMoved()
         sidebar.sync()
@@ -125,7 +126,7 @@ extension BookWindowController {
         historyChanged()
     }
     func editorEditBarDidChange(_ state: EditBarState) {
-        previews.windowChanged()
+        previewsMayGoOn()
         inspector?.updateEditBarState(state)
     }
     /// The selection went back to the live sheet, which the editor could not leave.
@@ -137,15 +138,22 @@ extension BookWindowController {
     func reportStatus(_ message: String) { report(message) }
     func showNotice(_ text: String, isError: Bool) { show(notice: text, isError: isError) }
 
-    func decoratePageMenu(_ ask: AppAsksShowMenu) -> AppAsksShowMenu { check.added(to: ask) }
-    func handleCheckMenuChoice(_ choice: String?) -> Bool { check.takes(choice) }
     func takeCanvasInfo(_ ask: AppAsksCanvasInfo) { canvasShows.take(ask) }
-    func startPresentation(from spread: String) -> Bool { present(from: spread) }
-    func perform(_ command: SpreadCommand, on sheet: String) { sidebar.perform(command, on: [sheet]) }
-    func switchLayout(of spread: String, page: String?, to layout: String) {
-        switchLayout(of: spread, page: page.flatMap(PageSide.init), to: layout, shown: nil, ifStale: .applyBeside)
+    /// A key of the sheet, which the page does not need for what is open there. False if it does nothing now.
+    func takeCanvasKey(_ key: AppAsksCanvasKey) -> Bool {
+        switch key.key {
+        case "delete":
+            guard key.spread != coverID.text, SpreadCommandRules.allows(.delete, on: [key.spread], in: spreadContext) else { return false }
+            sidebar.perform(.delete, on: [key.spread])
+            return true
+        case "present", "present-from-start":
+            let sheet = key.key == "present" ? key.spread : workspace.sheets?.ids.first
+            if let sheet, present(from: sheet) { return true }
+            show(notice: "The book cannot be presented now.", isError: true)
+            return false
+        default: return step(key.key)
+        }
     }
-    func stepSheet(_ key: String) -> Bool { step(key) }
     func beginCarriedDrag() { isDraggingInList = true }
 
     /// Why a page-initiated source action was not done; nil if it succeeded.
@@ -195,7 +203,7 @@ extension BookWindowController {
     }
     /// Something is typed here that is not in the book. Where the window takes no edit, it stays in its field, and the user was told (`settle`).
     var hasInput: Bool {
-        acceptsEdits && (inspector.uncommittedNotice != nil || editorBridge.pageTyping || editorBridge.pageHasEdits) || textEditors.windows.values.contains { $0.model.isEdited }
+        acceptsEdits && (caption.isChanged || inspector.uncommittedNotice != nil || editorBridge.pageTyping || editorBridge.pageHasEdits) || textEditors.windows.values.contains { $0.model.isEdited }
     }
     /// The editor opens or leaves a sheet, or pictures are drawn.
     var isDrawing: Bool { editorBridge.pending != nil || previews.previewTask != nil || previews.renderingLayoutKey != nil }
@@ -213,15 +221,6 @@ extension BookWindowController {
         editorBridge.placeBrowser()
         showZoom()
     }
-}
-
-/// What `PreviewPipeline` has its window do.
-extension BookWindowController {
-    /// Sheets have other previews, or one that is out of date: the sidebar shows it.
-    func previewsChanged() { sidebar.sync() }
-    /// Whether the sidebar shows this sheet, or nearly.
-    func isNearInSidebar(_ index: Int) -> Bool { sidebar.sheets.isNear(index) }
-    func show(tiles: [String: CGImage], for key: String) { inspector.layoutPicker.applyImages(tiles, for: key) }
 }
 
 /// A SwiftUI view over others: it takes the clicks on what it shows, and none beside it.

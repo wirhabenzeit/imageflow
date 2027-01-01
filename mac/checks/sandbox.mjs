@@ -106,7 +106,6 @@ async function checkTemplateCode() {
     'a download from a preview page': (app, preview) => preview.some(r => r.kind === 'download'),
     'navigating an editor frame, its popup refused': app => app.some(r => r.kind === 'navigation' && !r.main &&
       r.url.endsWith('/data?popup=refused')),
-    'a download from an editor frame': app => app.some(r => r.kind === 'download'),
   };
   await until('Refusing the template code', async () => {
     // A preview's hidden page keeps its own record of what it was refused.
@@ -120,6 +119,8 @@ async function checkTemplateCode() {
   assert.deepEqual(passes().slice(passed).filter(failures => failures), [], 'a preview failed');
   await settled(state => state.revision !== before.revision);
   assert.equal(existsSync(join(userInfo().homedir, 'Downloads', name)), false, 'the download was written');
+  // In an editor frame Chromium itself refuses it, by the frame's `sandbox` (src/origins.ts), before the app is asked. `checkEditorPage` tries the app's own refusal.
+  assert.deepEqual((await refusals()).filter(r => r.kind === 'download'), [], 'an editor frame without its sandbox');
 }
 
 /// What template code may try after a click, which lets a frame move the whole page (`top.location`) and gets a

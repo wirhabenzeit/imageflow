@@ -41,9 +41,9 @@ extension BookWindowController {
             canvas.document.sheets[index] = swapped.before
             return sidebar.sync()
         }
-        guard let cover = editorBridge.swappedLiveSheet, let browser = editorBridge.browser else { return }
+        guard let cover = editorBridge.swappedLiveSheet, let page = editorBridge.livePage, let sheet = editorBridge.active else { return }
         Task { [weak self] in
-            _ = try? await self?.engine.evaluate(browser, Self.untilDrawn(book.id))
+            await page.waitUntilShown(sheet, book.id)
             // The picture of the frame is on its way to the screen.
             try? await Task.sleep(for: .milliseconds(50))
             guard let self, self.editorBridge.swappedLiveSheet === cover else { return }
@@ -70,23 +70,5 @@ extension BookWindowController {
         guard let bitmap = browser.bitmapImageRepForCachingDisplay(in: browser.bounds) else { return nil }
         browser.cacheDisplay(in: browser.bounds, to: bitmap)
         return bitmap.cgImage
-    }
-
-    /// Answers when the live sheet shows this book, or a later one, and at the latest after some seconds.
-    private static func untilDrawn(_ revision: String) -> String {
-        """
-        (async () => {
-          const wanted = \(PreviewImage.jsonLiteral(revision)), started = Date.now(), first = document.querySelector('iframe.canvas-live-frame[data-current]')?.dataset.revision;
-          const next = () => new Promise((resolve) => { const timer = setTimeout(resolve, 100); requestAnimationFrame(() => { clearTimeout(timer); resolve(); }); });
-          for (let passed = 0; passed < 5000; passed = Date.now() - started) {
-            const shown = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.revision;
-            if (shown && (shown === wanted || passed > 1000 && shown !== first)) break;
-            await next();
-          }
-          await next();
-          await next();
-          return 'drawn';
-        })()
-        """
     }
 }

@@ -593,7 +593,7 @@ private extension SyncAppTests {
         let usual = usual!, templates = AppTemplates(userData, engine: usual.engine)
         self.templates = templates
         sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing) { templates }
-        controller.start(DocumentSetup(engine: usual.engine, options: usual.options, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, recents: usual.recents, patience: usual.patience))
+        controller.start(DocumentSetup(engine: usual.engine, options: usual.options, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, recents: usual.recents, drafts: usual.drafts, patience: usual.patience))
         sync.start()
     }
     func chooseFolder() async throws {

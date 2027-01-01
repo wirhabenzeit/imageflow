@@ -210,7 +210,8 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     // MARK: - The pointer over sheets that are not edited
 
-    private func menu(of index: Int) -> NSMenu? {
+    /// `layouts` and `isEditing`: as for `SidebarModel.menu`, where the sheet is the live one.
+    func menu(of index: Int, isEditing: Bool = false, layouts: SidebarModel.LayoutMenu? = nil) -> NSMenu? {
         if index == canvas.document.coverIndex {
             let menu = NSMenu(title: "Cover")
             menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCanvasCover(_:)), keyEquivalent: "").target = self
@@ -218,7 +219,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         }
         // The sidebar's menu of the sheet, which selects it first. A menu on the canvas is about its one sheet.
         sidebar.model.list.selectCurrentOnly()
-        return sidebar.contextMenu(forRow: index)
+        return sidebar.model.menu(for: index, isEditing: isEditing, layouts: layouts).map { NSMenu("Spread", $0) }
     }
 
     /// A sheet clicked on the canvas, on its preview or in its live editor, is meant alone and not with the spreads selected in the list.

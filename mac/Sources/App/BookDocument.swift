@@ -23,6 +23,8 @@ struct DocumentSetup {
     let pictures: PictureLibraries?
     let sync: AppSync
     let recents: RecentBooks
+    /// The store of a book that is opened for the texts that are typed on its sheets and not in it yet.
+    let drafts: @MainActor () -> BookDrafts
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
 }
@@ -105,13 +107,16 @@ final class BookDocument: NSDocument {
         super.init()
         editing.settleWindows = { [weak self] in try await self?.settleForJob() }
         editing.exports.willBegin = { [weak self] in await self?.sync?.holdBack() }
+        editing.drafts.onProblem = { [weak self] in
+            self?.book?.show(notice: "What is typed on the sheets cannot be backed up now: " + $0.localizedDescription, isError: true)
+        }
         editing.exports.onChange = { [weak self] in self?.sync?.lookAtWork() }
     }
 
     /// The document of an open session, which syncs from here on if the book does. `opening`: as `AppSync.opening` gave it.
     static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup, _ opening: SyncScheduler.Opening) async -> BookDocument {
         let facts = await DocumentPictures.facts(in: session.current.snapshot.folder)
-        let document = BookDocument(session, BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts), setup)
+        let document = BookDocument(session, BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts, drafts: setup.drafts()), setup)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
         await session.setPresenter(BookPresenter(document))
         let current = await session.current
@@ -572,8 +577,9 @@ final class BookDocument: NSDocument {
         editing.end()
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
         // opened or the app quits.
-        let (session, sync) = (session, sync)
+        let (session, sync, drafts) = (session, sync, editing.drafts)
         Task {
+            await drafts.flush()
             await session.close(within: 1)
             await sync?.closed()
         }

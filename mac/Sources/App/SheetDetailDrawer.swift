@@ -21,9 +21,8 @@ final class SheetDetailDrawer {
 
     private let workspace: BookWorkspace, document: SheetDocumentView
     private let makeRenderer: () -> PreviewRenderer
-    /// Has the live editor, whose sheet is sharp by itself.
-    weak var pipeline: PreviewPipeline?
-    private var editor: EditorBridge? { pipeline?.editor }
+    /// Its sheet is sharp by itself.
+    private weak var editor: EditorBridge?
     private var task: Task<Void, Never>?
     /// Numbers the tasks, so that one that was cancelled does not clear the reference of the next.
     private var generation = 0
@@ -43,8 +42,8 @@ final class SheetDetailDrawer {
     private var failed: Set<String> = []
     private var hasEnded = false
 
-    init(workspace: BookWorkspace, document: SheetDocumentView, makeRenderer: @escaping () -> PreviewRenderer) {
-        (self.workspace, self.document, self.makeRenderer) = (workspace, document, makeRenderer)
+    init(workspace: BookWorkspace, document: SheetDocumentView, editor: EditorBridge, makeRenderer: @escaping () -> PreviewRenderer) {
+        (self.workspace, self.document, self.editor, self.makeRenderer) = (workspace, document, editor, makeRenderer)
     }
 
     /// The canvas shows something else, a sheet has another preview, or the live editor went to another sheet.

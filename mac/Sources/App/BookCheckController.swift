@@ -20,8 +20,6 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     private let workspace: BookWorkspace, checks: BookChecks, bookWindow: NSWindow
     /// Has a mark at each sheet with a problem.
     private let sheets: SheetListModel
-    /// Has the book checked for this window, about this sheet.
-    var onCheck: (_ sheet: String) -> Void = { _ in }
     /// What is done in the window with a finding.
     var goToSheet: (String) -> Void = { _ in }
     var page: () -> PageChannel? = { nil }
@@ -97,25 +95,6 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         if !BookJobs.automated { panel.setFrameAutosaveName("BookCheckPanel") }
         self.panel = panel
         return panel
-    }
-
-    private static let checkSpread = "app:check-spread"
-
-    /// The page's sheet menu, with Check This Spread before Delete where the selected sheet has findings. The page's own
-    /// findings are those of what it has drawn; the app's are the whole book's.
-    func added(to ask: AppAsksShowMenu) -> AppAsksShowMenu {
-        guard ask.sheet == true, let sheet = selectedSheet, checks.rows.marks[sheet] != nil else { return ask }
-        var items = ask.items
-        let end = items.lastIndex { $0.id == nil && $0.submenu == nil } ?? items.count
-        items.insert(contentsOf: [PageMenuItem(), PageMenuItem(id: Self.checkSpread, label: "Check This Spread")], at: end)
-        return AppAsksShowMenu(items: items, sheet: ask.sheet)
-    }
-
-    /// The entry that was chosen is the app's own, and done.
-    func takes(_ chosen: String?) -> Bool {
-        guard chosen == Self.checkSpread, let sheet = selectedSheet else { return false }
-        onCheck(sheet)
-        return true
     }
 
     private func go(to item: BookCheckRow.Item) {

@@ -274,6 +274,8 @@ final class AgentsAppTests: AgentsTestCase {
         let opened = try await evaluate(book, "window.__imageflowSheetTest.openEditor({ element: 'dial' }).then(one => String(one.opened))")
         XCTAssertTrue(opened.contains("true"), opened)
         try await wait(for: "the editor is open") { try await editing().contains("element editor") && book.pageEditing != nil }
+        let sandbox = try await evaluate(book, "document.querySelector('.element-editor-frame').getAttribute('sandbox')")
+        XCTAssertEqual(sandbox, "allow-scripts allow-same-origin allow-forms", "The template's own editor is code of the template")
         func click() async throws {
             try await self.click(book, 0.5, 0.5)
         }

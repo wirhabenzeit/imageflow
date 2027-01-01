@@ -1,6 +1,7 @@
 #if canImport(ImageFlow)
 import AppKit
 @testable import ImageFlow
+import ImageFlowLiveEditor
 import ImageFlowUI
 import XCTest
 
@@ -67,6 +68,36 @@ final class NewBooksAppTests: AppTestCase {
             XCTAssertEqual((project["spreads"] as? [Any])?.count, start == .opening ? template.openingSpreads : 0)
             XCTAssertTrue(FileManager.default.fileExists(atPath: made.appendingPathComponent("template/index.tsx").path))
             XCTAssertTrue(delegate.recents.books.contains { $0.folder.path == made.path })
+            try await close(document)
+        }
+    }
+
+    /// Each template that the app ships, in the frames of the live editor and their `sandbox` (ADR 0006): every sheet of its new book comes up, has all its pictures, and can be edited.
+    func testEveryTemplateWorksInTheFramesOfTheEditor() async throws {
+        try await openPicker()
+        let templates = picker.state.groups.flatMap(\.templates).filter(\.isBuiltIn).map(\.id)
+        for template in templates {
+            try await openPicker()
+            let user = Answers()
+            user.place = folder.appendingPathComponent(template.replacingOccurrences(of: "/", with: "-"))
+            (picker.state.selected, picker.state.start) = (template, .opening)
+            try await user.whileAsked {
+                picker.state.create()
+                try await wait(for: "the book of \(template)", within: 60) { controller.books.first?.book != nil }
+            }
+            let (document, book) = try await ready(XCTUnwrap(controller.books.first)), sheets = try XCTUnwrap(book.workspace.sheets?.ids)
+            XCTAssertFalse(sheets.isEmpty, template)
+            try await wait(for: "the sheets on the canvas") { book.canvas.document.sheetFrames.count == sheets.count }
+            for (index, sheet) in sheets.enumerated() {
+                book.goToSheet(index)
+                try await wait(for: "\(sheet) of \(template)") {
+                    book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 && book.page?.isConnected == true && book.selectedSpread == sheet
+                }
+                let frame = try await book.engine.evaluate(XCTUnwrap(book.browser), "document.querySelector('iframe').getAttribute('sandbox')")
+                XCTAssertEqual(frame, "allow-scripts allow-same-origin", template)
+                let preview = try await SheetCapture(of: XCTUnwrap(book.editorBridge.livePage)).take(sheet, nil)
+                XCTAssertEqual(preview.pictures, .drawn, "\(sheet) of \(template)")
+            }
             try await close(document)
         }
     }

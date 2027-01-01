@@ -214,7 +214,7 @@ final class TwoWindowJobsAppTests: DrawnBookTestCase {
         try await Task.sleep(for: .seconds(5))
         XCTAssertEqual(checks.made, 1)
         XCTAssertTrue(other.editorBridge.isEditingInPage)
-        try await page("window.__imageflowEditBar.action('done').ok")
+        try await page("window.__imageflowEditBar.action({ name: 'done' }).ok")
         try await wait(for: "the check, once that is over", within: 30) { checks.made == 2 && !checks.checking }
 
         // A field of its Inspector does not, and keeps the keys and what is in it.
