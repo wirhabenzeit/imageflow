@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { capabilities, contract1Capabilities, runtimeExports } from '../src/runtime-exports.ts';
+import { capabilitiesFor, contract1Capabilities, runtimeExports } from '../src/runtime-exports.ts';
 
 // The template API reference lives in one Markdown file per topic under docs/template-api/, in the order of
 // topics.json. The MCP server serves these files on request, the agent skill ships them as its references, and
@@ -57,9 +57,11 @@ export function combinedPage(topics) {
 }
 
 const appFile = 'mac/Sources/Agents/Resources/template-api.json';
-/** What get_authoring_context says of the template API. The features are the baseline and its `extensions`: one list in full would repeat the other. */
+/** The host surfaces the Mac app lacks, as it tells its pages (`PageBook.without`); a template that requires one is refused, so agents are not told of it. */
+export const without = ['picker-components'];
+/** What get_authoring_context says of the template API in this app. The features are the baseline and its `extensions`: one list in full would repeat the other. */
 const appFacts = (topics) => ({
-  templateApi: { contract: 1, baseline: contract1Capabilities, extensions: capabilities.filter((name) => !contract1Capabilities.includes(name)), exports: runtimeExports },
+  templateApi: { contract: 1, baseline: contract1Capabilities, extensions: capabilitiesFor({ without }).filter((name) => !contract1Capabilities.includes(name)), exports: runtimeExports },
   topics: topics.map(({ id, title, summary }) => ({ id, title, summary })),
 });
 

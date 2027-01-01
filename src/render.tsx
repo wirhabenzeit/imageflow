@@ -2454,8 +2454,9 @@ type PickerTarget = Extract<ReturnType<typeof parsePreviewRequest>['target'], { 
 
 /**
  * Draws a layout family's picker for check_book, as the settings show it, and optionally clicks the control named by
- * `choose` to report the variant the picker would switch to (API-008). It runs the template's own picker component, or
- * the app's controls for a picker with a `choice` or `choices` and no component, and saves nothing: `choose` only records the choice.
+ * `choose` to report the variant the picker would switch to (API-008). A host with `picker-components` runs the template's
+ * own picker component; the Mac app lacks it (`book.without`), so it gets the app's controls for the declared `choice` or
+ * `choices`, as its Inspector shows them. Nothing is saved: `choose` only records the choice.
  */
 async function renderPickerArtwork(book: RenderProject, template: Template, target: PickerTarget, width: number) {
   const sheet = book.project.spreads.find(({ id }) => id === target.spread);
@@ -2473,6 +2474,12 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   const family = template.layoutFamilies[familyId];
   const ids = familyLayouts(template.spreads, familyId);
   if (!family.picker) throw new PreviewError('preview-target-not-found', 'The layout family ' + familyId + ' has no picker: the sidebar shows each of its layouts.');
+  // What the host draws: the component where it can, over any axes beside it that are the fallback of a host that cannot.
+  const { choice, choices, label = family.label } = family.picker;
+  const Picker = book.without?.includes('picker-components') ? undefined : family.picker.component;
+  if (!Picker && !choice && !choices?.length) {
+    throw new PreviewError('preview-target-not-found', 'The picker of ' + family.label + ' is a component, which this app does not draw, and declares no choices: the settings show no picker. Declare picker.choices.');
+  }
   if (target.current !== undefined && !ids.includes(target.current)) {
     throw new PreviewError('preview-target-not-found', target.current + ' is not a layout of ' + family.label + '. Its layouts: ' + ids.join(', ') + '.');
   }
@@ -2504,22 +2511,18 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   function Host() {
     const [, update] = React.useReducer((value: number) => value + 1, 0);
     React.useEffect(() => { refresh = update; return () => { refresh = undefined; }; }, []);
-    // A component is what this app draws, over any axes beside it that are the fallback of a host without picker components.
-    if (!family.picker!.component) {
-      const choice = family.picker!.choice;
-      if (choice) {
-        const options = ids.map((id) => ({ value: id, label: choice.options[String(template.spreads[id].variant?.[choice.tag])] ?? id }));
-        return React.createElement(Choice<string>, { label: family.picker!.label ?? family.label, hideLabel: true, value: draft, options, onChange: choose });
-      }
-      // `choices`: one control per axis, labelled, as the settings draw them.
-      return React.createElement('div', null, family.picker!.choices!.map((axis) => {
-        const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis, family.picker!.choices);
-        return React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose });
-      }));
-    }
-    return React.createElement(family.picker!.component!, {
+    if (Picker) return React.createElement(Picker, {
       variants, current: draft, saved, choose, find, document, format, readOnly: false, commit: () => {}, cancel: () => {},
     });
+    if (choice) {
+      const options = ids.map((id) => ({ value: id, label: choice.options[String(template.spreads[id].variant?.[choice.tag])] ?? id }));
+      return React.createElement(Choice<string>, { label, hideLabel: true, value: draft, options, onChange: choose });
+    }
+    // `choices`: one control per axis, labelled, as the settings draw them.
+    return React.createElement('div', null, choices!.map((axis) => {
+      const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis, choices);
+      return React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose });
+    }));
   }
   const react = createRoot(frame, { onUncaughtError: (error) => failures.push(error), onCaughtError: (error) => failures.push(error) });
   flushSync(() => react.render(React.createElement(Host)));
@@ -2556,7 +2559,7 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   const height = Math.max(1, Math.ceil(frame.getBoundingClientRect().height));
   frame.style.height = height + 'px';
   const metadata: PickerPreviewMetadata = { kind: 'picker', width, height, spread: sheet.id, ...(target.page ? { page: target.page } : {}),
-    family: familyId, picker: family.picker.component ? 'component' : family.picker.choice ? 'choice' : 'choices', variants, current: saved,
+    family: familyId, picker: Picker ? 'component' : choice ? 'choice' : 'choices', variants, current: saved,
     ...(chosen !== undefined ? { chosen } : {}), ...(notices.length ? { notices } : {}) };
   return { frame, metadata };
 }

@@ -48,7 +48,6 @@
   "extensions": [
    "memoize",
    "layout-family-choices",
-   "picker-components",
    "panel-editors",
    "cover-box-bar"
   ],
