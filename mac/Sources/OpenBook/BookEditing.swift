@@ -37,6 +37,8 @@ public final class BookEditing {
     /// Has the windows put into the book what is typed in them, and save the texts that are open in windows of their own. Throws what was not. From whoever has the windows.
     public var settleWindows: (() async throws -> Void)?
     var preparing = OneByOne()
+    /// What is typed on its sheets and not in it yet, for all windows.
+    public let drafts: BookDrafts
     /// The files that are being copied into the book.
     public let copyProgress = CopyProgress()
 
@@ -64,8 +66,10 @@ public final class BookEditing {
     public private(set) var pageTook: (number: Int, at: TimeInterval)?
 
     /// `template`: with the compiler of a host that has one, else with the compiled templates it came with. `syntheticPhotos`: where the photos of a book that a check makes up are.
-    public init(_ session: BookSession, _ parts: BookParts, template: BookTemplate, syntheticPhotos: URL, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?) {
+    public init(_ session: BookSession, _ parts: BookParts, template: BookTemplate, syntheticPhotos: URL, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?,
+                drafts: BookDrafts = BookDrafts(folder: nil)) {
         self.session = session
+        self.drafts = drafts
         queue = EditQueue(session, rules: parts.rules)
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
         self.template = template
@@ -86,12 +90,19 @@ public final class BookEditing {
             self?.sites.lookSoon()
             self?.observers.each { $0.onTemplateChanged?() }
         }
+        // The page waits for this, whatever came of it: it asks again what the template declares.
+        declarations.onRead = { [weak self] in
+            guard let self else { return }
+            templateReads += 1
+            for page in shownPages { page.post(AppEventTemplateChanged.self, AppTemplateChanged(count: templateReads)) }
+        }
         queue.onConversion { [weak self] in try await self?.askConversion() ?? false }
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
         drawings.onDrawn = { [weak self] drawing in
             guard let self else { return }
-            for page in connectedPages { page.post(AppEventBookChanged.self, AppBookChanged(drawing)) }
+            // Also one that is still being loaded: it may have read the book before, and hears of this as soon as it can.
+            for page in shownPages { page.post(AppEventBookChanged.self, AppBookChanged(drawing)) }
             observers.each { $0.onDrawn?(drawing) }
             checks.drawn(isEdit: drawing.followsEdit)
         }
@@ -302,10 +313,13 @@ public final class BookEditing {
 
     // MARK: The page
 
-    private var connectedPages: [PageChannel] {
+    private var shownPages: [PageChannel] {
         livePages.removeAll { $0.page == nil || $0.page?.hasEnded == true || $0.owner?.isActive != true }
-        return livePages.compactMap(\.page).filter(\.isConnected)
+        return livePages.compactMap(\.page)
     }
+    private var connectedPages: [PageChannel] { shownPages.filter(\.isConnected) }
+    /// How often the template's declarations were read, or could not be.
+    private var templateReads = 0
     /// The live page of this window asks for its edits here, and gets every change of the book. It takes the place of the page that the window had before.
     public func connect(_ page: PageChannel, for window: ObservationToken) {
         livePages.removeAll { $0.owner === window }
@@ -337,29 +351,47 @@ public final class BookEditing {
     private func make(_ request: AppAsksRequestEdit) async -> PageEditAnswer {
         // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
         guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-        let outcome = await queue.request(EditRequest(basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations.map { EditOperation($0) }), label: request.label, ifStale: rule))
-        return await answer(outcome)
+        let outcome = await queue.request(EditRequest(basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations), label: request.label, ifStale: rule))
+        let answer = await answer(outcome)
+        // The text of a field comes as its one value.
+        if answer.outcome != "refused", let draft = request.draft, case .setParameter(_, let value)? = request.operations.first, let text = value.text { drafts.saved(draft, text: text.text) }
+        return answer
     }
-    /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
+    /// A caption typed on the page (`saveCaption` of src/page-protocol.ts).
     private func make(_ request: AppAsksSaveCaption) async -> PageEditAnswer {
-        let photo = ExactString(request.photo), sheet = ExactString(request.spread), page = request.page.flatMap(PageSide.init), box = ExactString(request.box), layout = ExactString(request.layout)
-        let caption = EditOperation.setPhotoMetadata(photo, [PhotoText(.caption, ExactString(request.caption))]), label = request.label ?? "Caption updated"
+        let caption = TypedCaption(photo: request.photo, text: request.caption, before: request.before, sheet: request.spread, page: request.page.flatMap(PageSide.init), layout: request.layout, box: request.box)
         do {
-            let (book, snapshot) = try await queue.book()
-            let isFirst = request.before.allSatisfy(\.isWhitespace) && !request.caption.allSatisfy(\.isWhitespace)
-            let turnedOn = isFirst ? book.captionSwitch(of: box, holding: photo, on: sheet, page: page, layout: layout).map { EditOperation.setParameter($0, to: .bool(true)) } : nil
-            // A caption of the book is the one that was typed over; where it has none, the photo's own was shown.
-            let stored = book.photos[photo]?["caption"]
-            let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .string(request.before))])
-            let outcome = await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])), label: label, ifStale: .applyIf(meant)))
-            // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
-            // A caption that changed meanwhile is one: the newer one stays.
-            if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
-                if let now = try await queue.book().0.photos[photo]?["caption"], now != .string(request.before) { return await answer(outcome) }
-                return await answer(await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
-            }
-            return await answer(outcome)
+            let answer = await answer(try await save(caption, label: request.label, staysWithPhoto: false))
+            if answer.outcome != "refused", let draft = request.draft { drafts.saved(draft, text: request.caption) }
+            return answer
         } catch { return refuse(EditRefusal.closed, error.localizedDescription) }
+    }
+    /// A caption typed beside the sheet, for the photo itself. Says why if the book did not take it, which `window` has told the user then, too.
+    public func save(_ caption: TypedCaption, for window: ObservationToken) async -> String? {
+        await Self.$origin.withValue(window) {
+            do {
+                let outcome = try await save(caption, label: nil, staysWithPhoto: true)
+                guard case .refused(let refusal) = outcome else { _ = heard(outcome); return nil }
+                return Self.words(refusal)
+            } catch { return error.localizedDescription }
+        }
+    }
+    /// The caption of the photo, and with the first one the switch of the box it was typed at.
+    /// `staysWithPhoto`: what the box has become is no reason to lose the caption.
+    private func save(_ typed: TypedCaption, label: String?, staysWithPhoto: Bool) async throws -> EditOutcome {
+        let photo = ExactString(typed.photo), sheet = ExactString(typed.sheet), page = typed.page, box = ExactString(typed.box), layout = ExactString(typed.layout)
+        let caption = EditOperation.setPhotoMetadata(photo, [PhotoText(.caption, ExactString(typed.text))]), label = label ?? "Caption updated"
+        let (book, snapshot) = try await queue.book()
+        let isFirst = typed.before.allSatisfy(\.isWhitespace) && !typed.text.allSatisfy(\.isWhitespace)
+        let turnedOn = isFirst ? book.captionSwitch(of: box, holding: photo, on: sheet, page: page, layout: layout).map { EditOperation.setParameter($0, to: .bool(true)) } : nil
+        // A caption of the book is the one that was typed over; where it has none, the photo's own was shown.
+        let stored = book.photos[photo]?["caption"]
+        let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .string(typed.before))])
+        let outcome = await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])), label: label, ifStale: .applyIf(meant)))
+        // It is an edit of its own, as the first one was refused. A caption that changed meanwhile is one: the newer one stays.
+        guard staysWithPhoto, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed else { return outcome }
+        if let now = try await queue.book().0.photos[photo]?["caption"], now != .string(typed.before) { return outcome }
+        return await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply))
     }
     private func answer(_ outcome: EditOutcome) async -> PageEditAnswer {
         switch outcome {
@@ -388,13 +420,13 @@ public final class BookEditing {
         // The first one is what the page loads.
         guard let before else { return }
         let isSame = before.revision == book.revision
-        let difference = isSame ? BookDifference(change: "{}", sheets: [], concernsSources: false) : await queue.difference(from: before, to: book)
-        let concernsSources = book.needsReload || difference?.concernsSources != false
+        let difference = isSame ? nil : await queue.difference(from: before, to: book)
+        let concernsSources = book.needsReload || !isSame && difference?.concernsSources != false
         checks.outdated()
-        observers.each { $0.onChange?(book.number, difference?.sheets, concernsSources) }
+        observers.each { $0.onChange?(book.number, isSame ? [] : difference?.sheets, concernsSources) }
         // A new picture, text or template comes with the whole book, from whoever reads those (mac/web/sheet/hostEdits.ts).
-        guard !book.needsReload, let difference else { return }
-        let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.change, undo: book.history.undo, redo: book.history.redo)
+        guard !book.needsReload, isSame || difference != nil else { return }
+        let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.map { PageBookChange($0.change, to: $0.book) } ?? PageBookChange())
         // A page that hangs is not to hold up the others for long; it gets the whole book. All at once: that of one window does not wait for that of another.
         let asked = connectedPages.map { page in Task { (try? await page.request(change, timeout: .seconds(3), mustGo: true))?.taken == true } }
         for page in asked where await page.value && !isSame { pageTook = (book.number, ProcessInfo.processInfo.systemUptime) }
@@ -441,6 +473,14 @@ public struct BookObserver {
     public var askConversion: ((BookToConvert) async -> ConversionAnswer?)?
 
     public init() {}
+}
+
+/// A caption as it was typed: for a photo in a box, over the one that was shown.
+public struct TypedCaption: Equatable, Sendable {
+    public let photo: String, text: String, before: String, sheet: String, page: PageSide?, layout: String, box: String
+    public init(photo: String, text: String, before: String, sheet: String, page: PageSide?, layout: String, box: String) {
+        (self.photo, self.text, self.before, self.sheet, self.page, self.layout, self.box) = (photo, text, before, sheet, page, layout, box)
+    }
 }
 
 /// What a session is opened with, and its window needs too.

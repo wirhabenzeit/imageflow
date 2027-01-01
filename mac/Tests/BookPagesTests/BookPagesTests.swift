@@ -152,7 +152,7 @@ final class BookPagesTests: XCTestCase {
     func testTheDigestOfTheContentIsOfWhatCanBeSeen() throws {
         let content = try open().content
         let digest = try self.digest(of: content) { _ in }
-        XCTAssertEqual(try self.digest(of: content) { ($0.epoch, $0.number, $0.undo) = (4, 9, "Move") }, digest)
+        XCTAssertEqual(try self.digest(of: content) { ($0.epoch, $0.number) = (4, 9) }, digest)
         XCTAssertEqual(try self.digest(of: content) { $0.network.reverse() }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.network.append("https://tiles.example") }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.pictures.removeAll() }, digest)
@@ -219,6 +219,18 @@ final class BookPagesTests: XCTestCase {
         // The book lists its texts itself, and its parameters are those of every sheet.
         XCTAssertNil(try sheets(["tx-own"], all))
         XCTAssertNil(try sheets(["ph-file"], all + [("params", #"{"logo":"ph-file"}"#)]))
+    }
+
+    /// The editor is sent what it reads (`ProjectSummary` of src/book-summary.ts), and nothing that only the app decides by: not the history or where the book is.
+    func testTheEditorIsToldOnlyWhatItReads() throws {
+        var content = try open().content
+        func known() throws -> Record { try XCTUnwrap(Value(parsing: PageBook(content, id: "a", scope: "b", files: OwnFiles()).summary).record) }
+        let before = try known()
+        XCTAssertEqual(Set(before.fields.map(\.key)).subtracting(["photoProvided", "templateHash"]),
+                       ["id", "viewKey", "project", "photoIndex", "photos", "photoSizes", "texts", "sources", "looks", "network", "followed"])
+        // By its address alone the page sees that a picture is another one.
+        content.epoch += 1
+        XCTAssertNotEqual(differences(before["photos"], try known()["photos"]), [])
     }
 
     /// However a book is drawn: in the window, for a check or a proof, with fixtures, and for print.

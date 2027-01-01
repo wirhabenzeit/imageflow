@@ -1,0 +1,16 @@
+[
+  { "op": "set_parameter", "scope": "document", "key": "theme", "value": "dark" },
+  { "op": "set_parameter", "scope": "cover", "key": "title", "value": "Along the coast" },
+  { "op": "set_parameter", "scope": "spread", "spread": "one", "page": "left", "key": "title", "value": "Arrival" },
+  { "op": "set_parameter", "scope": "box", "cover": true, "owner": "hero", "key": "ratio", "value": 0.5 },
+  { "op": "set_parameter", "scope": "element", "spread": "one", "owner": "map", "key": "places", "value": [{ "id": "a", "name": "Reine" }] },
+  { "op": "set_crop", "spread": "one", "page": "right", "box": "hero", "centerX": 0.25, "centerY": 0.5, "zoom": 1.5 },
+  { "op": "turn_photo", "spread": "one", "box": "hero", "by": "left" },
+  { "op": "turn_photo", "spread": "one", "box": "hero", "by": "flip-vertical" },
+  { "op": "clear_box", "cover": true, "box": "hero" },
+  { "op": "assign_source", "spread": "one", "box": "hero", "kind": "photo", "source": "segla" },
+  { "op": "assign_source", "spread": "one", "box": "body", "kind": "text", "source": "arrival" },
+  { "op": "drag_content", "from": { "spread": "one", "box": "hero" }, "to": { "spread": "two", "page": "left", "box": "hero" } },
+  { "op": "drag_content", "from": { "spread": "one", "box": "hero" }, "to": { "spread": "two", "set": "strip" } },
+  { "op": "swap_content", "from": { "spread": "one", "box": "hero" }, "to": { "cover": true, "box": "hero" } }
+]

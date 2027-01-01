@@ -10,8 +10,8 @@ final class BookDifferenceTests: EditingTestCase {
         _ = await book.ask(.setParameter(ParameterAddress(sheet: "every", key: "count"), to: .number(7)))
         let second = try await books.book()
         let parameter = await book.queue.difference(from: first, to: second)
-        let one = try XCTUnwrap(parameter), change = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(one.change.utf8)) as? [String: Any])
-        XCTAssertEqual((change["spreads"] as? [[String: Any]])?.map { $0["id"] as? String }, ["every"])
+        let one = try XCTUnwrap(parameter)
+        XCTAssertEqual(one.change.spreads.map(\.id), ["every"])
         XCTAssertTrue(try XCTUnwrap(one.sheets).contains("every"))
         XCTAssertLessThan(try XCTUnwrap(one.sheets).count, try Self.sheets(second).count, "not the whole book")
 
@@ -42,8 +42,7 @@ final class BookDifferenceTests: EditingTestCase {
         XCTAssertEqual(there?.sheets?.contains("every"), true)
         XCTAssertEqual(there?.concernsSources, false)
         // The page has shown neither.
-        let change = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(there).change.utf8)) as? [String: Any])
-        XCTAssertEqual((change["spreads"] as? [Any])?.count ?? 0, 0)
+        XCTAssertEqual(there?.change.spreads, [])
         // With too many in between it is not known.
         for number in 0..<24 { _ = await book.ask(.setParameter(count, to: .number(number.isMultiple(of: 2) ? 3 : 4))) }
         let late = try await books.book(), all = await book.queue.difference(from: last, to: late)

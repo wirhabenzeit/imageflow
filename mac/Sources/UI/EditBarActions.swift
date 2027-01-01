@@ -23,7 +23,7 @@ public final class EditBarActions {
     }
 
     public func perform(_ command: EditBarCommand) {
-        guard command.isZoom else { return send(command.action) { _ in } }
+        guard command.isZoom else { return send(command) { _ in } }
         guard zoomsInFlight > 0 else { return send(zoom: command) }
         if let last = waiting.last, let both = last.followed(by: command) { waiting[waiting.count - 1] = both } else { waiting.append(command) }
     }
@@ -36,7 +36,7 @@ public final class EditBarActions {
 
     private func send(zoom: EditBarCommand) {
         zoomsInFlight += 1
-        send(zoom.action) { [weak self] failure in
+        send(zoom) { [weak self] failure in
             guard let self else { return }
             self.zoomsInFlight -= 1
             // The editor they were meant for went with the page.
@@ -45,8 +45,9 @@ public final class EditBarActions {
         }
     }
 
-    private func send(_ action: PageAsksEditBarAction, then done: @escaping @MainActor (PageErrorCode?) -> Void) {
-        page?.send(action, mustGo: true) { [log] result in
+    private func send(_ command: EditBarCommand, then done: @escaping @MainActor (PageErrorCode?) -> Void) {
+        let action = command.action
+        page?.send(PageAsksEditBarAction(action: action), mustGo: true) { [log] result in
             let failure: PageFailure
             switch result {
             case .success(let reply):
@@ -88,23 +89,24 @@ extension EditBarCommand {
         }
     }
 
-    /// As the page takes it (`editBarAction` of src/page-protocol.ts): the only place where a command is a name and its values.
-    var action: PageAsksEditBarAction {
+    /// As the page takes it.
+    var action: EditBarAction {
         switch self {
-        case .zoom(let value, let final): .init(name: "zoom", payload: ["value": .number(value), "final": .bool(final)])
-        case .zoomStep(let factor, let x, let y): .init(name: "zoomStep", payload: ["factor": .number(factor), "x": .number(x), "y": .number(y)])
-        case .reset: .init(name: "reset")
-        case .turn(.right): .init(name: "turn", payload: ["by": .number(90)])
-        case .turn(.left): .init(name: "turn", payload: ["by": .number(-90)])
-        case .turn(let flip): .init(name: "turn", payload: ["by": .string(flip.rawValue)])
-        case .place(let key, let value): .init(name: "place", payload: [key.rawValue: .number(value)])
-        case .caption: .init(name: "caption")
-        case .remove: .init(name: "remove")
-        case .format(let id): .init(name: "format", payload: ["id": .string(id)])
-        case .item(let id, let revision, let value): .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision))].merging(value.map { ["value": $0] } ?? [:]) { $1 })
-        case .done: .init(name: "done")
-        case .cancel: .init(name: "cancel")
-        case .discard: .init(name: "discard")
+        case .zoom(let value, let final): .zoom(value: value, final: final)
+        case .zoomStep(let factor, let x, let y): .zoomStep(factor: factor, x: x, y: y)
+        case .reset: .reset
+        case .turn(let turn): .turn(by: turn.rawValue)
+        case .place(.centerX, let value): .place(centerX: value)
+        case .place(.centerY, let value): .place(centerY: value)
+        case .place(.zoom, let value): .place(zoom: value)
+        case .remove: .remove
+        case .format(let id): .format(mark: id)
+        case .item(let id, let revision, let value): .item(item: id, revision: revision, value: value)
+        case .replace(let text): .replace(text: text)
+        case .keep: .keep
+        case .done: .done
+        case .cancel: .cancel
+        case .discard: .discard
         }
     }
 }

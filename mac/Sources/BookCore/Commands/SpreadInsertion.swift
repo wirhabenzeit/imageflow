@@ -37,7 +37,7 @@ struct SpreadInsertion {
 }
 
 extension PrintFormat {
-    /// `insertionProblem` of src/spread-order.ts: why no spread of this kind can go to `position`, 0 being before the
+    /// Why no spread of this kind can go to `position`, 0 being before the
     /// first. Only a format with single pages at the ends restricts it: nothing goes before the opening page or after the
     /// closing one, and a page layout only becomes one of these two, if it is missing.
     func insertionProblem(_ footprint: Sheet.Footprint, at position: Int, in spreads: [Sheet]) -> String? {

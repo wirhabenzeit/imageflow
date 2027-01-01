@@ -23,10 +23,13 @@ public enum EditBarCommand: Equatable, Sendable {
     case reset
     case turn(EditBarTurn)
     case place(CropValue, Double)
-    case caption
     case remove
     case format(id: String)
     case item(id: String, revision: Int, value: Value?)
+    /// Puts this text in place of the one that is typed.
+    case replace(text: String)
+    /// Goes on with the text, after the question whether to discard it.
+    case keep
     case done
     case cancel
     /// Closes the editor without what it has not saved.
@@ -109,6 +112,8 @@ public final class EditBarController {
     public var availableWidth: CGFloat = 0
 
     @ObservationIgnored public var onCommand: ((EditBarCommand) -> Void)?
+    /// Edit Caption… for the photo of the crop editor.
+    @ObservationIgnored public var onCaption: (() -> Void)?
     @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
     @ObservationIgnored public var files: () -> [InspectorForm.File] = { [] }
 
@@ -118,6 +123,13 @@ public final class EditBarController {
     public init() {}
 
     public var isVisible: Bool { snapshot.kind != .none }
+
+    /// The text of an earlier time that the open field is offered; nil for none.
+    public var recovered: RecoveredText?
+    /// What the user did with it: true to put it into the field.
+    @ObservationIgnored public var onRecovered: ((RecoveredText, _ isTaken: Bool) -> Void)?
+    /// What is said or asked above the bar.
+    public var note: EditBarNote? { EditBarNote(snapshot, recovered) }
 
     public var minLogZoom: Double { log(max(snapshot.minZoom, 0.01)) }
     public var maxLogZoom: Double { max(log(max(snapshot.maxZoom, 0.01)), minLogZoom + 0.001) }
@@ -328,7 +340,10 @@ public struct EditBarContentView: View {
     }
 
     public var body: some View {
-        WidthLimit(width: controller.availableWidth > 0 ? controller.availableWidth : .infinity) { bar }.fixedSize(horizontal: true, vertical: false)
+        VStack(spacing: 8) {
+            if let note = controller.note { EditBarNoteView(note: note, controller: controller).frame(maxWidth: min(controller.availableWidth > 0 ? controller.availableWidth : .infinity, 420)) }
+            WidthLimit(width: controller.availableWidth > 0 ? controller.availableWidth : .infinity) { bar }.fixedSize(horizontal: true, vertical: false)
+        }
     }
 
     private var bar: some View {
@@ -418,7 +433,7 @@ public struct EditBarContentView: View {
                     .popover(isPresented: shows(.settings), arrowEdge: .top) { BoxSettings(photo: photo).dynamicTypeSize(typeSize) }
             }
             if photo.state?.selectedPhoto?.caption?.printed == true {
-                Button("Caption…") { controller.onCommand?(.caption) }.buttonStyle(.bordered).controlSize(.small).fixedSize().help("Edit the caption of the photo")
+                Button("Caption…") { controller.onCaption?() }.buttonStyle(.bordered).controlSize(.small).fixedSize().help("Edit the caption of the photo")
             }
         }
 
@@ -462,6 +477,10 @@ public struct EditBarContentView: View {
             FormatToggleButton(button: button) {
                 controller.toggleFormat(button.id)
             }
+        }
+
+        if let elsewhere = state.elsewhere {
+            WidthLimit(width: 240) { Text(elsewhere).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }.help(elsewhere)
         }
     }
 
@@ -591,7 +610,7 @@ private struct WidthLimit: SwiftUI.Layout {
 }
 
 /// What the bar floats on: Liquid Glass, which has an edge of its own, and before macOS 26 and iPadOS 26 a material with a hairline.
-private struct EditBarGround: ViewModifier {
+struct EditBarGround: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: EditBarContentView.cornerRadius, style: .continuous)
         if #available(macOS 26, iOS 26, *) {

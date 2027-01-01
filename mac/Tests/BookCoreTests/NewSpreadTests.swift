@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// What New Spread adds behind each spread of a book, against what src/editing.ts and src/spread-commands.ts answer for the same books: the spread that is
+/// What New Spread adds behind each spread of a book, as the rules of the first editor answered for the same books: the spread that is
 /// selected, the new layout (left+right for two pages, - for a blank one), and the spread it goes behind.
 final class NewSpreadTests: XCTestCase {
     private let expected = [
@@ -53,7 +53,7 @@ final class NewSpreadTests: XCTestCase {
         }
     }
 
-    /// As `firstEditorLayouts` and `newEditorSpread` answer.
+    /// As the rules of the first editor answered.
     func testEveryLayoutThatCanStartABookDoes() throws {
         let starter = "title cover credits photo photoFramed photoShaped textPage notePage quotePage gridPage gridPage9 contents mapPage dayByDayPage"
         for (name, all) in ["starter": starter, "lists": "page", "calendar": "cover month"] {

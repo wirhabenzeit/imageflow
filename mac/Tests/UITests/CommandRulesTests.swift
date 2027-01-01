@@ -106,7 +106,7 @@ final class CommandRulesTests: XCTestCase {
         row("b", isMovable: true, .init(add: true, duplicate: true, delete: true, up: true, start: true)),
         row("end", .init(delete: true)),
     ])
-    private static func row(_ id: String, isMovable: Bool = false, _ actions: SheetList.Actions = .init()) -> SheetList.Row {
+    static func row(_ id: String, isMovable: Bool = false, _ actions: SheetList.Actions = .init()) -> SheetList.Row {
         .init(id: ExactString(id), pages: "", name: "", isMovable: isMovable, canSwapPages: false, actions: actions)
     }
 

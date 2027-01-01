@@ -23,7 +23,6 @@ public struct PageContent: Sendable {
     public var sheets: [String]
     /// Orders the states of one open book (`FollowerBook.number`).
     public var number: Int
-    public var undo: String?, redo: String?
     /// Another one has every picture loaded again, also those that failed.
     public var epoch = 0
     /// For print only: the originals that are here. Any other photo is printed from its preview, and marked.
@@ -40,9 +39,8 @@ public struct PageContent: Sendable {
     }
     public var synced: Synced?
 
-    public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int,
-                undo: String? = nil, redo: String? = nil) {
-        (self.book, self.pictures, self.linked, self.template, self.network, self.sheets, self.number, self.undo, self.redo) = (book, pictures, linked, template, network, sheets, number, undo, redo)
+    public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int) {
+        (self.book, self.pictures, self.linked, self.template, self.network, self.sheets, self.number) = (book, pictures, linked, template, network, sheets, number)
     }
 }
 
@@ -106,7 +104,7 @@ public final class PageBook: Sendable {
         let told = manifests.forPages, statusRecord = Record(sources.statuses), project = JSONText.compact(.record(told.project)), texts = Self.text(.record(sources.texts)), statuses = JSONText.compact(.record(statusRecord))
         let origin = origins.render, base = origin + "/render/" + id, network = Value.list(content.network.map(Value.string))
 
-        var drawn: [String: PictureSource] = [:], photos: [(String, Value)] = [], thumbs: [(String, Value)] = [], keys: [(String, Value)] = []
+        var drawn: [String: PictureSource] = [:], photos: [(String, Value)] = [], thumbs: [(String, Value)] = []
         var taken: [(String, Value)] = [], sizes: [(String, Value)] = [], provided: [(String, Value)] = []
         for (photo, entry) in manifests.photos.fields {
             guard let picture = content.pictures[photo], let fact = picture.report.fact.flatMap({ try? Value(parsing: $0) })?.record else { continue }
@@ -125,7 +123,6 @@ public final class PageBook: Sendable {
             fields.append(("src", .string((isForPrint ? base : place) + "/photo/" + photo)))
             photos.append((photo, .record(fields)))
             thumbs.append((photo, .string(place + "/thumb/" + photo)))
-            keys.append((photo, .string(source.key)))
         }
         pictures = drawn
         shown = Dictionary(photos) { $1 }
@@ -146,13 +143,11 @@ public final class PageBook: Sendable {
         let sites = Self.text(.list(content.network.sorted().map(Value.string)))
         contents = Data(SHA256.hash(data: Data([project, index, shownTaken, shownSizes, texts, shownSheets, shownFacts, sites].joined(separator: [0]))))
         var known: [(String, [UInt8])] = [
-            ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
-            ("photoIndex", index), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
-            ("photoSizes", shownSizes), ("texts", texts), ("sources", statuses),
+            ("id", Self.text(.string(id))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
+            ("photoIndex", index), ("photos", Self.text(.record(thumbs))), ("photoSizes", shownSizes), ("texts", texts), ("sources", statuses),
             // What its pages draw besides the project. Of two books with the same project and the same of this, one is drawn like the other.
             ("looks", Self.text(.string(BookPageServer.digest(Data([shownPhotos, texts, files, shownTemplate, Self.text(network)].joined(separator: [0])))))),
             ("network", Self.text(network)),
-            ("history", Self.text(.record([("undo", content.undo), ("redo", content.redo)].compactMap { key, label in label.map { (key, .string($0)) } }))),
             ("followed", Self.text(.record([("revision", .string(book.revision.id)), ("order", .number(Double(content.number)))]))),
         ]
         if !provided.isEmpty { known.append(("photoProvided", shownFacts)) }

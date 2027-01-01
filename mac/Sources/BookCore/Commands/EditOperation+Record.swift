@@ -13,6 +13,11 @@ extension EditOperation {
     }
 }
 
+/// As a page sends it. One that is no operation is `unread`, and not an error: the rules say what is wrong with it.
+extension EditOperation: Decodable {
+    public init(from decoder: any Decoder) throws { self.init(try Record(from: decoder)) }
+}
+
 // MARK: Reading
 
 /// The fields of a record that nobody has read yet.

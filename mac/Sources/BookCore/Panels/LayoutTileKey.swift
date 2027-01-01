@@ -5,7 +5,7 @@ public struct LayoutTileSources: Equatable, Sendable {
         public var isReadable: Bool
         /// In pixels; nil if not known.
         public var size: (width: Double, height: Double)?
-        /// Changes with the picture (`photoRevisions`). Without one, the digest of the file counts.
+        /// Changes with the picture. Without one, the digest of the file counts.
         public var revision: String?, digest: String?
         /// Whether the file is there (`SourceStatus.state`): "available".
         public var state: String?

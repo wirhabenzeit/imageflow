@@ -114,8 +114,8 @@ final class PageEditLogTests: OpenBookTestCase {
     func testEditsOfThePageInABook() async throws {
         let editing = try await open(), log = PageEditLog(), start = await editing.session.current
         func edit(_ n: Int, _ operation: String, on revision: BookRevision, isQuestion: Bool = false) throws -> PageEdit {
-            let record = try XCTUnwrap(Value(parsing: Data(operation.utf8)).record)
-            return .operations(AppAsksRequestEdit(operationId: "p/\(n)", basedOn: revision.id, operations: [record], label: "Edit \(n)", answerOnly: isQuestion ? true : nil))
+            let sent = try JSONDecoder().decode(EditOperation.self, from: Data(operation.utf8))
+            return .operations(AppAsksRequestEdit(operationId: "p/\(n)", basedOn: revision.id, operations: [sent], label: "Edit \(n)", answerOnly: isQuestion ? true : nil))
         }
         let title = #"{"op":"set_title","title":"From the page"}"#, first = try edit(1, title, on: start.snapshot.revision)
         // Whoever gives up waiting takes the edit from nobody, and the answer can be asked for later.
@@ -150,7 +150,7 @@ final class PageEditLogTests: OpenBookTestCase {
     func testACaptionThatComesAgain() async throws {
         let editing = try await open(), log = PageEditLog(), number = await editing.session.current.number
         func caption(_ n: Int, _ text: String, before: String, isQuestion: Bool = false) -> PageEdit {
-            .caption(AppAsksSaveCaption(operationId: "p/\(n)", photo: "segla", caption: text, before: before, spread: "gone", layout: "photo", box: "hero", ofPhoto: true, answerOnly: isQuestion ? true : nil))
+            .caption(AppAsksSaveCaption(operationId: "p/\(n)", photo: "segla", caption: text, before: before, spread: "full", layout: "wide", box: "hero", answerOnly: isQuestion ? true : nil))
         }
         let before = try await book(editing).photos["segla"]?["caption"]?.text?.text ?? ""
         for isQuestion in [false, false, true] {

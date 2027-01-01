@@ -12,6 +12,8 @@ import ImageFlowTemplateCompiler
 public final class TemplatePages: TemplateDeclarationsSource {
     /// The rules have the declarations of the template as it is now.
     public var onTemplate: (() -> Void)?
+    /// The template changed, and what it declares was read, or could not be: whoever shows the book looks again.
+    public var onRead: (() -> Void)?
     /// For checks: how many pages were opened.
     public private(set) var opened = 0
 
@@ -71,6 +73,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         (book, isEnded) = (nil, true)
         following?.cancel()
         looking?.cancel()
+        readsAgain?.cancel()
         stopReading()
         changes.note()
     }
@@ -79,10 +82,25 @@ public final class TemplatePages: TemplateDeclarationsSource {
     private func look() {
         looking?.cancel()
         looking = Task { [weak self] in
-            guard let self, let (bundle, declarations) = try? await read(), !Task.isCancelled else { return }
-            await give(declarations, of: bundle)
+            for pause in Self.pauses {
+                guard let self else { return }
+                do {
+                    let (bundle, declarations) = try await read()
+                    guard !Task.isCancelled else { return }
+                    await give(declarations, of: bundle)
+                    onRead?()
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    onRead?()
+                    // The page failed, and not the template: nobody else may ask for it again.
+                    guard error is Failure, (try? await Task.sleep(for: pause)) != nil else { return }
+                }
+            }
         }
     }
+    /// How long after a page that failed there is another one.
+    private static let pauses: [Duration] = [.seconds(1), .seconds(3), .seconds(10)]
     private func give(_ declarations: DefaultFormatDeclarations, of bundle: URL) async {
         if given != bundle, let rules = book?.rules {
             given = bundle
@@ -226,6 +244,21 @@ public final class TemplatePages: TemplateDeclarationsSource {
 
     /// What the template declares in the format of the book, as `{ info, defaultFormatId }` for the page of the editor. Throws what is wrong with the template.
     func answerForBook() async throws -> Data {
+        do { return try await readForBook() } catch let failure as Failure {
+            // The template is as it was, so nothing else would have the page ask again.
+            if readsAgain == nil {
+                readsAgain = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let self, !Task.isCancelled else { return }
+                    readsAgain = nil
+                    onRead?()
+                }
+            }
+            throw failure
+        }
+    }
+    private var readsAgain: Task<Void, Never>?
+    private func readForBook() async throws -> Data {
         let (bundle, _) = try await read()
         guard let book, let reading else { throw BookError.closed }
         let answer = try await reading.task.value.answer, choice = await Self.choice(of: book.session.current.snapshot)

@@ -71,7 +71,7 @@ public struct SheetList: Equatable, Sendable {
     public var isWithoutSpreads: Bool { rows.allSatisfy { $0.id == coverID } }
 }
 
-/// What the commands for several spreads can do, `spreadCommandState` of src/spread-commands.ts. The cover is no spread.
+/// What the commands for several spreads can do. The cover is no spread.
 public struct SpreadSelections: Equatable, Sendable {
     let ids: [ExactString]
     let footprints: [Sheet.Footprint]
@@ -91,7 +91,6 @@ public struct SpreadSelections: Equatable, Sendable {
 }
 
 extension LiveBook {
-    /// `sidebarMetadata`
     public var sheetList: SheetList {
         let template = context.template, format = template.format
         let sequence = format.pageSequence(spreads.map(\.footprint)), moves = format.moves(of: spreads.map(\.footprint))

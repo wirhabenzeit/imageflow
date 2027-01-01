@@ -1,4 +1,4 @@
-/// Where a spread can move in its book (`SpreadMoves` of src/spread-order.ts).
+/// Where a spread can move in its book.
 struct SheetMoves: Equatable {
     /// Whether any other place takes it.
     let isMovable: Bool

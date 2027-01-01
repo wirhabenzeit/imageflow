@@ -14,7 +14,7 @@ class OpenBookTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/"), sessions: [BookSession] = [], hosts: [BookEditing] = []
     var folder: URL { work.appendingPathComponent("Book.imageflow", isDirectory: true) }
     private var editor: URL { work.appendingPathComponent("editor", isDirectory: true) }
-    private var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
+    var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
 
     /// The book `lists` of the edit goldens: `empty`, `full`, `pages` and `half` (each two pages), `old` and `dropped`, with the layouts `wide` and `page`, which have the photo box `hero`,
     /// the text box `body` and the photo set `strip`.
