@@ -10,8 +10,6 @@ import { editorChanges } from '../src/editor-changes';
 import { changedValues } from '../src/editor-session';
 import { capabilities } from '../src/runtime-exports';
 import { fileErrors } from '../src/file-findings';
-import { fixtureRequestSchema } from '../src/fixtures';
-import type { FixtureCase } from '../src/fixtures';
 import type { ListItem } from '../src/parameters';
 import type { RenderProject } from '../src/project';
 

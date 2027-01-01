@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import type { TemplateInfo } from '../src/desktop';
 import { declarationWarnings } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
-import { fixtureRequestSchema } from '../src/fixtures';
 import { formatSchema, hasSingleEnds, mm, pageCountShortfall, pageLabel, pageSequence, pagesText, printFormat, resolveFormat, sheetPages, spanAllowedAt, trimBox } from '../src/format';
 import type { FacingFormat, ResolvedFormat, SinglePageFormat } from '../src/format';
 import { boundGeometry, design, lenientFormat, page, spread } from '../src/geometry';

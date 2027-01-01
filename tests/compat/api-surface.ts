@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { z } from 'zod';
-import { advertisedSchemas, mcpTools } from '../../src/mcp-contract';
+import catalog from '../../mac/Tests/AgentsTests/Fixtures/mcp-catalog.json';
 import { bookFormatVersion, photoIndexSchema, projectSchema } from '../../src/project';
 import { capabilities, contract1Capabilities, runtimeExports } from '../../src/runtime-exports';
 
@@ -51,10 +51,9 @@ export function apiSurface(root: string) {
       declarations: Object.fromEntries(['imageflow.d.ts', 'jsx-runtime.d.ts', 'assets.d.ts', 'react.d.ts']
         .map((file) => [file, declarations(join(root, 'authoring', file))])),
     },
-    mcp: Object.fromEntries(mcpTools.map(({ name, readOnly }) => {
-      const { input, output } = advertisedSchemas(name);
-      return [name, { readOnly, input: withoutDescriptions(input), output: withoutDescriptions(output) }];
-    })),
+    // What the app answers to `tools/list` (mac/Sources/Agents): a Swift test fails while the file is not that.
+    mcp: Object.fromEntries(catalog.tools.map(({ name, annotations, inputSchema, outputSchema }) =>
+      [name, { readOnly: annotations.readOnlyHint, input: withoutDescriptions(inputSchema), output: withoutDescriptions(outputSchema) }])),
   };
 }
 

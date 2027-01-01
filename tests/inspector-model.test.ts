@@ -16,7 +16,7 @@ import type { Parameters } from '../src/parameters';
 import { boxDeclaration } from '../src/photo-sets';
 import { coverInstance, projectSchema } from '../src/project';
 import type { PageSide, Project, SpreadState, Values } from '../src/project';
-import { projectOperationSchema } from '../src/project-operations';
+import { commandSchema } from './agent-commands';
 import { capabilitiesFor } from '../src/runtime-exports';
 
 const format = formatSchema.parse({
@@ -403,7 +403,7 @@ test('every field target is a set_parameter address, and leads to the value the 
       for (const field of fieldsOf(nodes)) {
         const value = alternative(field);
         const operation = { op: 'set_parameter', ...field.target, value };
-        assert.equal(projectOperationSchema.safeParse(operation).error?.issues[0].message, undefined, JSON.stringify(operation));
+        assert.equal(commandSchema.safeParse(operation).error?.issues[0].message, undefined, JSON.stringify(operation));
         const written = structuredClone(project);
         writeField(written, field.target, value);
         const rebuilt = inspectorModel(info, written, selection);

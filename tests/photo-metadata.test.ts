@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { photoIndexSchema } from '../src/project';
-import { projectOperationsSchema } from '../src/project-operations';
+import { commandSchema } from './agent-commands';
 
 type Exif = Parameters<ReturnType<typeof sharp>['withExif']>[0];
 const jpeg = (exif?: Exif, width = 60, height = 40) => {
@@ -22,6 +22,6 @@ test('extracted fields are read-only: photos.json and set_photo_metadata reject 
   assert.match(parsed.error!.issues[0].message, /captured is read from the photo file and is read-only/);
   assert.equal(photoIndexSchema.safeParse({ p1: { path: 'photos/a.jpg', caption: 'ok' } }).success, true);
   for (const values of [{ location: { latitude: 1, longitude: 2 } }, { camera: { make: 'X' } }]) {
-    assert.equal(projectOperationsSchema.safeParse([{ op: 'set_photo_metadata', photo: 'p1', values }]).success, false);
+    assert.equal(commandSchema.safeParse({ op: 'set_photo_metadata', photo: 'p1', values }).success, false);
   }
 });
