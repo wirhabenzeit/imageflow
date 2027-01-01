@@ -45,13 +45,13 @@ final class JoinedVersionsTests: XCTestCase {
 
     func testFactsOfTwoVersions() throws {
         func fact(_ digest: String, _ day: Int, _ rating: Int) -> String { #"{"digest": "\#(digest)", "width": 1, "height": 1, "verified": "2026-12-0\#(day)T10:00:00.000Z", "extra": {"rating": \#(rating)}}"# }
-        func facts(_ fact: String) throws -> JObject { try object(#"{"a": \#(fact)}"#) }
+        func facts(_ fact: String) throws -> Record { Record(try object(#"{"a": \#(fact)}"#)) }
         let before = try facts(fact("old", 1, 1))
         // Looked at again later is no change; a new original, though it was seen earlier, is.
         let seen = try facts(fact("old", 5, 1)), exported = try facts(fact("new", 2, 1)), rated = try facts(fact("old", 3, 4)), exportedToo = try facts(fact("newer", 4, 1))
-        func joined(_ a: JObject, _ b: JObject) -> (String?, Double?) {
-            let fact = PushedFacts.joined(a, b, since: [before]).object("a")
-            return (fact?.string("digest"), fact?.object("extra")?.number("rating"))
+        func joined(_ a: Record, _ b: Record) -> (String?, Double?) {
+            let fact = PushedFacts.joined(a, b, since: [before])["a"]?.record
+            return (fact?.string("digest"), fact?["extra"]?.record?.number("rating"))
         }
         for (a, b, digest, rating) in [(seen, exported, "new", 1.0), (seen, rated, "old", 4), (exported, rated, "new", 4), (exported, exportedToo, "newer", 1)] {
             for (one, other) in [(a, b), (b, a)] {
@@ -63,5 +63,5 @@ final class JoinedVersionsTests: XCTestCase {
     }
 }
 private extension BookVersion {
-    var contentText: String { String(decoding: JSONText.compact(Value(.object(content))), as: UTF8.self) }
+    var contentText: String { String(decoding: JSONText.compact(.record(content)), as: UTF8.self) }
 }

@@ -22,8 +22,8 @@ public struct LiveSession: Sendable {
     /// Carries out one batch: all of it, or none of it when it throws. A batch that changes nothing is no step. `limit` is
     /// the most operations it may have, `originals` what is known of the photos' originals (`LiveBook.applying`).
     @discardableResult
-    public mutating func apply(_ operations: JSON, label: String = "Book edit", limit: Int? = LiveBook.agentBatchLimit, random: RandomBytes = .system,
-                               originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+    mutating func apply(_ operations: JSON, label: String = "Book edit", limit: Int? = LiveBook.agentBatchLimit, random: RandomBytes = .system,
+                       originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
         let edit = try book.applying(operations, limit: limit, random: random, originals: originals, makeID: makeID)
         if edit.relocates { book = edit.book } else if !edit.change.isEmpty { push(edit.book, label: label, written: edit.written, changesSources: edit.changesSources) }
         return edit

@@ -24,24 +24,9 @@ final class MergeTests: XCTestCase {
             print("GOLDEN merge \(book.book) | \(cases) merged books, \(merges.runs) merges, \(merges.conflicts) conflicts")
         }
     }
-
-    /// The merge changes neither what it is given nor, by that, a second merge.
-    func testTheVersionsStayAsTheyWere() throws {
-        let goldens = try Golden.merges(of: "starter"), merges = try MergeReplay(goldens.start)
-        for item in goldens.files.filter({ ["mixed", "photo"].contains($0.name) }).flatMap({ $0.cases.prefix(12) }) {
-            let versions = try ["base", "local", "remote"].map { try merges.version(item, $0) }
-            func bytes() -> [[UInt8]] { versions.flatMap { [JSONText.file($0.project), JSONText.file($0.photos), JSONText.file($0.content)] } }
-            let before = bytes(), merged = try mergeBooks(base: versions[0], local: versions[1], remote: versions[2], texts: merges.texts(item))
-            merged.project["title"] = .string("changed")
-            for id in merged.photos.keys { merged.photos.object(id)?["title"] = .string("changed") }
-            XCTAssertTrue(bytes() == before, item.string("name") ?? "")
-        }
-    }
-
 }
 
-/// Replays recorded merges. A run holds what the merge is to answer. Where Swift deliberately has something else than TypeScript had (docs/development/native/document-core.md, "Known differences from TypeScript"), the run
-/// has `why`, and under `typeScript` the files, conflicts and summary of the old rules.
+/// Replays recorded merges. A run holds what the merge is to answer.
 final class MergeReplay {
     private let bases: [String: LineBase], content: JObject
     private(set) var runs = 0, conflicts = 0
@@ -108,9 +93,9 @@ final class MergeReplay {
             }
         }
         let expectedFiles = (run.array("content")?.items ?? []).map { texts($0) }
-        // A front matter that both changed keeps its lines (KnownDifferenceTests), so where the answer is still that of TypeScript, it has to say the same. One with a collection as a key is
+        // A front matter that both changed keeps its lines (KnownDifferenceTests), and most of these were recorded before it did, so it has to say the same. One with a collection as a key is
         // compared as it is written: what such a key holds is not seen in what the header says.
-        let isWritten = run.has("typeScript") || texts(item).values.contains { text in [text.base ?? "", text.local, text.remote].contains { !Markdown($0).collectionKeys.isEmpty } }
+        let isWritten = texts(item).values.contains { text in [text.base ?? "", text.local, text.remote].contains { !Markdown($0).collectionKeys.isEmpty } }
         let isSame = files.count == expectedFiles.count && zip(files, expectedFiles).allSatisfy { $0 == $1 || !isWritten && $0.count == 3 && $0.dropLast() == $1.dropLast() && $0[1] == "merged" && sayTheSame($0[2].text, $1[2].text) }
         if !isSame { return "the content is \(files)" }
 
@@ -123,13 +108,9 @@ final class MergeReplay {
             if !JSON.equal(made, .list(expected)) { return "the conflict \(shown(made)), not \(shown(.list(expected)))" }
         }
         let line = summary(of: merged.conflicts)
-        if !sameBytes(line, run.string("summary") ?? "") { return "the summary is \(line)" }
-        // The old answer stays beside a deliberately different one, with the reason, and only for as long as they differ.
-        guard let old = run.object("typeScript") else { return run.has("why") ? "a reason without the old answer" : nil }
-        if (run.string("why") ?? "").isEmpty { return "no reason for another answer than TypeScript has" }
-        return ["content", "conflicts", "summary"].allSatisfy({ JSON.equal(run[$0], old[$0]) }) ? "the answer is that of TypeScript again" : nil
+        return sameBytes(line, run.string("summary") ?? "") ? nil : "the summary is \(line)"
     }
-    /// The file with what the spreads have set aside in one order: when both sides added to it, TypeScript has the other side's first (KnownDifferenceTests).
+    /// The file with what the spreads have set aside in one order: when both sides added to it, the recordings have the other side's first (KnownDifferenceTests).
     private func withoutOrder(_ project: [UInt8]) throws -> [UInt8] {
         let project = try XCTUnwrap(JSONParser.parse(project).object)
         for spread in (project.array("spreads")?.items ?? []).compactMap(\.object) {

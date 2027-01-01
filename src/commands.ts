@@ -135,7 +135,7 @@ export function commandState(id: RegisteredCommand, state: BookMenuState) {
   return { id, label: typeof spec.label === 'function' ? spec.label(state) : spec.label,
     accelerator: spec.accelerator, registerAccelerator: spec.registerAccelerator, enabled: spec.enabled(state) && reaches(id, state.window), checked: spec.checked?.(state) };
 }
-export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false, textEditing: false,
+export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false,
   canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false,
     'move-spread-start': false, 'move-spread-end': false, 'swap-pages': false } };
 // The label of a command, for a popup that offers the same action. Only for a label that does not depend on the book:

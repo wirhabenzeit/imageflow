@@ -39,7 +39,7 @@ public struct AppPictures: SyncPictures {
         here.files = known.files.mapValues { .init(digest: $0.digest, url: $0.url) }
         here.keys = known.keys
         here.marks = known.marks.compactMapValues { marks in
-            guard let values = try? JSONParser.parse(marks.values).object else { return nil }
+            guard let values = try? Value(parsing: marks.values).record else { return nil }
             return PhotoMarks(digest: marks.digest, keys: PicturesForSync.Marks.keys, values: values)
         }
         here.cover = await cover()

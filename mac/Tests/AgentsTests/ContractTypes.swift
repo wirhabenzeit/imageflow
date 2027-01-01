@@ -33,6 +33,7 @@ struct ContractTypes {
         var blocks = ["""
             // Generated from the schemas in ToolSchemas.swift and ResultSchemas.swift. Do not edit: change them and run
             // `npm run generate:agent-contract`.
+            import ImageFlowBookCore
             """, """
             /// The tools agents call, by the names they are listed with.
             public enum AgentTool: String, CaseIterable, Sendable {
@@ -43,7 +44,7 @@ struct ContractTypes {
             public enum AgentCall: Equatable, Sendable {
             \(cases { "    case " + $0 + "(" + $1 + "Arguments)" })
 
-                init(_ tool: AgentTool, _ arguments: AgentValue) throws {
+                init(_ tool: AgentTool, _ arguments: Value) throws {
                     switch tool {
             \(cases { "        case ." + $0 + ": self = ." + $0 + "(try arguments.decoded(as: " + $1 + "Arguments.self))" })
                     }
@@ -76,7 +77,7 @@ struct ContractTypes {
     private static func capitalized(_ name: String) -> String { name.prefix(1).uppercased() + name.dropFirst() }
     private static func typeName(_ name: String) -> String { capitalized(camel(name)) }
     private static func singular(_ name: String) -> String { name.hasSuffix("s") ? String(name.dropLast()) : name }
-    private static func literal(_ text: String) -> String { AgentValue(.text(ExactString(text))).text }
+    private static func literal(_ text: String) -> String { Value.string(text).jsonText }
     private static func list(_ names: [String]) -> String { "[" + names.map(literal).joined(separator: ", ") + "]" }
 
     // MARK: Types
@@ -94,12 +95,12 @@ struct ContractTypes {
         case .array(let item): return "[" + inner(item) + "]"
         case .record(_, let item): return "AgentMap<" + inner(item) + ">"
         case .oneOf: return own()
-        case .object(let fields, _): return fields.list.isEmpty ? "AgentMap<AgentValue>" : own()
+        case .object(let fields, _): return fields.list.isEmpty ? "AgentMap<Value>" : own()
         case .union(let options):
             // Of plain values, which are told apart by what they are.
-            if options.allSatisfy({ $0.name.isEmpty }) { return options.allSatisfy { if case .string = $0.schema.bare.kind { true } else { false } } ? "String" : "AgentValue" }
+            if options.allSatisfy({ $0.name.isEmpty }) { return options.allSatisfy { if case .string = $0.schema.bare.kind { true } else { false } } ? "String" : "Value" }
             return own()
-        case .command: return "AgentValue"
+        case .command: return "Value"
         case .constant, .optional, .nullable, .defaulted, .described: preconditionFailure("No type for " + name)
         }
     }
@@ -137,7 +138,7 @@ struct ContractTypes {
         var lines = [indent + "public enum " + name + ": Codable, Equatable, Sendable {"]
         for (type, schema) in nested { lines += declaration(type, schema, indent + "    ") }
         lines += cases.map { indent + "    case " + Self.quoted($0.label) + ($0.type.map { "(" + $0 + ")" } ?? "") }
-        lines += ["    public init(from decoder: Decoder) throws {", "        let value = try AgentValue(from: decoder).value"].map { indent + $0 }
+        lines += ["    public init(from decoder: Decoder) throws {", "        let value = try Value(from: decoder)"].map { indent + $0 }
         lines += tests.map { indent + "        " + $0 }
         lines += ["        throw AgentShapeError(" + Self.literal(field) + ")", "    }", "    public func encode(to encoder: Encoder) throws {", "        switch self {"].map { indent + $0 }
         lines += cases.map { indent + "        case ." + $0.label + ($0.type == nil ? ": try " + $0.value + ".encode(to: encoder)" : "(let value): try value.encode(to: encoder)") }
@@ -171,9 +172,9 @@ struct ContractTypes {
         var lines = ["public struct " + name + ": " + conformances + " {"]
         for (type, schema) in nested { lines += declaration(type, schema, "    ") }
         lines += stored.map { "    public var " + Self.quoted($0.key) + ": " + $0.type }
-        if isOpen { lines += ["    /// What a later version adds, or docs/mcp.md alone describes.", "    public var more: AgentMap<AgentValue>"] }
+        if isOpen { lines += ["    /// What a later version adds, or docs/mcp.md alone describes.", "    public var more: AgentMap<Value>"] }
         let parameters = stored.filter { !$0.isOptional && !$0.isFlag }.map { $0.key + ": " + $0.type } + stored.filter(\.isOptional).map { $0.key + ": " + $0.type + " = nil" }
-            + stored.filter(\.isFlag).map { $0.key + ": Bool = false" } + (isOpen ? ["more: AgentMap<AgentValue> = [:]"] : [])
+            + stored.filter(\.isFlag).map { $0.key + ": Bool = false" } + (isOpen ? ["more: AgentMap<Value> = [:]"] : [])
         lines.append("    public init(" + parameters.joined(separator: ", ") + ") {")
         lines += stored.map { "        self." + $0.key + " = " + Self.quoted($0.key) } + (isOpen ? ["        self.more = more"] : []) + ["    }"]
         let required = fields.list.filter { $0.presence != .optional }.map(\.name)

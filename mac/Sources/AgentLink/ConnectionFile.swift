@@ -32,14 +32,14 @@ public struct ConnectionFile: Equatable, Sendable {
 
     init(socket: String, token: String) { (self.socket, self.token) = (socket, token) }
     init?(_ bytes: [UInt8]) {
-        guard let object = try? JSONParser.parse(bytes).object, object.count == 2, let socket = object.string("socket"), let token = object.string("token") else { return nil }
+        guard let object = try? Value(parsing: bytes).record, object.count == 2, let socket = object.string("socket"), let token = object.string("token") else { return nil }
         guard socket.hasPrefix("/"), socket.utf8.count <= UnixSocket.longestPath, !socket.utf8.contains(0) else { return nil }
         let digits = Set("0123456789abcdef".utf8)
         guard token.utf8.count == 64, token.utf8.allSatisfy(digits.contains) else { return nil }
         self.init(socket: socket, token: token)
     }
     var bytes: [UInt8] {
-        let record: Record = Record([("socket", .text(ExactString(socket))), ("token", .text(ExactString(token)))])
+        let record: Record = Record([("socket", .string(socket)), ("token", .string(token))])
         return JSONText.compact(.record(record)) + [UInt8(ascii: "\n")]
     }
 

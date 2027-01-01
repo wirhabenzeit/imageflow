@@ -3,7 +3,6 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowEditing
 
 /// `check_book`, and what the other tools say of the drawn book (`check_book` in desktop/authoring-service.ts, desktop/check.ts).
@@ -43,7 +42,7 @@ extension AgentBook {
         if let files { own = await window.template(with: files.files) }
         let (findings, checks) = own.map { ($0.template.outcome.findings, $0.template.outcome.checks) } ?? (reading.findings, reading.checks)
         if checks.declarations != .passed {
-            reply = Record(["state": .text("error"), "diagnostics": .list(try findings.map { try AgentValue(encoding: $0).value }), "checks": try AgentValue(encoding: checks).value])
+            reply = Record(["state": .text("error"), "diagnostics": .list(try findings.map { try Value(encoding: $0) }), "checks": try Value(encoding: checks)])
             if asked.draft != nil { draft = .init(applied: false) }
         } else {
             var book = reading.book, planned: EditReport?, declared: DefaultFormatDeclarations?
@@ -56,9 +55,9 @@ extension AgentBook {
             reply = try await drawn(asked, book, planned.map(BookCheck.Draft.init) ?? (files == nil ? nil : .init(references: Record(), affectedSpreads: [])), reading.revision, template: own?.bundle).reply
         }
         draft?.template = files?.report
-        reply.set("revision", .text(ExactString(reading.revision)))
-        if let fixtures = reply["fixtures"]?.record { reply.set("fixtures", .record(fixtures.setting(["revision"], .text(ExactString(reading.revision))))) }
-        var result: CheckBookResult = try AgentValue(.record(reply)).decoded()
+        reply.set("revision", .string(reading.revision))
+        if let fixtures = reply["fixtures"]?.record { reply.set("fixtures", .record(fixtures.setting(["revision"], .string(reading.revision)))) }
+        var result: CheckBookResult = try Value.record(reply).decoded()
         result.draft = draft
         if let types {
             result.typecheck = types.report
@@ -102,13 +101,13 @@ extension AgentBook {
     private func drawn(_ asked: CheckBookArguments, _ book: BookSnapshot, _ draft: BookCheck.Draft?, _ revision: String, template: URL? = nil) async throws -> BookCheck.Outcome {
         guard let looks = await window.looks() else { throw AgentFailure.closed }
         let known = baseline.flatMap { $0.revision == revision && $0.looks == looks ? $0 : nil }
-        func json(_ asked: (some Encodable)?) throws -> Record? { try asked.flatMap { try AgentValue(encoding: $0).value.record } }
+        func json(_ asked: (some Encodable)?) throws -> Record? { try asked.flatMap { try Value(encoding: $0).record } }
         let call = BookCheck.Call(preview: try json(asked.preview), inspect: try json(asked.inspect), fixtures: try json(asked.fixtures), cover: asked.cover, include: Set((asked.include ?? []).map { ExactString($0.rawValue) }),
                                   includesTemplate: asked.includeTemplate == true, draft: draft, baseline: known?.report, sizes: await window.originals(of: book).originals)
         let outcome = try await BookCheck(window: window, book: book, template: template).run(call)
         // What was drawn is what the pages show only if that stayed the same meanwhile.
         if let report = outcome.baseline, let findings = outcome.findings, await window.looks() == looks {
-            baseline = Baseline(revision: revision, looks: looks, report: report, checks: try AgentValue(report["checks"] ?? .null).decoded(), findings: try AgentValue(.list(findings)).decoded())
+            baseline = Baseline(revision: revision, looks: looks, report: report, checks: try (report["checks"] ?? .null).decoded(), findings: try Value.list(findings).decoded())
         }
         return outcome
     }
@@ -124,8 +123,8 @@ extension AgentBook {
                 return try await drawn(CheckBookArguments(project: project), reading.book, nil, reading.revision)
             }
             if let outcome {
-                reading.checks = try AgentValue(outcome.reply["checks"] ?? .null).decoded()
-                reading.findings += try AgentValue(outcome.reply["diagnostics"] ?? .list([])).decoded(as: [AgentDiagnostic].self)
+                reading.checks = try (outcome.reply["checks"] ?? .null).decoded()
+                reading.findings += try (outcome.reply["diagnostics"] ?? .list([])).decoded(as: [AgentDiagnostic].self)
                 return reading
             }
         }
@@ -144,14 +143,14 @@ extension AgentBook {
         var superseded: AgentSuperseded?
         let checked = try await inTurn { try await read { try await self.checked(check, $0) } }
         await tellSuperseded(&superseded, checked.revision)
-        let inspection = checked.more["render"]?.value.record?["inspection"]?.record
-        var fields = Record.of([("project", .text(ExactString(asked.project))), ("state", .text(ExactString(checked.state.rawValue))), ("checks", try AgentValue(encoding: checked.checks).value)])
-        fields.set("revision", checked.revision.map { .text(ExactString($0)) } ?? .null)
-        fields.set("diagnostics", .list(try checked.diagnostics.map { try AgentValue(encoding: $0).value }))
-        if let superseded { fields.set("superseded", try AgentValue(encoding: superseded).value) }
+        let inspection = checked.more["render"]?.record?["inspection"]?.record
+        var fields = Record([("project", .string(asked.project)), ("state", .string(checked.state.rawValue)), ("checks", try Value(encoding: checked.checks))])
+        fields.set("revision", checked.revision.map { .string($0) } ?? .null)
+        fields.set("diagnostics", .list(try checked.diagnostics.map { try Value(encoding: $0) }))
+        if let superseded { fields.set("superseded", try Value(encoding: superseded)) }
         // `cover` of an answer is what the book's cover is; Electron's `true` for "these are its elements" fails its own schema.
         for entry in inspection?.entries ?? [] where entry.key != "cover" { fields.set(entry.key, entry.value) }
-        return try AgentValue(.record(fields)).decoded()
+        return try Value.record(fields).decoded()
     }
 }
 
@@ -172,6 +171,6 @@ extension CheckBookResult.Draft {
 }
 private extension BookCheck.Draft {
     init(_ report: EditReport) {
-        self.init(references: Record.of(report.references.map { (ExactString($0.name), .text(ExactString($0.spread))) }), affectedSpreads: report.affectedSpreads)
+        self.init(references: Record(report.references.map { (ExactString($0.name), .string($0.spread)) }), affectedSpreads: report.affectedSpreads)
     }
 }

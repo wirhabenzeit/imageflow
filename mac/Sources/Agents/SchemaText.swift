@@ -11,10 +11,10 @@ struct SchemaText {
         text.count(schema)
         var root = text.fields(of: schema)
         // A definition can use another one that nothing before it did.
-        var written: [(String, Value)] = [], at = 0
+        var written: [(ExactString, Value)] = [], at = 0
         while at < text.definitions.count {
             let definition = text.definitions[at]
-            written.append((text.names[ObjectIdentifier(definition)]!, .record(Record(text.fields(of: definition, isDefinition: true)))))
+            written.append((ExactString(text.names[ObjectIdentifier(definition)]!), .record(Record(text.fields(of: definition, isDefinition: true)))))
             at += 1
         }
         root.insert(("$schema", .text("https://json-schema.org/draft/2020-12/schema")), at: isInput ? 1 : 0)
@@ -41,12 +41,12 @@ struct SchemaText {
 
     private mutating func value(_ schema: AgentSchema) -> Value { .record(Record(fields(of: schema))) }
 
-    private mutating func fields(of schema: AgentSchema, isDefinition: Bool = false) -> [(String, Value)] {
+    private mutating func fields(of schema: AgentSchema, isDefinition: Bool = false) -> [(ExactString, Value)] {
         let schema = schema.told, id = ObjectIdentifier(schema)
         if !isDefinition, uses[id] ?? 0 > 1 {
             let name = names[id] ?? "__schema" + String(definitions.count)
             if names[id] == nil { names[id] = name; definitions.append(schema) }
-            return [("$ref", .text(ExactString("#/$defs/" + name)))]
+            return [("$ref", .string("#/$defs/" + name))]
         }
         switch schema.kind {
         case .string: return [("type", .text("string"))] + limits(of: schema)
@@ -57,19 +57,19 @@ struct SchemaText {
         case .array(let item): return limits(of: schema) + [("type", .text("array")), ("items", value(item))]
         case .record(let key, let item): return [("type", .text("object")), ("propertyNames", value(key)), ("additionalProperties", value(item))]
         case .object(let fields, let isOpen):
-            let properties = fields.list.map { ($0.name, value($0.schema)) }
-            let required = fields.list.filter { $0.presence == .required }.map { Value.text(ExactString($0.name)) }
+            let properties = fields.list.map { (ExactString($0.name), value($0.schema)) }
+            let required = fields.list.filter { $0.presence == .required }.map { Value.string($0.name) }
             return [("type", .text("object")), ("properties", .record(Record(properties)))] + (required.isEmpty ? [] : [("required", .list(required))]) + [("additionalProperties", isOpen ? .record(Record()) : .bool(false))]
         case .union(let options): return [("anyOf", .list(options.map { value($0.schema) }))]
         case .command(let options): return [("anyOf", .list(options.map { value($0.schema) }))]
         case .optional(let inner): return fields(of: inner)
         case .nullable(let inner): return [("anyOf", .list([value(inner), .record(Record([("type", .text("null"))]))]))]
         case .defaulted(let inner, let standard): return adding("default", standard, to: fields(of: inner))
-        case .described(let inner, let text): return adding("description", .text(ExactString(text)), to: fields(of: inner))
+        case .described(let inner, let text): return adding("description", .string(text), to: fields(of: inner))
         }
     }
     /// What is said beside a reference stands before it.
-    private func adding(_ key: String, _ value: Value, to fields: [(String, Value)]) -> [(String, Value)] {
+    private func adding(_ key: ExactString, _ value: Value, to fields: [(ExactString, Value)]) -> [(ExactString, Value)] {
         fields.last?.0 == "$ref" ? fields.dropLast() + [(key, value)] + fields.suffix(1) : fields + [(key, value)]
     }
     private static func type(of value: Value) -> Value {
@@ -80,9 +80,9 @@ struct SchemaText {
         }
     }
 
-    private func limits(of schema: AgentSchema) -> [(String, Value)] {
+    private func limits(of schema: AgentSchema) -> [(ExactString, Value)] {
         let isArray = if case .array = schema.kind { true } else { false }
-        var found: [(String, Value)] = []
+        var found: [(ExactString, Value)] = []
         // The whole numbers that JavaScript tells apart.
         let largest = 9_007_199_254_740_991.0
         if schema.isInteger {
@@ -96,9 +96,9 @@ struct SchemaText {
             case .above(let limit): found.append(("exclusiveMinimum", .number(limit)))
             case .atMost(let limit): found.append(("maximum", .number(limit)))
             case .pattern(let pattern):
-                if let format = pattern.format { found.append(("format", .text(ExactString(format)))) }
-                found.append(("pattern", .text(ExactString(pattern.source))))
-            case .startsWith(let prefix): found.append(("pattern", .text(ExactString("^\\" + prefix + ".*"))))
+                if let format = pattern.format { found.append(("format", .string(format))) }
+                found.append(("pattern", .string(pattern.source)))
+            case .startsWith(let prefix): found.append(("pattern", .string("^\\" + prefix + ".*")))
             case .integer, .trim, .maxUnits, .relativePath, .rule: break
             }
         }

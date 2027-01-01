@@ -5,7 +5,6 @@ import ImageFlowAgents
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
-@testable import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 import XCTest
@@ -23,7 +22,7 @@ final class CheckBookTests: AgentToolsTestCase {
     private static func page(warnings: @escaping @Sendable () -> String = { empty }) -> TestPage {
         TestPage { drawn in
             guard let calls = try? AgentCalls("calls") else { throw CheckDrawingFailure("No fixture") }
-            let spreads = drawn.project.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+            let spreads = drawn.project["spreads"]?.list?.compactMap { $0.record?.string("id") } ?? []
             let units = spreads.enumerated().map { #"{"side":"spread","spread":"\#($1)","where":"Pages \#($0 * 2)–\#($0 * 2 + 1)"}"# }.joined(separator: ",")
             let inspection = drawn.page.inspect.map { _ in
                 #""inspection":{"coordinateSpace":"sheet-bleed-mm","spread":"coast","total":1,"nextOffset":null,"items":[{"kind":"photo","id":"hero","spread":"coast","source":"aurora","boundsMm":{"x":0,"y":0,"width":200,"height":100},"editPaths":["boxes.hero"]}]},"#
@@ -34,10 +33,10 @@ final class CheckBookTests: AgentToolsTestCase {
         }
     }
     private func check(_ book: Open, _ arguments: String = "{}") async throws -> Result<CheckBookResult, Error> {
-        var all = try XCTUnwrap(Value(JSONParser.parse(Data(arguments.utf8))).record)
-        all.set("project", .text(ExactString(book.handle)))
+        var all = try XCTUnwrap(Value(parsing: Data(arguments.utf8)).record)
+        all.set("project", .string(book.handle))
         // As it arrives: the contract looks at it first.
-        guard case .checkBook(let asked) = try AgentContract().call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
+        guard case .checkBook(let asked) = try AgentContract().call("check_book", .record(all)) else { return .failure(CocoaError(.featureUnsupported)) }
         return try await book.call { try await $0.check(asked, by: Self.caller) }
     }
 
@@ -55,7 +54,7 @@ final class CheckBookTests: AgentToolsTestCase {
         // The agent has been told.
         let second = try await check(book).get()
         XCTAssertEqual(second.diagnostics, [])
-        XCTAssertEqual(second.more["diagnosticsUnchanged"]?.value.record?["warnings"], .number(1))
+        XCTAssertEqual(second.more["diagnosticsUnchanged"]?.record?["warnings"], .number(1))
         let listed = try await check(book, #"{"include":["occurrences"]}"#).get()
         XCTAssertEqual(listed.diagnostics.count, 1)
     }
@@ -128,8 +127,8 @@ final class CheckBookTests: AgentToolsTestCase {
         let result = try await check(book, #"{"preview":{"target":{"spread":"coast"}}}"#).get()
         XCTAssertEqual(page.drawn.map(\.page.view), ["artwork"])
         XCTAssertEqual(page.drawn[0].page.maxEdge, 1000)
-        let image = try XCTUnwrap(AgentValue(encoding: result).value.record?["image"]?.record)
-        XCTAssertEqual(image["data"], .text(ExactString(Data("picture".utf8).base64EncodedString())))
+        let image = try XCTUnwrap(Value(encoding: result).record?["image"]?.record)
+        XCTAssertEqual(image["data"], .string(Data("picture".utf8).base64EncodedString()))
         XCTAssertEqual(image["mimeType"], .text("image/png"))
         XCTAssertNil(image["picture"])
         let refusal = try await check(book, #"{"preview":{"target":{"spread":"nowhere"}}}"#).refusal
@@ -145,8 +144,8 @@ final class CheckBookTests: AgentToolsTestCase {
         let old = await book.revision, result = try await check(book, #"{"expectedRevision":"\#(old)",\#(draft)}"#).get(), copy = try XCTUnwrap(result.draft?.references?["copy"])
         XCTAssertEqual(result.draft?.applied, true)
         XCTAssertEqual(page.drawn[0].page.request?.contains(copy), true)
-        XCTAssertEqual(page.drawn[0].project.array("spreads")?.items.contains { $0.object?.string("id") == copy }, true)
-        XCTAssertEqual(try AgentValue(encoding: result).value.record?["image"]?.record?["draft"], .bool(true))
+        XCTAssertEqual(page.drawn[0].project["spreads"]?.list?.contains { $0.record?.string("id") == copy }, true)
+        XCTAssertEqual(try Value(encoding: result).record?["image"]?.record?["draft"], .bool(true))
         XCTAssertEqual(try book.file("project.json"), before)
         // Its findings are of another book: what the agent was told of this one is as it was.
         let own = try await check(book).get()
@@ -171,7 +170,7 @@ final class CheckBookTests: AgentToolsTestCase {
     }
     /// The declarations of the book with one more layout, `poster`, which is like `panorama`.
     private static func withPoster() throws -> DefaultFormatDeclarations {
-        let template = try XCTUnwrap(Value(JSONParser.parse(Data(AgentCalls().template.utf8))).record), panorama = try XCTUnwrap(template.record("spreads")["panorama"])
+        let template = try XCTUnwrap(Value(parsing: AgentCalls().template).record), panorama = try XCTUnwrap(template.record("spreads")["panorama"])
         return try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template.setting(["spreads", "poster"], panorama)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
     }
 
@@ -186,7 +185,7 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertEqual(result.draft?.applied, true)
         XCTAssertEqual(result.draft?.template?.replaced, ["index.tsx"])
         XCTAssertEqual(result.draft?.template?.added, ["maps/poster.tsx"])
-        XCTAssertEqual(page.drawn.last?.project.array("spreads")?.items.contains { $0.object?.string("definition") == "poster" }, true)
+        XCTAssertEqual(page.drawn.last?.project.list("spreads").contains { $0.record?.string("definition") == "poster" }, true)
         XCTAssertEqual(book.window.templates, [TestWindow.draftedBundle])
         let files = ["index.tsx": Data("new".utf8), "maps/poster.tsx": Data("poster".utf8)]
         XCTAssertEqual(book.window.draftedFiles, [files])
@@ -195,7 +194,7 @@ final class CheckBookTests: AgentToolsTestCase {
         let alone = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/draft"},"preview":{"target":{"spread":"coast"}}}"#).get()
         XCTAssertEqual(alone.draft?.applied, true)
         XCTAssertNil(alone.draft?.changes)
-        XCTAssertEqual(try AgentValue(encoding: alone).value.record?["image"]?.record?["draft"], .bool(true))
+        XCTAssertEqual(try Value(encoding: alone).record?["image"]?.record?["draft"], .bool(true))
         _ = try await check(book).get()
         XCTAssertEqual(book.window.templates.last, .some(nil))
         let now = await book.revision
@@ -267,8 +266,8 @@ final class CheckBookTests: AgentToolsTestCase {
         var reported = ReportedFindings()
         let asked = CheckBookArguments.Fixtures(layouts: ["panorama"])
         func check(_ numbers: Range<Int>) throws -> (listed: [Value], isTruncated: Value?) {
-            let report = AgentMap([("diagnostics", AgentValue(.list(numbers.map { .record(Record(["severity": .text("warning"), "message": .text(ExactString("\($0)"))])) })))])
-            let record = try XCTUnwrap(AgentValue(encoding: reported.fixtures(report, of: asked, for: "one", listsAll: false)).value.record)
+            let report = AgentMap([("diagnostics", Value.list(numbers.map { .record(Record(["severity": .text("warning"), "message": .string("\($0)")])) }))])
+            let record = try XCTUnwrap(Value(encoding: reported.fixtures(report, of: asked, for: "one", listsAll: false)).record)
             return (record.list("diagnostics"), record["diagnosticsTruncated"])
         }
         let first = try check(0..<101)
@@ -282,7 +281,7 @@ final class CheckBookTests: AgentToolsTestCase {
         let added = #"{"message":"Too long.","code":"text-overflow","spread":"coast","box":"body","where":"Pages 6–7"}"#
         let page = TestPage { drawn in
             // The pages of a spread behind a new one are others, which makes no new finding of an old one.
-            let isDraft = (drawn.project.array("spreads")?.items.count ?? 0) > 17, moved = Self.empty.replacingOccurrences(of: "4–5", with: "6–7")
+            let isDraft = drawn.project.list("spreads").count > 17, moved = Self.empty.replacingOccurrences(of: "4–5", with: "6–7")
             return try Self.page(warnings: { isDraft ? moved + "," + added : Self.empty }).answer(to: drawn)
         }
         let book = try await open(page), count = SpreadIDs(of: await book.book).all.count, revision = await book.revision
@@ -294,7 +293,7 @@ final class CheckBookTests: AgentToolsTestCase {
         for _ in 0..<2 {
             let next = try await check(book, draft + "}").get()
             XCTAssertEqual(next.diagnostics.map(\.code), ["text-overflow"])
-            XCTAssertEqual(next.more["diagnosticsUnchanged"]?.value.record?["warnings"], .number(1))
+            XCTAssertEqual(next.more["diagnosticsUnchanged"]?.record?["warnings"], .number(1))
         }
         let all = try await check(book, draft + #","include":["occurrences"]}"#).get()
         XCTAssertEqual(all.diagnostics.count, 2)
@@ -303,9 +302,9 @@ final class CheckBookTests: AgentToolsTestCase {
     /// The pages read a linked source by `path` and `linked: true`. In a book of format 8 it has only a name, and one without a path keeps the whole book from being drawn.
     func testEveryCheckTellsThePagesOfLinkedSourcesAsTheyReadThem() async throws {
         let calls = try AgentCalls(), folder = try makeBook(calls), file = folder.appendingPathComponent("project.json")
-        let project = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
-        for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] {
-            try XCTUnwrap(project.object(section))[id] = .object(JObject([("linked", .object(JObject([("name", .string(name))])))]))
+        var project = try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
+        for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] as [(ExactString, ExactString, String)] {
+            project = project.setting([section, id], .record([("linked", .record([("name", .string(name))]))]))
         }
         try Data(JSONText.file(project)).write(to: file)
         let page = Self.page(), book = try await open(folder, Declared(calls.declarations))
@@ -321,8 +320,8 @@ final class CheckBookTests: AgentToolsTestCase {
             XCTAssertEqual(result.state, .ready, what)
             XCTAssertGreaterThan(page.drawn.count, drawn, what)
             for one in page.drawn.dropFirst(drawn) {
-                for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] {
-                    let entry = one.project.object(section)?.object(id)
+                for (section, id, name) in [("texts", "notebook", "Day 1.md"), ("files", "kvaenan", "Track.gpx")] as [(ExactString, ExactString, String)] {
+                    let entry = one.project[section]?.record?[id]?.record
                     XCTAssertEqual(entry?.string("path"), name, "\(what), \(one.page.view)")
                     XCTAssertEqual(entry?["linked"]?.bool, true, "\(what), \(one.page.view)")
                 }
@@ -335,7 +334,7 @@ final class CheckBookTests: AgentToolsTestCase {
     func testAChangeWhileItIsDrawnIsToldAndTypesAreCheckedWhenAsked() async throws {
         let page = Self.page(), book = try await open(page)
         book.window.whileReading = { [queue = book.queue, session = book.session] in
-            _ = try? await session.apply(BookEdit(.operations([Record(["op": .text("set_title"), "title": .text(ExactString(UUID().uuidString))])])), basedOn: session.current.snapshot.revision)
+            _ = try? await session.apply(BookEdit(.operations([Record(["op": .text("set_title"), "title": .string(UUID().uuidString)])])), basedOn: session.current.snapshot.revision)
             _ = queue
         }
         let result = try await check(book, #"{"typescript":true}"#).get(), now = await book.revision
@@ -366,14 +365,14 @@ final class CheckBookTests: AgentToolsTestCase {
     func testTheElementsOfASpread() async throws {
         let page = Self.page(), book = try await open(page)
         let result = try await book.call { try await $0.inspect(InspectBookArguments(project: book.handle, view: .elements, offset: 0, spread: "coast"), by: Self.caller) }.get()
-        let answer = try XCTUnwrap(AgentValue(encoding: result).value.record)
+        let answer = try XCTUnwrap(Value(encoding: result).record)
         XCTAssertEqual(answer["items"]?.list?.first?.record?["id"], .text("hero"))
         XCTAssertEqual(answer["coordinateSpace"], .text("sheet-bleed-mm"))
         XCTAssertEqual(answer["total"], .number(1))
         XCTAssertEqual(page.drawn.map(\.page.view), ["check"])
         XCTAssertEqual(page.drawn[0].page.inspect?.contains(#""spread":"coast""#), true)
         let cover = try await book.call { try await $0.inspect(InspectBookArguments(project: book.handle, view: .elements, offset: 0, cover: true), by: Self.caller) }.get()
-        XCTAssertEqual(cover.more["state"]?.value, .text("ready"))
+        XCTAssertEqual(cover.more["state"], .text("ready"))
         XCTAssertEqual(page.drawn.last?.page.view, "cover-check")
     }
 
@@ -398,14 +397,14 @@ final class CheckBookTests: AgentToolsTestCase {
     func testFixturesAreSyntheticBooksAndLeaveTheBookAlone() async throws {
         // Each synthetic spread has a finding.
         let page = TestPage { drawn in
-            let ids = drawn.fixture == nil ? ["coast"] : drawn.project.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+            let ids = drawn.fixture == nil ? ["coast"] : drawn.project.list("spreads").compactMap { $0.record?.string("id") }
             return try Self.page(warnings: { ids.map { Self.empty.replacingOccurrences(of: "coast", with: $0).replacingOccurrences(of: "photo-box-empty", with: "text-overflow") }.joined(separator: ",") }).answer(to: drawn)
         }
         let book = try await open(page), before = try book.file("project.json")
         let result = try await check(book, #"{"fixtures":{"layouts":["panorama"],"cases":["empty","typical"]}}"#).get()
-        let fixtures = try XCTUnwrap(AgentValue(encoding: result).value.record?["fixtures"]?.record)
+        let fixtures = try XCTUnwrap(Value(encoding: result).record?["fixtures"]?.record)
         XCTAssertEqual(fixtures["committed"], .bool(false))
-        XCTAssertEqual(fixtures["revision"], result.revision.map { .text(ExactString($0)) })
+        XCTAssertEqual(fixtures["revision"], result.revision.map { .string($0) })
         XCTAssertEqual(result.checks.fixtures.rawValue, "completed")
         // The book itself first, then one of the cases.
         XCTAssertNil(page.drawn[0].fixture)
@@ -415,7 +414,7 @@ final class CheckBookTests: AgentToolsTestCase {
         // The same fixtures again, such as after an edit of the template.
         func findings(_ arguments: String) async throws -> (listed: Int, known: Value?) {
             let report = try await check(book, arguments).get().fixtures
-            return (report?["diagnostics"]?.value.list?.count ?? -1, report?["diagnosticsUnchanged"]?.value.record?["warnings"])
+            return (report?["diagnostics"]?.list?.count ?? -1, report?["diagnosticsUnchanged"]?.record?["warnings"])
         }
         let count = fixtures["diagnostics"]?.list?.count ?? 0
         XCTAssertGreaterThan(count, 0)
@@ -464,7 +463,7 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertNotNil(waiting.notice)
 
         book.window.sdkState = .stale
-        let context = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle), by: Self.caller) }.get(), sdk = context.more["sdk"]?.value.record
+        let context = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle), by: Self.caller) }.get(), sdk = context.more["sdk"]?.record
         XCTAssertEqual(sdk?["snapshot"], .text("stale"))
         XCTAssertNotNil(sdk?["notice"])
         let sources = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle, includeSource: ["template/index.tsx"]), by: Self.caller) }.get()

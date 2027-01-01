@@ -1,10 +1,8 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookPages
-import ImageFlowBookRules
-import ImageFlowBookTemplate
 import ImageFlowConcurrency
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowTemplateCompiler
 
 /// What the template of an open book declares, read in a hidden page of the app from the bundle that Swift compiled (`DeclarationsPage`). It is read once for each
@@ -190,10 +188,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         guard let served else { throw Failure(message: "The compiled template cannot be read.") }
         let reply = await host.open(OpenHiddenPageRequest(page: page, script: DeclarationsPage.script, timeoutMs: limitSeconds * 1000, maxLength: maximumLength, url: served.url)) { url, _ in
             guard let answer = served.answer(url) else { throw Failure(message: "The page has no such resource.") }
-            switch answer.body {
-            case .data(let data): return HiddenPageResponse(status: 200, headers: answer.headers, body: data)
-            case .file(let file): return HiddenPageResponse(status: 200, headers: answer.headers, file: file.path)
-            }
+            return HiddenPageResponse(answer)
         }
         // The template's own faults, in the words that the user reads.
         switch reply.failure {

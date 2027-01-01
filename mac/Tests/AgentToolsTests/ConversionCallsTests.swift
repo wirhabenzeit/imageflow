@@ -23,10 +23,10 @@ final class ConversionCallsTests: AgentToolsTestCase {
         return (open, try manifests(open))
     }
     private func manifests(_ open: Open) throws -> [Data] { try ["project.json", "photos.json"].map(open.file) }
-    private func inspect(_ open: Open, _ view: InspectBookArguments.View) async throws -> AgentValue {
-        try AgentValue(encoding: try await open.agent.inspect(InspectBookArguments(project: open.handle, view: view, offset: 0), by: Self.caller))
+    private func inspect(_ open: Open, _ view: InspectBookArguments.View) async throws -> Value {
+        try Value(encoding: try await open.agent.inspect(InspectBookArguments(project: open.handle, view: view, offset: 0), by: Self.caller))
     }
-    private func detail(_ refusal: AgentFailure?, _ key: String) -> Value? { refusal?.details.entries.first { $0.key.text == key }?.value.value }
+    private func detail(_ refusal: AgentFailure?, _ key: String) -> Value? { refusal?.details.entries.first { $0.key.text == key }?.value }
 
     func testAnAgentIsToldAndPassesTheAnswerOn() async throws {
         let (open, before) = try await openLegacy(), format = await open.session.bookFormat
@@ -36,7 +36,7 @@ final class ConversionCallsTests: AgentToolsTestCase {
 
         // Planned without an answer.
         let planned = try await open.apply(open.request("plan", title, dryRun: true)).get()
-        XCTAssertEqual(try AgentValue(encoding: planned)["wouldConvert"], .bool(true))
+        XCTAssertEqual(try Value(encoding: planned)["wouldConvert"], .bool(true))
         var request = try await open.request("one", title)
         let refused = try await open.apply(request).refusal
         XCTAssertEqual(refused?.code, "CONVERSION_REQUIRED")
@@ -49,7 +49,7 @@ final class ConversionCallsTests: AgentToolsTestCase {
         request.convert = .keepCopy
         let answer = try await open.apply(request).get()
         XCTAssertEqual(answer.changes?.count, 1)
-        XCTAssertEqual(try JSONParser.parse(open.file("project.json")).object?["schemaVersion"]?.number, 8)
+        XCTAssertEqual(try Value(parsing: open.file("project.json")).record?["schemaVersion"]?.number, 8)
         XCTAssertEqual(try Data(contentsOf: work.appendingPathComponent("Book (ImageFlow 1.1).imageflow/photos.json")), before[1])
         let again = try await open.apply(request).get()
         XCTAssertTrue(again.replayed)
@@ -110,4 +110,4 @@ final class ConversionCallsTests: AgentToolsTestCase {
         }
     }
 }
-private extension AgentValue { subscript(_ key: ExactString) -> Value? { value.record?[key] } }
+private extension Value { subscript(_ key: ExactString) -> Value? { record?[key] } }

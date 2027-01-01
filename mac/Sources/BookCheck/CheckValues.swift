@@ -14,33 +14,22 @@ package extension Value {
         case .list, .record: return true
         }
     }
-    var number: Double? { if case .number(let number) = self { return number }; return nil }
     var data: Data { Data(JSONText.compact(self)) }
 
-    static func string(_ text: String) -> Value { .text(ExactString(text)) }
     static func count(_ number: Int) -> Value { .number(Double(number)) }
     /// `String(value)` of a scalar, as it stands within a sentence; "undefined" for none.
     static func written(_ value: Value?) -> String {
         guard let value else { return "undefined" }
-        return value.text?.text ?? String(decoding: JSONText.compact(value), as: UTF8.self)
+        return value.text?.text ?? value.jsonText
     }
 }
 
 package extension Record {
-    /// Of fields in this order; the last of a key wins.
-    static func of(_ fields: [(ExactString, Value)]) -> Record {
-        var record = Record()
-        for (key, value) in fields { record.set(key, value) }
-        return record
-    }
-    func string(_ key: ExactString) -> String? { self[key]?.text?.text }
     func record(_ key: ExactString) -> Record { self[key]?.record ?? Record() }
     /// A count, such as a line.
     func whole(_ key: ExactString) -> Int? { self[key]?.number.flatMap(Int.init(exactly:)) }
-    func list(_ key: ExactString) -> [Value] { self[key]?.list ?? [] }
     /// `record[key] || undefined`.
     func truthy(_ key: ExactString) -> Value? { self[key].flatMap { $0.isTruthy ? $0 : nil } }
-    var keys: [ExactString] { entries.map(\.key) }
 
     /// `{ ...this, ...fields }` as JSON has it: a field without a value is gone.
     func with(_ fields: KeyValuePairs<ExactString, Value?>) -> Record {
@@ -54,7 +43,6 @@ package extension Record {
         return copy
     }
     func without(_ keys: ExactString...) -> Record { filter { key, _ in !keys.contains(key) } }
-    func filter(_ isKept: (ExactString, Value) -> Bool) -> Record { Record.of(entries.filter { isKept($0.key, $0.value) }.map { ($0.key, $0.value) }) }
 }
 
 package extension Sequence where Element: Hashable {

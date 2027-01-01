@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 /// Makes a book of this Mac of one that is only on the remote (`cloneFromRemote` of desktop/sync-engine.ts). It is a synced book from its first moment: opened, it goes on where
 /// the remote is. Its originals stay there until they are asked for (`SyncEngine.fetchOriginals`).
@@ -67,7 +66,7 @@ public struct BookDownload: Sendable {
         let own = staging.appendingPathComponent(bookID, isDirectory: true)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var files: [String: String] = [:]
-        for (path, digest) in blob.content.entries { files[path] = digest.string }
+        for (path, digest) in blob.content.fields { files[path] = digest.string }
         try await fetch(Set(files.values), of: bookID, to: own, progress)
         // They only make the photos visible at once, also without a network: the first sync gets what is missing.
         if let previews { await fetch(previews, of: blob, bookID) }
@@ -75,11 +74,11 @@ public struct BookDownload: Sendable {
 
         // In the format of the version: nobody has asked to convert a book of ImageFlow 1.1 by getting it.
         let manifests = try blob.book.files()
-        let facts = JObject(PulledFacts.merged(photos: blob.photos, here: nil, remote: blob.facts, keepLocal: []).compactMap { id, fact in fact.map { (id, .object($0)) } })
+        let facts = Record(PulledFacts.merged(photos: blob.photos, here: nil, remote: blob.facts, keepLocal: []).compactMap { id, fact in fact.map { (id, .record($0)) } })
         var record = SyncedRecord(commitId: tip.commitID, bookId: bookID, bookStateRevision: revision, stateDigest: tip.stateDigest)
         for (id, digest) in PushedFacts.digests(blob.facts) { record.photoDigests[id.text] = digest }
         var book = DownloadedBook(id: bookID, project: Data(manifests.project), photos: Data(manifests.photos),
-                                  facts: facts.isEmpty ? nil : Data(JSONText.file(JObject([("version", .number(1)), ("assets", .object(facts))]))),
+                                  facts: facts.isEmpty ? nil : Data(JSONText.file(Record([("version", .number(1)), ("assets", .record(facts))]))),
                                   files: files, staged: own, remoteID: remoteID, account: account, record: record)
         // Like the previews: a book whose linked texts have not arrived is whole.
         book.mirror = try await MirrorReadings.copies(of: blob, bookID, remote)

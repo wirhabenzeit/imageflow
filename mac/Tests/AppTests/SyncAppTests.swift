@@ -5,7 +5,7 @@ import ImageFlowAgentLink
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowEditing
 import ImageFlowLibrary
 import ImageFlowOpenBook
@@ -789,7 +789,7 @@ private extension SyncAppTests {
         link = AgentLink(connectionFile: userData.appendingPathComponent("mcp-connection.json").path, version: "test", tools: ServedTools(AgentContract()))
     }
     func agent(_ tool: String, _ arguments: [String: Any] = [:]) async throws -> [String: Any] {
-        let asked = Value(try JSONParser.parse(JSONSerialization.data(withJSONObject: arguments))), link = try XCTUnwrap(link), answer = try await link.call(tool, asked, as: "Sync agent")
+        let asked = try Value(parsing: JSONSerialization.data(withJSONObject: arguments)), link = try XCTUnwrap(link), answer = try await link.call(tool, asked, as: "Sync agent")
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(ToolReply(answer).text.utf8)) as? [String: Any])
     }
     func agentsBook() async throws -> [String: Any] {
@@ -890,7 +890,7 @@ private extension SyncAppTests {
 
 private extension EditOperation {
     static func heading(_ spread: String, _ text: String) -> EditOperation {
-        EditOperation(Record(["op": .text("set_parameter"), "scope": .text("spread"), "spread": .text(ExactString(spread)), "key": .text("heading"), "value": .text(ExactString(text))]))
+        .setParameter(ParameterAddress(sheet: ExactString(spread), key: "heading"), to: .string(text))
     }
 }
 

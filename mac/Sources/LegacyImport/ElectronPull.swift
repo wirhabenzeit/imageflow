@@ -249,7 +249,7 @@ struct ElectronPull {
     private func plan(_ marker: Marker) throws -> PullPlan {
         let staged = record.path + "/" + PullPlan.stagedName
         guard let bytes = try stagedBytes(marker.pull.stateDigest, in: staged) else { throw Hopeless(reason: "The staged state of the version is missing or damaged. Sync again.") }
-        let version: any StagedState
+        let version: StagedSnapshot
         do { version = try reader.state(bytes, digest: marker.pull.stateDigest) } catch let error as BookError { throw error } catch { throw Hopeless(reason: error.localizedDescription) }
 
         guard let project = try BookDisk.manifest(BookPath.project, in: folder), let photos = try BookDisk.manifest(BookPath.photos, in: folder) else {

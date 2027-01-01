@@ -123,22 +123,23 @@ actor NpmInstaller {
         var key: String { key(lockfile) }
 
         init(_ template: URL) throws {
-            let info: JObject
+            var info: Record
             do {
-                guard let object = try JSONParser.parse(Data(contentsOf: template.appendingPathComponent("package.json"))).object else { throw CocoaError(.fileReadCorruptFile) }
+                guard let object = try Value(parsing: Data(contentsOf: template.appendingPathComponent("package.json"))).record else { throw CocoaError(.fileReadCorruptFile) }
                 info = object
             } catch { throw TemplatePackagesFailure.invalid("template/package.json could not be read: " + error.localizedDescription) }
             var isLinked = false
             for field in ["dependencies", "devDependencies", "optionalDependencies"] {
-                guard let entries = info.object(field) else { continue }
-                for (name, spec) in entries.entries {
+                guard var entries = info[field]?.record else { continue }
+                for (name, spec) in entries.fields {
                     guard let spec = spec.string, spec.hasPrefix("file:") else { continue }
                     entries[name] = .string("file:" + FilePath.resolve(String(spec.dropFirst(5)), from: template.path))
                     isLinked = true
                 }
+                info[field] = .record(entries)
             }
             lockfile = try? Data(contentsOf: template.appendingPathComponent("package-lock.json"))
-            let locked = lockfile.flatMap { try? JSONParser.parse($0).object?.string("name") }
+            let locked = lockfile.flatMap { try? Value(parsing: $0).record?.string("name") }
             if info.string("name") != nil { name = "package" } else if let locked, locked.wholeMatch(of: #/(?!\.)[A-Za-z0-9_.\-]{1,100}/#) != nil { name = locked } else { name = template.lastPathComponent }
             (package, self.isLinked) = (Data(JSONText.file(info)), isLinked)
         }

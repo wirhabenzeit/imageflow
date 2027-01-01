@@ -72,8 +72,8 @@ the app does not load the page again by itself, as before. Closing the editor fa
 the same document can be connected twice, and what was sent under the first is dropped. The app reads the assets again
 when a second page connects, as the first may have saved something it did not live to say.
 
-**For edits** there are `requestEdit` and `applyChange` (see [Edits from the page](documents-and-window.md#edits-from-the-page)). `readBook` is still reserved in `reservedKinds` and
-answered with `unknown-kind`.
+**For edits** there are `requestEdit` and `applyChange` (see [Edits from the page](documents-and-window.md#edits-from-the-page)). Operations, the bar of an element and the values an edit
+expects are JSON within the message, not text in it: Swift has them as `Record` and `Value`. A kind that the other side does not know is answered with `unknown-kind`.
 
 What the channel does not do, and whoever uses it has to:
 

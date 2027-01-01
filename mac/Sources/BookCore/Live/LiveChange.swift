@@ -205,7 +205,7 @@ extension LiveChange.WrittenParameter {
     fileprivate var record: Record {
         var fields = Record()
         if let sheet = address.sheet { fields.set("sheet", .text(sheet)) }
-        if let page = address.page { fields.set("page", .text(ExactString(page.rawValue))) }
+        if let page = address.page { fields.set("page", .string(page.rawValue)) }
         switch address.owner {
         case .layout: break
         case .box(let id): fields.set("box", .text(id))

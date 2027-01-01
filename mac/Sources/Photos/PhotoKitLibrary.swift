@@ -8,7 +8,6 @@ import CoreLocation
 import Foundation
 import ImageFlowBookCore
 import ImageFlowConcurrency
-import ImageFlowPageChannel
 import ImageIO
 import Photos
 import Synchronization

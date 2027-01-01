@@ -193,7 +193,7 @@ The npm of all tests and checks is a script; none asks a registry.
 
 ### The template of an open book
 
-`BookTemplate` (`Sources/BookTemplate/`), one per open book, follows the book's session. When something under `template/` changed it takes a `TemplateSnapshot` and compiles it;
+`BookTemplate` (`Sources/BookPages/`), one per open book, follows the book's session. When something under `template/` changed it takes a `TemplateSnapshot` and compiles it;
 a newer change ends the compile before, and an edit of the book does nothing here. `current()` waits for the template as it is now and answers with a file that holds the bundle, or
 with what is wrong. It knows the `TemplateCompiler` protocol only. The session, the edit queue and the rules know of neither.
 
@@ -219,7 +219,7 @@ written, the book cannot be shown, and the window says why.
 `swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles.
 
 **What it declares.** `TemplatePages` (`Sources/OpenBook/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle.
-`DeclarationsPage` (`Sources/BookTemplate/`) answers each request of that page and refuses all others: the page has no network.
+`DeclarationsPage` (`Sources/BookPages/`) answers each request of that page and refuses all others: the page has no network.
 
 - It gets the scripts and assets of the template and the ID of the template that the book names, which the page compares. The photos, texts and files of the book are empty: declarations are made when the
   template is loaded, before there is a book. A template that calls `file()` while it is loaded gets no file. The styles are left out too.

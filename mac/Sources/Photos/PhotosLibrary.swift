@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowPageChannel
 import Synchronization
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.

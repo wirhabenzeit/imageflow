@@ -3,7 +3,7 @@ import ImageFlowBookCore
 /// What a helper sends the app, one JSON object per line: `hello`, `call` and `cancel`. Bridges of the Electron app speak the same.
 enum LinkRequest {
     case hello(token: String, name: String)
-    case call(id: String, name: String, arguments: JSON?)
+    case call(id: String, name: String, arguments: Value?)
     case cancel(id: String)
     /// A call whose arguments the document core's JSON does not hold.
     case refused(id: String, LinkError)
@@ -12,16 +12,16 @@ enum LinkRequest {
     static let invalid = LinkError("INVALID_MESSAGE", "The ImageFlow connection received an invalid request.")
 
     init(_ line: [UInt8]) throws {
-        let json: JSON
-        do { json = try JSONParser.parse(line) } catch let error as JSONError {
+        let json: Value
+        do { json = try Value(parsing: line) } catch let error as JSONError {
             guard let problem = Self.unreadable(error) else { throw Self.invalidJSON }
             guard let members = MessageMembers(line[...]), members.text("type") == "call", let id = members.text("id"), Self.isID(id) else { throw Self.invalid }
             self = .refused(id: id, problem)
             return
         }
-        guard let object = json.object, let type = object.string("type") else { throw Self.invalid }
-        func has(_ required: [String], _ optional: [String] = []) -> Bool {
-            required.allSatisfy(object.has) && object.keys.allSatisfy { ($0 == "type" || required.contains($0) || optional.contains($0)) }
+        guard let object = json.record, let type = object.string("type") else { throw Self.invalid }
+        func has(_ required: [ExactString], _ optional: [ExactString] = []) -> Bool {
+            required.allSatisfy(object.has) && object.keys.allSatisfy { $0 == "type" || required.contains($0) || optional.contains($0) }
         }
         switch type {
         case "hello":
@@ -54,17 +54,9 @@ enum LinkRequest {
     }
 }
 
-extension Record {
-    /// Of keys that differ.
-    init(_ fields: [(String, Value)]) {
-        self.init()
-        for (key, value) in fields { set(ExactString(key), value) }
-    }
-}
-
 enum LinkText {
     static func bytes(_ fields: [(String, Value)]) -> [UInt8] { JSONText.compact(.record(Record(fields))) }
-    static func text(_ text: String) -> Value { .text(ExactString(text)) }
+    static func text(_ text: String) -> Value { .string(text) }
     static func error(_ error: LinkError) -> Value { .record(Record([("code", text(error.code)), ("message", text(error.message))])) }
 
     static let ready = bytes([("type", text("ready"))])
@@ -145,6 +137,6 @@ public struct MessageMembers {
     public func text(_ key: String) -> String? { values[key].flatMap(Self.text) }
     private static func text(_ bytes: ArraySlice<UInt8>) -> String? {
         guard bytes.first == UInt8(ascii: "\"") else { return nil }
-        return try? JSONParser.parse(Array(bytes), replacingHalfCharacters: true).string
+        return try? Value(parsing: Array(bytes), replacingHalfCharacters: true).string
     }
 }

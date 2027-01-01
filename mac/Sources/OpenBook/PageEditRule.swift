@@ -11,14 +11,9 @@ extension EditRequest.StaleRule {
         guard let basis = request.expects else { self = .applyBeside; return }
         var values: [EditRequest.Expectation.Held] = []
         for held in basis.values ?? [] {
-            var value: Value?
-            if let text = held.value {
-                guard let json = try? JSONParser.parse(text) else { return nil }
-                value = Value(json)
-            }
             switch (held.parameter, held.photo, held.field) {
-            case (let path?, nil, nil): values.append(.parameter(path, value))
-            case (nil, let photo?, let field?): values.append(.photo(ExactString(photo), field: ExactString(field), value))
+            case (let path?, nil, nil): values.append(.parameter(path, held.value))
+            case (nil, let photo?, let field?): values.append(.photo(ExactString(photo), field: ExactString(field), held.value))
             default: return nil
             }
         }

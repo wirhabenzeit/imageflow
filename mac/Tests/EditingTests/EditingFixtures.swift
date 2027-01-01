@@ -2,7 +2,6 @@ import XCTest
 import Foundation
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-@testable import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowEditing
 
@@ -99,34 +98,34 @@ struct EditGolden {
         legacy = (try file("savedProject", "project"), try file("savedPhotos", "photos"))
         (project, photos) = (try Self.converted(project: legacy.project), try Self.converted(photos: legacy.photos))
         newID = try XCTUnwrap(book.string("bookID"))
-        let template = try XCTUnwrap(book.object("template"))
+        let template = try XCTUnwrap(book["template"]?.record)
 // Not as a page reports it: the goldens' template declares a list with a default it does not accept itself, which no page may.
-        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
     }
-    private static func read(_ folder: URL, _ file: String) throws -> JObject? {
+    private static func read(_ folder: URL, _ file: String) throws -> Record? {
         let url = folder.appendingPathComponent(file + ".json")
-        return FileManager.default.fileExists(atPath: url.path) ? try JSONParser.parse(Data(contentsOf: url)).object : nil
+        return FileManager.default.fileExists(atPath: url.path) ? try Value(parsing: Data(contentsOf: url)).record : nil
     }
     /// What the TypeScript rules wrote, as it is after the conversion.
-    static func converted(project: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: try XCTUnwrap(JSONParser.parse(project).object), photos: JObject()).project)) }
-    static func converted(photos: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: JObject(), photos: try XCTUnwrap(JSONParser.parse(photos).object)).photos)) }
+    static func converted(project: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: try XCTUnwrap(Value(parsing: project).record), photos: Record()).project)) }
+    static func converted(photos: Data) throws -> Data { Data(JSONText.file(LegacyConversion.converted(project: Record(), photos: try XCTUnwrap(Value(parsing: photos).record)).photos)) }
     /// The steps of each case of a command; empty for a book without cases of it.
-    func cases(_ command: String) throws -> [(name: String, steps: [JObject])] {
-        (try Self.read(folder, command)?.array("cases")?.items ?? []).compactMap(\.object).map { ($0.string("name") ?? "", $0.array("steps")?.items.compactMap(\.object) ?? []) }
+    func cases(_ command: String) throws -> [(name: String, steps: [Record])] {
+        (try Self.read(folder, command)?["cases"]?.list ?? []).compactMap(\.record).map { ($0.string("name") ?? "", $0["steps"]?.list?.compactMap(\.record) ?? []) }
     }
     var texts: [String] {
         get throws {
-            (try JSONParser.parse(project).object?.object("texts")?.entries ?? []).compactMap { $1.string ?? $1.object?.string("path") }
+            (try Value(parsing: project).record?["texts"]?.record?.fields ?? []).compactMap { $1.string ?? $1.record?.string("path") }
         }
     }
     /// A file as changes of a base, by lines (`LineBase`).
-    static func applying(_ delta: JSON?, to base: Data) throws -> Data {
-        guard let items = delta?.array?.items else { return base }
+    static func applying(_ delta: Value?, to base: Data) throws -> Data {
+        guard let items = delta?.list else { return base }
         let lines = base.split(separator: 0x0A, omittingEmptySubsequences: false)
         var out: [Data] = []
         for item in items {
             if let line = item.string { out.append(Data(line.utf8)); continue }
-            let range = try XCTUnwrap(item.array).items.compactMap(\.number).map { Int($0) }
+            let range = try XCTUnwrap(item.list).compactMap(\.number).map { Int($0) }
             out += lines[range[0]..<range[0] + range[1]]
         }
         return Data(out.joined(separator: [0x0A]))
@@ -143,19 +142,19 @@ struct TestRules: BookRules {
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         if let gate { await gate.pass(edit.label ?? "") }
-        guard case .operations(let operations) = edit.change, let test = operations.first?.object, test.string("op") == "test" else {
+        guard case .operations(let operations) = edit.change, let test = operations.first, test.string("op") == "test" else {
             return try await rules.apply(edit, to: book, context: context)
         }
         if test.has("fail") { throw Broken() }
         var edits: [String: FileEdit] = [:]
-        if let text = test.object("text") { edits[text.string("path") ?? ""] = .write(Data((text.string("content") ?? "").utf8)) }
+        if let text = test["text"]?.record { edits[text.string("path") ?? ""] = .write(Data((text.string("content") ?? "").utf8)) }
         for (file, bytes) in [("project", book.project), ("photos", book.photos)] {
-            guard let changes = test.object(file) else { continue }
-            let content = Record(try XCTUnwrap(JSONParser.parse(bytes).object))
-            let new = changes.entries.reduce(content) { record, change in
+            guard let changes = test[file]?.record else { continue }
+            let content = try XCTUnwrap(Value(parsing: bytes).record)
+            let new = changes.fields.reduce(content) { record, change in
                 let path = change.key.split(separator: ".").map { ExactString(String($0)) }
                 if case .null = change.value { return record.removing(path) }
-                return record.setting(path, Value(change.value))
+                return record.setting(path, change.value)
             }
             edits[file + ".json"] = .write(Data(JSONText.file(new)))
         }

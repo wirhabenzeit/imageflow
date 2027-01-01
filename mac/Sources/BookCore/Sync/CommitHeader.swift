@@ -39,8 +39,8 @@ public struct CommitHeader: Equatable, Sendable {
         self = try header(parts.joined(separator: "-"))
     }
     private static let unnamed = "00000000-0000-0000-0000-000000000000"
-    private init(_ header: JObject) {
-        commitID = header.string("commitId") ?? ""; bookID = header.string("bookId") ?? ""; parents = header.array("parents")?.strings ?? []
+    private init(_ header: Record) {
+        commitID = header.string("commitId") ?? ""; bookID = header.string("bookId") ?? ""; parents = header["parents"]?.strings ?? []
         bookStateRevision = header.string("bookStateRevision") ?? ""; createdAt = header.string("createdAt") ?? ""; title = ExactString(header.string("title") ?? "")
         stateDigest = header.string("stateDigest") ?? ""; coverDigest = header.string("coverDigest"); bookFormat = header.number("bookFormat").map { Int($0) }
     }
@@ -56,8 +56,8 @@ public struct CommitHeader: Equatable, Sendable {
     }
 
     /// A header as a remote stored it, or nil for one that is incomplete or no header. Throws for one a newer version wrote.
-    static func read(_ value: JSON) throws -> CommitHeader? {
-        let version = value.object?.number("version").map { $0 < 3 } ?? true ? SyncVersion.two : .three
+    static func read(_ value: Value) throws -> CommitHeader? {
+        let version = value.record?.number("version").map { $0 < 3 } ?? true ? SyncVersion.two : .three
         guard let header = try SyncSchema.read(value, SyncSchema.commitHeader(version), version: version.rawValue) else { return nil }
         if BookSchema.isFormat(header["bookFormat"], newerThan: BookSchema.newestFormat) { throw SyncFormatError.newer }
         return CommitHeader(header)
@@ -66,9 +66,9 @@ public struct CommitHeader: Equatable, Sendable {
         do {
             // In version 2 the Electron app cuts a title at 400 units, through an emoji if need be. A commit that is not seen would make
             // this Mac push a fork, so here half a character is replaced; the header itself is never written again.
-            let value = try JSONParser.parse(bytes, replacingHalfCharacters: true)
+            let value = try Value(parsing: bytes, replacingHalfCharacters: true)
             // A value of version 3 is stored in one way only.
-            if value.object?.number("version") == 3, (try? CanonicalJSON.bytes(value) + [0x0A]) != bytes { return nil }
+            if value.record?.number("version") == 3, (try? CanonicalJSON.bytes(value) + [0x0A]) != bytes { return nil }
             return try read(value)
         } catch let error as JSONError {
             // Only a field this version does not know can hold values nested so deeply.
@@ -79,12 +79,12 @@ public struct CommitHeader: Equatable, Sendable {
 
     /// The bytes to store: canonical JSON and a line end.
     public func encoded() throws -> [UInt8] { try CanonicalJSON.bytes(json) + [0x0A] }
-    private var json: JSON {
-        let header = JObject([("version", .number(Double(version.rawValue))), ("commitId", .string(commitID)), ("bookId", .string(bookID)), ("parents", .list(parents.map { .string($0) })),
+    private var json: Value {
+        var header = Record([("version", .number(Double(version.rawValue))), ("commitId", .string(commitID)), ("bookId", .string(bookID)), ("parents", .list(parents.map { .string($0) })),
                               ("bookStateRevision", .string(bookStateRevision)), ("createdAt", .string(createdAt)), ("title", .string(title.text)), ("stateDigest", .string(stateDigest))])
         header["coverDigest"] = coverDigest.map { .string($0) }
         header["bookFormat"] = bookFormat.map { .number(Double($0)) }
-        return .object(header)
+        return .record(header)
     }
 
     /// The commit as `CommitHistory` takes it.

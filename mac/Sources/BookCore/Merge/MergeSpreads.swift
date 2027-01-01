@@ -115,7 +115,7 @@ extension Merger {
     /// matter which side is which: two Macs that decide the same make the same book.
     func mergeDisplaced(_ path: [String], _ scope: String, _ base: JSON?, _ local: JSON?, _ remote: JSON?) -> JSON? {
         // In dispute there is nothing to count from.
-        if let base, base.array == nil || hasDispute(base) { return mergeAtomic(.spreadField, path + ["displaced"], "\(scope) → set aside", base, local, remote) }
+        if let base, base.array == nil || hasDispute(Value(base)) { return mergeAtomic(.spreadField, path + ["displaced"], "\(scope) → set aside", base, local, remote) }
         let b = base?.array?.items ?? [], l = local?.array?.items ?? [], r = remote?.array?.items ?? []
         func result(_ items: [JSON]) -> JSON? { items.isEmpty ? nil : .list(items) }
         if same(.list(l), .list(r)) || same(.list(r), .list(b)) { return result(l) }

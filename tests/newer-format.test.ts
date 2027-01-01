@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newerBookMessage, setNativeAppRuns } from '../src/newer-format';
-import { runsNativeApp } from '../src/update-feed';
+import { runsNativeApp } from '../scripts/update-feed';
 
 // What ImageFlow 1.1 says of a book that 1.2 saved or synced (issue 802). 1.1 is the last release for macOS 13 and 14
 // (and was published for Apple silicon alone), so "Update ImageFlow" is right only where 1.2 runs. These are the texts a user reads; a change

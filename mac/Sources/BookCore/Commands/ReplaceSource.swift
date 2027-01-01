@@ -34,7 +34,7 @@ struct ReplaceSource: BookCommand {
         // The caption goes along if the new photo has none, neither in the book nor by itself.
         let caption = run.book.photos[oldID]?["caption"]?.text?.text ?? "", entry = run.book.photos[newID]
         let isCaptioned = !caption.isEmpty && entry?["caption"] == nil && (after?.caption ?? "").isEmpty
-        if isCaptioned, let entry { try run.save(photo: entry.setting(["caption"], .text(ExactString(caption))).object, as: newID) }
+        if isCaptioned, let entry { try run.save(photo: entry.setting(["caption"], .string(caption)).object, as: newID) }
         if places.isEmpty && !isCaptioned { return }
         let resetting = "crop reset, as the shapes " + (before != nil && after != nil ? "differ" : "are not known")
         let message = Self.listed("Replaced photo " + old + " with " + new + " in " + SourcePlace.counted(places),

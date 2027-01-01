@@ -229,7 +229,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try await quiet(book)
         func readings() -> [Int] { WorkspacePanel.allCases.map(workspace.readings) }
         func align(_ sheet: ExactString, _ value: String) async -> Bool {
-            await document.editing.edit([.setParameter(ParameterAddress(sheet: sheet, page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
+            await document.editing.edit([.setParameter(ParameterAddress(sheet: sheet, page: .left, key: "align"), to: .string(value))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         }
         let field = try XCTUnwrap(form.visibleFields.first { $0.target.key.text == "align" })
         guard case .options(let options) = field.parameter.kind, options.count > 1 else { return XCTFail("\(field.parameter.kind)") }
@@ -317,7 +317,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
         func readings(_ book: BookWindowController) -> [WorkspacePanel: Int] { Dictionary(uniqueKeysWithValues: WorkspacePanel.allCases.map { ($0, book.workspace.readings(of: $0)) }) }
         func align(_ value: String, in book: BookWindowController) async throws {
-            book.begin { await document.editing.edit([.setParameter(ParameterAddress(sheet: "settlements", page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision) }
+            book.begin { await document.editing.edit([.setParameter(ParameterAddress(sheet: "settlements", page: .left, key: "align"), to: .string(value))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision) }
             await document.editing.whenDone()
             XCTAssertEqual(document.editing.refusals.count, 0, document.editing.refusals.words)
         }

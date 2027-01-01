@@ -5,7 +5,6 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageFlowUI
 import Observation
 import SwiftUI
@@ -19,25 +18,6 @@ struct JobProgress: Equatable {
     var cancel: Bool? = nil
 }
 
-/// What `BookJobs` asks of its window.
-@MainActor
-protocol JobsHost: AnyObject {
-    /// The user has something open on the page, or is typing or dragging there.
-    var isEditingInPage: Bool { get }
-    /// The editor opens or leaves a sheet, or pictures are drawn: a check that nobody asked for waits for that.
-    var isDrawing: Bool { get }
-    /// The book is open, and is not being closed.
-    var isBookOpen: Bool { get }
-    /// Enters what is being typed. Otherwise says why not, which the user has been told.
-    func settleForJob(isAskedFor: Bool) async -> String?
-    /// No version of another Mac comes into the book while it is printed.
-    func holdSyncBack() async
-    func showCheck(scope: String?)
-    func report(_ message: String)
-    /// An export has begun or ended.
-    func exportingChanged()
-}
-
 // MARK: - The jobs
 
 /// The window's two background jobs, both run beside the editor, by `SwiftPages+Jobs`: the print export
@@ -45,12 +25,12 @@ protocol JobsHost: AnyObject {
 /// the status bar's badge.
 @MainActor @Observable
 final class BookJobs: NSObject, NSMenuItemValidation {
-    private unowned let host: any JobsHost
+    private unowned let host: BookWindowController
     private let workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow
     /// UI checks never open panels or alerts that would wait for a person.
     static let automated = CheckMode.isOn
 
-    init(host: any JobsHost, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
+    init(host: BookWindowController, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
         (self.host, self.workspace, self.editing, self.bookWindow) = (host, workspace, editing, bookWindow)
         super.init()
     }

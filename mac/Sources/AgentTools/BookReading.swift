@@ -3,7 +3,6 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowTemplateCompiler
 
 /// What the template of a book declares, as far as that is known now.
@@ -74,11 +73,11 @@ struct BookReading: Sendable {
                 notice! += " If the template is now a fork, give it an id of its own and name the original as basedOn: { id, version }, so it is not mistaken for an outdated copy."
             }
         }
-        return AgentTemplateIdentity(saved: try saved.map { try AgentValue(.record($0)).decoded() }, current: .init(id: template?.id, version: template?.version, hash: hash, basedOn: origin),
+        return AgentTemplateIdentity(saved: try saved.map { try Value.record($0).decoded() }, current: .init(id: template?.id, version: template?.version, hash: hash, basedOn: origin),
                                      matchesSavedHash: matches, notice: notice)
     }
 }
 
-extension AgentMap where Element == AgentValue {
-    init(_ record: Record) { self.init(record.entries.map { ($0.key.text, AgentValue($0.value)) }) }
+extension AgentMap where Element == ImageFlowBookCore.Value {
+    init(_ record: Record) { self.init(record.entries.map { ($0.key.text, $0.value) }) }
 }

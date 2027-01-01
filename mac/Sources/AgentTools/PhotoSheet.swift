@@ -97,14 +97,14 @@ struct PhotoSheet {
             }
             write(Self.fitted(photo.id, cell.label.width), at: CGPoint(x: middle, y: cell.label.minY + Layout.line * 0.85), gray: 0x11, isBold: true, in: context)
             write(Self.fitted(photo.captured?.replacingOccurrences(of: "T", with: " ") ?? "No capture time", cell.label.width), at: CGPoint(x: middle, y: cell.label.minY + Layout.line * 1.85), gray: 0x44, in: context)
-            let place: [(String, AgentValue)] = [("x", area.minX), ("y", area.minY), ("width", area.width), ("height", area.height)].map { ($0.0, AgentValue(.number(Double($0.1)))) }
+            let place: [(String, Value)] = [("x", area.minX), ("y", area.minY), ("width", area.width), ("height", area.height)].map { ($0.0, Value.number(Double($0.1))) }
             cells.append(.init(photo: photo.id, missing: missing, more: AgentMap(place)))
         }
         let type = format == .png ? UTType.png : .jpeg, data = NSMutableData()
         guard let drawn = context.makeImage(), let file = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { throw AgentFailure("AUTHORING_FAILED", "The photo sheet could not be drawn.") }
         CGImageDestinationAddImage(file, drawn, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(file) else { throw AgentFailure("AUTHORING_FAILED", "The photo sheet could not be written.") }
-        let more: AgentMap<AgentValue> = ["columns": AgentValue(.number(Double(layout.columns))), "data": AgentValue(.text(ExactString((data as Data).base64EncodedString())))]
+        let more: AgentMap<Value> = ["columns": .number(Double(layout.columns)), "data": .string((data as Data).base64EncodedString())]
         return InspectBookResult.Image(width: Double(layout.width), height: Double(layout.height), mimeType: format == .png ? .imagePng : .imageJpeg, cells: cells, more: more)
     }
 

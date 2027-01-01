@@ -17,7 +17,7 @@ package struct SourceMapResolver {
 
     /// `map`: the JSON of a source map, version 3. Nil for one that cannot be read.
     package init?(_ map: Data) {
-        guard let map = try? JSONParser.parse(map).object, let sources = map.array("sources")?.items, let mappings = map.string("mappings") else { return nil }
+        guard let map = try? Value(parsing: map).record, let sources = map["sources"]?.list, let mappings = map.string("mappings") else { return nil }
         self.sources = sources.map(\.string)
         lines = Self.lines(of: mappings)
     }

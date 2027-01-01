@@ -9,6 +9,13 @@ func idItems(_ value: JSON?) -> [(id: String, item: JObject)]? {
     return out
 }
 
+func idItems(_ value: Value?) -> [(id: String, item: Record)]? {
+    guard let list = value?.list else { return nil }
+    var seen = Set<ExactString>()
+    let items = list.compactMap { item in item.record.flatMap { record in record.string("id").flatMap { !$0.isEmpty && seen.insert(ExactString($0)).inserted ? (id: $0, item: record) : nil } } }
+    return items.count == list.count ? items : nil
+}
+
 extension Merger {
     /// List items and spreads: records by ID, of which one side may have deleted some, and their order.
     func mergeByID(_ base: [(id: String, item: JObject)], _ local: [(id: String, item: JObject)], _ remote: [(id: String, item: JObject)],

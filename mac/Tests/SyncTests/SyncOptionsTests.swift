@@ -60,8 +60,8 @@ final class SyncOptionsTests: ScheduleTestCase {
             await app.scheduler.syncNow(app.id)
             await eventually("the version") { (try? one.title()) == "With a photo" }
             await app.rest()
-            let photos = try JSONParser.parse(Data(contentsOf: one.folder.appendingPathComponent("photos.json"))).object
-            let path = try XCTUnwrap(PushedFacts.place(of: photos?.object("segla")))
+            let photos = try Value(parsing: Data(contentsOf: one.folder.appendingPathComponent("photos.json"))).record
+            let path = try XCTUnwrap(PushedFacts.place(of: photos?["segla"]?.record))
             func isHere() -> Bool { FileManager.default.fileExists(atPath: one.folder.appendingPathComponent(path).path) }
             if keeps { await eventually("the original") { isHere() } } else {
                 await pass(60, app)

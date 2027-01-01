@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 extension SyncEngine {
     /// Makes the book the version of `tip`; false when it is another one by now, and this has to be decided again. This Mac's version is that one, or the one last synced, or lies beside the book as a copy.
@@ -27,7 +26,7 @@ extension SyncEngine {
 
     /// The photos of which this Mac's own view goes before the version's, until it was sent. Not those of a library whose content is just what the version has: that fact is taken, with the
     /// preview it names, and this Mac's own preview is not sent. `photos`: those the book has then.
-    func changedHere(_ local: LocalBook, _ synced: SyncedRecord?, _ blob: StateBlob, photos: JObject) -> (originals: Set<ExactString>, marks: Set<ExactString>) {
+    func changedHere(_ local: LocalBook, _ synced: SyncedRecord?, _ blob: StateBlob, photos: Record) -> (originals: Set<ExactString>, marks: Set<ExactString>) {
         let observed = local.observed, changed = local.changedOriginals(since: synced)
         return (changed.subtracting(local.sameContent(changed, as: blob)).filter { photos.has($0.text) }, observed.changedMarks(since: synced?.synced).filter { photos.has($0.text) })
     }
@@ -43,18 +42,18 @@ extension SyncEngine {
         for id in same { record.localKeys[id.text] = local.pictures.keys[id.text] }
         return record
     }
-    func addFacts(_ facts: JObject, photos: JObject, _ local: LocalBook, _ changedHere: Set<ExactString>, to version: inout StagedVersion) throws {
+    func addFacts(_ facts: Record, photos: Record, _ local: LocalBook, _ changedHere: Set<ExactString>, to version: inout StagedVersion) throws {
         version.keepLocal = changedHere.map(\.text).sorted()
         for (id, fact) in PulledFacts.merged(photos: photos, here: local.saved.facts.map(Array.init), remote: facts, keepLocal: Set(version.keepLocal)) {
-            version.pictureFacts[id] = .some(try fact.map { Data(try CanonicalJSON.bytes(.object($0))) })
+            version.pictureFacts[id] = .some(try fact.map { Data(try CanonicalJSON.bytes(.record($0))) })
         }
     }
 
     /// Puts every file of a version that is not at its place in the book already into the staging folder, checked. `made`: contents that a merge has made, by digest.
-    func stage(_ content: JObject, _ made: [String: Data], _ local: LocalBook) async throws {
+    func stage(_ content: Record, _ made: [String: Data], _ local: LocalBook) async throws {
         let staging = try await session.stagingFolder()
         var wanted: [String: Bool] = [:]
-        for (path, digest) in content.entries {
+        for (path, digest) in content.fields {
             guard let digest = digest.string, stagesAll || local.state.content.string(path) != digest else { continue }
             wanted[digest] = true
         }
@@ -104,9 +103,10 @@ extension SyncEngine {
     }
 
     /// The files of the book with those that `putBackMissing` would put back; nil when it would do nothing.
-    func withMissing(_ local: LocalBook, _ synced: SyncedRecord?) async throws -> JObject? {
+    func withMissing(_ local: LocalBook, _ synced: SyncedRecord?) async throws -> Record? {
         guard !local.state.missing.isEmpty, let synced else { return nil }
-        let last = try await snapshot(synced.stateDigest, of: local.id), content = local.state.content.clone()
+        let last = try await snapshot(synced.stateDigest, of: local.id)
+        var content = local.state.content
         var isFound = false
         for path in local.state.missing where last.content.has(path) {
             content[path] = last.content[path]

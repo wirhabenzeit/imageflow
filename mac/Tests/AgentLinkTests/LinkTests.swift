@@ -17,7 +17,7 @@ final class LinkTests: XCTestCase {
         first.stop()
         let gone = await failure { try await link.call("list_books", self.none, as: "Test") }
         XCTAssertEqual(gone?.code, "CONNECTION_UNAVAILABLE")
-        _ = try place.listener(self, answer: { _, client in AgentValue(object(#"{"projects":[],"by":"\#(client.name)"}"#)) })
+        _ = try place.listener(self, answer: { _, client in object(#"{"projects":[],"by":"\#(client.name)"}"#) })
         let again = try await link.call("list_books", none, as: "Test")
         XCTAssertEqual(again["by"], .text("Test"))
     }
@@ -35,10 +35,10 @@ final class LinkTests: XCTestCase {
     func testCancelTimeLimitAndSize() async throws {
         let place = try Place(self), started = Box(0), cancelled = Box(0)
         _ = try place.listener(self, answer: { call, _ in
-            if case .listLibraryTemplates = call { return AgentValue(.record(Record([("filler", .text(ExactString(String(repeating: "x", count: 8 << 20))))]))) }
+            if case .listLibraryTemplates = call { return Value.record(Record([("filler", .string(String(repeating: "x", count: 8 << 20)))])) }
             started.change { $0 += 1 }
             do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.change { $0 += 1 }; throw error }
-            return AgentValue(books)
+            return books
         })
         let link = place.link(self)
         let call = Task { [none] in try await link.call("list_books", none, as: "Test") }
@@ -50,7 +50,7 @@ final class LinkTests: XCTestCase {
 
         let large = await failure { try await link.call("list_library_templates", self.none, as: "Test") }
         XCTAssertEqual(large?.code, "PAYLOAD_TOO_LARGE")
-        let long: Value = .record(Record([("project", .text(ExactString(String(repeating: "x", count: 1 << 20))))]))
+        let long: Value = .record(Record([("project", .string(String(repeating: "x", count: 1 << 20)))]))
         let request = await failure { try await link.call("inspect_book", long, as: "Test") }
         XCTAssertEqual(request?.code, "PAYLOAD_TOO_LARGE")
 
@@ -65,8 +65,8 @@ final class LinkTests: XCTestCase {
     func testHelpersOfAnotherVersionAreTold() async throws {
         let place = try Place(self)
         _ = try place.listener(self, version: "2.0.0", answer: { call, _ in
-            if case .getAuthoringContext = call { return AgentValue(object(#"{"state":"error","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#)) }
-            return AgentValue(books)
+            if case .getAuthoringContext = call { return object(#"{"state":"error","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#) }
+            return books
         })
         let current = place.link(self, version: "2.0.0"), older = place.link(self, version: "1.9.0")
         let plain = try await current.call("list_books", none, as: "Test")

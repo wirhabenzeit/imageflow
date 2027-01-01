@@ -1,4 +1,4 @@
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowUI
 import XCTest
 

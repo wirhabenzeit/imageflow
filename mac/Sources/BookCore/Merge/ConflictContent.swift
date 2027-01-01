@@ -12,11 +12,11 @@ extension MergeConflict {
             place.removeLast()
             found = sides.map { $0.value(at: place) }
         }
-        if kind == .spreadOrder { found = found.map { $0.map { .list(($0.array?.items ?? []).compactMap { $0.object?["id"] }) } } }
+        if kind == .spreadOrder { found = found.map { $0.map { .list(($0.list ?? []).compactMap { $0.record?["id"] }) } } }
         // Texts and files are named by their IDs or paths, which stay the same while what is in them does not.
         let files = filesNamed(in: found, sides)
         // A photo, text or file that goes is taken out of all places that use it, wherever they are.
-        if ["photos", "texts", "files"].contains(path[0]), path.last == "referenced" || found.contains(where: { $0 == nil }) { found += sides.map { .object($0.project) } }
+        if ["photos", "texts", "files"].contains(path[0]), path.last == "referenced" || found.contains(where: { $0 == nil }) { found += sides.map { .record($0.project) } }
         found += files.map { path in .list([.string(path)] + sides.map { $0.content[path] ?? .null }) }
         var named = self
         // The other side has deleted it, or has another in its place.
@@ -29,20 +29,20 @@ extension MergeConflict {
 }
 
 /// The paths of the texts and files that these values name, by ID in a box or a parameter, or as the source of one.
-private func filesNamed(in values: [JSON?], _ versions: [BookVersion]) -> [String] {
+private func filesNamed(in values: [Value?], _ versions: [BookVersion]) -> [String] {
     var paths: [ExactString: Bool] = [:]
-    func look(_ value: JSON) {
+    func look(_ value: Value) {
         if let name = value.string {
             for version in versions {
                 if version.content.has(name) { paths[ExactString(name)] = true }
                 for section in ["texts", "files"] {
-                    guard let source = version.project.object(section)?[name], let path = source.string ?? source.object?.string("path") else { continue }
+                    guard let source = version.project[section]?.record?[name], let path = source.string ?? source.record?.string("path") else { continue }
                     paths[ExactString(path)] = true
                 }
             }
         }
-        value.object?.allValues.forEach(look)
-        value.array?.items.forEach(look)
+        value.record?.values.forEach(look)
+        value.list?.forEach(look)
     }
     for case let value? in values { look(value) }
     return paths.keys.map(\.text).sorted(by: precedes)
@@ -50,15 +50,15 @@ private func filesNamed(in values: [JSON?], _ versions: [BookVersion]) -> [Strin
 
 private extension BookVersion {
     /// What is at the path of a conflict; items of a list go by their `id`.
-    func value(at path: [String]) -> JSON? {
-        var value: JSON, rest = path[...]
+    func value(at path: [String]) -> Value? {
+        var value: Value, rest = path[...]
         switch path[0] {
-        case "content": (value, rest) = (.object(content), path.dropFirst())
-        case "photos": (value, rest) = (.object(photos), path.dropFirst())
-        default: value = .object(project)
+        case "content": (value, rest) = (.record(content), path.dropFirst())
+        case "photos": (value, rest) = (.record(photos), path.dropFirst())
+        default: value = .record(project)
         }
         for key in rest {
-            guard let next = value.object?[key] ?? value.array?.items.first(where: { $0.object?.string("id").map { sameBytes($0, key) } ?? false }) else { return nil }
+            guard let next = value.record?[key] ?? value.list?.first(where: { $0.record?.string("id").map { sameBytes($0, key) } ?? false }) else { return nil }
             value = next
         }
         return value

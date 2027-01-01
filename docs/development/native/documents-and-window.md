@@ -109,8 +109,7 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 | | |
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](document-core.md#the-edit-queue), tells the pages and the windows what each change of the book changed, and is the document's Undo history. [Several windows](#several-windows-of-one-book) may observe it. |
-| `BookPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
-| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
+| `SwiftPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
 | `BookSettingEdits` | One per window: the edits of the book's parameters and format, one after another, refused if [somebody else](#edits-from-the-native-controls) has changed the same setting. |
 | `StripAssets` | The [asset strip](pictures.md#the-asset-strip), from the book and the pictures. |
 | `LocalDrawings` | Has the sheets and layout tiles drawn, and decides which are drawn again: those that draw something else of the book, its pictures, its texts or its template than before. |
@@ -343,7 +342,7 @@ Every change of the book, whoever made it, reaches the page as `applyChange`: a 
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
 `taken: false` and takes the whole book, which `projectChanged` offers it. A frame that the page opens in between, for a sheet that is new, waits until the pages have that book (`BookPageServer`).
 
-`swift test --package-path mac --filter BookDocumentTests` tests the part without AppKit.
+`swift test --package-path mac --filter AppSupportTests` tests the part without AppKit.
 
 ## Menus, Settings and logs
 

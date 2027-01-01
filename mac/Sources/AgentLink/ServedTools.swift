@@ -17,7 +17,7 @@ public struct ServedTools: Sendable {
         tools = Self.tools(of: contract)
         formerNames = contract.formerNames
     }
-    private static func tools(of contract: AgentContract) -> [Record] { (contract.tools.value.list ?? []).compactMap(\.record) }
+    private static func tools(of contract: AgentContract) -> [Record] { (contract.tools.list ?? []).compactMap(\.record) }
 
     /// What an app answered to `catalogCall`; nil when it does not know the call. Says whether the list is another one now.
     mutating func adopt(_ catalog: Record?) -> Bool {

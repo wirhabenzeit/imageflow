@@ -144,11 +144,11 @@ final class DocumentEditsAppTests: AppTestCase {
         let form = book.inspector.sections.parameters, field = try await setting("align", book), first = field.value
         guard case .options(let options) = field.parameter.kind, let other = options.first(where: { $0 != first.text?.text }) else { return XCTFail("\(field.parameter.kind)") }
         func alignment() throws -> String? { (((try spread("settlements", folder)["pages"] as? [String: Any])?["left"] as? [String: Any])?["params"] as? [String: Any])?["align"] as? String }
-        try await edit("alignment", document) { set("align", .text(ExactString(other)), book) }
+        try await edit("alignment", document) { set("align", .string(other), book) }
         XCTAssertEqual(try alignment(), other)
         XCTAssertEqual(document.editing.undoLabel, "Alignment updated")
         assertSame(try others(than: "settlements", folder), others(than: "settlements", in: start), "The other spreads stay as they are")
-        try await wait(for: "the Inspector shows it") { form.visibleFields.first { $0.target.key.text == "align" }?.value == .text(ExactString(other)) }
+        try await wait(for: "the Inspector shows it") { form.visibleFields.first { $0.target.key.text == "align" }?.value == .string(other) }
         try await edit("undo of the alignment", document) { document.undo() }
         assertSame(try project(of: folder), start, "Undo")
         try await wait(for: "the Inspector shows the first again") { form.visibleFields.first { $0.target.key.text == "align" }?.value == first }
@@ -199,7 +199,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "its settings") { form.state.spreadId == id && form.visibleFieldKeys.contains(key) }
             var words = value
             if case .options(let options) = try await setting(key, book).parameter.kind { words = try XCTUnwrap(options.first { $0 != form.visibleFields.first { $0.target.key.text == key }?.value.text?.text }) }
-            try await edit("an edit while " + id + " is being shown", document) { set(key, .text(ExactString(words)), book) }
+            try await edit("an edit while " + id + " is being shown", document) { set(key, .string(words), book) }
             try await wait(for: "the page shows it") { isLive(book) && book.requested == sheet }
             let saved = id == ".cover" ? try project(of: folder)["cover"] as? [String: Any] : (try spread(id, folder)["pages"] as? [String: Any])?["left"] as? [String: Any]
             XCTAssertEqual((saved?["params"] as? [String: Any])?[key] as? String, words)
@@ -217,7 +217,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try await select(".cover", book)
         _ = try await setting("frontFlapText", book)
         for words in ["One", "Two", "Three"] {
-            try await edit(words, document) { set("frontFlapText", .text(ExactString(words)), book) }
+            try await edit(words, document) { set("frontFlapText", .string(words), book) }
             try await save(document)
             XCTAssertEqual(try flap(), words)
         }
@@ -286,7 +286,7 @@ final class DocumentEditsAppTests: AppTestCase {
         XCTAssertEqual(try flap(), typed)
         XCTAssertNil(book.inspector.uncommittedNotice)
 
-        try await wait(for: "the field again") { book.inspector.sections.parameters.visibleFields.first { $0.target.key.text == "frontFlapText" }?.value == .text(ExactString(typed)) }
+        try await wait(for: "the field again") { book.inspector.sections.parameters.visibleFields.first { $0.target.key.text == "frontFlapText" }?.value == .string(typed) }
         XCTAssertTrue(book.inspector.sections.parameters.beginTyping(key: "frontFlapText", text: " again"))
         let again = try XCTUnwrap(book.inspector.uncommittedParameter?.value.text?.text)
         try await close(document)

@@ -240,7 +240,7 @@ final class PageChannelTests: XCTestCase {
             #"{"name":"turn","payload":{"by":90}}"#, #"{"name":"turn","payload":{"by":-90}}"#,
             #"{"name":"turn","payload":{"by":"flip-horizontal"}}"#, #"{"name":"turn","payload":{"by":"flip-vertical"}}"#,
             #"{"name":"place","payload":{"centerX":0.25}}"#, #"{"name":"format","payload":{"id":"bold"}}"#,
-            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"\"a\\\"b\""}}"#,
+            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"a\"b"}}"#,
             #"{"name":"item","payload":{"itemId":"again","revision":8}}"#, #"{"name":"reset"}"#,
         ])
     }

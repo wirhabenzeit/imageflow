@@ -10,14 +10,14 @@ import ImageFlowTemplateCompiler
 
 final class BookPagesTests: XCTestCase {
     private var folder: URL!
-    private var golden: JObject!
-    private var given: JObject { golden.object("given")! }
+    private var golden: Record!
+    private var given: Record { golden["given"]!.record! }
 
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("book-pages-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/book.json")
-        golden = try JSONParser.parse(Data(contentsOf: fixture)).object
+        golden = try Value(parsing: Data(contentsOf: fixture)).record
     }
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
@@ -44,8 +44,8 @@ final class BookPagesTests: XCTestCase {
         try store.put(digest, jpeg(1000, 750))
         let drawn = PictureSource(try XCTUnwrap(PictureRenditions.Source(preview: digest, in: store)))
         var pictures: [String: PagePicture] = [:]
-        for (id, value) in given.object("reports")!.entries {
-            let own = value.object!, fact = try XCTUnwrap(PictureFact(json: PictureJSON(parsing: Data(JSONText.compact(Value(own["fact"]!))))))
+        for (id, value) in given["reports"]!.record!.fields {
+            let own = value.record!, fact = try XCTUnwrap(PictureFact(json: PictureJSON(parsing: Data(JSONText.compact(own["fact"]!)))))
             var report = PictureReport(recorded: fact, isStored: true)
             report.state = PictureReport.State(rawValue: own.string("state")!)!
             report.problem = own.string("problem")
@@ -64,7 +64,7 @@ final class BookPagesTests: XCTestCase {
         }
         try Data(#"{"version":1,"sources":{"file:fl-away":{"digest":"\#(BookPageServer.digest(Data("a,b\n".utf8)))","ext":".csv","observed":"2026-12-02T08:00:00.000Z"}}}"#.utf8).write(to: package.appendingPathComponent("mirror.json"))
         var documents = ["project.json": Data(given.string("project")!.utf8), "photos.json": Data(given.string("photos")!.utf8)]
-        for (path, text) in given.object("contents")!.entries { documents[path] = Data(text.string!.utf8) }
+        for (path, text) in given["contents"]!.record!.fields { documents[path] = Data(text.string!.utf8) }
         let snapshot = BookSnapshot(revision: BookRevision(id: given.string("id")!), folder: package, documents: documents,
                                     resources: ["files/fl-0123456789ab-Track.GPX": FileStamp(inode: 1, size: 6, modified: 1, changed: 1)])
 
@@ -72,7 +72,7 @@ final class BookPagesTests: XCTestCase {
         let bundle = TemplateBundle(files: ["template.js": Data("export {}".utf8), "template.css": Data(), font: try Data(contentsOf: root.appendingPathComponent("sample/calendar/template/fonts/" + font))],
                                     urls: ["assets/a b.png": "a-1.png"], pictureScopes: ["template/index.tsx": "x"], warnings: ["A warning"])
         var content = PageContent(book: snapshot, pictures: pictures, linked: ["file:fl-away": LinkedDocument(problem: "Original missing: /elsewhere/data.csv", state: .missing)],
-                                  template: PageTemplate(bundle, hash: given.string("hash")), network: given.array("sites")!.strings, sheets: ["one"], number: 3)
+                                  template: PageTemplate(bundle, hash: given.string("hash")), network: given["sites"]!.strings, sheets: ["one"], number: 3)
         content.originals = originals
 
         let app = folder.appendingPathComponent("app")
@@ -87,9 +87,9 @@ final class BookPagesTests: XCTestCase {
 
     /// Every address in what a page and the editor are told is one that the server of the same origins answers.
     func testABookNamesTheAddressesOfItsServer() async throws {
-        func texts(_ value: JSON?) -> [String] {
-            if let object = value?.object { return object.entries.flatMap { texts($0.value) } }
-            if let items = value?.array?.items { return items.flatMap { texts($0) } }
+        func texts(_ value: Value?) -> [String] {
+            if let object = value?.record { return object.fields.flatMap { texts($0.value) } }
+            if let items = value?.list { return items.flatMap { texts($0) } }
             return value?.string.map { [$0] } ?? []
         }
         let same = try open().content
@@ -97,22 +97,22 @@ final class BookPagesTests: XCTestCase {
         var paths: [[String]] = []
         for origins in [PageOrigins.https, .app, try XCTUnwrap(PageOrigins(render: "imageflow-other://pages", editor: "imageflow-other://around"))] {
             let (book, server, content, key) = try open(origins: origins)
-            let data = try XCTUnwrap(JSONParser.parse(book.data).object), summary = try XCTUnwrap(JSONParser.parse(book.summary).object), template = try XCTUnwrap(data.object("template"))
+            let data = try XCTUnwrap(Value(parsing: book.data).record), summary = try XCTUnwrap(Value(parsing: book.summary).record), template = try XCTUnwrap(data["template"]?.record)
             let named = [data["photos"], template["script"], template["css"], template["assets"], summary["photos"]].flatMap(texts).filter { $0.contains("/render/") }
             XCTAssertGreaterThan(named.count, 4)
             for address in named { XCTAssertTrue(address.hasPrefix(origins.render + "/render/"), address) }
-            for address in try [XCTUnwrap(template.string("script")), XCTUnwrap(template.string("css")), XCTUnwrap(data.object("photos")?.object("ph-file")?.string("src")), XCTUnwrap(summary.object("photos")?.string("ph-file"))] {
+            for address in try [XCTUnwrap(template.string("script")), XCTUnwrap(template.string("css")), XCTUnwrap(data["photos"]?.record?["ph-file"]?.record?.string("src")), XCTUnwrap(summary["photos"]?.record?.string("ph-file"))] {
                 let answer = await server.answer(address)
                 XCTAssertEqual(answer?.status, 200, address)
             }
             for other in [PageOrigins.https, .app] where other != origins {
-                XCTAssertFalse((texts(.object(data)) + texts(.object(summary))).contains { $0.hasPrefix(other.render + "/") || $0.hasPrefix(other.editor + "/") })
+                XCTAssertFalse((texts(.record(data)) + texts(.record(summary))).contains { $0.hasPrefix(other.render + "/") || $0.hasPrefix(other.editor + "/") })
             }
             // Of a template without a hash, by the book.
             var own = content
             own.template = PageTemplate(content.template.bundle, hash: nil)
-            let unnamed = try XCTUnwrap(JSONParser.parse(PageBook(own, id: "a", scope: "b", files: OwnFiles(), origins: origins).data).object)
-            XCTAssertEqual(unnamed.object("template")?.string("script"), origins.render + "/render/a/template/template.js")
+            let unnamed = try XCTUnwrap(Value(parsing: PageBook(own, id: "a", scope: "b", files: OwnFiles(), origins: origins).data).record)
+            XCTAssertEqual(unnamed["template"]?.record?.string("script"), origins.render + "/render/a/template/template.js")
             paths.append(named.map { $0.dropFirst(origins.render.count).replacingOccurrences(of: key, with: "key") })
         }
         XCTAssertEqual(Set(paths).count, 1, "nothing else is different")
@@ -128,8 +128,8 @@ final class BookPagesTests: XCTestCase {
         content.pictures[id] = PagePicture(report: report, digest: nil, preview: drawn.preview, original: nil, marks: nil)
         func status(_ synced: PageContent.Synced?) throws -> [String?] {
             content.synced = synced
-            let data = try XCTUnwrap(JSONParser.parse(PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).object)
-            let status = data.object("sources")?.object("photo:" + id)
+            let data = try XCTUnwrap(Value(parsing: PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).record)
+            let status = data["sources"]?.record?["photo:" + id]?.record
             return [status?.string("away"), status?.string("problem")]
         }
         XCTAssertEqual(try status(PageContent.Synced(photos: [id: "other"], local: [:])), ["not-downloaded", "Original not downloaded yet"])
@@ -139,10 +139,10 @@ final class BookPagesTests: XCTestCase {
     }
 
     /// Where two values differ. Numbers and texts count, the order of keys does not.
-    private func differences(_ a: JSON?, _ b: JSON?, _ path: String = "") -> [String] {
-        if let x = a?.object, let y = b?.object { return Set(x.keys + y.keys).sorted().flatMap { differences(x[$0], y[$0], path + "/" + $0) } }
-        if let x = a?.array?.items, let y = b?.array?.items, x.count == y.count { return zip(x, y).enumerated().flatMap { differences($1.0, $1.1, path + "/\($0)") } }
-        let words = { (value: JSON?) in value.map { String(decoding: JSONText.compact(Value($0)), as: UTF8.self) } ?? "nothing" }
+    private func differences(_ a: Value?, _ b: Value?, _ path: String = "") -> [String] {
+        if let x = a?.record, let y = b?.record { return Set((x.fields + y.fields).map(\.key)).sorted().flatMap { differences(x[$0], y[$0], path + "/" + $0) } }
+        if let x = a?.list, let y = b?.list, x.count == y.count { return zip(x, y).enumerated().flatMap { differences($1.0, $1.1, path + "/\($0)") } }
+        let words = { (value: Value?) in value.map { String(decoding: JSONText.compact($0), as: UTF8.self) } ?? "nothing" }
         return words(a) == words(b) ? [] : ["\(path): \(words(a)) instead of \(words(b))"]
     }
 
@@ -165,29 +165,27 @@ final class BookPagesTests: XCTestCase {
     /// The pages read a linked source by `path` and `linked: true` (src/source-locations.ts), whichever format the book has: without a path, one linked text in a box kept the whole book from being drawn.
     func testThePagesAreToldOfLinkedSourcesAsTheyReadThem() throws {
         // The fixture is what the Electron app told them. Only where the originals are is not told any more.
-        let whole = try open(), told = try XCTUnwrap(JSONParser.parse(whole.book.data).object), known = try XCTUnwrap(JSONParser.parse(whole.book.summary).object)
+        let whole = try open(), told = try XCTUnwrap(Value(parsing: whole.book.data).record), known = try XCTUnwrap(Value(parsing: whole.book.summary).record)
         let expected = ["/files/fl-away/path: \"data.csv\" instead of \"/elsewhere/data.csv\"", "/schemaVersion: 8 instead of 4"]
-        XCTAssertEqual(differences(told["project"], golden.object("data")?["project"]), expected)
-        XCTAssertEqual(differences(known["project"], golden.object("summary")?["project"]), expected)
-        XCTAssertEqual(differences(known["photoIndex"], golden.object("summary")?["photoIndex"]), ["/ph-elsewhere/path: \"a.jpg\" instead of \"/imageflow-unlocated/ph-elsewhere/a.jpg\""])
+        XCTAssertEqual(differences(told["project"], golden["data"]?.record?["project"]), expected)
+        XCTAssertEqual(differences(known["project"], golden["summary"]?.record?["project"]), expected)
+        XCTAssertEqual(differences(known["photoIndex"], golden["summary"]?.record?["photoIndex"]), ["/ph-elsewhere/path: \"a.jpg\" instead of \"/imageflow-unlocated/ph-elsewhere/a.jpg\""])
 
         // The same book before and after the conversion, with a text in another dialect, and one whose name nobody knows.
         var content = whole.content
-        let project = try XCTUnwrap(JSONParser.parse(Array(content.book.documents["project.json"]!)).object), texts = try XCTUnwrap(project.object("texts"))
-        texts["tx-vault"] = .object(JObject([("path", .string("/vault/Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))]))
+        let project = try XCTUnwrap(Record(parsing: content.book.documents["project.json"]!)).setting(["texts", "tx-vault"], .record(Record([("path", .string("/vault/Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))])))
         let legacy = JSONText.file(project), photos = Array(content.book.documents["photos.json"]!), converted = try XCTUnwrap(LegacyConversion.files(project: legacy, photos: photos))
-        let unnamed = try XCTUnwrap(JSONParser.parse(converted.project).object)
-        unnamed.object("texts")!["tx-unnamed"] = .object(JObject([("linked", .object(JObject()))]))
-        func shown(_ project: [UInt8], _ photos: [UInt8]) throws -> JObject {
+        let unnamed = try XCTUnwrap(Record(parsing: converted.project)).setting(["texts", "tx-unnamed"], .record(Record([("linked", .record(Record()))])))
+        func shown(_ project: [UInt8], _ photos: [UInt8]) throws -> Record {
             var documents = content.book.documents
             (documents["project.json"], documents["photos.json"]) = (Data(project), Data(photos))
             content.book = BookSnapshot(revision: content.book.revision, folder: content.book.folder, documents: documents, resources: content.book.resources)
-            return try XCTUnwrap(JSONParser.parse(PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).object?.object("project"))
+            return try XCTUnwrap(Value(parsing: PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).record?["project"]?.record)
         }
         let before = try shown(legacy, photos), after = try shown(converted.project, converted.photos)
-        XCTAssertEqual(differences(.object(before), .object(after)), [])
-        XCTAssertEqual(differences(after.object("texts")?["tx-vault"], .object(JObject([("path", .string("Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))]))), [])
-        XCTAssertEqual(try shown(JSONText.file(unnamed), converted.photos).object("texts")?.object("tx-unnamed")?.string("path"), "tx-unnamed")
+        XCTAssertEqual(differences(.record(before), .record(after)), [])
+        XCTAssertEqual(differences(after["texts"]?.record?["tx-vault"], .record(Record([("path", .string("Day 1.md")), ("linked", .bool(true)), ("dialect", .string("obsidian"))]))), [])
+        XCTAssertEqual(try shown(JSONText.file(unnamed), converted.photos)["texts"]?.record?["tx-unnamed"]?.record?.string("path"), "tx-unnamed")
     }
 
     /// However a book is drawn: in the window, for a check or a proof, with fixtures, and for print.
@@ -198,13 +196,13 @@ final class BookPagesTests: XCTestCase {
         (fixture.isForCheck, fixture.fixture) = (true, Data("{}".utf8))
         print.originals = [:]
         for (what, content) in [("window", live), ("check", check), ("fixture", fixture), ("print", print)] {
-            let book = try PageBook(content, id: "a", scope: "b", files: OwnFiles()), data = try XCTUnwrap(JSONParser.parse(book.data).object)
-            let summary = book.summary.isEmpty ? nil : try JSONParser.parse(book.summary).object
+            let book = try PageBook(content, id: "a", scope: "b", files: OwnFiles()), data = try XCTUnwrap(Value(parsing: book.data).record)
+            let summary = book.summary.isEmpty ? nil : try Value(parsing: book.summary).record
             XCTAssertEqual(summary != nil, what == "window")
-            let all = [data.object("project")?.object("files"), summary?.object("project")?.object("files"), summary?.object("photoIndex")].compactMap(\.self)
-            let linked = all.flatMap(\.entries).filter { $0.value.object?.has("linked") == true }
+            let all = [data["project"]?.record?["files"]?.record, summary?["project"]?.record?["files"]?.record, summary?["photoIndex"]?.record].compactMap(\.self)
+            let linked = all.flatMap(\.fields).filter { $0.value.record?.has("linked") == true }
             XCTAssertEqual(linked.count, all.count, what)
-            for (id, entry) in linked { XCTAssertTrue(entry.object?["linked"]?.bool == true && entry.object?.string("path") != nil, "\(what): \(id)") }
+            for (id, entry) in linked { XCTAssertTrue(entry.record?["linked"]?.bool == true && entry.record?.string("path") != nil, "\(what): \(id)") }
         }
     }
 
@@ -212,13 +210,13 @@ final class BookPagesTests: XCTestCase {
         let file = folder.appendingPathComponent("original.jpg")
         try jpeg(600, 400).write(to: file)
         let original = PageContent.Original(try XCTUnwrap(PictureSource(original: file)), width: 600, height: 400)
-        let data = try XCTUnwrap(JSONParser.parse(try open(originals: ["ph-file": original]).book.data).object), photos = data.object("photos")!, sources = data.object("sources")!
+        let data = try XCTUnwrap(Value(parsing: try open(originals: ["ph-file": original]).book.data).record), photos = data["photos"]!.record!, sources = data["sources"]!.record!
         XCTAssertEqual(data.string("mode"), "export")
-        XCTAssertEqual(photos.object("ph-file")?.number("width"), 600)
-        XCTAssertEqual(photos.object("ph-file")?.string("src"), "https://render/render/" + given.string("id")! + "/photo/ph-file")
-        XCTAssertNil(sources.object("photo:ph-file")?["previewOnly"])
-        XCTAssertEqual(sources.object("photo:7")?["previewOnly"]?.bool, true)
-        XCTAssertNil(sources.object("photo:7")?["outOfDate"])
+        XCTAssertEqual(photos["ph-file"]?.record?.number("width"), 600)
+        XCTAssertEqual(photos["ph-file"]?.record?.string("src"), "https://render/render/" + given.string("id")! + "/photo/ph-file")
+        XCTAssertNil(sources["photo:ph-file"]?.record?["previewOnly"])
+        XCTAssertEqual(sources["photo:7"]?.record?["previewOnly"]?.bool, true)
+        XCTAssertNil(sources["photo:7"]?.record?["outOfDate"])
     }
 
     func testAddresses() async throws { try await checkAddresses(.https) }
@@ -227,7 +225,7 @@ final class BookPagesTests: XCTestCase {
     private func checkAddresses(_ origins: PageOrigins) async throws {
         let render = origins.render
         let (book, server, content, key) = try open(origins: origins), own = render + "/render/" + book.id, keyed = "\(render)/render/photos/\(book.scope)/0-\(key)/"
-        func ask(_ url: String, _ upload: BookPageServer.Upload? = nil) async throws -> BookPageServer.Answer { let answer = await server.answer(url, upload: upload); return try XCTUnwrap(answer) }
+        func ask(_ url: String, _ upload: BookPageServer.Upload? = nil) async throws -> PageAnswer { let answer = await server.answer(url, upload: upload); return try XCTUnwrap(answer) }
         func file(_ url: String) async throws -> URL { if case .file(let file) = try await ask(url).body { return file }; throw CocoaError(.fileNoSuchFile) }
 
         let page = try await ask(own + "?view=sheet&spread=one")

@@ -33,19 +33,19 @@ public struct LiveBook: Sendable {
         let project = manifests.project
         func section(_ key: String) throws -> Section {
             guard let value = project[key] else { throw DocumentError("It is missing.", at: ["project.json", key]) }
-            return Section(ExactString(key), Value(value))
+            return Section(ExactString(key), value)
         }
         context = LiveContext(template: template, format: project.string("format"))
         // From here on in the book's own format.
         let declared = context.template
-        spreads = try (project.array("spreads")?.items ?? []).compactMap(\.object).map { try Sheet(spread: Record($0), declared) }
-        cover = project.object("cover").map { Sheet(cover: Record($0)) }
+        spreads = try project.list("spreads").compactMap(\.record).map { try Sheet(spread: $0, declared) }
+        cover = project["cover"]?.record.map { Sheet(cover: $0) }
         id = project.string("bookId").map(ExactString.init)
         photos = PhotoTable(manifests.photos)
         (titleSection, params, texts, files) = (try section("title"), try section("params"), try section("texts"), try section("files"))
         settings = try Self.settingKeys.map(\.text).filter(project.has).map(section)
         let known: Set<ExactString> = ["schemaVersion", "title", "bookId", "importMode", "template", "format", "params", "texts", "files", "cover", "spreads"]
-        let unknown = project.keys.filter { !known.contains(ExactString($0)) }
+        let unknown = project.keys.filter { !known.contains($0) }.map(\.text)
         unknownFirst = try unknown.filter { integerKey($0) != nil }.map(section)
         unknownLast = try unknown.filter { integerKey($0) == nil }.map(section)
     }
@@ -79,7 +79,7 @@ public struct LiveBook: Sendable {
     /// Chooses one of the template's formats: from now on positions, page numbers and the cover are those of this format.
     mutating func choose(format id: String) {
         context = LiveContext(template: context.template, format: id)
-        if chosenFormat != ExactString(id) { set("format", .text(ExactString(id))) }
+        if chosenFormat != ExactString(id) { set("format", .string(id)) }
     }
     /// The values of the document-wide parameters.
     public var parameters: Record { params.value.record ?? Record() }

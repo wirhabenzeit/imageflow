@@ -16,7 +16,7 @@ final class BookDifferenceTests: EditingTestCase {
         XCTAssertLessThan(try XCTUnwrap(one.sheets).count, try Self.sheets(second).count, "not the whole book")
 
         // A title may be printed anywhere.
-        _ = await book.ask(EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string("Another"))]))))
+        _ = await book.ask(EditOperation.setTitle("Another"))
         let third = try await books.book(), title = await book.queue.difference(from: second, to: third)
         XCTAssertNil(try XCTUnwrap(title).sheets)
 
@@ -57,14 +57,14 @@ final class BookDifferenceTests: EditingTestCase {
     func testAnImportDrawsNoSheetAgain() async throws {
         let book = try await open(EditGolden("everything")), books = book.queue.follow(), start = try await books.book()
         let photos: [LibraryPhoto] = [.photos(cloud: "CLOUD-0001:001:x", local: "LOCAL-1/L0/001", name: "one.HEIC"), .lightroom(catalog: "C0FFEE00-0000-4000-8000-000000000001", uuid: "6A0D2D52-0D4E-4B1E-9B9B-000000000001", name: nil)]
-        let outcome = await book.ask(.addPhotos(photos), label: "Import assets")
+        let outcome = await book.ask(.addSources(photos), label: "Import assets")
         XCTAssertEqual(outcome.edit?.messages, ["Imported 2 photos."])
         XCTAssertEqual(outcome.edit?.history.undo, "Import assets")
         let imported = try await books.book(), there = await book.queue.difference(from: start, to: imported)
         XCTAssertTrue(imported.needsReload)
         XCTAssertEqual(there?.sheets, [])
         XCTAssertEqual(there?.concernsSources, true)
-        guard case .unchanged(_, _, let messages) = await book.ask(.addPhotos(photos)) else { return XCTFail("they are in the book") }
+        guard case .unchanged(_, _, let messages) = await book.ask(.addSources(photos)) else { return XCTFail("they are in the book") }
         XCTAssertEqual(messages, ["2 files are already in this book; nothing new to import."])
         _ = await book.ask(.undo)
         let back = try await books.book(), away = await book.queue.difference(from: imported, to: back)
@@ -77,8 +77,8 @@ final class BookDifferenceTests: EditingTestCase {
     func testAPhotoThatASheetNamedBeforeItCame() async throws {
         let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, books = book.queue.follow()
         _ = try await books.book()
-        func test(_ what: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data((#"{"op":"test","# + what + "}").utf8)).object))) }
-        let hero = EditOperation(Record(JObject([("op", .string("assign_source")), ("spread", .string("title")), ("box", .string("hero")), ("kind", .string("photo")), ("source", .string("late"))])))
+        func test(_ what: String) throws -> EditOperation { EditOperation(try XCTUnwrap(Value(parsing: Data((#"{"op":"test","# + what + "}").utf8)).record)) }
+        let hero = EditOperation.placePhoto("late", in: "hero", of: "title", page: nil)
         // It comes, is placed and goes from the list without the sheet being told.
         _ = await book.ask(try test(#""photos":{"late":{"path":"photos/late.jpg"}}"#))
         let listed = try await books.book()
@@ -99,7 +99,7 @@ final class BookDifferenceTests: EditingTestCase {
     func testWhichEditsConcernTheSources() async throws {
         let book = try await open(EditGolden("everything")), books = book.queue.follow()
         func crop(_ x: Double) -> EditOperation {
-            EditOperation(Record(JObject([("op", .string("set_crop")), ("spread", .string("title")), ("box", .string("hero")), ("centerX", .number(x)), ("centerY", .number(0.5)), ("zoom", .number(1.5))])))
+            .setCrop(BoxPlace("hero", of: "title"), Crop(centerX: x, centerY: 0.5, zoom: 1.5))
         }
         let caption = ParameterAddress(sheet: "every", key: "caption")
         let edits: [(String, EditOperation, Bool)] = [
@@ -110,7 +110,7 @@ final class BookDifferenceTests: EditingTestCase {
             ("a first crop", crop(0.25), false),
             ("another crop", crop(0.75), false),
             ("a layout", .switchLayout("coast", page: .left, to: "photo"), true),
-            ("a title", EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string("Another"))]))), true),
+            ("a title", EditOperation.setTitle("Another"), true),
             ("a move", .moveSpread("coast", after: "days"), true)
         ]
         var before = try await books.book()

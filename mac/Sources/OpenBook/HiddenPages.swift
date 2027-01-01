@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import ImageFlowBookPages
-import ImageFlowPageChannel
 
 /// An answer to a hidden page's request.
 public struct HiddenPageResponse: Sendable {

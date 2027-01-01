@@ -1,5 +1,5 @@
 // Makes the disk image and the ZIP of the signed release app (mac/build.sh --release, then mac/sign.mjs), with the names by which the feed of the native app
-// (src/update-feed.ts) finds them. mac/sign-update.mjs then signs the ZIP for updates.
+// (scripts/update-feed.ts) finds them. mac/sign-update.mjs then signs the ZIP for updates.
 //   node mac/release.mjs              notarizes the app and the image, and writes both files into out/. Needs APPLE_SIGNING_IDENTITY, and
 //                                     APPLE_NOTARY_PROFILE or APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER (docs/signing.md)
 //   node mac/release.mjs --rehearsal  neither notarizes nor sends anything: all of the app as it is, into .build/mac-release/rehearsal/

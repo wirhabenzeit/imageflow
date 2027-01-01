@@ -35,7 +35,7 @@ final class AgentCallsTests: AgentToolsTestCase {
     func testImportsAndNewNamesAreAnsweredAsElectronAnswersThem() async throws { try await replay("sources") }
 
     private func replay(_ file: String) async throws {
-        let calls = try AgentCalls(file), known = Set(try XCTUnwrap(JSONParser.parse(calls.photos).object).entries.map(\.key)), folder = try makeBook(calls)
+        let calls = try AgentCalls(file), known = Set(try XCTUnwrap(Value(parsing: calls.photos).record).fields.map(\.key)), folder = try makeBook(calls)
         let contract = AgentContract()
         var book = try await open(folder, Declared(calls.declarations)), names = Names()
         _ = names.naming(book.handle)
@@ -49,8 +49,8 @@ final class AgentCallsTests: AgentToolsTestCase {
                 try await book.queue.saveNow()
                 continue
             }
-            if let files = step.object("files") {
-                for (path, bytes) in files.entries {
+            if let files = step["files"]?.record {
+                for (path, bytes) in files.fields {
                     let file = folder.appendingPathComponent(path)
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try XCTUnwrap(Data(base64Encoded: bytes.string ?? "")).write(to: file)
@@ -59,15 +59,15 @@ final class AgentCallsTests: AgentToolsTestCase {
             }
             if let expected = step["sources"] {
                 let sources = try Self.sources(in: folder, but: known)
-                let given = try JSONParser.parse(Data(names.naming(Self.inOrder(sources, of: Value(expected))).utf8))
-                XCTAssertEqual(Self.text(Value(given)), Self.text(Value(expected)), name)
+                let given = try Value(parsing: Data(names.naming(Self.inOrder(sources, of: expected)).utf8))
+                XCTAssertEqual(Self.text(given), Self.text(expected), name)
                 let there = try ["texts", "files"].flatMap { try FileManager.default.contentsOfDirectory(atPath: folder.path + "/" + $0) }
-                XCTAssertEqual(Set(there.map { names.naming($0.precomposedStringWithCanonicalMapping) }), Set(step.array("inFolder")?.items.compactMap(\.string) ?? []), name)
+                XCTAssertEqual(Set(there.map { names.naming($0.precomposedStringWithCanonicalMapping) }), Set(step["inFolder"]?.list?.compactMap(\.string) ?? []), name)
                 continue
             }
             if step["reopen"] != nil {
                 await book.session.close()
-                if let replace = step.array("replace")?.items.compactMap(\.string), replace.count == 2 {
+                if let replace = step["replace"]?.list?.compactMap(\.string), replace.count == 2 {
                     let file = folder.appendingPathComponent("project.json"), text = try String(contentsOf: file, encoding: .utf8)
                     XCTAssertTrue(text.contains(replace[0]))
                     try Data(text.replacingOccurrences(of: replace[0], with: replace[1]).utf8).write(to: file)
@@ -77,36 +77,36 @@ final class AgentCallsTests: AgentToolsTestCase {
                 continue
             }
             var arguments = Record()
-            arguments.set("project", .text(ExactString(book.handle)))
+            arguments.set("project", .string(book.handle))
             // The generator asks for the revision before each call.
             _ = await names.naming(book.revision)
-            let given = names.real(String(decoding: JSONText.compact(Value(try XCTUnwrap(step["args"]))), as: UTF8.self))
-            for (key, value) in try XCTUnwrap(JSONParser.parse(Data(given.utf8)).object).entries { arguments.set(ExactString(key), Value(value)) }
-            let call = try contract.call(try XCTUnwrap(step.string("tool")), Value(.object(Value.record(arguments).json.object!)).json), agent = book.agent
-            let answer: AgentValue = try await soon(name) {
+            let given = names.real(String(decoding: JSONText.compact(try XCTUnwrap(step["args"])), as: UTF8.self))
+            for (key, value) in try XCTUnwrap(Value(parsing: Data(given.utf8)).record).fields { arguments.set(ExactString(key), value) }
+            let call = try contract.call(try XCTUnwrap(step.string("tool")), .record(arguments)), agent = book.agent
+            let answer: Value = try await soon(name) {
                 do {
                     switch call {
-                    case .applyBookChanges(let asked): return try AgentValue(encoding: try await agent.apply(asked, by: Self.caller))
-                    case .importSources(let asked): return try AgentValue(encoding: try await agent.importSources(asked, by: Self.caller))
-                    case .renameSource(let asked): return try AgentValue(encoding: try await agent.renameSource(asked, by: Self.caller))
-                    case .listBookCheckpoints(let asked): return try AgentValue(encoding: try await agent.checkpoints(asked))
-                    default: return AgentValue(.null)
+                    case .applyBookChanges(let asked): return try Value(encoding: try await agent.apply(asked, by: Self.caller))
+                    case .importSources(let asked): return try Value(encoding: try await agent.importSources(asked, by: Self.caller))
+                    case .renameSource(let asked): return try Value(encoding: try await agent.renameSource(asked, by: Self.caller))
+                    case .listBookCheckpoints(let asked): return try Value(encoding: try await agent.checkpoints(asked))
+                    default: return Value.null
                     }
-                } catch { return (error as? AgentFailure)?.result ?? AgentValue(.text(ExactString("\(error)"))) }
+                } catch { return (error as? AgentFailure)?.result ?? Value.string("\(error)") }
             }
             // Which key comes first is no part of the contract.
-            let expected = Self.text(Value(try XCTUnwrap(step["result"])))
-            let given2 = try JSONParser.parse(Data(names.naming(Self.inOrder(answer.value, of: Value(try XCTUnwrap(step["result"])))).utf8))
-            XCTAssertEqual(Self.text(Value(given2)), expected, name)
+            let expected = Self.text(try XCTUnwrap(step["result"]))
+            let given2 = try Value(parsing: Data(names.naming(Self.inOrder(answer, of: try XCTUnwrap(step["result"]))).utf8))
+            XCTAssertEqual(Self.text(given2), expected, name)
         }
     }
     /// What a book on disk says of its sources, but for the photos it had before.
     private static func sources(in folder: URL, but known: Set<String>) throws -> Value {
-        let project = try XCTUnwrap(JSONParser.parse(Data(contentsOf: folder.appendingPathComponent("project.json"))).object)
-        let photos = try XCTUnwrap(JSONParser.parse(Data(contentsOf: folder.appendingPathComponent("photos.json"))).object)
+        let project = try XCTUnwrap(Value(parsing: Data(contentsOf: folder.appendingPathComponent("project.json"))).record)
+        let photos = try XCTUnwrap(Value(parsing: Data(contentsOf: folder.appendingPathComponent("photos.json"))).record)
         var added = Record(), all = Record()
-        for (id, photo) in photos.entries where !known.contains(id) { added.set(ExactString(id), Value(photo)) }
-        for list in ["texts", "files"] { all.set(ExactString(list), Value(try XCTUnwrap(project[list]))) }
+        for (id, photo) in photos.fields where !known.contains(id) { added.set(ExactString(id), photo) }
+        for list in ["texts", "files"] { all.set(ExactString(list), try XCTUnwrap(project[list])) }
         all.set("photos", .record(added))
         return .record(all)
     }
@@ -143,10 +143,10 @@ final class AgentCallsTests: AgentToolsTestCase {
         }
         let request = RequestRecord(.applyBookChanges, key: "k", .record(Record()), Self.caller)
         for (count, length, kept) in [(3, 400, 3), (201, 10, 200), (200, 300, 25)] {
-            let line = request.saved(report(count, length)), saved = try XCTUnwrap(JSONParser.parse(line).object)
+            let line = request.saved(report(count, length)), saved = try XCTUnwrap(Value(parsing: line).record)
             XCTAssertLessThanOrEqual(line.count, 62 << 10)
-            XCTAssertEqual(saved.array("changes")?.items.count, kept)
-            XCTAssertEqual(saved.array("changes")?.items.first?.string?.count, min(length, 300))
+            XCTAssertEqual(saved["changes"]?.list?.count, kept)
+            XCTAssertEqual(saved["changes"]?.list?.first?.string?.count, min(length, 300))
             XCTAssertEqual(saved["truncated"]?.bool, count > kept ? true : nil)
         }
     }

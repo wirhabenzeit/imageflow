@@ -160,7 +160,7 @@ public final class SettingState {
         if let list { return list.uncommitted }
         switch entry {
         case .typed(let text) where isNumber: return NumberText.parse(text).map(normalized).flatMap { isCurrent($0) ? nil : .number($0) }
-        case .typed(let text): return isRejected || text == currentText ? nil : .text(ExactString(text))
+        case .typed(let text): return isRejected || text == currentText ? nil : .string(text)
         case .held(let value): return isCurrent(normalized(value)) ? nil : .number(normalized(value))
         case .picked(let value): return value == current ? nil : value
         case nil: return nil
@@ -246,7 +246,7 @@ public final class SettingState {
             if let number = NumberText.parse(text) { commitIfChanged(normalized(number)) }
         case .typed(let text):
             guard text != currentText else { return forget() }
-            if commit(.text(ExactString(text))) { self.entry = nil } else { isRejected = true }
+            if commit(.string(text)) { self.entry = nil } else { isRejected = true }
         case .held(let value):
             self.entry = nil
             commitIfChanged(normalized(value))
@@ -272,7 +272,7 @@ public final class SettingState {
             self.text += text
         case .color:
             guard HexColor.parse(text) != nil else { return false }
-            pick(.text(ExactString(text.lowercased())))
+            pick(.string(text.lowercased()))
         case .list: return list?.beginTyping(text) ?? false
         default: return false
         }
@@ -322,7 +322,7 @@ public final class SettingState {
         guard case .options(let options) = field.parameter.kind else { return [] }
         return options.map { ($0, field.parameter.optionLabels[$0] ?? $0) }
     }
-    public func choose(_ option: String) { if .text(ExactString(option)) != current { commit(.text(ExactString(option))) } }
+    public func choose(_ option: String) { if .string(option) != current { commit(.string(option)) } }
 
     // MARK: Files
 
@@ -341,7 +341,7 @@ public final class SettingState {
 public final class SettingList {
     public private(set) var items: [Value]
     /// The fields of the open item.
-    public private(set) var fields: [(key: ExactString, state: SettingState)] = []
+    public private(set) var fields: [(key: String, state: SettingState)] = []
     public private(set) var openID: ExactString?
     /// The book's list when the first of `sent` was made, and the lists that were sent since and that it has not shown. The user goes on with the last one.
     @ObservationIgnored private var base: Value
@@ -383,14 +383,13 @@ public final class SettingList {
             state.show(field, files: setting?.files ?? [], enabled: setting?.isEnabled ?? false, basis: setting?.basis)
         }
     }
-    private func field(_ key: ExactString, of item: Record) -> InspectorModel.Field? {
-        declared.fields[key.text].map { .init(target: target, parameter: $0, label: $0.label, value: item[key] ?? $0.defaultValue) }
+    private func field(_ key: String, of item: Record) -> InspectorModel.Field? {
+        declared.fields[key].map { .init(target: target, parameter: $0, label: $0.label, value: item[key] ?? $0.defaultValue) }
     }
     private func open(_ id: ExactString?) {
         (openID, fields) = (id, [])
         guard let id, let item = items.first(where: { Self.id($0) == id })?.record else { return refresh() }
         fields = declared.fields.entries.compactMap { key, _ in
-            let key = ExactString(key)
             guard let field = field(key, of: item) else { return nil }
             let state = SettingState(field)
             state.onCommit = { [weak self] value in if let self, let id = self.openID, let next = self.with(id, key, value) { self.apply(next) } }
@@ -404,7 +403,7 @@ public final class SettingList {
     public func summary(_ index: Int) -> (words: String, color: String?) {
         var parts: [String] = [], color: String?
         for (key, parameter) in declared.fields.entries {
-            let value = items[index].record?[ExactString(key)] ?? parameter.defaultValue, text = value.string ?? ""
+            let value = items[index].record?[key] ?? parameter.defaultValue, text = value.string ?? ""
             switch parameter.kind {
             case .color: if color == nil, HexColor.parse(text) != nil { color = text }
             case .file: parts.append(text.isEmpty ? "No file" : setting?.files.first { $0.id == text }?.name ?? "Missing file")
@@ -421,10 +420,10 @@ public final class SettingList {
 
     // MARK: Changes
 
-    private func with(_ id: ExactString, _ key: ExactString, _ value: Value) -> [Value]? {
+    private func with(_ id: ExactString, _ key: String, _ value: Value) -> [Value]? {
         guard let index = items.firstIndex(where: { Self.id($0) == id }), let item = items[index].record else { return nil }
         var next = items
-        next[index] = .record(item.setting([key], value))
+        next[index] = .record(item.setting([ExactString(key)], value))
         return next
     }
     private func apply(_ next: [Value]) {
@@ -456,7 +455,7 @@ public final class SettingList {
     public func move(_ index: Int, by step: Int) { change(index) { if $0.indices.contains(index + step) { $0.swapAt(index, index + step) } } }
     public func duplicate(_ index: Int) {
         change(index) {
-            guard let copy = $0[index].record?.setting(["id"], .text(ExactString(Parameter.newItemID(beside: $0)))) else { return }
+            guard let copy = $0[index].record?.setting(["id"], .string(Parameter.newItemID(beside: $0))) else { return }
             $0.insert(.record(copy), at: index + 1)
         }
     }

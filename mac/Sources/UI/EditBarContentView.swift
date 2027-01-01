@@ -96,7 +96,7 @@ public final class EditBarController {
         let numbers: [(key: CropValue, label: String, standard: Double, least: Double, most: Double, value: Double?)] = [
             (.centerX, "Horizontal", 0.5, 0, 1, snapshot.center.map { Double($0.x) }), (.centerY, "Vertical", 0.5, 0, 1, snapshot.center.map { Double($0.y) }), (.zoom, "Zoom", 1, 1, 20, snapshot.zoom)]
         return numbers.compactMap { key, label, standard, least, most, value in
-            let declared: [(String, JSON)] = [("type", .string("number")), ("label", .string(label)), ("default", .number(standard)), ("min", .number(least)), ("max", .number(most)), ("step", .number(0.01))]
+            let declared: [(String, Value)] = [("type", .string("number")), ("label", .string(label)), ("default", .number(standard)), ("min", .number(least)), ("max", .number(most)), ("step", .number(0.01))]
             guard let parameter = try? Parameter(.record(declared)) else { return nil }
             return .field(.init(target: ParameterAddress(sheet: nil, key: ExactString(key.rawValue)), parameter: parameter, label: label, description: nil, value: .number(value ?? standard)))
         }
@@ -184,7 +184,7 @@ public final class EditBarController {
     public func chooseMenuOption(menuID: String, optionID: String) {
         commitPending()
         guard let bar = activeBar else { return }
-        onCommand?(.item(id: menuID, revision: bar.revision, value: .text(ExactString(optionID))))
+        onCommand?(.item(id: menuID, revision: bar.revision, value: .string(optionID)))
     }
 
     public func pressDone() {

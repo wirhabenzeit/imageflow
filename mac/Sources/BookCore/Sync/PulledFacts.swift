@@ -4,16 +4,16 @@ public enum PulledFacts {
     /// Else the snapshot's counts, with the time of this Mac's where that knows the time zone better.
     ///
     /// `here`: the file. One that is damaged, or was written by a newer version, says nothing, and neither does an entry that is not valid.
-    public static func merged(photos: JObject, here: [UInt8]?, remote: JObject, keepLocal: Set<String>) -> [(id: String, fact: JObject?)] {
-        let file = here.flatMap { try? JSONParser.parse($0) }?.object
-        let written = file?.number("version") == 1 ? file?.object("assets") ?? JObject() : JObject(), local = PushedFacts.read(here)
+    public static func merged(photos: Record, here: [UInt8]?, remote: Record, keepLocal: Set<String>) -> [(id: String, fact: Record?)] {
+        let file = here.flatMap { try? Value(parsing: $0) }?.record
+        let written = file?.number("version") == 1 ? file?["assets"]?.record ?? Record() : Record(), local = PushedFacts.read(here)
         let kept = Set(keepLocal.map(ExactString.init))
-        let facts = photos.entries.compactMap { id, _ -> (id: String, fact: JObject?)? in
-            let mine = local.object(id), theirs = remote.object(id)
+        let facts = photos.fields.compactMap { id, _ -> (id: String, fact: Record?)? in
+            let mine = local[id]?.record, theirs = remote[id]?.record
             if let mine, kept.contains(ExactString(id)) || theirs == nil { return (id, mine) }
             return theirs.map { (id, CaptureTime.merged($0, with: mine)) }
         }
         let known = Set(facts.map { ExactString($0.id) })
-        return facts + written.entries.filter { !known.contains(ExactString($0.0)) }.map { ($0.0, nil) }
+        return facts + written.fields.filter { !known.contains(ExactString($0.0)) }.map { ($0.0, nil) }
     }
 }

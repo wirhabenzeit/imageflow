@@ -35,7 +35,7 @@ extension ImportSourcesArguments: BookWrite {
             throw Overtaken()
         }
         let added = found.files.map { ImportedFile($0.kind.list, id: $0.id, path: $0.path, isLinked: false, title: $0.kind == .photo ? $0.title : nil) }
-        return .edit(PreparedEdit(operations: [.add(added, existing: found.existing)], label: "Import assets", savedAs: "Import sources", book: now, sources: ids,
+        return .edit(PreparedEdit(operations: [.addSources([], files: added, passedOver: PassedOver(existing: found.existing))], label: "Import assets", savedAs: "Import sources", book: now, sources: ids,
                                   answer: { [answer] _ in answer }, withdraw: { await session.takeOut(copies) }))
     }
     private func sources(_ ids: [String]) -> [ImportSourcesResult.Source] { zip(ids, paths).map { .init(id: $0, path: $1, kind: kind) } }
@@ -80,7 +80,7 @@ extension RenameSourceArguments: BookWrite {
     var conversion: ConversionAnswer? { convert.map { $0 == .inPlace ? .convert : .keepCopy } }
 
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<RenameSourceResult> {
-        if (try? JSONParser.parse(book.photos))?.object?.has(source) == true { throw AgentFailure("INVALID_RENAME", "A photo is named by its title. Change it with set_photo_metadata.") }
+        if (try? Value(parsing: book.photos))?.record?.has(source) == true { throw AgentFailure("INVALID_RENAME", "A photo is named by its title. Change it with set_photo_metadata.") }
         guard let file = FileSource.document(source, in: book.project) else {
             throw AgentFailure("SOURCE_NOT_FOUND", "The book has no source \(source). List them with inspect_book view sources.")
         }
@@ -93,7 +93,7 @@ extension RenameSourceArguments: BookWrite {
         }
         var answer = RenameSourceResult.of(.ready, .bool(true))
         answer.source = .init(file, at: rename.path)
-        let operations = [EditOperation.relocate([(file.kind.list, source, rename.path)])]
+        let operations = [EditOperation.relocateSources([RelocatedSource(file.kind.list, id: source, path: rename.path)])]
         func edit(_ book: BookSnapshot, withdraw: @escaping @Sendable () async -> Void = {}, settle: (@Sendable () async -> Void)? = nil) -> PreparedWrite<RenameSourceResult> {
             .edit(PreparedEdit(operations: operations, label: "Rename source", savedAs: nil, book: book, sources: [source], answer: { [answer] _ in answer }, withdraw: withdraw, settle: settle))
         }
@@ -122,7 +122,7 @@ extension RenameSourceArguments: BookWrite {
 extension RenameSourceResult: WriteAnswer {
     static func of(_ state: AgentState, _ committed: AgentCommitted) -> Self { Self(state: state, revision: nil, committed: committed) }
     /// Electron says it, too, though the schema does not name it.
-    mutating func tell(_ history: AgentHistory) { if let value = try? AgentValue(encoding: history) { tell("history", value) } }
+    mutating func tell(_ history: AgentHistory) { if let value = try? Value(encoding: history) { tell("history", value) } }
 }
 extension RenameSourceResult.Source {
     init(_ file: FileSource, at path: String? = nil) { self.init(id: file.id, kind: file.kind == .markdown ? .markdown : .file, path: path ?? file.path) }

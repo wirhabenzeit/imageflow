@@ -163,7 +163,7 @@ private extension SheetNamesAppTests {
     /// The heading of the selected sheet, by the way the Inspector enters a setting. The Inspector itself does not offer this one, as it is edited on the page.
     func set(_ heading: String, _ book: BookWindowController) {
         let form = book.inspector.sections.parameters
-        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), key: "heading"), .text(ExactString(heading)), form.basis)
+        form.onChangeParameter?(ParameterAddress(sheet: ExactString(form.state.spreadId), key: "heading"), .string(heading), form.basis)
     }
 }
 #endif

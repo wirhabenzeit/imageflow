@@ -31,22 +31,22 @@ public struct TemplateOperation: Equatable, Sendable {
 
     /// Nil for one that is damaged or not whole. Throws `SyncFormatError.newer` for one of a newer version, which is not this one's to pass over.
     public static func read(stored bytes: Data) throws -> TemplateOperation? {
-        let json: JSON
+        let json: Value
         // Only a field this version does not know can hold values nested so deeply.
-        do { json = try JSONParser.parse(bytes) } catch let error as JSONError { if error.reason == .tooDeep { throw SyncFormatError.newer }; return nil }
+        do { json = try Value(parsing: bytes) } catch let error as JSONError { if error.reason == .tooDeep { throw SyncFormatError.newer }; return nil }
         guard let record = try SyncSchema.read(json, SyncSchema.templateOperation, version: version), let id = record.string("operationId"), let template = record.string("templateId"),
-              let revision = record.number("revision"), let state = record.object("state") else { return nil }
+              let revision = record.number("revision"), let state = record["state"]?.record else { return nil }
         if let hash = state.string("hash"), let archive = state.string("archive") { return TemplateOperation(id: id, template: template, revision: Int(revision), state: .present(hash: hash, archive: archive)) }
         return TemplateOperation(id: id, template: template, revision: Int(revision), state: .removed)
     }
     /// Throws for what is no record, such as one with an ID that no template may have.
     public func stored() throws -> Data {
-        let state: JSON
+        let state: Value
         switch self.state {
         case .present(let hash, let archive): state = .record([("hash", .string(hash)), ("archive", .string(archive))])
         case .removed: state = .record([("deleted", .bool(true))])
         }
-        let record = JSON.record([("version", .number(Double(Self.version))), ("operationId", .string(id)), ("templateId", .string(template)), ("revision", .number(Double(revision))), ("state", state)])
+        let record = Value.record([("version", .number(Double(Self.version))), ("operationId", .string(id)), ("templateId", .string(template)), ("revision", .number(Double(revision))), ("state", state)])
         return Data(try CanonicalJSON.bytes(SyncSchema.object(.refused, SyncSchema.templateOperation)(record)) + [0x0A])
     }
 
@@ -75,23 +75,23 @@ public struct TemplateSyncRecord: Equatable, Sendable {
 
     /// Nil for anything but a whole record of this version.
     public static func read(_ bytes: Data) -> TemplateSyncRecord? {
-        guard let json = try? JSONParser.parse(bytes), let record = try? SyncSchema.object(.refused, SyncSchema.templateSync)(json).object else { return nil }
+        guard let json = try? Value(parsing: bytes), let record = try? SyncSchema.object(.refused, SyncSchema.templateSync)(json).record else { return nil }
         var read = TemplateSyncRecord()
         read.lastRemote = record.string("lastRemoteId")
-        for (remote, templates) in record.object("remotes")?.entries ?? [] {
+        for (remote, templates) in record["remotes"]?.record?.fields ?? [] {
             var common: [String: Common] = [:]
-            for (id, state) in templates.object?.entries ?? [] { if let state = state.object, let revision = state.number("revision") { common[id] = Common(hash: state.string("hash"), revision: Int(revision)) } }
+            for (id, state) in templates.record?.fields ?? [] { if let state = state.record, let revision = state.number("revision") { common[id] = Common(hash: state.string("hash"), revision: Int(revision)) } }
             read.remotes[remote] = common
         }
         return read
     }
     public func encoded() throws -> Data {
         let remotes = self.remotes.map { remote, templates in
-            (remote, JSON.record(templates.map { id, common in
-                (id, JSON.record([common.hash.map { ("hash", .string($0)) } ?? ("deleted", .bool(true)), ("revision", .number(Double(common.revision)))]))
+            (remote, Value.record(templates.map { id, common in
+                (id, Value.record([common.hash.map { ("hash", .string($0)) } ?? ("deleted", .bool(true)), ("revision", .number(Double(common.revision)))]))
             }))
         }
-        let record = JSON.record([("version", .number(1)), ("remotes", .record(remotes))] + (lastRemote.map { [("lastRemoteId", JSON.string($0))] } ?? []))
+        let record = Value.record([("version", .number(1)), ("remotes", .record(remotes))] + (lastRemote.map { [("lastRemoteId", Value.string($0))] } ?? []))
         return Data(try CanonicalJSON.bytes(SyncSchema.object(.refused, SyncSchema.templateSync)(record)) + [0x0A])
     }
 }

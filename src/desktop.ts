@@ -35,20 +35,15 @@ export function photoPreviewUrl(summary: Pick<ProjectSummary, 'id' | 'photos'>, 
 export type CanvasLayout = { mode: 'vertical' | 'grid'; columns: number };
 export const spreadCommands = ['add-spread', 'duplicate-spread', 'move-spread-up', 'move-spread-down', 'delete-spread', 'move-spread-start', 'move-spread-end', 'swap-pages'] as const;
 export type SpreadCommand = typeof spreadCommands[number];
-export type ActiveBookEditor = { label: string; spread?: string; page?: PageSide; field?: string };
-export type LayoutBoxIds = Record<string, { boxes: Record<string, { type: 'photo' | 'markdown' } | { type: 'photoSet'; max?: number }> }>;
-export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, boolean>; editing: boolean; textEditing: boolean;
+/** What the commands of a menu go by (src/commands.ts). */
+export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, boolean>; editing: boolean;
   writable: boolean; busy: boolean; history?: HistoryState; canExport: boolean;
   // The design proof leaves the cover out: it needs only a rendered book with spreads, in either view.
-  canProof?: boolean; activeEditor?: ActiveBookEditor;
+  canProof?: boolean;
   focusMode?: boolean; sidebar?: boolean; inspector?: boolean; sources?: boolean; guides?: boolean; layout?: CanvasLayout; zoom?: number; photoView?: PhotoView;
-  selectionCount?: number; selectedSpread?: string; saving?: boolean; importMode?: ImportMode; pageLabels?: Record<string, string>;
-  view?: 'content' | 'cover'; coverBoxIds?: string[]; layoutBoxes?: LayoutBoxIds;
+  selectionCount?: number; importMode?: ImportMode; view?: 'content' | 'cover';
   // Whether the canvas shows the cover (View > Show Cover); undefined when the book's format has none.
   coverShown?: boolean;
-  // The providers of the book's photos (src/source-properties.ts): View shows a submenu of marks
-  // for each of them that declares any (ADR 0014).
-  photoProviders?: string[];
   // False while an inline editor, the crop, an element editor or Quick Look is open, which a presentation would cover.
   canPresent?: boolean;
   // Set by the app, not the editor: the book's window the menu bar serves when it is not the book window itself: its
@@ -56,14 +51,9 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   window?: 'assets' | 'other' };
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
-  handle?: string; history?: HistoryState; viewKey?: string;
+  history?: HistoryState; viewKey?: string;
   /** Of a book the native app edits itself: which state of it this is a drawing of (mac/web/sheet/hostEdits.ts). */
   followed?: { revision: string; order: number };
-  pageLabels?: Record<string, string>;
-  coverBoxIds?: string[];
-  // The boxes of each layout, from the editor's last render: what is stored for another box is set aside, not placed.
-  layoutBoxes?: LayoutBoxIds;
-  photoDates?: Record<string, { captured: string; capturedEstimated?: boolean }>;
   // The template's hash as loaded; network approvals hold for one hash (ADR 0006).
   templateHash?: string;
   // The network origins this book's frames may reach now (ADR 0006).
@@ -75,9 +65,6 @@ export type ProjectSummary = ProjectFiles & {
   // The title, caption, credit and alt text a photo's provider reports (ADR 0011), which photos.json overrides field
   // by field: the Inspector shows them as placeholders and offers to revert an override.
   photoProvided?: Record<string, ProvidedMetadata>;
-  // The curation marks a photo's provider declares (ADR 0014, src/source-properties.ts), as the keys of its `extra` that
-  // hold them; photos without any are left out. Read through the provider's specs only, and never by a template.
-  photoExtra?: Record<string, Record<string, unknown>>;
   texts: Record<string, string>;
   sources?: Record<string, SourceStatus>;
 };

@@ -37,8 +37,8 @@ struct RelocateSources: BookCommand {
             func unknown() -> CommandError { CommandError("SOURCE_NOT_FOUND", "Unknown " + kind + " source " + id + ".") }
             if kind == "photo" {
                 guard let photo = run.book.photos[ExactString(id)] else { throw unknown() }
-                let linked = SourceLocator.linkedMembers(at: path, over: photo.object.object("linked"))
-                let entry = (path.begins(with: "/") ? SourceLocator.linked(linked) : .package(path: path)).relocating(photo.object), provided = source.object("provided")
+                let linked = SourceLocator.linkedMembers(at: path, over: photo["linked"]?.record)
+                let entry = (path.begins(with: "/") ? SourceLocator.linked(linked) : .package(path: path)).relocating(photo).object, provided = source.object("provided")
                 for field in Self.providedFields where !entry.has(field) { if let value = provided?[field] { entry[field] = value } }
                 try run.save(photo: entry, as: ExactString(id))
                 // Compared as the book has it: the schema puts the keys in its order.
@@ -49,7 +49,7 @@ struct RelocateSources: BookCommand {
                 guard let old = list[id] else { throw unknown() }
                 // `relocatedReference`
                 let kept = (old.object?.entries ?? []).filter { !["path", "linked"].contains($0.key) }, new: JSON
-                if path.begins(with: "/") { new = .object(JObject(kept + [("linked", .object(SourceLocator.linkedMembers(at: path, over: old.object?.object("linked"))))])) }
+                if path.begins(with: "/") { new = .object(JObject(kept + [("linked", .object(SourceLocator.linkedMembers(at: path, over: old.object?.object("linked").map(Record.init)).object))])) }
                 // Only a path, where there is nothing else to say.
                 else { new = kept.isEmpty ? .string(path) : .object(JObject(kept + [("path", .string(path))])) }
                 if JSON.equal(old, new) { continue }

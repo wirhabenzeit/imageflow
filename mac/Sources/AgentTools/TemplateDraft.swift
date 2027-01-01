@@ -68,13 +68,13 @@ struct TemplateDraft: Sendable {
             return finding
         }
     }
-    func placing(_ fixtures: AgentMap<AgentValue>) -> AgentMap<AgentValue> {
+    func placing(_ fixtures: AgentMap<Value>) -> AgentMap<Value> {
         AgentMap(fixtures.entries.map { entry in
-            guard entry.key == "diagnostics", let findings = entry.value.value.list else { return (entry.key.text, entry.value) }
-            return (entry.key.text, AgentValue(.list(findings.map { finding in
+            guard entry.key == "diagnostics", let findings = entry.value.list else { return (entry.key.text, entry.value) }
+            return (entry.key.text, .list(findings.map { finding in
                 guard let fields = finding.record, let path = fields["location"]?.record?["path"]?.text else { return finding }
-                return .record(fields.setting(["location", "path"], .text(ExactString(place(path.text)))))
-            })))
+                return .record(fields.setting(["location", "path"], .string(place(path.text))))
+            }))
         })
     }
     private func place(_ path: String) -> String {

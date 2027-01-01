@@ -94,7 +94,7 @@ final class SourceCommandTests: XCTestCase {
                 } else if photos.has(id) {
                     let photo = entry(isWrittenByTheApp: isWrittenByTheApp)
                     photos[id] = .object(photo)
-                    let next = try now.setting(ExactString(id), to: photo)
+                    let next = try now.setting(ExactString(id), to: Record(photo))
                     assertSame(next, try checked(photos), "setting \(id), round \(round)")
                     now = next
                 }

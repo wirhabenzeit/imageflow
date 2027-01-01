@@ -219,8 +219,8 @@ final class InspectorViewsTests: XCTestCase {
 
     private func item(_ id: String?, _ name: String) -> Value {
         var record = Record()
-        if let id { record.set("id", .text(ExactString(id))) }
-        record.set("name", .text(ExactString(name)))
+        if let id { record.set("id", .string(id)) }
+        record.set("name", .string(name))
         return .record(record)
     }
     private func settings(_ items: [Value]) -> SettingsModel {

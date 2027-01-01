@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 public enum EditOutcome: Sendable {
     case applied(AppliedEdit)

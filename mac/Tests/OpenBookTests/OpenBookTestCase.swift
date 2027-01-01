@@ -2,11 +2,9 @@ import CoreGraphics
 import Foundation
 @testable import ImageFlowBook
 import ImageFlowBookCore
-@testable import ImageFlowBookRules
-import ImageFlowBookTemplate
+import ImageFlowBookPages
 import ImageFlowEditing
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 @testable import ImageFlowTemplateCompiler
 import XCTest
 
@@ -38,9 +36,9 @@ class OpenBookTestCase: XCTestCase {
         try FileManager.default.removeItem(at: work)
     }
 
-    private static func golden() throws -> JObject {
+    private static func golden() throws -> Record {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/lists/book.json")
-        return try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        return try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
     }
     /// Before `open`: the book as ImageFlow 1.1 has it. Returns its two manifests.
     @discardableResult
@@ -50,8 +48,8 @@ class OpenBookTestCase: XCTestCase {
         return files
     }
     func open() async throws -> BookEditing {
-        let template = try XCTUnwrap(Self.golden().object("template"))
-        let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        let template = try XCTUnwrap(Self.golden()["template"]?.record)
+        let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         let rules = SwiftBookRules(template: declared), pages = NoPages()
         let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, outsideChanges: .reportedByHost, saving: .onRequest)
         sessions.append(session)

@@ -1,6 +1,7 @@
 import ImageFlowAgents
 import ImageFlowBookCheck
 import ImageFlowBookCore
+import ImageFlowEditing
 
 /// What the window of a book says when an agent wants to edit it.
 public enum WindowState: Sendable {
@@ -30,8 +31,8 @@ public struct OpenEditor: Equatable, Sendable {
         let meanwhile = keepsBook ? "Nothing can be saved while it is open."
             : "Changes that leave \(kept) and book-wide settings alone (no title, format, document parameters, photo metadata, or inserting, moving or removing spreads) can be saved meanwhile."
         let fields: [(String, String?)] = [("label", label), ("spread", spread), ("page", page), ("field", field)]
-        let editor = Record.of(fields.compactMap { key, value in value.map { (ExactString(key), Value.text(ExactString($0))) } })
-        return AgentFailure("EDIT_IN_PROGRESS", "Finish editing in ImageFlow (\(label)\(place)), then retry. No changes were made. " + meanwhile, ["activeEditor": AgentValue(.record(editor))])
+        let editor = Record(fields.compactMap { key, value in value.map { (ExactString(key), Value.string($0)) } })
+        return AgentFailure("EDIT_IN_PROGRESS", "Finish editing in ImageFlow (\(label)\(place)), then retry. No changes were made. " + meanwhile, ["activeEditor": .record(editor)])
     }
 
     func allows(_ footprint: EditFootprint) -> Bool {
@@ -50,31 +51,30 @@ enum EditFootprint: Equatable {
     case book
     case sheets([Sheet])
 
-    static let cover = ".cover"
-    private static let local: Set<String> = ["clear_page", "swap_pages", "switch_layout", "assign_source", "clear_box", "set_crop", "turn_photo"]
-    private static let parameters: Set<String> = ["set_parameter", "reset_parameter", "insert_list_item", "update_list_item", "remove_list_item", "move_list_item"]
-
-    init(_ operations: [Value]) {
+    static let cover = coverID.text
+    init(_ operations: [EditOperation]) {
         self = .book
         var sheets: [Sheet] = []
         for operation in operations {
-            guard let fields = operation.record, let name = fields["op"]?.text?.text else { return }
-            let places: [Record?]
-            if name == "swap_content" { places = [fields["from"]?.record, fields["to"]?.record] }
-            else if Self.local.contains(name) || Self.parameters.contains(name) && fields["scope"]?.text != "document" { places = [fields] } else { return }
-            for place in places {
-                guard let sheet = place.flatMap(Self.sheet) else { return }
-                sheets.append(sheet)
+            guard let places = Self.places(operation) else { return }
+            for (sheet, page) in places {
+                // A spread that the batch itself adds.
+                if sheet.text.hasPrefix("$") { return }
+                sheets.append(Sheet(spread: sheet.text, page: page?.rawValue))
             }
         }
         if !sheets.isEmpty { self = .sheets(sheets) }
     }
-    /// nil for a place that is none, or a spread the batch itself adds (`$name`).
-    private static func sheet(_ place: Record) -> Sheet? {
-        if place["spread"] == nil, place["page"] == nil, place["cover"]?.isTrue == true || place["scope"]?.text == "cover" { return Sheet(spread: cover, page: nil) }
-        guard let spread = place["spread"]?.text?.text, !spread.isEmpty, !spread.hasPrefix("$") else { return nil }
-        guard let page = place["page"] else { return Sheet(spread: spread, page: nil) }
-        guard let side = page.text?.text, side == "left" || side == "right" else { return nil }
-        return Sheet(spread: spread, page: side)
+    /// nil for an operation that may change more than these.
+    private static func places(_ operation: EditOperation) -> [(ExactString, PageSide?)]? {
+        switch operation {
+        case .setParameter(let at, _), .resetParameter(let at), .insertListItem(_, let at, _), .updateListItem(_, let at, _), .removeListItem(_, let at), .moveListItem(_, let at, _): at.sheet.map { [($0, at.page)] }
+        case .clearPage(let spread, let page): [(spread, page)]
+        case .swapPages(let spread): [(spread, nil)]
+        case .switchLayout(let sheet, let page, _): [(sheet, page)]
+        case .assignSource(_, let at), .clearBox(let at), .setCrop(let at, _, _, _), .turnPhoto(let at, _): [(at.sheet, at.page)]
+        case .swapContent(let one, let other): [(one.sheet, one.page), (other.sheet, other.page)]
+        default: nil
+        }
     }
 }

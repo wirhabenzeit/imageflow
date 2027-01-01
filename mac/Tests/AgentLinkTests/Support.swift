@@ -6,7 +6,7 @@ import XCTest
 @testable import ImageFlowAgentLink
 
 let contract = AgentContract()
-func object(_ text: String) -> Value { Value(try! JSONParser.parse(text)) }
+func object(_ text: String) -> Value { try! Value(parsing: text) }
 let books = object(#"{"projects":[]}"#)
 
 /// A place for the connection file of one test.
@@ -20,7 +20,7 @@ final class Place {
         test.addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
     }
     func listener(_ test: XCTestCase, version: String? = nil, limits: AgentLimits = AgentLimits(), onClients: @escaping @Sendable ([AgentClient]) -> Void = { _ in },
-                  answer: @escaping AgentListener.Answer = { _, _ in AgentValue(books) }) throws -> AgentListener {
+                  answer: @escaping AgentListener.Answer = { _, _ in books }) throws -> AgentListener {
         let listener = try AgentListener(connectionFile: file, contract: contract, version: version, limits: limits, onClients: onClients, answer: answer)
         test.addTeardownBlock { listener.stop() }
         return listener
@@ -53,17 +53,17 @@ final class RawClient {
     }
     /// Says that nothing more comes, as `shutdown` does, and stays.
     func endOwnHalf() { shutdown(socket, SHUT_WR) }
-    func greet(_ token: String) throws -> JObject {
+    func greet(_ token: String) throws -> Record {
         send(#"{"type":"hello","token":"\#(token)","name":" Raw "}"#)
         return try XCTUnwrap(next())
     }
     /// The next message; nil once the app has closed the connection, or after 10 s.
-    func next() -> JObject? {
+    func next() -> Record? {
         while true {
             if let end = buffer.firstIndex(of: 10) {
                 let line = Array(buffer[..<end])
                 buffer.removeSubrange(...end)
-                return try? JSONParser.parse(line).object
+                return try? Value(parsing: line).record
             }
             var chunk = [UInt8](repeating: 0, count: 65536)
             let count = Darwin.read(socket, &chunk, chunk.count)
@@ -71,7 +71,7 @@ final class RawClient {
             buffer += chunk[..<count]
         }
     }
-    func code() -> String? { next()?.object("error")?.string("code") }
+    func code() -> String? { next()?["error"]?.record?.string("code") }
 }
 
 /// What several tasks write.

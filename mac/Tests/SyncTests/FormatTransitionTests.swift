@@ -1,7 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-@testable import ImageFlowBookRules
 @testable import ImageFlowLocations
 @testable import ImageFlowSync
 
@@ -12,7 +11,7 @@ final class FormatTransitionTests: EngineTestCase {
 
     /// With a linked text, whose place only the Mac knows that has it.
     private func legacyPair() async throws -> (Mac, Mac) {
-        let pair = try await pair(converts: true) { [place] project, _ in project.object("texts")?["far"] = .object(JObject([("path", .string(place)), ("linked", .bool(true))])) }
+        let pair = try await pair(converts: true) { [place] project, _ in project = project.setting(["texts", "far"], .record([("path", .string(place)), ("linked", .bool(true))])) }
         // The user has allowed the book to read it, on both.
         let grant = Data(#"{"\#(far)": {"path": "\#(place)"}}"#.utf8)
         for mac in [pair.0, pair.1] { try await mac.session.withState { try BookFiles.replace($0.path + "/" + BookClaim.approvals, with: grant) } }
@@ -25,9 +24,10 @@ final class FormatTransitionTests: EngineTestCase {
         try await mac.session.save()
     }
     /// A change of another program in the folder, as ImageFlow 1.1 on this Mac makes it.
-    private func changeOutside(_ mac: Mac, _ change: (JObject) -> Void) async throws {
-        let file = mac.folder.appendingPathComponent("project.json"), project = try XCTUnwrap(JSONParser.parse(Array(Data(contentsOf: file))).object)
-        change(project)
+    private func changeOutside(_ mac: Mac, _ change: (inout Record) -> Void) async throws {
+        let file = mac.folder.appendingPathComponent("project.json")
+        var project = try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
+        change(&project)
         try Data(JSONText.file(project)).write(to: file)
         await mac.session.checkOutside()
     }
@@ -193,7 +193,7 @@ final class FormatTransitionTests: EngineTestCase {
             try await convert(one, title: "Converted")
             try await inSync(one.engine.sync())
             clock.wait(60)
-            try await changeOutside(other) { $0.object("params")?["mine"] = .bool(true) }
+            try await changeOutside(other) { $0 = $0.setting(["params", "mine"], .bool(true)) }
             let before = try manifests(other.folder), there = try await remote(), record = try await other.record.lastSynced
             // Asked again each time, and after the app was closed, it is the same, and never an error.
             for round in 0..<3 {
@@ -209,7 +209,7 @@ final class FormatTransitionTests: EngineTestCase {
             let isTold = await other.session.wasConvertedBySync, isBoundToConvert = await other.session.mayConvert
             XCTAssertFalse(isTold || isBoundToConvert)
             // Another change to the book as it is.
-            try await changeOutside(other) { $0.object("params")?["mine"] = .string("later") }
+            try await changeOutside(other) { $0 = $0.setting(["params", "mine"], .string("later")) }
             convertedElsewhere(try await other.engine.sync())
 
             let last = try manifests(other.folder), copy = try await other.session.convert(answer)
@@ -472,12 +472,12 @@ final class FormatTransitionTests: EngineTestCase {
     /// version 2 once it is converted.
     private enum Form: CaseIterable {
         case plain, absolute, saysNotLinked, requires
-        func change(_ project: JObject, _ photos: JObject) {
+        func change(_ project: inout Record, _ photos: inout Record) {
             switch self {
             case .plain: break
-            case .absolute: photos["byHand"] = .object(JObject([("path", .string("/Users/one/Pictures/by-hand.jpg")), ("caption", .string(""))]))
-            case .saysNotLinked: photos["byHand"] = .object(JObject([("path", .string("photos/by-hand.jpg")), ("linked", .bool(false)), ("caption", .string(""))]))
-            case .requires: project["requires"] = .array(JArray([.string("something")]))
+            case .absolute: photos["byHand"] = .record([("path", .string("/Users/one/Pictures/by-hand.jpg")), ("caption", .string(""))])
+            case .saysNotLinked: photos["byHand"] = .record([("path", .string("photos/by-hand.jpg")), ("linked", .bool(false)), ("caption", .string(""))])
+            case .requires: project["requires"] = .list([.string("something")])
             }
         }
     }
@@ -485,8 +485,8 @@ final class FormatTransitionTests: EngineTestCase {
     /// `relinked`: the file to which the one with ImageFlow 1.1 has linked the text.
     private func unjoinable(_ form: Form, relinked: String? = nil) async throws -> (one: Mac, old: Mac, other: Mac) {
         let one = try await first(converts: true) { [place] project, photos in
-            project.object("texts")?["far"] = .object(JObject([("path", .string(place)), ("linked", .bool(true))]))
-            form.change(project, photos)
+            project = project.setting(["texts", "far"], .record([("path", .string(place)), ("linked", .bool(true))]))
+            form.change(&project, &photos)
         }
         try await inSync(one.engine.start())
         let old = try await second("Old", of: one, converts: false), other = try await second("Laptop", of: one, converts: true)
@@ -495,7 +495,7 @@ final class FormatTransitionTests: EngineTestCase {
         for mac in [one, other] { try await mac.session.withState { try BookFiles.replace($0.path + "/" + BookClaim.approvals, with: grant) } }
         try await convert(one)
         try await one.edit(#"{"project": {"template.id": "another"}}"#)
-        if let relinked { try await changeOutside(old) { $0.object("texts")?["far"] = .object(JObject([("path", .string(relinked)), ("linked", .bool(true))])) } }
+        if let relinked { try await changeOutside(old) { $0 = $0.setting(["texts", "far"], .record([("path", .string(relinked)), ("linked", .bool(true))])) } }
         try await old.title("Of ImageFlow 1.1")
         try await old.write("texts/arrival.md", "Of ImageFlow 1.1.\n")
         try await fork(one, old)
@@ -644,7 +644,7 @@ final class FormatTransitionTests: EngineTestCase {
     // MARK: Places that were taken before a conversion that did not happen
 
     private func relink(_ mac: Mac, _ path: String, isApproved: Bool = true) async throws {
-        try await changeOutside(mac) { $0.object("texts")?["far"] = .object(JObject([("path", .string(path)), ("linked", .bool(true))])) }
+        try await changeOutside(mac) { $0 = $0.setting(["texts", "far"], .record([("path", .string(path)), ("linked", .bool(true))])) }
         guard isApproved else { return }
         let grant = Data(#"{"markdown:far": {"path": "\#(path)"}}"#.utf8)
         try await mac.session.withState { try BookFiles.replace($0.path + "/" + BookClaim.approvals, with: grant) }
@@ -717,8 +717,8 @@ final class FormatTransitionTests: EngineTestCase {
 
 /// The reader of version 2 alone, without what this app knows of version 3.
 private enum FrozenReader {
-    static func header(_ bytes: Data) throws { if try SyncSchema.read(JSONParser.parse(Array(bytes)), SyncSchema.commitHeader(.two), version: 2) == nil { throw SyncFormatError.unreadable } }
-    static func blob(_ bytes: Data) throws { if try SyncSchema.read(JSONParser.parse(Array(bytes)), SyncSchema.stateBlob(.two), version: 1) == nil { throw SyncFormatError.unreadable } }
+    static func header(_ bytes: Data) throws { if try SyncSchema.read(Value(parsing: Array(bytes)), SyncSchema.commitHeader(.two), version: 2) == nil { throw SyncFormatError.unreadable } }
+    static func blob(_ bytes: Data) throws { if try SyncSchema.read(Value(parsing: Array(bytes)), SyncSchema.stateBlob(.two), version: 1) == nil { throw SyncFormatError.unreadable } }
     static func read(_ commit: Data, _ snapshot: Data) throws {
         try header(commit)
         try blob(snapshot)

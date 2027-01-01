@@ -37,11 +37,11 @@ final class ListenerTests: XCTestCase {
 
     func testAnotherTokenOpensNothing() throws {
         let place = try Place(self), calls = Box(0)
-        _ = try place.listener(self, answer: { _, _ in calls.change { $0 += 1 }; return AgentValue(books) })
+        _ = try place.listener(self, answer: { _, _ in calls.change { $0 += 1 }; return books })
         let file = try ConnectionFile.read(place.file)
         for token in [String(repeating: "0", count: 64), "", String(file.token.dropLast()), file.token + "0"] {
             let client = try RawClient(file)
-            XCTAssertEqual(try client.greet(token).object("error")?.string("code"), "CONNECTION_UNAUTHORIZED")
+            XCTAssertEqual(try client.greet(token)["error"]?.record?.string("code"), "CONNECTION_UNAUTHORIZED")
             client.send(#"{"type":"call","id":"1","name":"list_books","args":{}}"#)
             XCTAssertNil(client.next())
         }
@@ -85,7 +85,7 @@ final class ListenerTests: XCTestCase {
             client.send(#"{"type":"call","id":"\#(index)","name":"list_books","args":{"a":\#(text)}}"#)
             let reply = try XCTUnwrap(client.next())
             XCTAssertEqual(reply.string("id"), String(index))
-            XCTAssertEqual(reply.object("error")?.string("code"), "INVALID_TOOL_ARGUMENTS")
+            XCTAssertEqual(reply["error"]?.record?.string("code"), "INVALID_TOOL_ARGUMENTS")
         }
         client.send(#"{"type":"call","id":"3","name":"list_books","args":{}}"#)
         XCTAssertEqual(client.next()?.string("type"), "result")
@@ -108,7 +108,7 @@ final class ListenerTests: XCTestCase {
         _ = try place.listener(self, limits: limits, answer: { _, _ in
             started.change { $0 += 1 }
             do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.change { $0 += 1 }; throw error }
-            return AgentValue(books)
+            return books
         })
         let file = try ConnectionFile.read(place.file), client = try RawClient(file)
         func call(_ id: String, _ client: RawClient) { client.send(#"{"type":"call","id":"\#(id)","name":"list_books","args":{}}"#) }
@@ -122,7 +122,7 @@ final class ListenerTests: XCTestCase {
         client.send(#"{"type":"cancel","id":"2"}"#)
         let reply = try XCTUnwrap(client.next())
         XCTAssertEqual(reply.string("id"), "2")
-        XCTAssertEqual(reply.object("error")?.string("code"), "CANCELLED")
+        XCTAssertEqual(reply["error"]?.record?.string("code"), "CANCELLED")
         try await eventually("the call is told") { cancelled.value == 1 }
 
         let other = try RawClient(file)
@@ -140,7 +140,7 @@ final class ListenerTests: XCTestCase {
         _ = try place.listener(self, answer: { _, _ in
             started.change { $0 += 1 }
             do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.change { $0 += 1 }; throw error }
-            return AgentValue(books)
+            return books
         })
         let file = try ConnectionFile.read(place.file)
         var client: RawClient? = try RawClient(file)
@@ -195,7 +195,7 @@ final class ListenerTests: XCTestCase {
     }
     func testABusyAppIsNotTakenForOneThatCrashed() async throws {
         let place = try Place(self), isBusy = DispatchSemaphore(value: 0)
-        let listener = try AgentListener(connectionFile: place.file, contract: contract, onClients: { _ in isBusy.wait() }, answer: { _, _ in AgentValue(books) })
+        let listener = try AgentListener(connectionFile: place.file, contract: contract, onClients: { _ in isBusy.wait() }, answer: { _, _ in books })
         let file = try ConnectionFile.read(place.file), client = try RawClient(file)
         // Its queue waits from here on, as all of an app does that is stopped.
         client.send(#"{"type":"hello","token":"\#(file.token)","name":"First"}"#)

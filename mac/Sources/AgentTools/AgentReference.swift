@@ -21,7 +21,7 @@ public struct AgentReference: Sendable {
         Record([
             "commands": .bool(true), "dryRun": .bool(true), "batchReferences": .text("$alias"), "sharedUndo": .bool(true), "preview": .list([.text("page"), .text("spread"), .text("picker")]),
             "maxPreviewEdge": .count(ContractLimits.previewEdge), "typescript": .bool(true), "printPreflight": .bool(false), "draftPreview": .bool(true), "contactSheets": .bool(true),
-            "fixtures": .record(Record(["cases": .list(FixtureCase.allCases.map { .text(ExactString($0.rawValue)) }), "maxLayouts": .count(FixtureLimits.layouts), "maxFormats": .count(FixtureLimits.formats),
+            "fixtures": .record(Record(["cases": .list(FixtureCase.allCases.map { .string($0.rawValue) }), "maxLayouts": .count(FixtureLimits.layouts), "maxFormats": .count(FixtureLimits.formats),
                                  "maxFixturesPerFormat": .count(FixtureLimits.cellsPerFormat), "maxPreviewFixtures": .count(FixtureLimits.previewCells)])),
             "pageAddressing": .bool(true), "pagePairInsertion": .bool(true), "elementInspection": .bool(true), "detailPreviews": .bool(true), "maxContactSheetSpreads": .count(ContractLimits.contactSheetSpreads),
             "templateApi": templateAPI,
@@ -35,7 +35,7 @@ public struct AgentReference: Sendable {
     struct Summary { let guide: String, capabilities: Record, topics: [GetAuthoringContextResult.Topic] }
     /// The list of topics and what the template API has are written by scripts/docs-topics.mjs, from docs/template-api/topics.json and src/runtime-exports.ts.
     func read() throws -> Summary {
-        guard let own = Value(try JSONParser.parse(Data(contentsOf: templateAPI))).record, let api = own["templateApi"] else {
+        guard let own = try Value(parsing: Data(contentsOf: templateAPI)).record, let api = own["templateApi"] else {
             throw AgentFailure("AUTHORING_FAILED", "This copy of ImageFlow lacks its reference for agents.")
         }
         let topics = try (own["topics"]?.list ?? []).compactMap(\.record).map { topic in

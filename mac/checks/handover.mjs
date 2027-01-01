@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
-import { nativeUpdateURL } from '../../src/update-feed.ts';
+import { nativeUpdateURL } from '../../scripts/update-feed.ts';
 import { appcast, signAppcast } from '../appcast.mjs';
 import { createMacZip } from '../artifacts.mjs';
 import { bridgeCheckout } from './bridge.mjs';

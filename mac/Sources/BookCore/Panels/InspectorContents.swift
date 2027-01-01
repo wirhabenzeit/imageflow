@@ -32,13 +32,13 @@ extension LiveBook {
     private func name(ofPhoto id: ExactString, _ facts: InspectorModel.PhotoFacts?) -> String {
         guard let photo = photos[id] else { return id.text }
         if let title = photo["title"].map({ $0.text?.text }) ?? facts?.title, !title.isEmpty { return title }
-        let name = SourceLocator(photo.object)?.name ?? id.text
+        let name = SourceLocator(photo)?.name ?? id.text
         return !name.isEmpty ? name : facts?.isPending == true ? "Loading photo…" : "Missing photo"
     }
     private func fileName(ofText id: ExactString) -> String {
         guard let text = texts.value.record?[id] else { return "Missing text" }
         if let path = text.text ?? text.record?["path"]?.text { return BookSources.readable(path.text) }
-        return SourceLocator.name(text.record?["linked"]?.record?.object["name"]) ?? id.text
+        return SourceLocator.name(text.record?["linked"]?.record?["name"]) ?? id.text
     }
 
     /// `photoInBox`

@@ -1,5 +1,5 @@
 // Signs the ZIP of mac/release.mjs for updates, and writes beside it the signed appcast of each channel (mac/appcast.mjs), and the JSON file by which the release can be the one that the
-// Electron app hands over to (`NativeUpdateAsset` in src/update-feed.ts, scripts/handover-pin.mjs).
+// Electron app hands over to (`NativeUpdateAsset` in scripts/update-feed.ts, scripts/handover-pin.mjs).
 //   node mac/sign-update.mjs [FOLDER]    the folder with the ZIP; out/ if not given. Needs SPARKLE_ED_PRIVATE_KEY (mac/update-key.mjs), and .build/mac-release/ImageFlow.app
 // A program of its own, so that the key is in no process that runs code of an npm package: it imports only Node and files of this repository that do the same, which
 // tests/sign-update.test.ts holds it to. In the release job it has this key alone, after the Apple credentials are gone.

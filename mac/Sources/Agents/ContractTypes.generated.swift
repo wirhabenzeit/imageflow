@@ -1,5 +1,6 @@
 // Generated from the schemas in ToolSchemas.swift and ResultSchemas.swift. Do not edit: change them and run
 // `npm run generate:agent-contract`.
+import ImageFlowBookCore
 
 /// The tools agents call, by the names they are listed with.
 public enum AgentTool: String, CaseIterable, Sendable {
@@ -34,7 +35,7 @@ public enum AgentCall: Equatable, Sendable {
     case renameSource(RenameSourceArguments)
     case resolveSyncConflicts(ResolveSyncConflictsArguments)
 
-    init(_ tool: AgentTool, _ arguments: AgentValue) throws {
+    init(_ tool: AgentTool, _ arguments: Value) throws {
         switch tool {
         case .listBooks: self = .listBooks(try arguments.decoded(as: ListBooksArguments.self))
         case .getAuthoringContext: self = .getAuthoringContext(try arguments.decoded(as: GetAuthoringContextArguments.self))
@@ -88,8 +89,8 @@ public struct AgentHistory: Codable, Equatable, Sendable {
     public var undo: String?
     public var redo: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(undo: String? = nil, redo: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(undo: String? = nil, redo: String? = nil, more: AgentMap<Value> = [:]) {
         self.undo = undo
         self.redo = redo
         self.more = more
@@ -126,8 +127,8 @@ public struct AgentDiagnostic: Codable, Equatable, Sendable {
         public var `where`: String?
         public var declaration: String?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(path: String? = nil, line: Double? = nil, column: Double? = nil, spread: String? = nil, page: AgentPageSide? = nil, box: String? = nil, element: String? = nil, source: String? = nil, parameter: String? = nil, where: String? = nil, declaration: String? = nil, cover: Bool = false, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(path: String? = nil, line: Double? = nil, column: Double? = nil, spread: String? = nil, page: AgentPageSide? = nil, box: String? = nil, element: String? = nil, source: String? = nil, parameter: String? = nil, where: String? = nil, declaration: String? = nil, cover: Bool = false, more: AgentMap<Value> = [:]) {
             self.path = path
             self.line = line
             self.column = column
@@ -181,11 +182,11 @@ public struct AgentDiagnostic: Codable, Equatable, Sendable {
     public var severity: Severity
     public var message: String
     public var location: Location?
-    public var details: AgentMap<AgentValue>?
+    public var details: AgentMap<Value>?
     public var suggestion: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(code: String, stage: Stage, severity: Severity, message: String, location: Location? = nil, details: AgentMap<AgentValue>? = nil, suggestion: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(code: String, stage: Stage, severity: Severity, message: String, location: Location? = nil, details: AgentMap<Value>? = nil, suggestion: String? = nil, more: AgentMap<Value> = [:]) {
         self.code = code
         self.stage = stage
         self.severity = severity
@@ -229,8 +230,8 @@ public struct AgentChecks: Codable, Equatable, Sendable {
     public var fixtures: AgentRenderOutcome
     public var print: Print
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(bundle: AgentCheckOutcome, declarations: AgentCheckOutcome, layout: AgentRenderOutcome, typescript: AgentCheckOutcome, fixtures: AgentRenderOutcome, print: Print, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(bundle: AgentCheckOutcome, declarations: AgentCheckOutcome, layout: AgentRenderOutcome, typescript: AgentCheckOutcome, fixtures: AgentRenderOutcome, print: Print, more: AgentMap<Value> = [:]) {
         self.bundle = bundle
         self.declarations = declarations
         self.layout = layout
@@ -272,8 +273,8 @@ public struct AgentTemplateIdentity: Codable, Equatable, Sendable {
         public var version: String
         public var hash: String?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, version: String, hash: String? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, version: String, hash: String? = nil, more: AgentMap<Value> = [:]) {
             self.id = id
             self.version = version
             self.hash = hash
@@ -300,8 +301,8 @@ public struct AgentTemplateIdentity: Codable, Equatable, Sendable {
             public var id: String
             public var version: String
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(id: String, version: String, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(id: String, version: String, more: AgentMap<Value> = [:]) {
                 self.id = id
                 self.version = version
                 self.more = more
@@ -325,8 +326,8 @@ public struct AgentTemplateIdentity: Codable, Equatable, Sendable {
         public var hash: String?
         public var basedOn: BasedOn?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String?, version: String?, hash: String?, basedOn: BasedOn? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String?, version: String?, hash: String?, basedOn: BasedOn? = nil, more: AgentMap<Value> = [:]) {
             self.id = id
             self.version = version
             self.hash = hash
@@ -356,8 +357,8 @@ public struct AgentTemplateIdentity: Codable, Equatable, Sendable {
     public var matchesSavedHash: Bool?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(saved: Saved?, current: Current, matchesSavedHash: Bool?, notice: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(saved: Saved?, current: Current, matchesSavedHash: Bool?, notice: String? = nil, more: AgentMap<Value> = [:]) {
         self.saved = saved
         self.current = current
         self.matchesSavedHash = matchesSavedHash
@@ -386,8 +387,8 @@ public struct AgentTemplateIdentity: Codable, Equatable, Sendable {
 public struct AgentSuperseded: Codable, Equatable, Sendable {
     public var revision: String
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(revision: String, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(revision: String, more: AgentMap<Value> = [:]) {
         self.revision = revision
         self.more = more
     }
@@ -415,8 +416,8 @@ public struct AgentPageNumbers: Codable, Equatable, Sendable {
     public var right: Double?
     public var number: Double?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(left: Double? = nil, right: Double? = nil, number: Double? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(left: Double? = nil, right: Double? = nil, number: Double? = nil, more: AgentMap<Value> = [:]) {
         self.left = left
         self.right = right
         self.number = number
@@ -445,8 +446,8 @@ public struct AgentDetail: Codable, Equatable, Sendable {
     public var xMm: Double
     public var yMm: Double
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(xMm: Double, yMm: Double, box: String? = nil, element: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(xMm: Double, yMm: Double, box: String? = nil, element: String? = nil, more: AgentMap<Value> = [:]) {
         self.box = box
         self.element = element
         self.xMm = xMm
@@ -476,8 +477,8 @@ public struct AgentRevisionMoved: Codable, Equatable, Sendable {
     public var expectedRevision: String
     public var revision: String
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(expectedRevision: String, revision: String, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(expectedRevision: String, revision: String, more: AgentMap<Value> = [:]) {
         self.expectedRevision = expectedRevision
         self.revision = revision
         self.more = more
@@ -501,7 +502,7 @@ public enum AgentCommitted: Codable, Equatable, Sendable {
     case bool(Bool)
     case pending
     public init(from decoder: Decoder) throws {
-        let value = try AgentValue(from: decoder).value
+        let value = try Value(from: decoder)
         if case .bool = value { self = .bool(try Bool(from: decoder)); return }
         if value == .text("pending") { self = .pending; return }
         throw AgentShapeError("committed")
@@ -522,8 +523,8 @@ public struct AgentTemplateVersion: Codable, Equatable, Sendable {
     public var hash: String
     public var source: AgentTemplateSource
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(id: String, version: String, hash: String, source: AgentTemplateSource, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(id: String, version: String, hash: String, source: AgentTemplateSource, more: AgentMap<Value> = [:]) {
         self.id = id
         self.version = version
         self.hash = hash
@@ -571,8 +572,8 @@ public struct ListBooksResult: AgentResult {
         public var revision: String?
         public var history: AgentHistory
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(project: String, title: String, folder: String, writable: Bool, revision: String?, history: AgentHistory, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(project: String, title: String, folder: String, writable: Bool, revision: String?, history: AgentHistory, more: AgentMap<Value> = [:]) {
             self.project = project
             self.title = title
             self.folder = folder
@@ -607,8 +608,8 @@ public struct ListBooksResult: AgentResult {
     public var scope: String?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(projects: [Project], scope: String? = nil, notice: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(projects: [Project], scope: String? = nil, notice: String? = nil, more: AgentMap<Value> = [:]) {
         self.projects = projects
         self.scope = scope
         self.notice = notice
@@ -637,7 +638,7 @@ public struct GetAuthoringContextArguments: Codable, Equatable, Sendable {
         case bool(Bool)
         case list([String])
         public init(from decoder: Decoder) throws {
-            let value = try AgentValue(from: decoder).value
+            let value = try Value(from: decoder)
             if case .bool = value { self = .bool(try Bool(from: decoder)); return }
             if case .list = value { self = .list(try [String](from: decoder)); return }
             throw AgentShapeError("includeExamples")
@@ -686,8 +687,8 @@ public struct GetAuthoringContextResult: AgentResult {
         public var sha256: String
         public var truncated: Bool
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(text: String, sha256: String, truncated: Bool, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(text: String, sha256: String, truncated: Bool, more: AgentMap<Value> = [:]) {
             self.text = text
             self.sha256 = sha256
             self.truncated = truncated
@@ -715,8 +716,8 @@ public struct GetAuthoringContextResult: AgentResult {
         public var summary: String
         public var bytes: Double
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, title: String, summary: String, bytes: Double, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, title: String, summary: String, bytes: Double, more: AgentMap<Value> = [:]) {
             self.id = id
             self.title = title
             self.summary = summary
@@ -746,8 +747,8 @@ public struct GetAuthoringContextResult: AgentResult {
         public var description: String
         public var source: String?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(name: String, description: String, source: String? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(name: String, description: String, source: String? = nil, more: AgentMap<Value> = [:]) {
             self.name = name
             self.description = description
             self.source = source
@@ -776,7 +777,7 @@ public struct GetAuthoringContextResult: AgentResult {
     public var diagnostics: [AgentDiagnostic]?
     public var checks: AgentChecks?
     public var checkedRevision: String?
-    public var template: AgentMap<AgentValue>?
+    public var template: AgentMap<Value>?
     public var templateIdentity: AgentTemplateIdentity?
     public var notice: String?
     public var sources: AgentMap<Source>?
@@ -784,10 +785,10 @@ public struct GetAuthoringContextResult: AgentResult {
     public var topics: [Topic]?
     public var docs: AgentMap<String>?
     public var examples: [Example]
-    public var capabilities: AgentMap<AgentValue>?
+    public var capabilities: AgentMap<Value>?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(project: String, root: String, guide: String, examples: [Example], revision: AgentNullable<String>? = nil, diagnostics: [AgentDiagnostic]? = nil, checks: AgentChecks? = nil, checkedRevision: String? = nil, template: AgentMap<AgentValue>? = nil, templateIdentity: AgentTemplateIdentity? = nil, notice: String? = nil, sources: AgentMap<Source>? = nil, templateFiles: [String]? = nil, topics: [Topic]? = nil, docs: AgentMap<String>? = nil, capabilities: AgentMap<AgentValue>? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(project: String, root: String, guide: String, examples: [Example], revision: AgentNullable<String>? = nil, diagnostics: [AgentDiagnostic]? = nil, checks: AgentChecks? = nil, checkedRevision: String? = nil, template: AgentMap<Value>? = nil, templateIdentity: AgentTemplateIdentity? = nil, notice: String? = nil, sources: AgentMap<Source>? = nil, templateFiles: [String]? = nil, topics: [Topic]? = nil, docs: AgentMap<String>? = nil, capabilities: AgentMap<Value>? = nil, more: AgentMap<Value> = [:]) {
         self.project = project
         self.root = root
         self.guide = guide
@@ -994,8 +995,8 @@ public struct InspectBookResult: AgentResult {
             public var photo: String
             public var missing: String?
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(photo: String, missing: String? = nil, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(photo: String, missing: String? = nil, more: AgentMap<Value> = [:]) {
                 self.photo = photo
                 self.missing = missing
                 self.more = more
@@ -1019,8 +1020,8 @@ public struct InspectBookResult: AgentResult {
         public var mimeType: AgentMimeType
         public var cells: [Cell]
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(width: Double, height: Double, mimeType: AgentMimeType, cells: [Cell], more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(width: Double, height: Double, mimeType: AgentMimeType, cells: [Cell], more: AgentMap<Value> = [:]) {
             self.width = width
             self.height = height
             self.mimeType = mimeType
@@ -1054,14 +1055,14 @@ public struct InspectBookResult: AgentResult {
     public var checkedRevision: String?
     public var activeEditor: ActiveEditor?
     public var templateIdentity: AgentTemplateIdentity?
-    public var cover: AgentMap<AgentValue>?
-    public var items: [AgentMap<AgentValue>]?
+    public var cover: AgentMap<Value>?
+    public var items: [AgentMap<Value>]?
     public var total: Double?
     public var nextOffset: AgentNullable<Double>?
     public var image: Image?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(project: String, revision: String?, diagnostics: [AgentDiagnostic], checks: AgentChecks, superseded: AgentSuperseded? = nil, checkedRevision: String? = nil, activeEditor: ActiveEditor? = nil, templateIdentity: AgentTemplateIdentity? = nil, cover: AgentMap<AgentValue>? = nil, items: [AgentMap<AgentValue>]? = nil, total: Double? = nil, nextOffset: AgentNullable<Double>? = nil, image: Image? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(project: String, revision: String?, diagnostics: [AgentDiagnostic], checks: AgentChecks, superseded: AgentSuperseded? = nil, checkedRevision: String? = nil, activeEditor: ActiveEditor? = nil, templateIdentity: AgentTemplateIdentity? = nil, cover: AgentMap<Value>? = nil, items: [AgentMap<Value>]? = nil, total: Double? = nil, nextOffset: AgentNullable<Double>? = nil, image: Image? = nil, more: AgentMap<Value> = [:]) {
         self.project = project
         self.revision = revision
         self.diagnostics = diagnostics
@@ -1294,7 +1295,7 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
             case picker(Picker)
             case contactSheet(ContactSheet)
             public init(from decoder: Decoder) throws {
-                let value = try AgentValue(from: decoder).value
+                let value = try Value(from: decoder)
                 if Spread.form.fits(value) { self = .spread(try Spread(from: decoder)); return }
                 if Page.form.fits(value) { self = .page(try Page(from: decoder)); return }
                 if Cover.form.fits(value) { self = .cover(try Cover(from: decoder)); return }
@@ -1390,9 +1391,9 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
         }
     }
     public struct Draft: Codable, Equatable, Sendable {
-        public var operations: [AgentValue]?
+        public var operations: [Value]?
         public var template: String?
-        public init(operations: [AgentValue]? = nil, template: String? = nil) {
+        public init(operations: [Value]? = nil, template: String? = nil) {
             self.operations = operations
             self.template = template
         }
@@ -1413,7 +1414,7 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
             case all
             case list([String])
             public init(from decoder: Decoder) throws {
-                let value = try AgentValue(from: decoder).value
+                let value = try Value(from: decoder)
                 if value == .text("all") { self = .all; return }
                 if case .list = value { self = .list(try [String](from: decoder)); return }
                 throw AgentShapeError("formats")
@@ -1513,11 +1514,11 @@ public struct CheckBookArguments: Codable, Equatable, Sendable {
         public var layouts: [String]?
         public var formats: Formats?
         public var cases: [AgentFixtureCase]?
-        public var params: AgentMap<AgentValue>?
-        public var document: AgentMap<AgentValue>?
+        public var params: AgentMap<Value>?
+        public var document: AgentMap<Value>?
         public var cover: Cover?
         public var preview: Preview?
-        public init(layouts: [String]? = nil, formats: Formats? = nil, cases: [AgentFixtureCase]? = nil, params: AgentMap<AgentValue>? = nil, document: AgentMap<AgentValue>? = nil, cover: Cover? = nil, preview: Preview? = nil) {
+        public init(layouts: [String]? = nil, formats: Formats? = nil, cases: [AgentFixtureCase]? = nil, params: AgentMap<Value>? = nil, document: AgentMap<Value>? = nil, cover: Cover? = nil, preview: Preview? = nil) {
             self.layouts = layouts
             self.formats = formats
             self.cases = cases
@@ -1617,8 +1618,8 @@ public struct CheckBookResult: AgentResult {
             public var draft: Bool
             public var fixture: Bool
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, spread: String, side: AgentPrintSide, page: AgentPageNumbers, mimeType: AgentMimeType, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, spread: String, side: AgentPrintSide, page: AgentPageNumbers, mimeType: AgentMimeType, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<Value> = [:]) {
                 self.width = width
                 self.height = height
                 self.widthMm = widthMm
@@ -1688,8 +1689,8 @@ public struct CheckBookResult: AgentResult {
             public var draft: Bool
             public var fixture: Bool
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(interiorPages: Double, width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, mimeType: AgentMimeType, previewPages: Double? = nil, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(interiorPages: Double, width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, mimeType: AgentMimeType, previewPages: Double? = nil, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<Value> = [:]) {
                 self.interiorPages = interiorPages
                 self.previewPages = previewPages
                 self.width = width
@@ -1747,8 +1748,8 @@ public struct CheckBookResult: AgentResult {
                 public var text: String
                 public var height: Double
                 /// What a later version adds, or docs/mcp.md alone describes.
-                public var more: AgentMap<AgentValue>
-                public init(text: String, height: Double, more: AgentMap<AgentValue> = [:]) {
+                public var more: AgentMap<Value>
+                public init(text: String, height: Double, more: AgentMap<Value> = [:]) {
                     self.text = text
                     self.height = height
                     self.more = more
@@ -1783,8 +1784,8 @@ public struct CheckBookResult: AgentResult {
                 public var y: Double
                 public var label: String
                 /// What a later version adds, or docs/mcp.md alone describes.
-                public var more: AgentMap<AgentValue>
-                public init(width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, spread: String, side: AgentPrintSide, page: AgentPageNumbers, x: Double, y: Double, label: String, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, more: AgentMap<AgentValue> = [:]) {
+                public var more: AgentMap<Value>
+                public init(width: Double, height: Double, widthMm: Double, heightMm: Double, bounds: AgentPreviewBounds, spread: String, side: AgentPrintSide, page: AgentPageNumbers, x: Double, y: Double, label: String, detail: AgentDetail? = nil, guides: Bool = false, labels: Bool = false, more: AgentMap<Value> = [:]) {
                     self.width = width
                     self.height = height
                     self.widthMm = widthMm
@@ -1851,8 +1852,8 @@ public struct CheckBookResult: AgentResult {
             public var draft: Bool
             public var fixture: Bool
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(width: Double, height: Double, bounds: AgentPreviewBounds, columns: Double, cells: [Cell], mimeType: AgentMimeType, banner: Banner? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(width: Double, height: Double, bounds: AgentPreviewBounds, columns: Double, cells: [Cell], mimeType: AgentMimeType, banner: Banner? = nil, guides: Bool = false, labels: Bool = false, draft: Bool = false, fixture: Bool = false, more: AgentMap<Value> = [:]) {
                 self.width = width
                 self.height = height
                 self.bounds = bounds
@@ -1904,10 +1905,10 @@ public struct CheckBookResult: AgentResult {
             public struct Variant: Codable, Equatable, Sendable {
                 public var id: String
                 public var label: String
-                public var variant: AgentMap<AgentValue>
+                public var variant: AgentMap<Value>
                 /// What a later version adds, or docs/mcp.md alone describes.
-                public var more: AgentMap<AgentValue>
-                public init(id: String, label: String, variant: AgentMap<AgentValue>, more: AgentMap<AgentValue> = [:]) {
+                public var more: AgentMap<Value>
+                public init(id: String, label: String, variant: AgentMap<Value>, more: AgentMap<Value> = [:]) {
                     self.id = id
                     self.label = label
                     self.variant = variant
@@ -1943,8 +1944,8 @@ public struct CheckBookResult: AgentResult {
             public var draft: Bool
             public var fixture: Bool
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(width: Double, height: Double, spread: String, family: String, picker: Picker, variants: [Variant], current: String, mimeType: AgentMimeType, page: AgentPageSide? = nil, chosen: String? = nil, notices: [String]? = nil, draft: Bool = false, fixture: Bool = false, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(width: Double, height: Double, spread: String, family: String, picker: Picker, variants: [Variant], current: String, mimeType: AgentMimeType, page: AgentPageSide? = nil, chosen: String? = nil, notices: [String]? = nil, draft: Bool = false, fixture: Bool = false, more: AgentMap<Value> = [:]) {
                 self.width = width
                 self.height = height
                 self.spread = spread
@@ -2002,7 +2003,7 @@ public struct CheckBookResult: AgentResult {
         case contactSheet(ContactSheet)
         case picker(Picker)
         public init(from decoder: Decoder) throws {
-            let value = try AgentValue(from: decoder).value
+            let value = try Value(from: decoder)
             if Page.form.fits(value) { self = .page(try Page(from: decoder)); return }
             if Cover.form.fits(value) { self = .cover(try Cover(from: decoder)); return }
             if ContactSheet.form.fits(value) { self = .contactSheet(try ContactSheet(from: decoder)); return }
@@ -2024,8 +2025,8 @@ public struct CheckBookResult: AgentResult {
         public var truncated: Bool
         public var elapsedMs: Double
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(files: [String], totalDiagnostics: Double, truncated: Bool, elapsedMs: Double, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(files: [String], totalDiagnostics: Double, truncated: Bool, elapsedMs: Double, more: AgentMap<Value> = [:]) {
             self.files = files
             self.totalDiagnostics = totalDiagnostics
             self.truncated = truncated
@@ -2056,8 +2057,8 @@ public struct CheckBookResult: AgentResult {
             public var replaced: [String]
             public var added: [String]
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(folder: String, replaced: [String], added: [String], more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(folder: String, replaced: [String], added: [String], more: AgentMap<Value> = [:]) {
                 self.folder = folder
                 self.replaced = replaced
                 self.added = added
@@ -2090,8 +2091,8 @@ public struct CheckBookResult: AgentResult {
         public var reflow: Bool?
         public var template: Template?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(applied: Bool, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, template: Template? = nil, affectedCover: Bool = false, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(applied: Bool, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, template: Template? = nil, affectedCover: Bool = false, more: AgentMap<Value> = [:]) {
             self.applied = applied
             self.changes = changes
             self.unchanged = unchanged
@@ -2143,12 +2144,12 @@ public struct CheckBookResult: AgentResult {
     public var image: Image?
     public var typecheck: Typecheck?
     public var draft: Draft?
-    public var fixtures: AgentMap<AgentValue>?
+    public var fixtures: AgentMap<Value>?
     public var revisionMoved: AgentRevisionMoved?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(state: AgentState, revision: String?, diagnostics: [AgentDiagnostic], checks: AgentChecks, superseded: AgentSuperseded? = nil, image: Image? = nil, typecheck: Typecheck? = nil, draft: Draft? = nil, fixtures: AgentMap<AgentValue>? = nil, revisionMoved: AgentRevisionMoved? = nil, notice: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(state: AgentState, revision: String?, diagnostics: [AgentDiagnostic], checks: AgentChecks, superseded: AgentSuperseded? = nil, image: Image? = nil, typecheck: Typecheck? = nil, draft: Draft? = nil, fixtures: AgentMap<Value>? = nil, revisionMoved: AgentRevisionMoved? = nil, notice: String? = nil, more: AgentMap<Value> = [:]) {
         self.state = state
         self.revision = revision
         self.diagnostics = diagnostics
@@ -2200,10 +2201,10 @@ public struct ApplyBookChangesArguments: Codable, Equatable, Sendable {
     public var expectedRevision: String
     public var idempotencyKey: String
     public var label: String
-    public var operations: [AgentValue]
+    public var operations: [Value]
     public var dryRun: Bool
     public var convert: AgentConvert?
-    public init(project: String, expectedRevision: String, idempotencyKey: String, label: String, operations: [AgentValue], dryRun: Bool, convert: AgentConvert? = nil) {
+    public init(project: String, expectedRevision: String, idempotencyKey: String, label: String, operations: [Value], dryRun: Bool, convert: AgentConvert? = nil) {
         self.project = project
         self.expectedRevision = expectedRevision
         self.idempotencyKey = idempotencyKey
@@ -2255,8 +2256,8 @@ public struct ApplyBookChangesResult: AgentResult {
     public var history: AgentHistory?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(state: AgentState, revision: String?, committed: AgentCommitted, dryRun: Bool? = nil, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, revisionMoved: AgentRevisionMoved? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, affectedCover: Bool = false, replayed: Bool = false, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(state: AgentState, revision: String?, committed: AgentCommitted, dryRun: Bool? = nil, changes: [String]? = nil, unchanged: [String]? = nil, affectedSpreads: [String]? = nil, affectedSpreadCount: Double? = nil, renumbered: String? = nil, references: AgentMap<String>? = nil, reflow: Bool? = nil, revisionMoved: AgentRevisionMoved? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, affectedCover: Bool = false, replayed: Bool = false, more: AgentMap<Value> = [:]) {
         self.state = state
         self.revision = revision
         self.committed = committed
@@ -2366,8 +2367,8 @@ public struct ListBookCheckpointsResult: AgentResult {
             public var requestFingerprint: String
             public var session: String
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(tool: String, idempotencyKey: String, requestFingerprint: String, session: String, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(tool: String, idempotencyKey: String, requestFingerprint: String, session: String, more: AgentMap<Value> = [:]) {
                 self.tool = tool
                 self.idempotencyKey = idempotencyKey
                 self.requestFingerprint = requestFingerprint
@@ -2400,8 +2401,8 @@ public struct ListBookCheckpointsResult: AgentResult {
         public var changedOutsideBefore: [String]?
         public var mcp: Mcp?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(checkpointId: String, time: String, origin: Origin, label: String, changed: [String], changedOutsideBefore: [String]? = nil, mcp: Mcp? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(checkpointId: String, time: String, origin: Origin, label: String, changed: [String], changedOutsideBefore: [String]? = nil, mcp: Mcp? = nil, more: AgentMap<Value> = [:]) {
             self.checkpointId = checkpointId
             self.time = time
             self.origin = origin
@@ -2443,8 +2444,8 @@ public struct ListBookCheckpointsResult: AgentResult {
     public var unreadable: Double?
     public var changedOutsideSinceLatest: [String]
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(project: String, checkpoints: [Checkpoint], nextCursor: String?, changedOutsideSinceLatest: [String], retained: Double? = nil, oldest: AgentNullable<String>? = nil, unreadable: Double? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(project: String, checkpoints: [Checkpoint], nextCursor: String?, changedOutsideSinceLatest: [String], retained: Double? = nil, oldest: AgentNullable<String>? = nil, unreadable: Double? = nil, more: AgentMap<Value> = [:]) {
         self.project = project
         self.checkpoints = checkpoints
         self.nextCursor = nextCursor
@@ -2507,8 +2508,8 @@ public struct RebuildDependenciesResult: AgentResult {
     public var leftoverNodeModules: Bool?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(state: State, project: String, packages: AgentMap<String>? = nil, imports: [String]? = nil, untyped: [String]? = nil, reused: Bool? = nil, lockfileUpdated: Bool? = nil, leftoverNodeModules: Bool? = nil, notice: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(state: State, project: String, packages: AgentMap<String>? = nil, imports: [String]? = nil, untyped: [String]? = nil, reused: Bool? = nil, lockfileUpdated: Bool? = nil, leftoverNodeModules: Bool? = nil, notice: String? = nil, more: AgentMap<Value> = [:]) {
         self.state = state
         self.project = project
         self.packages = packages
@@ -2570,8 +2571,8 @@ public struct ListLibraryTemplatesResult: AgentResult {
             public var version: String
             public var license: String
             /// What a later version adds, or docs/mcp.md alone describes.
-            public var more: AgentMap<AgentValue>
-            public init(name: String, version: String, license: String, more: AgentMap<AgentValue> = [:]) {
+            public var more: AgentMap<Value>
+            public init(name: String, version: String, license: String, more: AgentMap<Value> = [:]) {
                 self.name = name
                 self.version = version
                 self.license = license
@@ -2611,8 +2612,8 @@ public struct ListLibraryTemplatesResult: AgentResult {
         public var networkTrust: NetworkTrust?
         public var unavailable: String?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, version: String, label: String, source: AgentTemplateSource, hash: String, formats: [String], layouts: [String], openingSpreads: Double, description: String? = nil, replacesBuiltIn: Bool? = nil, importedAt: String? = nil, shape: Shape? = nil, packages: [Package]? = nil, network: [String]? = nil, networkTrust: NetworkTrust? = nil, unavailable: String? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, version: String, label: String, source: AgentTemplateSource, hash: String, formats: [String], layouts: [String], openingSpreads: Double, description: String? = nil, replacesBuiltIn: Bool? = nil, importedAt: String? = nil, shape: Shape? = nil, packages: [Package]? = nil, network: [String]? = nil, networkTrust: NetworkTrust? = nil, unavailable: String? = nil, more: AgentMap<Value> = [:]) {
             self.id = id
             self.version = version
             self.label = label
@@ -2675,8 +2676,8 @@ public struct ListLibraryTemplatesResult: AgentResult {
     }
     public var templates: [Template]
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(templates: [Template], more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(templates: [Template], more: AgentMap<Value> = [:]) {
         self.templates = templates
         self.more = more
     }
@@ -2724,8 +2725,8 @@ public struct ReadLibraryTemplateResult: AgentResult {
         public var files: Double?
         public var status: Status?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(path: String, files: Double? = nil, status: Status? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(path: String, files: Double? = nil, status: Status? = nil, more: AgentMap<Value> = [:]) {
             self.path = path
             self.files = files
             self.status = status
@@ -2755,8 +2756,8 @@ public struct ReadLibraryTemplateResult: AgentResult {
     public var truncated: Bool?
     public var sha256: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(template: AgentTemplateVersion, files: [File]? = nil, changelog: String? = nil, path: String? = nil, text: String? = nil, truncated: Bool? = nil, sha256: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(template: AgentTemplateVersion, files: [File]? = nil, changelog: String? = nil, path: String? = nil, text: String? = nil, truncated: Bool? = nil, sha256: String? = nil, more: AgentMap<Value> = [:]) {
         self.template = template
         self.files = files
         self.changelog = changelog
@@ -2819,8 +2820,8 @@ public struct SaveTemplateToLibraryResult: AgentResult {
         public var label: String
         public var hash: String?
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, version: String, label: String, hash: String? = nil, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, version: String, label: String, hash: String? = nil, more: AgentMap<Value> = [:]) {
             self.id = id
             self.version = version
             self.label = label
@@ -2853,8 +2854,8 @@ public struct SaveTemplateToLibraryResult: AgentResult {
     public var replaced: AgentTemplateVersion?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(status: Status, template: Template, reason: Reason? = nil, current: AgentTemplateVersion? = nil, replaced: AgentTemplateVersion? = nil, notice: String? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(status: Status, template: Template, reason: Reason? = nil, current: AgentTemplateVersion? = nil, replaced: AgentTemplateVersion? = nil, notice: String? = nil, more: AgentMap<Value> = [:]) {
         self.status = status
         self.template = template
         self.reason = reason
@@ -2932,8 +2933,8 @@ public struct ImportSourcesResult: AgentResult {
         public var path: String
         public var kind: AgentSourceKind
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, path: String, kind: AgentSourceKind, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, path: String, kind: AgentSourceKind, more: AgentMap<Value> = [:]) {
             self.id = id
             self.path = path
             self.kind = kind
@@ -2965,8 +2966,8 @@ public struct ImportSourcesResult: AgentResult {
     public var history: AgentHistory?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(state: AgentState, revision: String?, committed: AgentCommitted, sources: [Source]? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, replayed: Bool = false, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(state: AgentState, revision: String?, committed: AgentCommitted, sources: [Source]? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, history: AgentHistory? = nil, notice: String? = nil, replayed: Bool = false, more: AgentMap<Value> = [:]) {
         self.state = state
         self.revision = revision
         self.committed = committed
@@ -3050,8 +3051,8 @@ public struct RenameSourceResult: AgentResult {
         public var kind: Kind
         public var path: String
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, kind: Kind, path: String, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, kind: Kind, path: String, more: AgentMap<Value> = [:]) {
             self.id = id
             self.kind = kind
             self.path = path
@@ -3082,8 +3083,8 @@ public struct RenameSourceResult: AgentResult {
     public var requestFingerprint: String?
     public var notice: String?
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(state: AgentState, revision: String?, committed: AgentCommitted, source: Source? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, notice: String? = nil, replayed: Bool = false, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(state: AgentState, revision: String?, committed: AgentCommitted, source: Source? = nil, checkpointId: AgentNullable<String>? = nil, requestFingerprint: String? = nil, notice: String? = nil, replayed: Bool = false, more: AgentMap<Value> = [:]) {
         self.state = state
         self.revision = revision
         self.committed = committed
@@ -3165,8 +3166,8 @@ public struct ResolveSyncConflictsResult: AgentResult {
         public var remoteSummary: String
         public var winner: AgentSyncSide
         /// What a later version adds, or docs/mcp.md alone describes.
-        public var more: AgentMap<AgentValue>
-        public init(id: String, kind: Kind, location: String, label: String, localSummary: String, remoteSummary: String, winner: AgentSyncSide, more: AgentMap<AgentValue> = [:]) {
+        public var more: AgentMap<Value>
+        public init(id: String, kind: Kind, location: String, label: String, localSummary: String, remoteSummary: String, winner: AgentSyncSide, more: AgentMap<Value> = [:]) {
             self.id = id
             self.kind = kind
             self.location = location
@@ -3215,8 +3216,8 @@ public struct ResolveSyncConflictsResult: AgentResult {
     public var history: AgentHistory?
     public var notice: String
     /// What a later version adds, or docs/mcp.md alone describes.
-    public var more: AgentMap<AgentValue>
-    public init(project: String, action: Action, dryRun: Bool, revision: String?, conflicts: [Conflict], notice: String, canMerge: Bool? = nil, suggestBackup: Bool? = nil, remoteDate: String? = nil, conflictCopy: String? = nil, pushed: [String]? = nil, pulled: String? = nil, changed: Bool? = nil, history: AgentHistory? = nil, more: AgentMap<AgentValue> = [:]) {
+    public var more: AgentMap<Value>
+    public init(project: String, action: Action, dryRun: Bool, revision: String?, conflicts: [Conflict], notice: String, canMerge: Bool? = nil, suggestBackup: Bool? = nil, remoteDate: String? = nil, conflictCopy: String? = nil, pushed: [String]? = nil, pulled: String? = nil, changed: Bool? = nil, history: AgentHistory? = nil, more: AgentMap<Value> = [:]) {
         self.project = project
         self.action = action
         self.dryRun = dryRun

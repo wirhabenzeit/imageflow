@@ -5,7 +5,7 @@ import test from 'node:test';
 import { pageSwiftFor, pageSwiftPath } from '../scripts/page-protocol-swift.mjs';
 import { createPageChannel, encodePageMessage, maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs, splitPageMessage,
   type PageChannel, type PageMessageHeader } from '../src/page-channel';
-import { appAsks, pageAsks, pageProtocolDocument, reservedKinds } from '../src/page-protocol';
+import { pageProtocolDocument } from '../src/page-protocol';
 
 // The page's end of the message channel to the native app (src/page-channel.ts). The app's end has the same tests in
 // mac/Tests/CanvasTests/PageChannelTests.swift; mac/Tests/AppTests/PageChannelAndBoxesAppTests.swift runs both together in the app.
@@ -37,9 +37,7 @@ test('the Swift types of the page channel are the ones the schema generates', as
     'run `npm run generate:protocol` and commit the result');
 });
 
-test('the kinds kept for the edit path are not implemented, and a request of one is refused as unknown', async () => {
-  for (const kind of reservedKinds.app) assert.ok(!(kind in appAsks));
-  for (const kind of reservedKinds.page) assert.ok(!(kind in pageAsks));
+test('a request of a kind the page does not know is refused as unknown', async () => {
   const { app, sent } = connect();
   app({ type: 'request', id: 1, kind: 'readBook' }, {});
   await settled();

@@ -33,7 +33,7 @@ export const editBarHost = () => (window as unknown as { __imageflowEditBar?: Ed
 
 /**
  * Hands an element's or a popover's bar to the native app, which draws it from its description. In the standalone app nothing listens. The app
- * sends `item` with the action's item, revision and value as JSON; `done` is of whatever the bar is by then, after what was entered just before
+ * sends `item` with the action's item, revision and value; `done` is of whatever the bar is by then, after what was entered just before
  * it. `cancel` is Escape in one of the app's own fields.
  */
 export function useNativeBar(bar: Bar | undefined, onAction: (action: EditBarAction) => void, cancel: () => void) {
@@ -47,13 +47,13 @@ export function useNativeBar(bar: Bar | undefined, onAction: (action: EditBarAct
       const { bar, onAction, cancel } = latest.current;
       if (!bar) return false;
       if (name === 'item') onAction({ owner: bar.owner, revision: Number(payload.revision), itemId: String(payload.itemId),
-        ...(typeof payload.value === 'string' ? { value: JSON.parse(payload.value) as unknown } : {}) });
+        ...('value' in payload ? { value: payload.value } : {}) });
       else if (name === 'done') onAction({ owner: bar.owner, revision: bar.revision, itemId: 'done' });
       else if (name === 'cancel') cancel();
       else return false;
       return true;
     };
-    host.publish(kind, { kind, label, bar: described }, run);
+    host.publish(kind, { kind, label, bar: JSON.parse(described) as Bar }, run);
     return () => host.retract(kind, run);
   }, [described, kind, label]);
 }

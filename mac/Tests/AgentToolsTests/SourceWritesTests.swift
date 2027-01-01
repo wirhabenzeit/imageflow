@@ -80,8 +80,8 @@ final class SourceWritesTests: AgentToolsTestCase {
     /// Where the open book lists a source, and that its file is there; nil when it lists none. On disk after a save.
     private func place(_ open: Open, _ list: String, _ id: String, _ file: StaticString = #filePath, _ line: UInt = #line) async throws -> String? {
         try await open.queue.saveNow()
-        let project = try JSONParser.parse(open.file("project.json")).object
-        guard let path = project?.object(list)?.string(id) else { return nil }
+        let project = try Value(parsing: open.file("project.json")).record
+        guard let path = project?[list]?.record?.string(id) else { return nil }
         XCTAssertTrue(FileManager.default.fileExists(atPath: open.folder.path + "/" + path), "\(path) is listed, and is not there", file: file, line: line)
         return path
     }
@@ -90,7 +90,7 @@ final class SourceWritesTests: AgentToolsTestCase {
         guard case .applied = outcome else { return XCTFail("\(outcome)", file: file, line: line) }
     }
     private func operations(_ text: String) throws -> EditRequest.Edit {
-        .operations(try XCTUnwrap(JSONParser.parse(Data(text.utf8)).array).items.map { EditOperation(try XCTUnwrap(Value($0).record)) })
+        .operations(try XCTUnwrap(Value(parsing: Data(text.utf8)).list).map { EditOperation(try XCTUnwrap($0.record)) })
     }
 
     func testAnImportIsOneStepOfUndoAndANewNameIsNone() async throws {
@@ -159,7 +159,7 @@ final class SourceWritesTests: AgentToolsTestCase {
         let theirs = String(decoding: try AgentCalls().project, as: UTF8.self).replacingOccurrences(of: "\"title\":", with: "\"title\" :")
         for (list, id) in [("texts", "arrival"), ("files", "kvaenan")] {
             let open = try await openAnew(), project = open.folder.appendingPathComponent("project.json")
-            let old = try JSONParser.parse(open.file("project.json")).object?.object(list)?.string(id)
+            let old = try Value(parsing: open.file("project.json")).record?[list]?.record?.string(id)
             open.window.say(.free) { if $0 == 2 { try? Data(theirs.utf8).write(to: project) } }
             let pending = try await rename(open, "name", id, "Other").answer
             XCTAssertEqual(pending?.committed, .pending)

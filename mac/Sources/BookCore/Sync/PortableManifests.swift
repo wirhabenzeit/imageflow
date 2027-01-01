@@ -2,33 +2,33 @@
 /// Mac's folders never reach another. A book of the newest format goes as it is, and has no need of any of this.
 public enum PortableManifests {
     /// What a snapshot carries: a linked path becomes its file name, nothing else changes.
-    public static func portable(project: JObject, photos: JObject) -> (project: JObject, photos: JObject) {
+    public static func portable(project: Record, photos: Record) -> (project: Record, photos: Record) {
         (relinked(project) { _, _, path in fileName(of: path) }, mapped(photos) { _, photo in LegacyLocator.shared(photo) })
     }
 
     /// What this Mac writes when it takes a snapshot: what is linked here too keeps its own path, and what is not gets one
     /// that leads nowhere until the user locates it. The caller reads the result with `LegacySchema`.
-    public static func adopted(project: JObject, photos: JObject, here: LegacyBook?) -> (project: JObject, photos: JObject) {
-        (relinked(project) { section, id, path in linkedPath(here?.project.object(section)?[id]) ?? unlocatedPath(path) },
-         mapped(photos) { id, photo in LegacyLocator.adopted(photo, here: here?.photos.object(id)) })
+    public static func adopted(project: Record, photos: Record, here: LegacyBook?) -> (project: Record, photos: Record) {
+        (relinked(project) { section, id, path in linkedPath(here?.project[section]?.record?[id]) ?? unlocatedPath(path) },
+         mapped(photos) { id, photo in LegacyLocator.adopted(photo, here: here?.photos[id]?.record) })
     }
 
     /// The path of a linked reference; nil for any other.
-    private static func linkedPath(_ reference: JSON?) -> String? { reference?.object.flatMap { $0["linked"]?.bool == true ? $0.string("path") : nil } }
-    private static func relinked(_ project: JObject, _ path: (_ section: String, _ id: String, String) -> String) -> JObject {
-        let copy = project.shallowCopy()
+    private static func linkedPath(_ reference: Value?) -> String? { reference?.record.flatMap { $0["linked"]?.bool == true ? $0.string("path") : nil } }
+    private static func relinked(_ project: Record, _ path: (_ section: String, _ id: String, String) -> String) -> Record {
+        var copy = project
         for section in ["texts", "files"] {
-            copy[section] = .record((project.object(section)?.entries ?? []).map { id, reference in
-                guard let linked = reference.object, let own = linkedPath(reference) else { return (id, reference) }
-                let moved = linked.shallowCopy()
+            copy[section] = .record((project[section]?.record?.fields ?? []).map { id, reference in
+                guard let linked = reference.record, let own = linkedPath(reference) else { return (id, reference) }
+                var moved = linked
                 moved["path"] = .string(path(section, id, own))
-                return (id, .object(moved))
+                return (id, .record(moved))
             })
         }
         return copy
     }
-    private static func mapped(_ photos: JObject, _ change: (String, JObject) -> JObject) -> JObject {
-        JObject(photos.entries.map { id, photo in (id, photo.object.map { .object(change(id, $0)) } ?? photo) })
+    private static func mapped(_ photos: Record, _ change: (String, Record) -> Record) -> Record {
+        Record(photos.fields.map { id, photo in (id, photo.record.map { .record(change(id, $0)) } ?? photo) })
     }
 
     // MARK: Paths
@@ -47,13 +47,13 @@ public enum PortableManifests {
 
 extension LegacyLocator {
     /// `rewritten`: an entry with other fields in place of those that record its source; whatever else it holds stays.
-    private static func rewritten(_ entry: JObject, _ fields: (LegacyLocator) -> [(String, JSON)]) -> JObject {
+    private static func rewritten(_ entry: Record, _ fields: (LegacyLocator) -> [(String, Value)]) -> Record {
         guard let locator = LegacyLocator(entry) else { return entry }
         let own = Set(locator.written.map { ExactString($0.0) })
-        return JObject(entry.entries.filter { !own.contains(ExactString($0.key)) } + fields(locator))
+        return Record(entry.fields.filter { !own.contains(ExactString($0.key)) } + fields(locator))
     }
     /// `portableEntry`: a photo as the revision counts it, equal on every Mac.
-    static func portable(_ entry: JObject) -> JObject {
+    static func portable(_ entry: Record) -> Record {
         rewritten(entry) { locator in
             switch locator {
             case .package: return locator.written
@@ -64,7 +64,7 @@ extension LegacyLocator {
         }
     }
     /// `sharedEntry`: a photo as a snapshot carries it.
-    static func shared(_ entry: JObject) -> JObject {
+    static func shared(_ entry: Record) -> Record {
         rewritten(entry) { locator in
             switch locator {
             case .package, .lightroom: return locator.written
@@ -74,7 +74,7 @@ extension LegacyLocator {
         }
     }
     /// `adoptedEntry`: a photo of a snapshot as this Mac writes it, which had it as `here`.
-    static func adopted(_ entry: JObject, here: JObject?) -> JObject {
+    static func adopted(_ entry: Record, here: Record?) -> Record {
         let own = here.flatMap(LegacyLocator.init)
         return rewritten(entry) { locator in
             switch (locator, own) {

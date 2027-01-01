@@ -77,19 +77,19 @@ public struct EditBarDescription: Equatable, Sendable {
         self.items = items
     }
 
-    public init?(_ text: String) {
-        guard let bar = try? JSONParser.parse(text).object, bar.number("schema") == 1,
-              let owner = bar.object("owner"), let kind = owner.string("kind"), let id = owner.string("id"),
-              let revision = bar.number("revision"), let groups = bar.array("groups") else { return nil }
+    /// nil for a bar of a form that this build does not know.
+    public init?(_ bar: Record) {
+        guard bar["schema"] == .number(1), let owner = bar["owner"]?.record, let kind = owner.string("kind"), let id = owner.string("id"),
+              let revision = bar["revision"]?.number, let groups = bar["groups"]?.list else { return nil }
         self.owner = kind + ":" + id
         self.revision = Int(revision)
         hint = bar.string("hint")
-        items = groups.items.flatMap { Self.items($0.object?.array("items")) }
+        items = groups.flatMap { Self.items($0.record?["items"]?.list) }
     }
 
-    private static func items(_ list: JArray?) -> [Item] {
+    private static func items(_ list: [Value]?) -> [Item] {
         var items: [Item] = []
-        for one in list?.items.compactMap(\.object) ?? [] {
+        for one in list?.compactMap(\.record) ?? [] {
             let id = one.string("id") ?? "", label = one.string("label") ?? "", hint = one.string("hint"), isEnabled = one["enabled"]?.bool ?? true
             switch one.string("kind") {
             case "label":
@@ -100,9 +100,9 @@ public struct EditBarDescription: Equatable, Sendable {
             case "button", "toggle": items.append(.button(Button(id: id, label: label, isEnabled: isEnabled, hint: hint)))
             case "menu":
                 items.append(.menu(Menu(id: id, label: [label, one.string("detail")].compactMap { $0 }.joined(separator: "  "), isEnabled: isEnabled, hint: hint,
-                                        options: options(one.array("options")) ?? [])))
-            case "flyout": items.append(.flyout(self.items(one.array("items"))))
-            case "group": items.append(.group(label, description: one.string("description"), self.items(one.array("items"))))
+                                        options: options(one["options"]?.list) ?? [])))
+            case "flyout": items.append(.flyout(self.items(one["items"]?.list)))
+            case "group": items.append(.group(label, description: one.string("description"), self.items(one["items"]?.list)))
             case "parameter": if let field = field(one) { items.append(.field(Field(id: id, isEnabled: isEnabled, field: field))) }
             default: break
             }
@@ -110,15 +110,15 @@ public struct EditBarDescription: Equatable, Sendable {
         return items
     }
 
-    private static func options(_ list: JArray?) -> [Option]? {
-        list?.items.compactMap(\.object).map { one in
+    private static func options(_ list: [Value]?) -> [Option]? {
+        list?.compactMap(\.record).map { one in
             Option(id: one.string("id") ?? "", label: one.string("label") ?? "", isEnabled: one["enabled"]?.bool ?? true, hint: one.string("hint"),
-                   startsGroup: one["separatorBefore"]?.bool ?? false, options: options(one.array("options")))
+                   startsGroup: one["separatorBefore"]?.bool ?? false, options: options(one["options"]?.list))
         }
     }
 
-    private static func field(_ item: JObject) -> InspectorModel.Field? {
-        guard let node = item.object("field"), let target = node.object("target"), let key = target.string("key"),
+    private static func field(_ item: Record) -> InspectorModel.Field? {
+        guard let node = item["field"]?.record, let target = node["target"]?.record, let key = target.string("key"),
               let declared = node["param"], let parameter = try? Parameter(declared) else { return nil }
         let owner: ParameterAddress.Owner = switch (target.string("scope"), target.string("owner")) {
         case ("box", let id?): .box(ExactString(id))
@@ -129,7 +129,7 @@ public struct EditBarDescription: Equatable, Sendable {
         let sheet = target.string("scope") == "document" ? nil : ExactString(target.string("spread") ?? "cover")
         return .init(target: ParameterAddress(sheet: sheet, page: target.string("page").flatMap(PageSide.init), owner: owner, key: ExactString(key)),
                      parameter: parameter, label: node.string("label") ?? parameter.label,
-                     description: node.string("description"), value: node["value"].map(Value.init) ?? parameter.defaultValue)
+                     description: node.string("description"), value: node["value"] ?? parameter.defaultValue)
     }
 }
 

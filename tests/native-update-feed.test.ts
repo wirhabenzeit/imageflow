@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import semver from 'semver';
-import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, nativeUpdateURL, parseNativeUpdate, releaseChannel, selectNativeUpdate, selectUpdate, systemIsAtLeast } from '../src/update-feed';
-import type { NativeUpdateAsset, PublishedRelease } from '../src/update-feed';
+import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, nativeUpdateURL, parseNativeUpdate, releaseChannel, selectNativeUpdate, selectUpdate, systemIsAtLeast } from '../scripts/update-feed';
+import type { NativeUpdateAsset, PublishedRelease } from '../scripts/update-feed';
 
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { buildNumber } = await load('mac/identity.mjs');

@@ -4,7 +4,7 @@ import ImageFlowConcurrency
 import Synchronization
 
 /// A version of the book as a sync has it, and the rules by which versions are compared. The store holds files as bytes and digests; what is in a
-/// manifest, and what a state revision counts, is the document core's (`SyncedSnapshot` in `ImageFlowEditing`).
+/// manifest, and what a state revision counts, is the document core's: `SyncedSnapshot`. Tests of the store have versions of their own.
 public protocol SyncedBook: Sendable {
     /// The digest of each text, file and template file the version has, by its path in the book.
     var content: [String: String] { get }

@@ -51,7 +51,7 @@ class DocumentAppTestCase: AppTestCase {
     func append(_ words: String, _ document: BookDocument) async throws {
         let snapshot = await document.session.current.snapshot
         let before = (try JSONSerialization.jsonObject(with: snapshot.project) as? [String: Any])?["title"] as? String ?? ""
-        let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(before + " " + words))])))
+        let edit = EditOperation.setTitle(ExactString(before + " " + words))
         if case .refused(let refusal) = await document.editing.queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([edit]), label: "Add Line", ifStale: .apply)) { throw EditorError(refusal.message) }
     }
     func title(_ folder: URL) throws -> String { try project(of: folder)["title"] as? String ?? "" }

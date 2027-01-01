@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageFlowBookCore
 import ImageFlowPageChannel
 @testable import ImageFlowUI
 import SwiftUI
@@ -80,7 +81,7 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
         func field(_ key: String) -> String {
             #"{ "kind": "parameter", "id": "\#(key)", "field": { "target": { "scope": "element", "owner": "map", "spread": "s1", "key": "\#(key)" }, "label": "\#(key)", "value": 12, "param": { "type": "number", "label": "\#(key)", "default": 12, "min": 1, "max": 20 } } }"#
         }
-        let description = try XCTUnwrap(EditBarDescription(#"{ "schema": 1, "owner": { "kind": "element", "id": "map" }, "revision": 1, "groups": [{ "items": [{ "kind": "label", "id": "title", "label": "Route" }, \#(["Width", "Distance", "Line spacing"].map(field).joined(separator: ", "))] }] }"#))
+        let description = try XCTUnwrap(Record(parsing: #"{ "schema": 1, "owner": { "kind": "element", "id": "map" }, "revision": 1, "groups": [{ "items": [{ "kind": "label", "id": "title", "label": "Route" }, \#(["Width", "Distance", "Line spacing"].map(field).joined(separator: ", "))] }] }"#).flatMap(EditBarDescription.init))
         let bar = EditBarController()
         bar.apply(EditBarState(kind: .element, bar: description))
         XCTAssertEqual(bar.rowFields.count, 3)

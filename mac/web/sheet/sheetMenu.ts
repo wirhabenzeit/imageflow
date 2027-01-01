@@ -17,7 +17,7 @@ type Book = { spreads: SpreadState[]; template: TemplateInfo; sequence?: ReturnT
 /** What the menu may do with the sheet, as the Book menu's state says of it (App.tsx, `targetSpreadState`). */
 export function sheetMenuState(book: Book, sheet: SpreadState, writable: boolean, cover = false): BookMenuState {
   const { enabled, selectionCount } = spreadCommandState(book, sheet, [sheet.id], cover);
-  return { ...emptyMenuState, document: true, writable, enabled, selectionCount, editing: false, selectedSpread: sheet.id };
+  return { ...emptyMenuState, document: true, writable, enabled, selectionCount, editing: false };
 }
 
 /** The entries of the sheet's menu, with the layouts it offers and the page each is for. The cover has none. */

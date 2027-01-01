@@ -1,5 +1,5 @@
 import Foundation
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import Observation
 
 /// What the Book check's panel shows and where its stepper is. It stays while the book changes; the app gives it each new report.

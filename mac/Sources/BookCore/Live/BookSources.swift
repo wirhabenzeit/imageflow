@@ -1,5 +1,5 @@
 /// What becomes of a file that is imported: the book gets a copy of it, or follows it where it is.
-public enum ImportMode: String, Sendable { case copy, link }
+public enum ImportMode: String, CaseIterable, Sendable { case copy, link }
 
 /// The photos, texts and parameter files of a book and where it uses them, for the panel that lists them all (after
 /// src/asset-usage.ts and src/editing.ts). What their files are like is not known here.
@@ -140,13 +140,13 @@ extension LiveBook {
                 let own = entry.value.record
                 let path = entry.value.text ?? own?["path"]?.text, linked = own?["linked"]?.record
                 guard path != nil || linked != nil else { return nil }
-                let name = path.map { BookSources.readable($0.text) } ?? SourceLocator.name(linked?.object["name"]) ?? entry.key.text
+                let name = path.map { BookSources.readable($0.text) } ?? SourceLocator.name(linked?["name"]) ?? entry.key.text
                 return .init(id: entry.key.text, path: path?.text, fileName: name, dialect: own?["dialect"]?.text?.text, use: uses[kind]?[entry.key] ?? .init())
             }
         }
         return BookSources(
             photos: photos.record.entries.map { entry in
-                let own = entry.value.record?.object ?? JObject(), locator = SourceLocator(own)
+                let own = entry.value.record ?? Record(), locator = SourceLocator(own)
                 return .init(id: entry.key.text, provider: locator?.provider, path: locator?.path, title: own.has("title") ? own.string("title") ?? "" : nil,
                              fileName: locator?.name ?? entry.key.text,
                              own: Dictionary(uniqueKeysWithValues: ["title", "caption", "credit", "altText"].compactMap { key in own.string(key).map { (key, $0) } }), use: uses[.photo]?[entry.key] ?? .init())

@@ -1,5 +1,5 @@
 @testable import ImageFlowOpenBook
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import XCTest
 
 /// What the Book check makes of what a page found, and of what the app found itself.

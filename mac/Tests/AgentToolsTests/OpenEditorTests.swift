@@ -1,10 +1,11 @@
 import XCTest
 @testable import ImageFlowAgentTools
 import ImageFlowBookCore
+import ImageFlowEditing
 
 /// Which sheets a batch of an agent changes, and so whether it has to wait for an open editor.
 final class OpenEditorTests: XCTestCase {
-    private func footprint(_ operations: String) throws -> EditFootprint { EditFootprint(Value(try JSONParser.parse(Array(operations.utf8))).list ?? []) }
+    private func footprint(_ operations: String) throws -> EditFootprint { EditFootprint((try Value(parsing: Array(operations.utf8)).list ?? []).map { EditOperation($0.record ?? Record()) }) }
 
     func testAnEditorKeepsItsSheetOrItsPage() throws {
         func allows(_ editor: OpenEditor, _ operation: String) throws -> Bool { editor.allows(try footprint("[\(operation)]")) }

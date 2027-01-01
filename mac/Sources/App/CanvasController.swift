@@ -2,33 +2,14 @@ import AppKit
 import ImageFlowBookCore
 import ImageFlowMacViews
 import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowUI
-
-/// What `CanvasController` asks of its window.
-@MainActor
-protocol CanvasHost: AnyObject {
-    /// Text is being typed on the page, which takes the Space.
-    var isTypingOnPage: Bool { get }
-    /// Whether a key goes no further, as it would act on a sheet that is out of view.
-    func holdsBack(_ event: NSEvent) -> Bool
-    func goToSheet(_ index: Int)
-    /// The canvas is laid out anew: the live editor goes along.
-    func panelsResized()
-    /// A presentation has the keys, and with them the zoom commands, which have no limits for it.
-    var presentationHasKeys: Bool { get }
-    /// Does it there. False if there is none.
-    func zoomsPresentation(_ command: BookWindowController.PresentationZoom) -> Bool
-    /// The canvas has another zoom: the live editor goes along, and the bars show it.
-    func canvasZoomed()
-    /// The user has chosen another layout, which is kept.
-    func layoutChanged()
-}
 
 /// How the canvas shows the book: its layout, the guides, the cover, the captions and marks above the sheets, the menus
 /// of the sheets that are not being edited, and Space-drag. The canvas draws; this says what.
 @MainActor
 final class CanvasController: NSObject, NSMenuItemValidation {
-    private unowned let host: any CanvasHost
+    private unowned let host: BookWindowController
     private let canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow
     var isGrid: Bool { workspace.canvasLayout.isGrid }
     var columns: Int { workspace.canvasLayout.columns }
@@ -42,7 +23,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     private var resigned: NSObjectProtocol?
     private var isSpaceHeld = false, drag: NSPoint?
 
-    init(host: any CanvasHost, canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow) {
+    init(host: BookWindowController, canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow) {
         (self.host, self.canvas, self.workspace) = (host, canvas, workspace)
         (self.jobs, self.sidebar, self.bookWindow) = (jobs, sidebar, bookWindow)
         super.init()

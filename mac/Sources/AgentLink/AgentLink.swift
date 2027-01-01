@@ -108,15 +108,15 @@ public actor AgentLink {
         guard self.connection === connection else { return }
         guard let line else { return end(connection, .tooLarge) }
         let unreadable = LinkError("INVALID_RESPONSE", "ImageFlow returned an invalid connection message.")
-        guard let message = (try? JSONParser.parse(line, replacingHalfCharacters: true))?.object else { return end(connection, unreadable) }
+        guard let message = (try? Value(parsing: line, replacingHalfCharacters: true))?.record else { return end(connection, unreadable) }
         let id = message.string("id")
         switch message.string("type") {
         case "ready": waiting.removeValue(forKey: Self.greeting)?.resume(returning: Record())
         case "result":
-            guard let id, let result = message.object("result") else { return end(connection, unreadable) }
-            waiting.removeValue(forKey: id)?.resume(returning: Record(result))
+            guard let id, let result = message["result"]?.record else { return end(connection, unreadable) }
+            waiting.removeValue(forKey: id)?.resume(returning: result)
         case "error":
-            guard let error = message.object("error"), let code = error.string("code"), let text = error.string("message") else { return end(connection, unreadable) }
+            guard let error = message["error"]?.record, let code = error.string("code"), let text = error.string("message") else { return end(connection, unreadable) }
             let problem = LinkError(ToolReply.code(code), text)
             guard let id else { return end(connection, problem) }
             waiting.removeValue(forKey: id)?.resume(throwing: problem)

@@ -20,7 +20,7 @@ struct RequestRecord: Sendable {
     /// `requestFingerprint` of desktop/authoring-service.ts.
     static func fingerprint(_ tool: String, _ arguments: Value) -> String {
         let kept = (arguments.record ?? Record()).removing(["project"]).removing(["idempotencyKey"]).removing(["dryRun"])
-        let request = Record.of([("arguments", .record(kept)), ("tool", .text(ExactString(tool)))])
+        let request = Record([("arguments", .record(kept)), ("tool", .string(tool))])
         return SHA256.hash(data: JSONText.compact(sorted(.record(request)))).map { String(format: "%02x", $0) }.joined()
     }
     private static func sorted(_ value: Value) -> Value {
@@ -29,7 +29,7 @@ struct RequestRecord: Sendable {
         case .record(let record):
             // As JavaScript sorts: by UTF-16 units.
             let entries = record.entries.sorted { $0.key.text.utf16.lexicographicallyPrecedes($1.key.text.utf16) }
-            return .record(Record.of(entries.map { ($0.key, sorted($0.value)) }))
+            return .record(Record(entries.map { ($0.key, sorted($0.value)) }))
         default: return value
         }
     }
@@ -41,18 +41,18 @@ struct RequestRecord: Sendable {
         var limit = 200
         var isCut = max(changes.count, report.affectedSpreads.count, report.references.count) > limit
         while true {
-            var fields: [(ExactString, Value)] = [("tool", .text(ExactString(tool.rawValue))), ("idempotencyKey", .text(ExactString(key))), ("requestFingerprint", .text(ExactString(fingerprint))),
-                                                  ("session", .text(ExactString(client.session))), ("client", .text(ExactString(Self.cut(client.name, 120))))]
+            var fields: [(ExactString, Value)] = [("tool", .string(tool.rawValue)), ("idempotencyKey", .string(key)), ("requestFingerprint", .string(fingerprint)),
+                                                  ("session", .string(client.session)), ("client", .string(Self.cut(client.name, 120)))]
             if let sources {
-                fields.append(("sources", .list(sources.map { .text(ExactString($0)) })))
-                return Data(JSONText.compact(.record(Record.of(fields))))
+                fields.append(("sources", .list(sources.map { .string($0) })))
+                return Data(JSONText.compact(.record(Record(fields))))
             }
-            fields.append(("changes", .list(changes.prefix(limit).map { .text(ExactString($0)) })))
-            fields.append(("affectedSpreads", .list(report.affectedSpreads.prefix(limit).map { .text(ExactString($0)) })))
-            fields.append(("references", .record(Record.of(report.references.prefix(limit).map { (ExactString($0.name), .text(ExactString($0.spread))) }))))
+            fields.append(("changes", .list(changes.prefix(limit).map { .string($0) })))
+            fields.append(("affectedSpreads", .list(report.affectedSpreads.prefix(limit).map { .string($0) })))
+            fields.append(("references", .record(Record(report.references.prefix(limit).map { (ExactString($0.name), .string($0.spread)) }))))
             if report.affectsCover { fields.append(("affectedCover", .bool(true))) }
             if isCut { fields.append(("truncated", .bool(true))) }
-            let bytes = JSONText.compact(.record(Record.of(fields)))
+            let bytes = JSONText.compact(.record(Record(fields)))
             // The rest of a line has at most 2 KiB.
             if bytes.count <= 62 << 10 || limit == 0 { return Data(bytes) }
             (limit, isCut) = (limit / 2, true)
@@ -74,7 +74,7 @@ struct SavedCheckpoints {
         let mcp: Record?, pull: Record?
 
         init?(_ line: Data) {
-            guard let json = try? JSONParser.parse(line), let fields = Value(json).record, fields["version"] == .number(1) else { return nil }
+            guard let fields = Record(parsing: line), fields["version"] == .number(1) else { return nil }
             guard let id = fields["checkpoint"]?.text?.text, let time = fields["time"]?.text?.text, let label = fields["label"]?.text?.text else { return nil }
             guard let origin = (fields["origin"]?.text?.text).flatMap(ListBookCheckpointsResult.Checkpoint.Origin.init), let manifests = fields["manifests"]?.record else { return nil }
             func digests(_ side: ExactString) -> [String] { SavedCheckpoints.manifests.compactMap { manifests[ExactString($0)]?.record?[side]?.text?.text } }
@@ -127,7 +127,7 @@ struct SavedCheckpoints {
         if unreadable > 0 { result.unreadable = Double(unreadable) }
         if asked.idempotencyKey != nil, matching.isEmpty {
             let notice = "No retained checkpoint has this idempotencyKey. That does not show the request failed; inspect the book before submitting another edit."
-            result.more = ["notice": AgentValue(.text(ExactString(notice)))]
+            result.more = ["notice": .string(notice)]
         }
         return result
     }
@@ -138,7 +138,7 @@ struct SavedCheckpoints {
         let changed = manifests.indices.filter { save.before[$0] != save.after[$0] }.map { manifests[$0] } + files
         var view = ListBookCheckpointsResult.Checkpoint(checkpointId: save.id, time: save.time, origin: save.origin, label: save.label, changed: changed)
         if !outside.isEmpty { view.changedOutsideBefore = outside }
-        if let pull = save.pull { view.more = ["pull": AgentValue(.record(pull))] }
+        if let pull = save.pull { view.more = ["pull": .record(pull)] }
         guard var mcp = save.mcp else { return view }
         if !isWhole {
             for (list, count) in [("changes", "changeCount"), ("affectedSpreads", "affectedSpreadCount"), ("sources", "sourceCount")] as [(ExactString, ExactString)] {
@@ -148,7 +148,7 @@ struct SavedCheckpoints {
             }
             mcp = mcp.removing(["references"])
         }
-        view.mcp = try AgentValue(.record(mcp)).decoded()
+        view.mcp = try Value.record(mcp).decoded()
         return view
     }
 }

@@ -87,7 +87,7 @@ final class UITests: XCTestCase {
           ]
         }
         """
-        let bar = try! XCTUnwrap(EditBarDescription(json))
+        let bar = try! XCTUnwrap(Record(parsing: json).flatMap(EditBarDescription.init))
         controller.apply(EditBarState(kind: .element, bar: bar))
         XCTAssertEqual(controller.menus.map(\.label), ["Style  Topo"])
         XCTAssertEqual(controller.rowFields.map(\.state.field.label), ["Show Track", "Zoom Level"])
@@ -99,7 +99,7 @@ final class UITests: XCTestCase {
         controller.pressItemButton("recenter")
         controller.cancelEditing()
         XCTAssertEqual(commands, [
-            .item(id: "style", revision: 7, value: .text(ExactString("sat"))),
+            .item(id: "style", revision: 7, value: .string("sat")),
             .item(id: "recenter", revision: 7, value: nil),
             .cancel,
         ])

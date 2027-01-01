@@ -1,6 +1,6 @@
 import Foundation
 import ImageFlowBook
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowLegacyImport
 
 extension DocumentLaunch {

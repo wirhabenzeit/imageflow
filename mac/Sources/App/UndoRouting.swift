@@ -1,5 +1,5 @@
 import AppKit
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowOpenBook
 
 enum UndoStep {
@@ -32,7 +32,7 @@ enum UndoTarget {
     }
     private func offer(_ step: UndoStep, _ document: BookDocument) -> DocumentCommands.Offer {
         guard document.book?.acceptsEdits == true else { return .init(false) }
-        return DocumentCommands.offer(step == .undo ? "undoBook:" : "redoBook:", document.history) ?? .init(false)
+        return DocumentCommands.offer(step == .undo ? "undoBook:" : "redoBook:", document.editing.history) ?? .init(false)
     }
 
     func allows(_ step: UndoStep) -> Bool {

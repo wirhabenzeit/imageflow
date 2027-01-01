@@ -4,7 +4,6 @@ import Foundation
 import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
-@testable import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowTemplateCompiler
@@ -21,20 +20,20 @@ func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ l
 /// Fixtures/calls.json or sources.json, which the generator wrote.
 struct AgentCalls {
     let project: Data, photos: Data, declarations: DefaultFormatDeclarations
-    let steps: [JObject], fingerprints: [JObject]
+    let steps: [Record], fingerprints: [Record]
     /// What the page says of the template, as JSON.
     let template: String
 
     init(_ name: String = "calls") throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
-        let all = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        let all = try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
         project = Data(try XCTUnwrap(all.string("project")).utf8)
         photos = Data(try XCTUnwrap(all.string("photos")).utf8)
-        let template = try XCTUnwrap(all.object("template"))
-        self.template = String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self)
-        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
-        steps = all.array("steps")?.items.compactMap(\.object) ?? []
-        fingerprints = all.array("fingerprints")?.items.compactMap(\.object) ?? []
+        let template = try XCTUnwrap(all["template"]?.record)
+        self.template = String(decoding: JSONText.compact(.record(template)), as: UTF8.self)
+        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        steps = all["steps"]?.list?.compactMap(\.record) ?? []
+        fingerprints = all["fingerprints"]?.list?.compactMap(\.record) ?? []
     }
 }
 
@@ -122,7 +121,7 @@ class AgentToolsTestCase: XCTestCase {
 
         /// A request on the book as it is.
         func request(_ key: String, _ operations: String, dryRun: Bool = false) async throws -> ApplyBookChangesArguments {
-            let list = try XCTUnwrap(JSONParser.parse(Data(operations.utf8)).array).items.map { AgentValue(Value($0)) }
+            let list = try XCTUnwrap(Value(parsing: Data(operations.utf8)).list)
             return ApplyBookChangesArguments(project: handle, expectedRevision: await revision, idempotencyKey: key, label: "Agent’s " + key, operations: list, dryRun: dryRun)
         }
         func apply(_ request: ApplyBookChangesArguments, _ file: StaticString = #filePath, _ line: UInt = #line) async throws -> Result<ApplyBookChangesResult, Error> {
@@ -143,9 +142,9 @@ class AgentToolsTestCase: XCTestCase {
         let folder = work.appendingPathComponent("Book.imageflow", isDirectory: true)
         let book = try XCTUnwrap(LegacyConversion.files(project: Array(calls.project), photos: Array(calls.photos)))
         var files = ["project.json": Data(book.project), "photos.json": Data(book.photos), "template/index.tsx": Data("export default {};\n".utf8)]
-        let sources = try JSONParser.parse(calls.project).object
-        for (_, text) in sources?.object("texts")?.entries ?? [] { if let path = text.string ?? text.object?.string("path") { files[path] = Data("A text.\n".utf8) } }
-        for (_, text) in sources?.object("files")?.entries ?? [] { if let path = text.string { files[path] = Data("A file.\n".utf8) } }
+        let sources = try Value(parsing: calls.project).record
+        for (_, text) in sources?["texts"]?.record?.fields ?? [] { if let path = text.string ?? text.record?.string("path") { files[path] = Data("A text.\n".utf8) } }
+        for (_, text) in sources?["files"]?.record?.fields ?? [] { if let path = text.string { files[path] = Data("A file.\n".utf8) } }
         for (path, bytes) in files {
             let file = folder.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

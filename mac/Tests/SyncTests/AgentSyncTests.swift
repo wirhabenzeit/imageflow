@@ -56,16 +56,16 @@ final class AgentSyncTests: ScheduleTestCase {
         try await assertSame(app.mac, other, line: line)
     }
     /// As `list_books` does it.
-    private func told(_ caller: AgentCaller) async -> AgentValue? {
+    private func told(_ caller: AgentCaller) async -> Value? {
         guard let state = await tool.state() else { return nil }
         await tool.wasShown(state, to: caller)
         return state.value
     }
-    private func field(_ name: String, of value: AgentValue?) -> Value? { value?.value.record?[ExactString(name)] }
+    private func field(_ name: String, of value: Value?) -> Value? { value?.record?[name] }
     private func state() async -> String? { field("state", of: await told(agent))?.text?.text }
 
-    private func plain(_ value: AgentValue) throws -> NSDictionary {
-        let fields = NSMutableDictionary(dictionary: try object(Data(JSONText.compact(value.value))))
+    private func plain(_ value: Value) throws -> NSDictionary {
+        let fields = NSMutableDictionary(dictionary: try object(Data(JSONText.compact(value))))
         if let copy = fields["conflictCopy"] as? String, let notice = fields["notice"] as? String { (fields["notice"], fields["conflictCopy"]) = (notice.replacingOccurrences(of: copy, with: "COPY"), true) }
         for name in ["pulled", "remoteDate"] where fields[name] != nil { fields[name] = true }
         if let pushed = fields["pushed"] as? [String] { fields["pushed"] = pushed.count }
@@ -78,10 +78,10 @@ final class AgentSyncTests: ScheduleTestCase {
         all["project"] = "the book"
         if all["defaultSide"] == nil { all["defaultSide"] = "remote" }
         if all["dryRun"] == nil { all["dryRun"] = false }
-        let asked = try AgentValue(Value(XCTUnwrap(JSONParser.parse(JSONSerialization.data(withJSONObject: all))))).decoded(as: ResolveSyncConflictsArguments.self)
+        let asked = try Value(parsing: JSONSerialization.data(withJSONObject: all)).decoded(as: ResolveSyncConflictsArguments.self)
         do {
             let result = try await tool.resolve(asked, by: agent)
-            return try plain(AgentValue(encoding: result))
+            return try plain(Value(encoding: result))
         } catch let failure as AgentFailure { return ["error": try object(Data(JSONText.compact(failure.error)))] }
     }
 
@@ -101,7 +101,7 @@ final class AgentSyncTests: ScheduleTestCase {
         await eventually("the conflict is known") { await self.pass(10, self.app); return await self.state() == "diverged" }
         let said = await tool.noticeForWrite(), notice = try XCTUnwrap(said)
         XCTAssertTrue(notice.hasPrefix("This book has conflicting edits on two Macs, so it does not sync by itself. Call resolve_sync_conflicts"), notice)
-        let written = AgentValue(.record(Record(["state": .text("ready")]))), failed = AgentValue(.record(Record(["state": .text("error")])))
+        let written = Value.record(Record(["state": .text("ready")])), failed = Value.record(Record(["state": .text("error")]))
         let untold = await tool.told(notice, in: failed, to: agent)
         XCTAssertNil(field("sync", of: untold))
         let answer = await tool.told(notice, in: written, to: agent), sync = field("sync", of: answer)?.record
@@ -336,7 +336,7 @@ final class AgentSyncTests: ScheduleTestCase {
         let conflicts = field("conflicts", of: now)?.list ?? []
         XCTAssertEqual(conflicts.count, 1)
         let first = try XCTUnwrap(conflicts.first?.record)
-        XCTAssertEqual(first.entries.map(\.key.text).sorted(), ["id", "kind", "label", "localSummary", "location", "remoteSummary", "winner"])
+        XCTAssertEqual(first.keys.map(\.text).sorted(), ["id", "kind", "label", "localSummary", "location", "remoteSummary", "winner"])
     }
     func testABookThatWasDeletedElsewhere() async throws {
         try await start()

@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { parseNativeUpdate } from '../src/update-feed';
+import { parseNativeUpdate } from '../scripts/update-feed';
 
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { describeUpdate } = await load('mac/sign-update.mjs');

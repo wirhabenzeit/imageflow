@@ -6,7 +6,7 @@
  * update; on any other Mac there is no update to take, so the texts say that the book stays out of reach here.
  *
  * Whether this Mac can run 1.2 is not found out here: this module has no Node or Electron API. The host says it once
- * when it starts (`setNativeAppRuns`): the main process by `runsNativeApp` (src/update-feed.ts), which also decides the
+ * when it starts (`setNativeAppRuns`): the main process by `runsNativeApp` (scripts/update-feed.ts), which also decides the
  * hand-over, and each window by what the main process told it. Until it is said, no update is promised.
  */
 let runs = false;

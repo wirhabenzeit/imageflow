@@ -3,7 +3,6 @@
 #if !IMAGEFLOW_RELEASE
 import CoreGraphics
 import Foundation
-import ImageFlowPageChannel
 import ImageFlowPhotosLibrary
 import ImageIO
 import Synchronization

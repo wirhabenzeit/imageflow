@@ -47,9 +47,9 @@ extension SyncEngine {
         let synced = record.remoteID == warning.remoteID ? record.lastSynced : nil
         warning.isSyncedHere = record.remoteID == warning.remoteID && record.hasHistory
         let commits = try await remote.commits(bookID), history = CommitHistory(commits.map(\.commit)), local = try await localBook()
-        let book = await session.current.snapshot, index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
+        let book = await session.current.snapshot, index = try Value(parsing: Array(book.photos)).record ?? Record()
         let here = Set((await pictures?.here().files ?? [:]).values.map(\.digest))
-        let places = Dictionary(uniqueKeysWithValues: index.keys.compactMap { photo in PushedFacts.place(of: index.object(photo)).map { (ExactString(photo), $0) } })
+        let places = Dictionary(uniqueKeysWithValues: index.keys.compactMap { photo in PushedFacts.place(of: index[photo]?.record).map { (photo, $0) } })
         func isMissing(_ photo: String) -> Bool {
             places[ExactString(photo)].map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
         }
@@ -96,9 +96,9 @@ extension SyncEngine {
     /// The photos of the book, by ID, whose original belongs into its folder and is not there, whatever remote has it. Asks no remote.
     public static func missingOriginals(of session: BookSession) async -> [String] {
         let book = await session.current.snapshot
-        guard let index = (try? JSONParser.parse(Array(book.photos)))?.object else { return [] }
+        guard let index = (try? Value(parsing: Array(book.photos)))?.record else { return [] }
         return index.keys.filter { photo in
-            PushedFacts.place(of: index.object(photo)).map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
-        }.sorted()
+            PushedFacts.place(of: index[photo]?.record).map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
+        }.map(\.text).sorted()
     }
 }

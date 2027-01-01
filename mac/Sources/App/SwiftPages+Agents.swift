@@ -5,7 +5,6 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageIO
 

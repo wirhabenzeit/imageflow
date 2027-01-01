@@ -106,9 +106,9 @@ extension AgentSchema {
     /// A field that is true or absent.
     static let onlyTrue = constant(.bool(true))
     static func constant(_ value: Value) -> AgentSchema { AgentSchema(.constant(value)) }
-    static func constant(_ text: String) -> AgentSchema { constant(.text(ExactString(text))) }
+    static func constant(_ text: String) -> AgentSchema { constant(.string(text)) }
     static func oneOf(_ values: String...) -> AgentSchema { oneOf(values) }
-    static func oneOf(_ values: [String]) -> AgentSchema { AgentSchema(.oneOf(values.map { .text(ExactString($0)) })) }
+    static func oneOf(_ values: [String]) -> AgentSchema { AgentSchema(.oneOf(values.map { .string($0) })) }
     static let turns = AgentSchema(.oneOf([0, 90, 180, 270].map { .number($0) }))
     static func array(_ item: AgentSchema) -> AgentSchema { AgentSchema(.array(item)) }
     static func record(_ item: AgentSchema, key: AgentSchema = .string) -> AgentSchema { AgentSchema(.record(key: key, item: item)) }

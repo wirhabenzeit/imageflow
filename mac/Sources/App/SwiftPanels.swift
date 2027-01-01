@@ -11,10 +11,13 @@ import ImageFlowUI
 
 /// The panels of a book that the app edits itself, from the book and the declarations of its template: they show an edit as soon as the book has it. What a
 /// template calls its sheets comes from the page a moment later. The pictures of the sheets and of the layout picker's tiles are drawn by hidden
-/// pages, whose addresses `LocalDrawings` has.
+/// pages, whose addresses `LocalDrawings` has: `onDrawing` tells of it once the book is drawn. The asset strip reads the book itself (`StripAssets`).
+///
+/// The window asks for what a panel shows with every edit. An answer is nil when the book has no such sheet.
 @MainActor
-final class SwiftPanels: BookPanels {
+final class SwiftPanels {
     var onDrawing: ((ShownDrawing) -> Void)?
+    /// The newest there is.
     var drawing: ShownDrawing? { drawings.drawing }
     var onNews: ((PanelNews) -> Void)?
 
@@ -63,6 +66,7 @@ final class SwiftPanels: BookPanels {
 
     // MARK: The sheets
 
+    /// Throws while nothing is known of what the template declares.
     func sheets() async throws -> ShownSheets {
         var (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
@@ -73,6 +77,7 @@ final class SwiftPanels: BookPanels {
 
     // MARK: The layout picker
 
+    /// `page`: which one is meant, of a sheet whose pages have a layout each; nil: the left one.
     func layouts(of sheet: String, page: PageSide?) async throws -> PanelAnswer<LayoutsState>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:], template = template
@@ -106,6 +111,7 @@ final class SwiftPanels: BookPanels {
         return book.layoutTileKey(for: sheet, sources: known).map { (picker, $0) }
     }
 
+    /// What a layout is called and whether it is for a `page` or a `spread`: the picker has one tile for a whole family. nil if the template has no such layout.
     func layout(_ id: String) async -> (label: String, span: Span)? {
         guard let layout = try? await queue.book().0.layout(id) else { return nil }
         return (layout.label, layout.span)
@@ -169,6 +175,7 @@ final class SwiftPanels: BookPanels {
 
     // MARK: The settings of the book
 
+    /// The settings of the whole book, for which it needs no sheet.
     func bookSettings() async throws -> PanelAnswer<InspectorForm> {
         let (book, snapshot) = try await queue.book()
         return PanelAnswer(state: await Self.bookSettings(book, readOnly: isReadOnly || snapshot.bookID == nil), revision: snapshot.revision)

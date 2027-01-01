@@ -57,9 +57,6 @@ type Change = {
   sources?: object;
 };
 
-/** An edit's basis as `requestEdit` carries it: values as JSON. */
-type SentValue = { parameter?: string; photo?: string; field?: string; value?: string };
-
 /** The project after a change; undefined for a change that needs the whole book. Spreads that did not change keep their
  * identity. */
 export function patchProject(project: Project, change: Change): Project | undefined {
@@ -156,10 +153,7 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
   const edits: HostEdits = {
     request: (edit, again) => ask('requestEdit', edit, again, (basedOn) => {
       const { operations, label, expects, operationId = crypto.randomUUID() } = edit;
-      const { values, ...place } = expects ?? {};
-      const basis = expects && { ...place as Omit<EditBasis, 'values'>,
-        ...(values ? { values: values.map(({ value, ...of }): SentValue => ({ ...of, ...(value === undefined ? {} : { value: JSON.stringify(value) }) })) } : {}) };
-      return { operationId, basedOn, operations: JSON.stringify(operations), ...(label ? { label } : {}), ...(basis ? { expects: basis } : {}) };
+      return { operationId, basedOn, operations, ...(label ? { label } : {}), ...(expects ? { expects } : {}) };
     }),
     caption: (edit, again) => ask('saveCaption', edit, again, () => ({ operationId: crypto.randomUUID(), ...edit })),
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },

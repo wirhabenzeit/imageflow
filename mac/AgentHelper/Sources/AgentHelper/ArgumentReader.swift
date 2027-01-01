@@ -47,6 +47,6 @@ actor ArgumentReader: TransportWrapper {
         if let mark = call.arguments?[Self.key]?.stringValue, let kept = held.withLock({ $0.arguments.removeValue(forKey: mark) }) { return try kept.get() }
         // One of a batch, which only the protocol of 2025-03-26 has.
         let bytes = try JSONEncoder().encode(call.arguments ?? [:])
-        return ImageFlowBookCore.Value(try JSONParser.parse(bytes))
+        return try ImageFlowBookCore.Value(parsing: bytes)
     }
 }

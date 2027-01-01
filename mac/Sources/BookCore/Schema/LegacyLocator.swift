@@ -7,12 +7,12 @@ enum LegacyLocator {
     case photos(cloud: String, local: String?, name: String?)
 
     /// `readLocator`: nil for an entry that names no source this version knows.
-    init?(_ entry: JObject) {
+    init?(_ entry: Record) {
         if let path = entry.string("path") {
             self = entry["linked"]?.bool == true ? .linked(path: path) : .package(path: path)
-        } else if let value = entry.object("lightroom"), let catalog = SourceLocator.lightroomID(value["catalog"]), let uuid = SourceLocator.lightroomID(value["uuid"]) {
+        } else if let value = entry["lightroom"]?.record, let catalog = SourceLocator.lightroomID(value["catalog"]), let uuid = SourceLocator.lightroomID(value["uuid"]) {
             self = .lightroom(catalog: catalog, uuid: uuid, name: SourceLocator.name(value["name"]))
-        } else if let value = entry.object("photos"), let cloud = SourceLocator.photosID(value["cloud"]) {
+        } else if let value = entry["photos"]?.record, let cloud = SourceLocator.photosID(value["cloud"]) {
             self = .photos(cloud: cloud, local: SourceLocator.photosID(value["local"]), name: SourceLocator.name(value["name"]))
         } else { return nil }
     }
@@ -35,8 +35,8 @@ enum LegacyLocator {
         }
     }
     /// The entry's fields that record this source, in the order the app writes them.
-    var written: [(String, JSON)] {
-        func values(_ pairs: [(String, String?)]) -> JSON { .record(pairs.compactMap { key, value in value.map { (key, .string($0)) } }) }
+    var written: [(String, Value)] {
+        func values(_ pairs: [(String, String?)]) -> Value { .record(pairs.compactMap { key, value in value.map { (key, .string($0)) } }) }
         switch self {
         case .package(let path): return [("path", .string(path))]
         case .linked(let path): return [("path", .string(path)), ("linked", .bool(true))]
@@ -45,8 +45,8 @@ enum LegacyLocator {
         }
     }
     /// `relocatedEntry`: `entry` with its own source replaced by this one.
-    func relocating(_ entry: JObject) -> JObject {
+    func relocating(_ entry: Record) -> Record {
         let own = LegacyLocator(entry)?.fields ?? []
-        return JObject(entry.entries.filter { !own.contains(ExactString($0.key)) } + written)
+        return Record(entry.fields.filter { !own.contains(ExactString($0.key)) } + written)
     }
 }

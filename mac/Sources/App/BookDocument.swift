@@ -2,7 +2,7 @@ import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowLibrary
 import ImageFlowOpenBook
 import ImageFlowPictures
@@ -96,12 +96,10 @@ final class BookDocument: NSDocument {
     /// What it was last asked about.
     var askedAbout: OutsideChange.ID?
     var isDuplicating = false
-    /// What Undo and Redo of the window ask.
-    var history: DocumentHistory?
     private var following: [Task<Void, Never>] = []
 
     private init(_ session: BookSession, _ editing: BookEditing, _ setup: DocumentSetup) {
-        (self.session, self.editing, self.setup, history) = (session, editing, setup, editing)
+        (self.session, self.editing, self.setup) = (session, editing, setup)
         super.init()
     }
 
@@ -349,15 +347,15 @@ final class BookDocument: NSDocument {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
         if let offered = offersSync(item.action) ?? offersBookCommand(item.action) { return offered }
-        guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), history) else { return super.validateUserInterfaceItem(item) }
+        guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), editing.history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }
         return offer.isEnabled
     }
     /// The packages of the template are being installed and bundled (BookDocument+Packages.swift).
     var isRebuildingPackages = false
 
-    func undo() { if history?.canUndo == true { history?.undo() } else { QuietChecks.beep() } }
-    func redo() { if history?.canRedo == true { history?.redo() } else { QuietChecks.beep() } }
+    func undo() { if editing.canUndo { editing.undo() } else { QuietChecks.beep() } }
+    func redo() { if editing.canRedo { editing.redo() } else { QuietChecks.beep() } }
 
     // MARK: File → Sync
 

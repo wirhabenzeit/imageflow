@@ -6,12 +6,12 @@ import ImageFlowBookCore
 public struct AgentContract: Sendable {
     private let schemas: [ToolSchema]
     /// The `tools` of `tools/list`, whole.
-    public let tools: AgentValue
+    public let tools: Value
 
-    private static let listed = AgentValue(.list(ToolSchema.all.map(\.listed)))
+    private static let listed = Value.list(ToolSchema.all.map(\.listed))
     public init() { (schemas, tools) = (ToolSchema.all, Self.listed) }
     /// For tests: a contract of fewer tools, as an older version had.
-    init(tools: [ToolSchema]) { (schemas, self.tools) = (tools, AgentValue(.list(tools.map(\.listed)))) }
+    init(tools: [ToolSchema]) { (schemas, self.tools) = (tools, Value.list(tools.map(\.listed))) }
 
     /// The `instructions` of `initialize`.
     public let instructions = "ImageFlow edits photo books that are open in the ImageFlow app. Call list_books for a book handle, then get_authoring_context; "
@@ -25,11 +25,11 @@ public struct AgentContract: Sendable {
 
     /// A call by the tool's name, or one it had in a beta, with the arguments as the client sent them, nil if it sent
     /// none. Throws an `ArgumentError` whose message says what to change. Defaults are filled in.
-    public func call(_ name: String, _ arguments: JSON?) throws -> AgentCall {
+    public func call(_ name: String, _ arguments: Value?) throws -> AgentCall {
         let (tool, arguments) = try check(name, arguments)
         return try AgentCall(tool, arguments)
     }
-    func check(_ name: String, _ arguments: JSON?) throws -> (AgentTool, AgentValue) {
+    func check(_ name: String, _ arguments: Value?) throws -> (AgentTool, Value) {
         let name = formerNames[name] ?? name
         guard let schema = schemas.first(where: { ExactString($0.name) == ExactString(name) }), let tool = AgentTool(rawValue: schema.name) else {
             throw ArgumentError(message: "Unknown ImageFlow tool " + name + ".")
@@ -38,7 +38,7 @@ public struct AgentContract: Sendable {
         guard outcome.issues.isEmpty, let value = outcome.value else {
             throw ArgumentError(message: ArgumentMessages(schema: schema.arguments, arguments: arguments).text(outcome.issues))
         }
-        return (tool, AgentValue(Value(value)))
+        return (tool, value)
     }
 }
 

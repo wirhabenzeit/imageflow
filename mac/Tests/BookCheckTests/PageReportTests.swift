@@ -1,6 +1,5 @@
 import Foundation
 @testable import ImageFlowBookCheck
-import ImageFlowPageChannel
 import XCTest
 
 /// The Book check of the app, from what its pages say as they say it.

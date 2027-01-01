@@ -1,7 +1,7 @@
 import AppKit
 import ImageFlowAgentLink
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowPhotosLibrary
 import ImageFlowSyncCloudKit

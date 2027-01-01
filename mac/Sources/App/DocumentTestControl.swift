@@ -2,7 +2,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowOpenBook
@@ -82,7 +82,7 @@ final class DocumentTestControl {
             try await editing.session.convert(.convert)
             let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
             let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
-            let edits = [EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))]
+            let edits = [EditOperation.setTitle(ExactString(title))]
             if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations(edits), label: "Add Line", ifStale: .apply)) {
                 throw EditorError(refusal.message)
             }
@@ -282,7 +282,7 @@ final class DocumentTestControl {
     }
     private static func value(_ raw: Any) -> Value? {
         guard let data = try? JSONSerialization.data(withJSONObject: raw, options: .fragmentsAllowed) else { return nil }
-        return (try? JSONParser.parse(data)).map(Value.init)
+        return (try? Value(parsing: data))
     }
     private static func fields(_ fields: [InspectorModel.Field]) -> [[String: Any]] {
         fields.map { field in

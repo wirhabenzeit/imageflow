@@ -26,7 +26,7 @@ final class LibraryToolsTests: LibraryTestCase {
     }
     /// As an agent gets it: in the form of the contract.
     private func checked<Result: AgentResult>(_ result: Result) throws -> Result {
-        XCTAssertEqual(try AgentValue(encoding: result).decoded(as: Result.self), result)
+        XCTAssertEqual(try Value(encoding: result).decoded(as: Result.self), result)
         return result
     }
     private func assertFails(_ code: String, line: UInt = #line, _ body: () async throws -> Any) async {

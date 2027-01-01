@@ -5,11 +5,13 @@ import Foundation
 public enum MergeSide: String, Sendable { case local, remote }
 
 /// One version of a book: the two manifests as a snapshot has them, and the digest of every content file by its path.
-public struct BookVersion {
-    public let project: JObject, photos: JObject, content: JObject
-    public init(project: JObject, photos: JObject, content: JObject) { self.project = project; self.photos = photos; self.content = content }
-    fileprivate var copy: BookVersion { BookVersion(project: project.clone(), photos: photos.clone(), content: content) }
+public struct BookVersion: Sendable {
+    public let project: Record, photos: Record, content: Record
+    public init(project: Record, photos: Record, content: Record) { (self.project, self.photos, self.content) = (project, photos, content) }
+    fileprivate var working: WorkingVersion { WorkingVersion(version: version, project: project.object, photos: photos.object, content: content.object) }
 }
+/// The same as the merge works on it, which changes the records in place and shares them with its result.
+struct WorkingVersion { let version: SyncVersion, project: JObject, photos: JObject, content: JObject }
 
 /// The three versions of a text that both sides changed.
 public struct TextVersions: Sendable {
@@ -57,10 +59,10 @@ public struct MergeChoices: Sendable {
     public init(defaultSide: MergeSide? = nil, byID: [ExactString: MergeSide] = [:]) { self.defaultSide = defaultSide; self.byID = byID }
 }
 
-public struct MergedBook {
+public struct MergedBook: Sendable {
     /// Where a content file of the merged book comes from: a version, by the digest there, or the merge of its text.
     public enum Content: Equatable, Sendable { case local(String), remote(String), base(String), merged(String) }
-    public let project: JObject, photos: JObject
+    public let project: Record, photos: Record
     public let content: OrderedMap<Content>
     public let conflicts: [MergeConflict]
 }
@@ -77,14 +79,13 @@ public struct MergeRefused: Error, Equatable, LocalizedError {
 public func mergeBooks(base: BookVersion, local: BookVersion, remote: BookVersion, texts: [ExactString: TextVersions] = [:],
                        prefer: MergeSide = .remote, choices: MergeChoices = MergeChoices()) throws -> MergedBook {
     let merger = Merger(prefer: choices.defaultSide ?? prefer, byID: choices.byID, isStrict: choices.isStrict)
-    // The merge shares records with what it is given and changes them, so it gets copies.
-    let versions = BookVersion.alike([base, local, remote]).map(\.copy)
+    let versions = BookVersion.alike([base, local, remote]).map(\.working)
     return try merger.merge(versions[0], versions[1], versions[2], texts)
 }
 
 /// `conflictingTextPaths`: the texts both sides changed, which the merge needs in `texts`. The arguments are the
 /// `content` of the versions.
-public func conflictingTextPaths(base: JObject, local: JObject, remote: JObject) -> [String] {
+public func conflictingTextPaths(base: Record, local: Record, remote: Record) -> [String] {
     unionKeys(local, remote).filter { path in
         guard path.begins(with: "texts/"), let l = local.string(path), let r = remote.string(path) else { return false }
         let b = base.string(path)

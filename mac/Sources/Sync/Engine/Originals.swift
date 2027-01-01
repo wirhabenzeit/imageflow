@@ -255,10 +255,10 @@ extension SyncEngine {
         if which == .older, !synced.localDigests.keys.contains(where: isOlder) { return FetchedOriginals() }
         guard try await (which == .missing ? remote.identityIfAny() : remote.identity()) == remoteID else { throw SyncEngineError.notSynced }
         let blob = try await snapshot(synced.stateDigest, of: bookID), book = await session.current.snapshot
-        let index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
+        let index = try Value(parsing: Array(book.photos)).record ?? Record()
         var wanted: [String: ToFetch] = [:], fetched = FetchedOriginals()
         for (photo, original) in blob.originals.entries {
-            guard photos?.contains(photo) != false, let path = PushedFacts.place(of: index.object(photo)) else { continue }
+            guard photos?.contains(photo) != false, let path = PushedFacts.place(of: index[photo]?.record) else { continue }
             var older: String?
             if (try? FileManager.default.attributesOfItem(atPath: book.folder.appendingPathComponent(path).path)) != nil {
                 // What is there and is not the version this Mac last synced is its own, and goes up with the next sync.

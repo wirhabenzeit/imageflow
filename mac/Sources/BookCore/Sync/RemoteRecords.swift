@@ -5,7 +5,7 @@ public struct RemoteIdentity: Equatable, Sendable {
     public let remoteID: String
     public init(remoteID: String) { self.remoteID = remoteID }
     /// Nil for one that is missing or incomplete. Throws for a newer one.
-    public static func read(_ value: JSON) throws -> RemoteIdentity? { try SyncSchema.read(value, SyncSchema.remoteIdentity, version: 1)?.string("remoteId").map(RemoteIdentity.init) }
+    public static func read(_ value: Value) throws -> RemoteIdentity? { try SyncSchema.read(value, SyncSchema.remoteIdentity, version: 1)?.string("remoteId").map(RemoteIdentity.init) }
     public func encoded() throws -> [UInt8] {
         try CanonicalJSON.bytes(SyncSchema.object(.refused, SyncSchema.remoteIdentity)(.record([("version", .number(1)), ("remoteId", .string(remoteID))]))) + [0x0A]
     }
@@ -15,7 +15,7 @@ public struct BookTombstone: Equatable, Sendable {
     public let bookID: String, deletedAt: String
     public init(bookID: String, deletedAt: String) { self.bookID = bookID; self.deletedAt = deletedAt }
     /// Nil for one that is missing or incomplete. Throws for a newer one.
-    public static func read(_ value: JSON) throws -> BookTombstone? {
+    public static func read(_ value: Value) throws -> BookTombstone? {
         try SyncSchema.read(value, SyncSchema.tombstone, version: 1).map { BookTombstone(bookID: $0.string("bookId") ?? "", deletedAt: $0.string("deletedAt") ?? "") }
     }
     public func encoded() throws -> [UInt8] {

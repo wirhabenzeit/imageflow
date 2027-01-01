@@ -2,10 +2,9 @@ import Foundation
 import ImageFlowAgents
 import ImageFlowAgentTools
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
@@ -75,7 +74,7 @@ final class WindowForAgents: AgentWindow {
             let found = report.problems.map { problem in
                 AgentDiagnostic(code: "typescript-error", stage: .template, severity: .error, message: problem.message,
                                 location: problem.path.map { AgentDiagnostic.Location(path: $0, line: problem.line.map(Double.init), column: problem.column.map(Double.init)) },
-                                details: ["typescriptCode": AgentValue(.number(Double(problem.code)))])
+                                details: ["typescriptCode": .number(Double(problem.code))])
             }
             return AgentTypes(found, total: report.total, files: AgentTypes.sources(of: await document?.session.current.snapshot, with: files.keys))
         case .failure(let failure): return .failed(failure.code, failure.localizedDescription)

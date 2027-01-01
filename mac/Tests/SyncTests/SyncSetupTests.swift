@@ -4,7 +4,6 @@ import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowSync
 @testable import ImageFlowSyncCloudKit
-@testable import ImageFlowSyncConnection
 @testable import ImageFlowSyncSchedule
 @testable import ImageFlowSyncSetup
 

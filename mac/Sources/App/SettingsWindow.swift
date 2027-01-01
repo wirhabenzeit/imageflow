@@ -4,7 +4,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
-import ImageFlowSyncConnection
+import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI

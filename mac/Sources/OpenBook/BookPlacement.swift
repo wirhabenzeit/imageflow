@@ -182,7 +182,7 @@ extension BookEditing {
         return PlannedPlacement(destination: destination, revision: snapshot.revision,
                                 label: other.map { title(source) + " and " + $0 + " swapped" } ?? title(source) + " moved to " + (there.label ?? target.id),
                                 expected: expected, sourceExpected: sourceExpected,
-                                operations: [.drag(from: ExactString(box), of: from, page: side, to: ExactString(target.id), isSet: isSet, of: destination.sheet, page: page)])
+                                operations: [.dragContent(BoxPlace(ExactString(box), of: from, page: side), to: DropPlace(BoxPlace(ExactString(target.id), of: destination.sheet, page: page), isSet: isSet))])
     }
 
     /// Carries out what was planned, as one step of Undo. False if it was refused, which the user has been told: the spread is gone, or something that the placement is about has

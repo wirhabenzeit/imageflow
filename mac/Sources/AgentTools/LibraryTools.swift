@@ -58,7 +58,7 @@ public struct LibraryTools: Sendable {
         if let path = asked.path, !path.isEmpty { return try Self.file(path, of: found.template, found.files) }
         let own = try book.map(Self.template)
         return ReadLibraryTemplateResult(template: Self.version(found.template), files: Self.compare(found.files, with: own), changelog: found.files["CHANGELOG.md"] == nil ? nil : "CHANGELOG.md",
-                                         more: own == nil ? [:] : ["compared": AgentValue(.text("template/ of the book"))])
+                                         more: own == nil ? [:] : ["compared": .text("template/ of the book")])
     }
 
     private static func file(_ path: String, of template: LibraryTemplate, _ files: [String: Data]) throws -> ReadLibraryTemplateResult {
@@ -155,7 +155,7 @@ public struct LibraryTools: Sendable {
             return conflict == nil && !Task.isCancelled
         }
         if case .failed(let problem) = result.status {
-            let details: AgentMap<AgentValue> = problem.details.isEmpty ? [:] : ["details": AgentValue(.list(problem.details.map { .text(ExactString($0)) }))]
+            let details: AgentMap<Value> = problem.details.isEmpty ? [:] : ["details": .list(problem.details.map { .string($0) })]
             // One without an ID did not load.
             throw AgentFailure(result.id == nil ? "TEMPLATE_INVALID" : "LIBRARY_SAVE_FAILED", problem.message, details)
         }

@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 /// What lies between two states of a book, for whoever shows the first and is to show the second.
 public struct BookDifference: Sendable {

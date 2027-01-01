@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowMacViews
 import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowUI
 import SwiftUI
 

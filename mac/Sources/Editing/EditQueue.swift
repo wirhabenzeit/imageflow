@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 import Synchronization
 
 /// The one way to edit an open book: whoever wants a change, page or panel, asks here.
@@ -205,9 +204,9 @@ public final class EditQueue: Sendable {
     }
 
     /// What New Spread adds behind this one, in the book after the edits submitted so far. nil if nothing fits there, or the spread is gone.
-    public func newSpread(behind spread: ExactString) async throws -> EditOperation? {
+    public func newSpread(behind spread: String) async throws -> EditOperation? {
         await editsSubmitted()
-        return try await rules.loaded(session.current.snapshot).newSpread(behind: spread).map(EditOperation.init)
+        return try await rules.loaded(session.current.snapshot).newSpread(behind: ExactString(spread)).map(EditOperation.init)
     }
 
     /// What an empty book can start with; nil if it has spreads.
@@ -221,9 +220,9 @@ public final class EditQueue: Sendable {
     }
 
     /// What a layout change set aside on a sheet, and of which book that is; nil if the sheet is gone.
-    public func keptContent(of sheet: ExactString) async throws -> (content: KeptContent, revision: BookRevision)? {
+    public func keptContent(of sheet: String) async throws -> (content: KeptContent, revision: BookRevision)? {
         let now = await session.current.snapshot
-        return try await rules.loaded(now).keptContent(of: sheet).map { ($0, now.revision) }
+        return try await rules.loaded(now).keptContent(of: ExactString(sheet)).map { ($0, now.revision) }
     }
 
     /// The book as it is now, with what the template declares, for what a panel shows of it.

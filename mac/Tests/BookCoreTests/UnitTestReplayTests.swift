@@ -1,8 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// What the unit tests of the TypeScript rules asked of them, with the answers they checked. The rules went from `src/` with #873, these cases were recorded from their
-/// last run: every batch and merge of those tests, in Fixtures/unit-tests under the name of the test file. docs/development/rule-coverage.md says what became of each file.
+/// What unit tests asked of the rules, with the answers: every batch and merge, in Fixtures/unit-tests under the name of the test file that they were recorded from with #873. docs/development/rule-coverage.md says what became of each file.
 final class UnitTestReplayTests: XCTestCase {
     private static let folder = "unit-tests/"
     private func names(_ kind: String) throws -> [String] {
@@ -64,7 +63,7 @@ final class UnitTestReplayTests: XCTestCase {
         get throws { try Golden.named(Self.folder + "merges/sync-merge").cases.filter { ($0.string("name") ?? "").hasPrefix("the choice in a conflict over a placeholder is asked for once, and applied") } }
     }
 
-    /// The merges over a placeholder have an answer of their own here, and the replay takes no other: not the other winner, not another text, and not what TypeScript answered.
+    /// The merges over a placeholder are answered field by field, and the replay takes no other answer: not the other winner, and not another text.
     func testTheReplayTakesNoOtherAnswer() throws {
         let replay = try MergeReplay(Golden.named(Self.folder + "merges/sync-merge")), merges = try placeholderMerges
         XCTAssertEqual(merges.count, 3)
@@ -100,10 +99,6 @@ final class UnitTestReplayTests: XCTestCase {
                     try assertRefused("the content") { try XCTUnwrap($0.array("content")?.items[0].array).items[2] = .string(text) }
                 }
                 try assertRefused("the summary") { $0["summary"] = .string("texts/intro.md (overlapping edits)") }
-                if let old = try XCTUnwrap(merge.array("runs")?.items[index].object).object("typeScript") {
-                    XCTAssertNotNil(try problem { run in for (key, value) in old.entries { run[key] = value } })
-                    try assertRefused("no reason") { $0["why"] = nil }
-                }
                 runs += 1
             }
         }
@@ -145,7 +140,6 @@ final class UnitTestReplayTests: XCTestCase {
     private func side(_ item: JObject, _ key: String = "prefer") throws -> MergeSide { try XCTUnwrap(item.string(key).flatMap(MergeSide.init)) }
     private func strings(_ item: JObject, _ key: String) -> [String] { item.array(key)?.strings ?? [] }
 
-    /// Where Swift deliberately has something else (docs/development/native/document-core.md, "Known differences from TypeScript"), the case has `why`, and under `typeScript` what the old rules made of it.
     func testTexts() throws {
         try rules("texts", count: 76) { item in
             let choice = item.string("choose").flatMap(MergeSide.init)
@@ -156,10 +150,7 @@ final class UnitTestReplayTests: XCTestCase {
                 let parts: [(String, JSON?)] = [("field", conflict.field.map { .string($0) }), ("local", conflict.local.map(plain)), ("remote", conflict.remote.map(plain)), ("winner", .string(conflict.winner.rawValue))]
                 return .record(parts.compactMap { key, value in value.map { (key, $0) } })
             })
-            if !JSON.equal(made, item["conflicts"]) { return "the conflicts are \(shown(made)), not \(shown(item["conflicts"] ?? .null))" }
-            guard let old = item.object("typeScript") else { return item.has("why") ? "a reason without the old answer" : nil }
-            if (item.string("why") ?? "").isEmpty { return "no reason for another answer than TypeScript has" }
-            return JSON.equal(item["text"], old["text"]) && JSON.equal(item["conflicts"], old["conflicts"]) ? "the answer is that of TypeScript again" : nil
+            return JSON.equal(made, item["conflicts"]) ? nil : "the conflicts are \(shown(made)), not \(shown(item["conflicts"] ?? .null))"
         }
     }
     func testLines() throws {

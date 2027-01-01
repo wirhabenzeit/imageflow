@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { selectHandover } from '../src/update-feed';
-import type { UpdateChannel } from '../src/update-feed';
+import { selectHandover } from '../scripts/update-feed';
+import type { UpdateChannel } from '../scripts/update-feed';
 
 // The last Electron releases hand over to the native app (docs/development/native-release.md, The macOS cut-off).
 const { release: template } = JSON.parse(await readFile('tests/native-update-feed.json', 'utf8'));

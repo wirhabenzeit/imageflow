@@ -24,7 +24,7 @@ extension CommandRun {
             guard let id = value.string, !id.isEmpty else { return }
             guard let reference = book.files.value.record?[ExactString(id)] else { throw CommandError("SOURCE_NOT_FOUND", "Unknown file source " + id + ".") }
             // Of a linked file the book has only the name.
-            let path = (reference.text?.text ?? SourceLocator.name(reference.record?["linked"]?.record?.object["name"]) ?? "").lowercased()
+            let path = (reference.text?.text ?? SourceLocator.name(reference.record?["linked"]?.record?["name"]) ?? "").lowercased()
             if !accepted.contains(where: path.ends) { throw CommandError("INVALID_PARAMETER_VALUE", "File " + id + " has an unsupported extension for " + name + ".") }
         default: if !parameter.accepts(value) { throw reject() }
         }

@@ -21,7 +21,7 @@ extension BookWindowController {
             guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
             self.hasSelectedSinceEdit = false
             guard let spread = self.editorBridge.selectedSpread else { return }
-            if operations?.contains(where: { $0.isAbout(ExactString(spread)) }) ?? self.editorBridge.pageHasEditor { self.revealSelection() }
+            if operations?.contains(where: { $0.isAbout(spread) }) ?? self.editorBridge.pageHasEditor { self.revealSelection() }
         }
         book.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
         book.releaseTexts = { [weak self] in self?.textEditors.release() }
@@ -436,7 +436,7 @@ extension BookWindowController {
         begin { [self] in
             switch command {
             case .newSpread:
-                guard let operation = try? await editing.queue.newSpread(behind: spread) else { return editing.refuse("No layout of this book fits after this spread.") }
+                guard let operation = try? await editing.queue.newSpread(behind: id) else { return editing.refuse("No layout of this book fits after this spread.") }
                 await editing.editSheets([operation], label: "Spread added", basedOn: shown, ifStale: .apply)
             case .duplicate: await editing.editSheets([.duplicateSpread(spread)], label: "Spread duplicated", basedOn: shown, ifStale: .apply)
             case .delete: await editing.editSheets([.removeSpread(spread)], label: "Spread deleted", basedOn: shown, ifStale: .apply)

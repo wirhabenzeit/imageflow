@@ -18,7 +18,7 @@ public struct AgentClient: Equatable, Sendable {
 /// The actor runs on a queue of its own, on which the system calls the socket's source. The threads of the connections, and whoever stops it, wait for their turn on that queue.
 public actor AgentListener {
     /// Does a call. A `LinkError` it throws is the answer as it is; results with `error` count as failed calls.
-    public typealias Answer = @Sendable (AgentCall, AgentClient) async throws -> AgentValue
+    public typealias Answer = @Sendable (AgentCall, AgentClient) async throws -> Value
 
     private struct Attached: Sendable {
         let id = UUID(), channel: LineChannel
@@ -182,17 +182,17 @@ public actor AgentListener {
     }
     private func fail(_ id: String, of one: Attached, _ problem: LinkError) { try? one.channel.send(LinkText.failure(id, problem)) }
 
-    private func call(_ id: String, _ name: String, _ arguments: JSON?, _ at: Int) {
+    private func call(_ id: String, _ name: String, _ arguments: Value?, _ at: Int) {
         let one = attached[at]
         if name == ServedTools.catalogCall {
-            attached[at].version = arguments?.object?.string("bridge").map { String($0.prefix(60)) }
-            let resolvesNames = arguments?.object?["formerNames"]?.bool == true
+            attached[at].version = arguments?.record?.string("bridge").map { String($0.prefix(60)) }
+            let resolvesNames = arguments?.record?["formerNames"]?.bool == true
             do { try one.channel.send(LinkText.result(id, ServedTools.catalog(contract, withFormerNames: !resolvesNames))) } catch { fail(id, of: one, .tooLarge) }
             return
         }
         let call: AgentCall
         do { call = try contract.call(name, arguments) } catch {
-            let isEmpty = arguments?.object?.isEmpty ?? true, isKnown = AgentTool(rawValue: contract.formerNames[name] ?? name) != nil
+            let isEmpty = arguments?.record?.isEmpty ?? true, isKnown = AgentTool(rawValue: contract.formerNames[name] ?? name) != nil
             let hint = notice(for: one) ?? (isEmpty && isKnown ? Self.droppedArguments : nil)
             let message = (error as? ArgumentError)?.message ?? "Invalid tool arguments."
             return fail(id, of: one, LinkError("INVALID_TOOL_ARGUMENTS", [message, hint].compactMap { $0 }.joined(separator: "\n")))
@@ -218,9 +218,9 @@ public actor AgentListener {
         attached[at].calls[id] = nil
         do { try attached[at].channel.send(reply) } catch { fail(id, of: attached[at], .tooLarge) }
     }
-    private static func reply(to id: String, _ notice: String?, _ answer: () async throws -> AgentValue) async -> [UInt8] {
+    private static func reply(to id: String, _ notice: String?, _ answer: () async throws -> Value) async -> [UInt8] {
         do {
-            let value = try await answer().value
+            let value = try await answer()
             guard var result = value.record else { throw LinkError("APP_CALL_FAILED", "ImageFlow could not complete the request.") }
             // Not beside an error.
             if let notice, result["error"] == nil {

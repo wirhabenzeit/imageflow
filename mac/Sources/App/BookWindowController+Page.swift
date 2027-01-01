@@ -98,7 +98,8 @@ extension BookWindowController {
     }
 }
 
-extension BookWindowController: EditorHost {
+/// What `EditorBridge` asks of its window.
+extension BookWindowController {
     var sidebarHasFocus: Bool { sidebar.hasFocus }
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
 
@@ -192,27 +193,40 @@ extension BookWindowController: EditorHost {
     }
 }
 
-extension BookWindowController: JobsHost {
+/// What `BookJobs` asks of its window.
+extension BookWindowController {
+    /// The user has something open on the page, or is typing or dragging there.
     var isEditingInPage: Bool { editorBridge.isEditingInPage }
+    /// The editor opens or leaves a sheet, or pictures are drawn: a check that nobody asked for waits for that.
     var isDrawing: Bool { editorBridge.pending != nil || previews.previewTask != nil || previews.renderingLayoutKey != nil }
+    /// The book is open, and is not being closed.
     var isBookOpen: Bool { editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
+    /// No version of another Mac comes into the book while it is printed.
     func holdSyncBack() async { await sync?.holdBack() }
     func showCheck(scope: String?) { check.show(scope: scope) }
+    /// An export has begun or ended.
     func exportingChanged() { sync?.lookAtWork() }
 }
 
-extension BookWindowController: CanvasHost {
+/// What `CanvasController` asks of its window.
+extension BookWindowController {
+    /// Text is being typed on the page, which takes the Space.
     var isTypingOnPage: Bool { editorBridge.pageTyping }
+    /// The canvas has another zoom: the live editor goes along, and the bars show it.
     func canvasZoomed() {
         editorBridge.placeBrowser()
         showZoom()
     }
 }
 
-extension BookWindowController: PreviewHost {
+/// What `PreviewPipeline` has its window do.
+extension BookWindowController {
+    /// Sheets have other previews, or one that is out of date: the sidebar shows it.
     func previewsChanged() { sidebar.sync() }
+    /// Whether the sidebar shows this sheet, or nearly.
     func isNearInSidebar(_ index: Int) -> Bool { sidebar.sheets.isNear(index) }
     func show(tiles: [String: CGImage], for key: String) { inspector.layoutPicker.applyImages(tiles, for: key) }
+    /// A pass or a batch of tiles has begun or ended.
     func previewWorkChanged() { jobs.checkSoon() }
 }
 

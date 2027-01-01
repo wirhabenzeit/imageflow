@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildDownloads, buildUpdateFeeds, selectUpdate } from '../src/update-feed';
-import type { PublishedRelease, UpdateRelease } from '../src/update-feed';
+import { buildDownloads, buildUpdateFeeds, selectUpdate } from '../scripts/update-feed';
+import type { PublishedRelease, UpdateRelease } from '../scripts/update-feed';
 
 const version = (value: string, options: Partial<PublishedRelease> = {}): PublishedRelease => ({
   tag_name: 'v' + value, draft: false, prerelease: value.includes('-'), published_at: '2026-11-14T00:00:00Z',

@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowPageChannel
 
 /// The Book check of the app, from what the pages that drew the book say of it. A page only says what it found (`window.imageflowRenderStatus` of src/desktop.ts): which finding that is,
 /// and what Book check says of it, is decided here, for the app's panel as for the agents' tools.
@@ -49,7 +48,7 @@ public enum PageReport {
         return ([Issue(Record(["message": .string(message), "code": .text("render-failed"), "cover": .bool(true), "where": .text("Cover")]))], [])
     }
     private static func read(_ data: Data) throws -> Record {
-        guard let record = try Value(JSONParser.parse([UInt8](data), replacingHalfCharacters: true)).record else { throw Unreadable() }
+        guard let record = try Value(parsing: [UInt8](data), replacingHalfCharacters: true).record else { throw Unreadable() }
         return record
     }
 }

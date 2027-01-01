@@ -44,7 +44,7 @@ Two findings concern the later Lightroom phase, not this one:
 | --- | --- |
 | `photoIndexSchema` in [`src/project.ts`](../../src/project.ts) | `path` is required; `linked` tells an absolute external path from a relative one in `photos/`; capture fields are "read from the photo file" |
 | `sourceEntries`, `SourceEntry`, `SourceStatus` in [`src/source-locations.ts`](../../src/source-locations.ts) | Every source is `{ path, linked }`; the status sent to the renderer carries both |
-| `portablePhotos` in [`src/book-revision.ts`](../../src/book-revision.ts) | Drops `path` when `linked` is true and hashes every other entry whole |
+| `portablePhotos` in [`src/book-revision.ts`](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/src/book-revision.ts) | Drops `path` when `linked` is true and hashes every other entry whole |
 | `portableManifests`, `projectManifests` in [`src/sync-snapshot.ts`](../../src/sync-snapshot.ts) | A linked path travels as its file name; a pull keeps this Mac's path or writes `/imageflow-unlocated/<name>` |
 | `ProjectSession` in [`desktop/project-session.ts`](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/desktop/project-session.ts) | Undo and edits keep the current `path` and `linked` of each entry |
 | `reference` in [`desktop/source-actions.ts`](https://github.com/wirhabenzeit/imageflow/blob/maintenance/1.1/desktop/source-actions.ts) | Relocating or collecting a source rewrites `path` and `linked` |

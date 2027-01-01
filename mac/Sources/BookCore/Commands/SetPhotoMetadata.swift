@@ -27,6 +27,6 @@ struct SetPhotoMetadata: BookCommand {
 extension CommandRun {
     /// Puts back the entry of one photo the book lists.
     mutating func save(photo: JObject, as id: ExactString) throws {
-        save(photos: try book.photos.setting(id, to: photo))
+        save(photos: try book.photos.setting(id, to: Record(photo)))
     }
 }

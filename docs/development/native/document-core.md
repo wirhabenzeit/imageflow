@@ -9,7 +9,7 @@ decided. The app and the modules around it use them. It imports Foundation and n
 
 | Folder | What it does |
 | --- | --- |
-| `JSON` | Reads and writes JSON as JavaScript does: key order, numbers, and strings that are equal only byte for byte (`ExactString`). |
+| `JSON` | Reads and writes JSON as JavaScript does: key order, numbers, and strings that are equal only byte for byte (`ExactString`). Everybody has it as `Value` and `Record`, which cannot change and go to any thread. `JSON`, `JObject` and `JArray`, which a parse, a command and a merge change in place, are internal to this module. |
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
@@ -17,13 +17,13 @@ decided. The app and the modules around it use them. It imports Foundation and n
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop. A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). |
 | `Merge` | The three-way merge of two versions of a book. |
-| `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
+| `YAML` | The part of the `yaml` package that merging a text's front matter needs, without any other package: an iPad app builds this module too. |
 
 It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
 Every other operation is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
 in JavaScript to learn what it declares.
 
-`Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
+`SwiftBookRules` (`Sources/Book`) puts the core behind the book store: it hands back the changed files, and the `LiveBook` with them
 (`BookChange.held`), which stays with the snapshot. What changed between two states is a `LiveChange` of their books. It is given two things from outside:
 
 - **The template's declarations in its default format**, whatever format the book chose (`DefaultFormatDeclarations`), at the start or from a
@@ -129,7 +129,7 @@ specification now**: nothing writes them again, and a test that fails on one say
 of those tests went. The rules in `src/` that the pages use (which layouts fit, what a gesture changes) are still there; a change of one of them is made in Swift too, with a test in each language.
 
 ```sh
-IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
+IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookTests|EditingTests'
 ```
 
 The tests need neither Node nor network. The fixtures hold only the sample books and made-up ones. **Never commit cases of a real book.** The folders named by
@@ -144,7 +144,9 @@ The tests need neither Node nor network. The fixtures hold only the sample books
    `run` finds and changes things only through `CommandRun`, which checks each changed sheet. What several commands of one group need goes into a file of that group, as an extension of `CommandRun`.
 2. Add its line to the list of its group (`SpreadCommands.swift`, `ValueCommands.swift`, `BoxCommands.swift` or
    `SourceCommands.swift`), in alphabetical order.
-3. Write its tests in Swift, for accepted and refused operations, Undo included. The golden cases have only the commands there were when they were written.
+3. If the app itself asks for it, give it a case in `EditOperation` (`Sources/Editing`), and its fields in `EditOperation+Record.swift`, which reads and writes the JSON that agents and the page send. What is not one of the cases, or has other fields, stays
+   as it came (`.unread`), and the rules refuse it in their own words.
+4. Write its tests in Swift, for accepted and refused operations, Undo included. The golden cases have only the commands there were when they were written.
 
 What a template declares has cases of its own, `Fixtures/template/<template>.json`: of every template
 that was in the repository and of `complete`, a made-up one, which declares everything there is. `TemplateTests` reads each into the model

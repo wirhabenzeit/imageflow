@@ -202,7 +202,7 @@ extension DuplicatedBook.Original {
 extension BookEditing {
     @discardableResult
     func retitle(_ title: String) async -> Bool {
-        await edit([EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))], basedOn: nil, ifStale: .apply)
+        await edit([.setTitle(ExactString(title))], basedOn: nil, ifStale: .apply)
     }
 }
 
