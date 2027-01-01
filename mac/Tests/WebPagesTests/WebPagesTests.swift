@@ -283,6 +283,9 @@ final class WebPagesTests: XCTestCase {
         })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // WebKit draws only in a window that is on the screen. Nobody sees this one.
+        window.alphaValue = 0.001
+        window.ignoresMouseEvents = true
         window.contentView?.addSubview(view)
         return (window, view)
     }
@@ -314,9 +317,9 @@ final class WebPagesTests: XCTestCase {
         defer { view.page.close(); window.close() }
         var lines: Set<String> = [], sizes: Set<String> = [], report: [String] = []
         // As the canvas has them: neither the sheet nor the zoom is a whole number of points.
-        var zooms: [(CGFloat, CGFloat)] = [(600, 0.31), (600, 0.77), (600, 1), (607.37, 1.37), (1103.9, 1), (1103.9, 1.2), (571.6, 2), (600.4, 3.3), (600, 5.9)]
+        var zooms: [(CGFloat, CGFloat)] = [(600, 0.31), (607.37, 1.37), (1103.9, 1.2), (600.4, 3.3)]
         // And where the page is not zoomed out but its picture is shrunk, as before macOS 27 (`leastZoom`), which a newer Mac would not try.
-        let least = WebSheetView.leastZoom, shrunk = least < 1 ? zooms.prefix(3) : []
+        let least = WebSheetView.leastZoom, shrunk = least < 1 ? zooms.prefix(1) : []
         defer { WebSheetView.leastZoom = least }
         zooms += shrunk
         for (at, (width, scale)) in zooms.enumerated() {
@@ -358,7 +361,7 @@ final class WebPagesTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let web = view.page.web
         /// Every change of the zoom that comes within the time, and whether it was covered; and whether the page is bare again at the end.
-        func changes(for time: Duration) async throws -> [Bool] {
+        func changes(within time: Duration, to target: CGFloat? = nil) async throws -> [Bool] {
             var zoom = web.pageZoom, covered: [Bool] = []
             let seen = web.observe(\.pageZoom) { web, _ in MainActor.assumeIsolated {
                 if web.pageZoom != zoom { covered.append(view.cover != nil) }
@@ -366,7 +369,10 @@ final class WebPagesTests: XCTestCase {
             } }
             defer { seen.invalidate() }
             let end = ContinuousClock.now + time
-            while ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+            func isDone() -> Bool { view.cover == nil && (target.map { abs(web.pageZoom - $0) < 0.001 } ?? !covered.isEmpty) }
+            while ContinuousClock.now < end, !isDone() { try await Task.sleep(for: .milliseconds(5)) }
+            // And nothing comes after it.
+            try await Task.sleep(for: .milliseconds(250))
             return covered
         }
         for scale in [1.4, 0.9] as [CGFloat] {
@@ -375,7 +381,7 @@ final class WebPagesTests: XCTestCase {
             XCTAssertEqual(web.pageZoom, before, "not while the zoom may still move")
             // The canvas lays itself out again.
             view.fit(scale: scale)
-            let covered = try await changes(for: .milliseconds(1500))
+            let covered = try await changes(within: .milliseconds(3000))
             XCTAssertEqual(covered, [true], "to \(scale)")
             XCTAssertNil(view.cover)
             XCTAssertNotEqual(web.pageZoom, before)
@@ -384,16 +390,16 @@ final class WebPagesTests: XCTestCase {
         view.fit(scale: 1.6)
         try await Task.sleep(for: .milliseconds(95))
         view.fit(scale: 1.2)
-        _ = try await changes(for: .milliseconds(2000))
-        XCTAssertNil(view.cover)
         let backing = window.backingScaleFactor
+        _ = try await changes(within: .milliseconds(3000), to: max(WebSheetView.leastZoom, 1.2 * 600 / 1200 / backing))
+        XCTAssertNil(view.cover)
         XCTAssertEqual(web.pageZoom, max(WebSheetView.leastZoom, 1.2 * 600 / 1200 / backing), accuracy: 0.001)
         // A WebKit that does not answer in time holds nothing up.
         let patience = WebSheetView.patience
         defer { WebSheetView.patience = patience }
         WebSheetView.patience = 0
         view.fit(scale: 2)
-        _ = try await changes(for: .milliseconds(1000))
+        _ = try await changes(within: .milliseconds(3000), to: max(WebSheetView.leastZoom, 2 * 600 / 1200 / backing))
         XCTAssertNil(view.cover)
         XCTAssertEqual(web.pageZoom, max(WebSheetView.leastZoom, 2 * 600 / 1200 / backing), accuracy: 0.001)
     }

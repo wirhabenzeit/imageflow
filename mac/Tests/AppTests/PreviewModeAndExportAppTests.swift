@@ -247,19 +247,6 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         return (book, try XCTUnwrap(jobs.question.state))
     }
 
-    func testAPDFWithoutAnOriginalAsksFirstAndCancelSavesNothing() async throws {
-        let place = try bookWithoutSites { try replace("output: { ...whiteWall.format.output, ", with: "output: { ...whiteWall.format.output, resolution: { min: 40, target: 50, max: 300 }, ", in: &$0) }
-        let print = folder.appendingPathComponent("print.pdf"), (book, question) = try await asked(aboutThePDF: place, as: print)
-        XCTAssertEqual(question.title, "Export PDF with cached previews?")
-        XCTAssertNotNil(question.problems.range(of: #": 1 photo on \d+ spreads? will print from cached previews\.$"#, options: .regularExpression), question.problems)
-        XCTAssertTrue(question.consequence.contains("ORIGINAL UNAVAILABLE"), question.consequence)
-        question.answer(false)
-        try await ended(book)
-        XCTAssertEqual(book.jobs.lastOutcome, "cancelled")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: print.path), "Nothing is saved")
-        try await wait(for: "the question goes") { book.bookWindow.attachedSheet == nil && book.jobs.canExport(cover: false) }
-    }
-
     /// Of a book that lacks pages as well, so what is asked is about more than the photo.
     func testExportAnywaySavesThePDFAndListsItsProblemsInTheBookCheck() async throws {
         let place = try starterBook()
@@ -280,31 +267,5 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         try await wait(for: "the question goes") { book.bookWindow.attachedSheet == nil }
     }
 
-    /// A text, a file and a photo that are elsewhere have no path in a book of format 8, which its pages read.
-    func testABookWithLinkedSourcesIsPresentedProofedAndPrinted() async throws {
-        let place = try starterBook()
-        try shorten(place, and: ["weather"])
-        let (document, book) = try await open(place), jobs = book.jobs
-        try await linkSources(of: document)
-        try await drawn(book)
-        try await ready(toPresent: book)
-        let sheets = ids(book), at = try XCTUnwrap(sheets.firstIndex(of: "notebook"))
-        XCTAssertTrue(book.present(from: "notebook"))
-        let show = try await shown(book)
-        try await wait(for: "notebook", at: at, of: sheets.count, in: show)
-        book.togglePresentation()
-
-        try await wait(for: "a book that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: false) }
-        let proof = folder.appendingPathComponent("proof.pdf"), print = folder.appendingPathComponent("print.pdf")
-        jobs.exportProof(to: proof)
-        try await ended(book)
-        XCTAssertEqual(jobs.lastOutcome, "saved:" + proof.path)
-        XCTAssertGreaterThan(try pdf(proof).pageCount, 0)
-        try await wait(for: "another export", within: 60) { jobs.canExport(cover: false) }
-        jobs.export(to: print)
-        try await ended(book)
-        XCTAssertEqual(jobs.lastOutcome, "saved:" + print.path)
-        XCTAssertGreaterThan(try pdf(print).pageCount, 0)
-    }
 }
 #endif

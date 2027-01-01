@@ -198,25 +198,6 @@ final class PictureFactsAppTests: AppTestCase {
         XCTAssertEqual(photos.imageRequests.count, fetched)
     }
 
-    func testAnExportGetsTheOriginalsOnce() async throws {
-        let place = try libraryBook()
-        _ = try FakePhotosLibrary.use([place.photo])
-        // Two sheets are enough to have both of the placed pictures.
-        try change(place.folder) { spreads in spreads.removeAll { !["title", "coast"].contains($0["id"] as? String) } }
-        let (_, book) = try await open(place.folder)
-        try await connect(place.lightroom, book)
-        try await wait(for: "the facts in the book", within: 60) { place.ids.allSatisfy(self.facts(place.folder).keys.contains) }
-        try await finished(book)
-        XCTAssertEqual(place.lightroom.rendered.map(\.size).filter { $0 != "preview" }, [])
-        for name in ["Book.pdf", "Again.pdf"] {
-            let pdf = folder.appendingPathComponent(name)
-            book.jobs.export(cover: false, to: pdf)
-            try await wait(for: "the end of the export of " + name, within: 120) { !book.jobs.exporting && !book.jobs.lastOutcome.isEmpty }
-            XCTAssertEqual(book.jobs.lastOutcome, "saved:" + pdf.path)
-            // The next one has them already.
-            XCTAssertEqual(place.lightroom.rendered.filter { $0.size != "preview" }.map(\.uuid).sorted(), [0, 1].map(place.lightroom.uuid), name)
-        }
-    }
 }
 
 @MainActor

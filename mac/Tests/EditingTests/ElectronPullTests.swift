@@ -244,7 +244,8 @@ final class ElectronPullTests: XCTestCase {
     /// At each step of finishing it, the next opening ends where Electron would have ended from the start. Meanwhile the record says that the pull goes on, or that it has ended.
     private func cutOff(_ name: String) async throws {
         let one = try fixtures.named(name)
-        for count in 0... {
+        // Every third step, or all of them in the nightly run.
+        for count in stride(from: 0, to: Int.max, by: Self.isFullRun ? 1 : 3) {
             let mac = try mac(one), stop = Stop(after: count)
             var thrown: Error?
             do { _ = try PullRun.resume(mac.folder.path, mac.locations, holding: mac.lock(), reader: StagedSnapshots(), probe: stop.pass) } catch { thrown = error }

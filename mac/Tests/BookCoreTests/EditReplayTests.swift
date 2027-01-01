@@ -4,14 +4,14 @@ import XCTest
 /// Every batch, Undo and Redo of the edit goldens on an open book, with the answers and the bytes of the TypeScript rules.
 final class EditReplayTests: XCTestCase {
     /// The first case of each kind: one that the generator makes in a way of its own, a step with an operation that is refused with
-    /// another code or writes other files, and on each book one with each operation that does something.
+    /// another code or writes other files. The nightly run replays every case on every book.
     private func sample(_ book: BookGoldens, _ sample: inout CaseSample) -> [(file: Golden, cases: [JSON])] {
         book.files.map { file in
             (file, sample.of(file) { item in
                 ["\(file.name) \(CaseSample.family(item))"] + (item.array("steps")?.items ?? []).compactMap(\.object).flatMap { step -> [String] in
                     let outcome = step.string("refused") ?? ["project", "photos", "cover", "reflow", "renumbered"].filter { step.has($0) }.joined(separator: "+")
                     let names = step.string("do").map { [$0] } ?? (step.array("do")?.items ?? []).map { $0.object?.string("op") ?? "none" }
-                    return names.map { "\($0): \(outcome)" } + (step.has("refused") ? [] : names.map { "\($0) on \(book.book)" })
+                    return names.map { "\($0): \(outcome)" }
                 }
             })
         }

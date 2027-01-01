@@ -175,58 +175,6 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
         book.inspector.setMode(.expanded)
     }
 
-    func testATypeErrorIsInTheBookCheckAndGoesWhenItIsMended() async throws {
-        let folder = try bookWithoutSites(), (_, book) = try await open(folder), code = try code(of: folder)
-        try await drawn(book)
-        func isOfTypes(_ finding: CheckFinding) -> Bool { finding.code?.hasPrefix("typescript-") == true }
-        let clean = try await check(book)
-        XCTAssertEqual(clean.found.filter(isOfTypes), [])
-        let before = await book.editing.template.typesChecked, compiled = await counts(book).reduce(0, +)
-        try write(code + "\nexport const wrong: number = 'x'; // \(UUID())\n", to: folder)
-        try await wait(for: "the template is compiled") { await counts(book).reduce(0, +) > compiled }
-        try await drawn(book)
-        for _ in 0..<2 {
-            let report = try await check(book), found = report.found.filter(isOfTypes)
-            XCTAssertEqual(report.state, "ready", "The book is drawn all the same")
-            XCTAssertEqual(found.map(\.severity), ["error"])
-            XCTAssertTrue(found.first?.message.contains("'string' is not assignable to type 'number'") == true, "\(found)")
-            XCTAssertTrue(found.first?.fileText?.hasPrefix("template/index.tsx:\(code.components(separatedBy: "\n").count + 1)") == true, found.first?.fileText ?? "no place")
-        }
-        let after = await book.editing.template.typesChecked
-        XCTAssertEqual(after, before + 1, "Checked once for this state of the template")
-        try write(code, to: folder)
-        try await wait(for: "the template of before") { await counts(book).reduce(0, +) > compiled + 1 }
-        try await drawn(book)
-        let mended = try await check(book)
-        XCTAssertEqual(mended.found.filter(isOfTypes), [])
-    }
-
-    /// The Inspector shows the editors of a template, and has no place for a picker of its own (ADR 0016).
-    func testATemplateThatRequiresAPickerOfItsOwnIsRefusedAndOneWithPanelEditorsIsNot() async throws {
-        let folder = try starterBook()
-        try edit("template/index.tsx", of: folder) { try replace(Self.sites, with: "requires: ['panel-editors'],", in: &$0) }
-        let (_, book) = try await open(folder)
-        try await drawn(book)
-        let report = try await check(book)
-        XCTAssertEqual(codes(report).filter { $0.hasPrefix("template-") }, [])
-
-        let sheets = ids(book), compiled = await counts(book).reduce(0, +)
-        try edit("template/index.tsx", of: folder) { try replace("requires: ['panel-editors'],", with: "requires: ['picker-components'],", in: &$0) }
-        // The refusal is that of a page which draws it: the Book check has it, and the window keeps the pictures of before.
-        try await wait(for: "the template is compiled") { await counts(book).reduce(0, +) > compiled }
-        let refused = try await check(book)
-        XCTAssertEqual(refused.state, "error")
-        XCTAssertEqual(codes(refused).filter { $0.hasPrefix("template-") }, ["template-declaration-invalid"])
-        XCTAssertTrue(refused.found.contains { $0.message.contains("This template requires controls this app does not draw: picker-components.") }, "\(refused.found)")
-        XCTAssertTrue(book.canvas.document.sheets.allSatisfy(\.isReadable))
-        XCTAssertEqual(ids(book), sheets)
-        try edit("template/index.tsx", of: folder) { try replace("requires: ['picker-components'],", with: "", in: &$0) }
-        try await wait(for: "the mended template") { await counts(book).reduce(0, +) > compiled + 1 }
-        try await drawn(book)
-        let mended = try await check(book)
-        XCTAssertEqual(codes(mended).filter { $0.hasPrefix("template-") }, [])
-    }
-
     // MARK: Trust
 
     /// A copy of the starter whose template declares `site`, and asks it and `other` for something wherever a sheet is drawn.

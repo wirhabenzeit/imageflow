@@ -18,6 +18,9 @@ final class SidebarTests: XCTestCase {
         window.isReleasedWhenClosed = false
         sidebar = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
         window.contentView = sidebar
+        // macOS draws only a window that is on the screen. Nobody sees this one.
+        window.alphaValue = 0.001
+        window.ignoresMouseEvents = true
         window.orderBack(nil)
         sidebar.model.groupActions = { _ in .init() }
         // As the window does.

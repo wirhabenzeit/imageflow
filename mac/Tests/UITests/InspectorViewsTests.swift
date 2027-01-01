@@ -40,8 +40,9 @@ final class InspectorViewsTests: XCTestCase {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
-        // Behind the windows of whoever works at the Mac.
-        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
+        // On the screen, and not to be seen by whoever works at the Mac.
+        window.alphaValue = 0.001
+        window.ignoresMouseEvents = true
         window.orderBack(nil)
         settle()
         return host

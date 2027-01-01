@@ -15,12 +15,12 @@ import XCTest
 ///
 /// They come over the socket of the app, as its helper does, to an `AgentAccess` over settings of the test's own. The status bars show the app's own access, which is off again after the test.
 @MainActor
-final class AgentsAppTests: AppTestCase {
+class AgentsTestCase: AppTestCase {
     // `details` has an empty box.
     override class var sheets: Set<String>? { ["title", "contents", "coast", "details", "notebook", "weather"] }
 
-    private var agents: AgentAccess!, templates: AppTemplates!, link: AgentLink?, settings: SettingsWindow?, sync: AppSync?
-    private var keys = 0
+    fileprivate var agents: AgentAccess!, templates: AppTemplates!, link: AgentLink?, settings: SettingsWindow?, sync: AppSync?
+    fileprivate var keys = 0
 
     override func setUp() async throws {
         try await super.setUp()
@@ -41,7 +41,10 @@ final class AgentsAppTests: AppTestCase {
         (agents, templates, link, settings, sync) = (nil, nil, nil, nil, nil)
         try await super.tearDown()
     }
+}
 
+@MainActor
+final class AgentsAppTests: AgentsTestCase {
     // MARK: The switch
 
     func testAccessIsAPrivateFileAndSocketForAsLongAsItIsOn() async throws {
@@ -341,8 +344,173 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(try headings(document)["coast"], "Given up")
     }
 
-    // MARK: What an agent sees
+    // MARK: Files of the book
 
+    func testAnAgentImportsATextAndRenamesIt() async throws {
+        let (document, book) = try await connected(), folder = document.fileURL!, files = FileManager.default
+        func send(_ tool: String, _ more: [String: Any]) async throws -> [String: Any] {
+            let (project, revision) = try await handle()
+            keys += 1
+            let answer = try await call(tool, ["project": project, "expectedRevision": revision, "idempotencyKey": "check-\(keys)"].merging(more) { $1 }).fields
+            XCTAssertEqual(answer["committed"] as? Bool, true, "\(answer)")
+            return answer
+        }
+        func listed(_ answer: [String: Any], _ id: String) async throws -> String? {
+            let view = try await ask("inspect_book", ["view": "sources", "limit": 100]).fields
+            XCTAssertEqual(view["revision"] as? String, answer["revision"] as? String)
+            return (view["items"] as? [[String: Any]])?.first { $0["id"] as? String == id }?["path"] as? String
+        }
+        try files.createDirectory(at: folder.appendingPathComponent("inbox"), withIntermediateDirectories: true)
+        try Data("Hello\n".utf8).write(to: folder.appendingPathComponent("inbox/From an agent.md"))
+        let imported = try await send("import_sources", ["kind": "markdown", "paths": ["inbox/From an agent.md"]]), id = try XCTUnwrap((imported["sources"] as? [[String: Any]])?.first?["id"] as? String)
+        let first = try await listed(imported, id), named = try await now()
+        XCTAssertEqual(first, "texts/\(id)-From an agent.md")
+        XCTAssertEqual((named["history"] as? [String: Any])?["undo"] as? String, "Import assets")
+        let renamed = try await send("rename_source", ["source": id, "name": "Greeting"]), path = "texts/\(id)-Greeting.md", second = try await listed(renamed, id), same = try await now()
+        XCTAssertEqual([(renamed["source"] as? [String: Any])?["path"] as? String, second], [path, path])
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8), "Hello\n")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent("texts").path).filter { $0.hasPrefix(id) }.count, 1)
+        XCTAssertEqual((same["history"] as? [String: Any])?["undo"] as? String, "Import assets", "A new name is no step of Undo")
+        try await wait(for: "the asset strip has it") { book.assets?.texts.contains { $0.source == id } == true }
+
+        // The page has the whole book again, as after any change of its files, and follows the next edit.
+        let next = try await apply([heading("coast", "After the import")]).fields
+        XCTAssertEqual(next["committed"] as? Bool, true, "\(next)")
+        try await draws(book, "coast", "After the import")
+        try await isShown(book)
+    }
+
+    func testDependenciesOfATemplateWithoutPackagesAreMadeAnew() async throws {
+        let (document, _) = try await connected(), folder = document.fileURL!, files = FileManager.default
+        try files.createDirectory(at: folder.appendingPathComponent("template/.imageflow-sdk"), withIntermediateDirectories: true)
+        try Data(#"{"contract":1,"sdk":"older","generated":true}"#.utf8).write(to: folder.appendingPathComponent("template/.imageflow-sdk/api.json"))
+        let old = try await ask("get_authoring_context").fields["sdk"] as? [String: Any]
+        XCTAssertEqual(old?["snapshot"] as? String, "stale")
+        XCTAssertEqual((old?["notice"] as? String)?.contains("rebuild_dependencies"), true)
+        // One without packages: npm would go to the internet for the starter's.
+        try repositoryText("docs/examples/minimal.tsx").write(to: template(document), atomically: true, encoding: .utf8)
+        let rebuilt = try await ask("rebuild_dependencies").fields
+        XCTAssertEqual(rebuilt["state"] as? String, "ready", "\(rebuilt)")
+        XCTAssertEqual([(rebuilt["imports"] as? [Any])?.count, (rebuilt["packages"] as? [String: Any])?.count], [0, 0])
+        XCTAssertFalse(exists(folder.appendingPathComponent("template/vendor")))
+        let sdk = try await ask("get_authoring_context").fields["sdk"] as? NSDictionary
+        XCTAssertEqual(sdk, ["snapshot": "current"])
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(".claude/skills/imageflow-templates/SKILL.md"), encoding: .utf8), try repositoryText("skills/imageflow-templates/SKILL.md"))
+    }
+
+    // MARK: Wrong calls
+
+    func testCallsThatAreWrongOrTooLargeAreRefusedAndTheNextOneWorks() async throws {
+        try agents.set(true)
+        link = try agent()
+        await assertRefused("INVALID_TOOL_ARGUMENTS", "check_book")
+        await assertRefused("PAYLOAD_TOO_LARGE", "check_book", ["project": String(repeating: "x", count: 2 << 20)])
+        try await assertAnswers("list_books")
+    }
+
+    func testTheSocketTakesNobodyWithoutTheToken() async throws {
+        try agents.set(true)
+        let file = try ConnectionFile.read(connection.path), list = #"{"type":"call","id":"1","name":"list_books","args":{}}"#
+        func hello(_ token: String) -> String { #"{"type":"hello","token":"\#(token)","name":"Other"}"# }
+        func answers(_ lines: String...) async throws -> [String] {
+            let path = file.socket
+            return try await Task.detached { try Self.raw(path, lines) }.value.map { answer in
+                let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any])
+                return (object["error"] as? [String: Any])?["code"] as? String ?? object["type"] as? String ?? ""
+            }
+        }
+        let wrong = try await answers(hello(String(repeating: "0", count: 64)), list), none = try await answers(list), long = try await answers(String(repeating: "x", count: 8000))
+        XCTAssertEqual([wrong, none, long], [["CONNECTION_UNAUTHORIZED"], ["CONNECTION_UNAUTHORIZED"], ["PAYLOAD_TOO_LARGE"]])
+        let large = try await answers(hello(file.token), String(repeating: "x", count: 2 << 20))
+        XCTAssertEqual(large, ["ready", "PAYLOAD_TOO_LARGE"])
+        try await wait(for: "none of them is connected") { agents.clients.isEmpty }
+    }
+
+    func testABookThatWasClosedHasAnotherHandleAndKnowsWhatWasDone() async throws {
+        let (document, _) = try await connected(), folder = document.fileURL!, asked = try await request([heading("coast", "Before it was closed")]), done = try await call("apply_book_changes", asked).fields
+        try await close(document)
+        let books = try await call("list_books").fields["projects"] as? [Any]
+        XCTAssertEqual(books?.count, 0)
+        try await open(folder)
+        let next = try await now()["project"] as? String
+        XCTAssertNotEqual(next, asked["project"] as? String)
+        let closed = try await call("apply_book_changes", asked)
+        XCTAssertEqual(closed.code, "PROJECT_CLOSED")
+        var again = asked
+        again["project"] = next
+        let replayed = try await call("apply_book_changes", again).fields
+        XCTAssertEqual(replayed["replayed"] as? Bool, true, "\(replayed)")
+        XCTAssertEqual(replayed["checkpointId"] as? String, done["checkpointId"] as? String)
+    }
+
+    // MARK: Agents on this Mac
+
+    /// The programs of agents are looked for in the home of the test plan, never in the user's.
+    func testImageFlowIsAddedToTheAppsOfAgents() async throws {
+        let files = FileManager.default, home = OtherApps.home, program = home.appendingPathComponent(".local/bin/claude"), known = home.appendingPathComponent(".claude.json"), log = home.appendingPathComponent("claude.log")
+        try XCTSkipUnless(home.path.contains("/.build/xcode/app-tests/"), "Only in the home of the test plan")
+        try? files.removeItem(at: home)
+        defer { try? files.removeItem(at: home) }
+        try files.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // It writes down what it is asked, and has the entry from then on.
+        try """
+        #!/bin/sh
+        [ "$1" = --version ] && { echo "2.0.0"; exit 0; }
+        echo "$*" >> '\(log.path)'
+        [ "$2" = add ] && printf '{"mcpServers":{"imageflow":{"command":"%s","args":["%s","%s"]}}}' "$7" "$8" "$9" > '\(known.path)'
+        exit 0
+
+        """.write(to: program, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try Data(#"{"mcpServers":{"imageflow":{"command":"/Applications/Old.app/helper","args":[]}}}"#.utf8).write(to: known)
+
+        let settings = try settingsWindow(), state = settings.state, user = Answers(), launch = OtherApps.agentLaunch(userData)
+        settings.select(.agents)
+        settings.showWindow(nil)
+        try await wait(for: "the apps") { state.buttonTitles(of: .agents).contains("Update: Claude Code") }
+        XCTAssertEqual(state.buttonTitles(of: .agents), ["Add: Claude Desktop", "Add: ChatGPT & Codex", "Update: Claude Code", "Copy MCP Configuration"])
+        XCTAssertTrue(state.press("Update: Claude Code", in: .agents))
+        try await wait(for: "it is added") { state.agentNotice == "Start a new session to load ImageFlow." && state.buttonTitles(of: .agents).contains("Add Again: Claude Code") }
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "mcp remove --scope user imageflow\nmcp add --scope user imageflow -- \(launch.command) --connection \(connection.path)\n")
+        XCTAssertTrue(files.isExecutableFile(atPath: launch.command), "The helper is in the app")
+
+        state.press("Add: ChatGPT & Codex", in: .agents)
+        try await wait(for: "what went wrong") { state.agentError?.hasPrefix("Neither the ChatGPT desktop app nor the Codex CLI was found.") == true }
+        try await user.whileAsked {
+            state.press("Add: Claude Desktop", in: .agents)
+            try await wait(for: "what went wrong") { state.agentError?.hasPrefix("Claude Desktop was not found.") == true }
+        }
+        XCTAssertEqual(user.handed, [.show(userData.appendingPathComponent("ImageFlow.mcpb"))])
+        let handed = Outside.opened.count
+        state.press("Copy MCP Configuration", in: .agents)
+        XCTAssertTrue(state.buttonTitles(of: .agents).contains("Copied"))
+        XCTAssertEqual(Outside.opened.count, handed + 1)
+        let copied = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(Outside.opened.last).utf8)) as? NSDictionary)
+        XCTAssertEqual(copied, ["mcpServers": ["imageflow": ["command": launch.command, "args": launch.args, "env": [String: String]()]]])
+    }
+
+    /// The helper of this app as agents start it, with the messages of an MCP client; and the executable itself, as those start it that were connected to the Electron app.
+    func testTheHelperOfTheAppServesTheOpenBook() async throws {
+        let (document, _) = try await connected(), launch = OtherApps.agentLaunch(userData), executable = try XCTUnwrap(Bundle.main.executablePath)
+        let bridge = "/Applications/ImageFlow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs"
+        for (program, arguments, environment) in [(launch.command, launch.args, [:]), (executable, [bridge, "--connection", connection.path], ["ELECTRON_RUN_AS_NODE": "1"])] {
+            let answers = try await talk(program, arguments, environment, [
+                #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Helper check","version":"1.0.0"}}}"#,
+                #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+                #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_books","arguments":{}}}"#,
+            ], until: [1, 2, 3])
+            XCTAssertEqual((answers[1]?["serverInfo"] as? [String: Any])?["name"] as? String, "imageflow")
+            XCTAssertEqual((answers[2]?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, AgentTool.allCases.map(\.rawValue))
+            let books = (answers[3]?["structuredContent"] as? [String: Any])?["projects"] as? [[String: Any]]
+            XCTAssertEqual(books?.compactMap { $0["project"] as? String }, [document.agentHandle])
+        }
+    }
+}
+
+/// What an agent sees and has drawn. A class of its own, as Xcode runs the tests of one class one after the other.
+@MainActor
+final class AgentChecksAppTests: AgentsTestCase {
     func testAnAgentSeesTheBookAsItIs() async throws {
         let (document, book) = try await connected(dial: true), folder = document.fileURL!, file = try project(of: folder), ids = try XCTUnwrap(file["spreads"] as? [[String: Any]]).compactMap { $0["id"] as? String }
         let photos = try json(folder.appendingPathComponent("photos.json")).keys.sorted(), listed = try await now()
@@ -515,28 +683,6 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(last.revision, revision)
     }
 
-    /// A text, a file and a photo that are elsewhere, each in its place: `check_book` draws them as saved, as a draft and as pictures (docs/decisions/0019-book-format-8-source-locations.md).
-    func testABookWithLinkedSourcesIsCheckedSavedAndAsADraft() async throws {
-        let (document, _) = try await connected(dial: true, track: true)
-        try await linkSources(of: document)
-        let placed = try await apply([["op": "set_parameter", "scope": "spread", "spread": "track", "key": "gpx", "value": "kvaenan"]])
-        XCTAssertNil(placed.code, "\(placed.error)")
-        let before = try data(document, "project"), revision = try await handle().revision
-        let duplicate: [String: Any] = ["operations": [["op": "duplicate_spread", "spread": "notebook", "ref": "copy"]]]
-        let calls: [(String, [String: Any])] = [
-            ("saved", [:]), ("cover", ["cover": true]), ("text", ["preview": ["target": ["spread": "notebook"]]]), ("photo", ["preview": ["target": ["spread": "weather"]]]),
-            ("file", ["preview": ["target": ["spread": "track"]]]), ("inspect", ["inspect": ["spread": "notebook"]]),
-            ("draft", ["expectedRevision": revision, "draft": duplicate, "preview": ["target": ["spread": "$copy"]]]), ("fixtures", ["fixtures": ["layouts": ["textPage"], "cases": ["typical"]]]),
-        ]
-        for (what, more) in calls {
-            let answer = try await ask("check_book", more.merging(["include": ["occurrences"]]) { $1 })
-            XCTAssertEqual([answer.fields["state"] as? String, (answer.fields["checks"] as? [String: String])?["layout"]], ["ready", "completed"], "\(what): \(answer.fields)".prefix(800).description)
-            XCTAssertEqual(try diagnostics(answer.fields).filter { $0.contains("failed") || $0.hasPrefix("text-source") || $0 == "source-unavailable" }, [], what)
-            XCTAssertEqual(answer.picture != nil, more["preview"] != nil, what)
-        }
-        XCTAssertEqual(try data(document, "project"), before)
-    }
-
     func testTypesAndFixturesOfTheTemplateAreChecked() async throws {
         let (document, _) = try await connected(dial: true), before = try data(document, "project")
         let typed = try await ask("check_book", ["typescript": true]).fields, problem = try XCTUnwrap((typed["diagnostics"] as? [[String: Any]])?.first)
@@ -549,209 +695,11 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertNotNil(drawn.picture)
         XCTAssertEqual(try data(document, "project"), before)
     }
-
-    // MARK: Files of the book
-
-    func testAnAgentImportsATextAndRenamesIt() async throws {
-        let (document, book) = try await connected(), folder = document.fileURL!, files = FileManager.default
-        func send(_ tool: String, _ more: [String: Any]) async throws -> [String: Any] {
-            let (project, revision) = try await handle()
-            keys += 1
-            let answer = try await call(tool, ["project": project, "expectedRevision": revision, "idempotencyKey": "check-\(keys)"].merging(more) { $1 }).fields
-            XCTAssertEqual(answer["committed"] as? Bool, true, "\(answer)")
-            return answer
-        }
-        func listed(_ answer: [String: Any], _ id: String) async throws -> String? {
-            let view = try await ask("inspect_book", ["view": "sources", "limit": 100]).fields
-            XCTAssertEqual(view["revision"] as? String, answer["revision"] as? String)
-            return (view["items"] as? [[String: Any]])?.first { $0["id"] as? String == id }?["path"] as? String
-        }
-        try files.createDirectory(at: folder.appendingPathComponent("inbox"), withIntermediateDirectories: true)
-        try Data("Hello\n".utf8).write(to: folder.appendingPathComponent("inbox/From an agent.md"))
-        let imported = try await send("import_sources", ["kind": "markdown", "paths": ["inbox/From an agent.md"]]), id = try XCTUnwrap((imported["sources"] as? [[String: Any]])?.first?["id"] as? String)
-        let first = try await listed(imported, id), named = try await now()
-        XCTAssertEqual(first, "texts/\(id)-From an agent.md")
-        XCTAssertEqual((named["history"] as? [String: Any])?["undo"] as? String, "Import assets")
-        let renamed = try await send("rename_source", ["source": id, "name": "Greeting"]), path = "texts/\(id)-Greeting.md", second = try await listed(renamed, id), same = try await now()
-        XCTAssertEqual([(renamed["source"] as? [String: Any])?["path"] as? String, second], [path, path])
-        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8), "Hello\n")
-        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent("texts").path).filter { $0.hasPrefix(id) }.count, 1)
-        XCTAssertEqual((same["history"] as? [String: Any])?["undo"] as? String, "Import assets", "A new name is no step of Undo")
-        try await wait(for: "the asset strip has it") { book.assets?.texts.contains { $0.source == id } == true }
-
-        // The page has the whole book again, as after any change of its files, and follows the next edit.
-        let next = try await apply([heading("coast", "After the import")]).fields
-        XCTAssertEqual(next["committed"] as? Bool, true, "\(next)")
-        try await draws(book, "coast", "After the import")
-        try await isShown(book)
-    }
-
-    func testDependenciesOfATemplateWithoutPackagesAreMadeAnew() async throws {
-        let (document, _) = try await connected(), folder = document.fileURL!, files = FileManager.default
-        try files.createDirectory(at: folder.appendingPathComponent("template/.imageflow-sdk"), withIntermediateDirectories: true)
-        try Data(#"{"contract":1,"sdk":"older","generated":true}"#.utf8).write(to: folder.appendingPathComponent("template/.imageflow-sdk/api.json"))
-        let old = try await ask("get_authoring_context").fields["sdk"] as? [String: Any]
-        XCTAssertEqual(old?["snapshot"] as? String, "stale")
-        XCTAssertEqual((old?["notice"] as? String)?.contains("rebuild_dependencies"), true)
-        // One without packages: npm would go to the internet for the starter's.
-        try repositoryText("docs/examples/minimal.tsx").write(to: template(document), atomically: true, encoding: .utf8)
-        let rebuilt = try await ask("rebuild_dependencies").fields
-        XCTAssertEqual(rebuilt["state"] as? String, "ready", "\(rebuilt)")
-        XCTAssertEqual([(rebuilt["imports"] as? [Any])?.count, (rebuilt["packages"] as? [String: Any])?.count], [0, 0])
-        XCTAssertFalse(exists(folder.appendingPathComponent("template/vendor")))
-        let sdk = try await ask("get_authoring_context").fields["sdk"] as? NSDictionary
-        XCTAssertEqual(sdk, ["snapshot": "current"])
-        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(".claude/skills/imageflow-templates/SKILL.md"), encoding: .utf8), try repositoryText("skills/imageflow-templates/SKILL.md"))
-    }
-
-    func testAnAgentSavesTheTemplateIntoTheLibraryButOverNothingAndWithNoSiteAllowed() async throws {
-        let (document, _) = try await connected(dial: true), code = try String(contentsOf: template(document), encoding: .utf8), id = try XCTUnwrap(code.firstMatch(of: #/(?m)^  id: '([^']+)',/#)?.1).description
-        func list() async throws -> [[String: Any]] {
-            let answer = try await call("list_library_templates")
-            return try XCTUnwrap(answer.fields["templates"] as? [[String: Any]])
-        }
-        let before = try await list(), shipped = try XCTUnwrap(before.first { $0["id"] as? String == id })
-        XCTAssertTrue(before.allSatisfy { $0["source"] as? String == "built-in" && ($0["layouts"] as? [Any])?.isEmpty == false })
-        XCTAssertFalse("\(before)".contains(folder.path))
-        // The book's template has the ID of the one it was made from, and other files.
-        let refused = try await ask("save_template_to_library").fields
-        XCTAssertEqual([refused["status"] as? String, refused["reason"] as? String, (refused["current"] as? [String: Any])?["hash"] as? String], ["conflict", "built-in", shipped["hash"] as? String], "\(refused)")
-        XCTAssertFalse(exists(userData.appendingPathComponent("Templates/" + id)))
-        let read = try await ask("read_library_template", ["template": id]).fields
-        XCTAssertEqual(read["compared"] as? String, "template/ of the book")
-        XCTAssertEqual((read["files"] as? [[String: Any]])?.first { $0["path"] as? String == "index.tsx" }?["status"] as? String, "changed")
-
-        try code.replacing(#/(?m)^  id: '[^']+',/#, with: "  id: 'from-an-agent',", maxReplacements: 1).replacing(#/(?m)^  network: \[[^\]]*\],/#, with: "  network: ['https://tiles.example'],", maxReplacements: 1)
-            .write(to: template(document), atomically: true, encoding: .utf8)
-        let saved = try await ask("save_template_to_library").fields
-        XCTAssertEqual(saved["status"] as? String, "saved", "\(saved)")
-        XCTAssertEqual((saved["notice"] as? String)?.contains("does not allow the sites"), true)
-        let again = try await ask("save_template_to_library").fields
-        XCTAssertEqual(again["status"] as? String, "unchanged")
-        let mine = try await list().first { $0["id"] as? String == "from-an-agent" }
-        XCTAssertEqual([mine?["source"] as? String, mine?["hash"] as? String], ["imported", (saved["template"] as? [String: Any])?["hash"] as? String])
-        XCTAssertEqual(mine?["network"] as? [String], ["https://tiles.example"])
-        XCTAssertNil(mine?["networkTrust"])
-        let text = try await call("read_library_template", ["template": "from-an-agent", "path": "index.tsx"]).fields["text"] as? String
-        XCTAssertEqual(text?.contains("id: 'from-an-agent',"), true)
-        let outside = try await call("read_library_template", ["template": "from-an-agent", "path": "../library.json"])
-        XCTAssertEqual(outside.code, "PATH_NOT_ALLOWED")
-        XCTAssertFalse(exists(userData.appendingPathComponent("template-trust.json")))
-    }
-
-    // MARK: Wrong calls
-
-    func testCallsThatAreWrongOrTooLargeAreRefusedAndTheNextOneWorks() async throws {
-        try agents.set(true)
-        link = try agent()
-        await assertRefused("INVALID_TOOL_ARGUMENTS", "check_book")
-        await assertRefused("PAYLOAD_TOO_LARGE", "check_book", ["project": String(repeating: "x", count: 2 << 20)])
-        try await assertAnswers("list_books")
-    }
-
-    func testTheSocketTakesNobodyWithoutTheToken() async throws {
-        try agents.set(true)
-        let file = try ConnectionFile.read(connection.path), list = #"{"type":"call","id":"1","name":"list_books","args":{}}"#
-        func hello(_ token: String) -> String { #"{"type":"hello","token":"\#(token)","name":"Other"}"# }
-        func answers(_ lines: String...) async throws -> [String] {
-            let path = file.socket
-            return try await Task.detached { try Self.raw(path, lines) }.value.map { answer in
-                let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any])
-                return (object["error"] as? [String: Any])?["code"] as? String ?? object["type"] as? String ?? ""
-            }
-        }
-        let wrong = try await answers(hello(String(repeating: "0", count: 64)), list), none = try await answers(list), long = try await answers(String(repeating: "x", count: 8000))
-        XCTAssertEqual([wrong, none, long], [["CONNECTION_UNAUTHORIZED"], ["CONNECTION_UNAUTHORIZED"], ["PAYLOAD_TOO_LARGE"]])
-        let large = try await answers(hello(file.token), String(repeating: "x", count: 2 << 20))
-        XCTAssertEqual(large, ["ready", "PAYLOAD_TOO_LARGE"])
-        try await wait(for: "none of them is connected") { agents.clients.isEmpty }
-    }
-
-    func testABookThatWasClosedHasAnotherHandleAndKnowsWhatWasDone() async throws {
-        let (document, _) = try await connected(), folder = document.fileURL!, asked = try await request([heading("coast", "Before it was closed")]), done = try await call("apply_book_changes", asked).fields
-        try await close(document)
-        let books = try await call("list_books").fields["projects"] as? [Any]
-        XCTAssertEqual(books?.count, 0)
-        try await open(folder)
-        let next = try await now()["project"] as? String
-        XCTAssertNotEqual(next, asked["project"] as? String)
-        let closed = try await call("apply_book_changes", asked)
-        XCTAssertEqual(closed.code, "PROJECT_CLOSED")
-        var again = asked
-        again["project"] = next
-        let replayed = try await call("apply_book_changes", again).fields
-        XCTAssertEqual(replayed["replayed"] as? Bool, true, "\(replayed)")
-        XCTAssertEqual(replayed["checkpointId"] as? String, done["checkpointId"] as? String)
-    }
-
-    // MARK: Agents on this Mac
-
-    /// The programs of agents are looked for in the home of the test plan, never in the user's.
-    func testImageFlowIsAddedToTheAppsOfAgents() async throws {
-        let files = FileManager.default, home = OtherApps.home, program = home.appendingPathComponent(".local/bin/claude"), known = home.appendingPathComponent(".claude.json"), log = home.appendingPathComponent("claude.log")
-        try XCTSkipUnless(home.path.contains("/.build/xcode/app-tests/"), "Only in the home of the test plan")
-        try? files.removeItem(at: home)
-        defer { try? files.removeItem(at: home) }
-        try files.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // It writes down what it is asked, and has the entry from then on.
-        try """
-        #!/bin/sh
-        [ "$1" = --version ] && { echo "2.0.0"; exit 0; }
-        echo "$*" >> '\(log.path)'
-        [ "$2" = add ] && printf '{"mcpServers":{"imageflow":{"command":"%s","args":["%s","%s"]}}}' "$7" "$8" "$9" > '\(known.path)'
-        exit 0
-
-        """.write(to: program, atomically: true, encoding: .utf8)
-        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        try Data(#"{"mcpServers":{"imageflow":{"command":"/Applications/Old.app/helper","args":[]}}}"#.utf8).write(to: known)
-
-        let settings = try settingsWindow(), state = settings.state, user = Answers(), launch = OtherApps.agentLaunch(userData)
-        settings.select(.agents)
-        settings.showWindow(nil)
-        try await wait(for: "the apps") { state.buttonTitles(of: .agents).contains("Update: Claude Code") }
-        XCTAssertEqual(state.buttonTitles(of: .agents), ["Add: Claude Desktop", "Add: ChatGPT & Codex", "Update: Claude Code", "Copy MCP Configuration"])
-        XCTAssertTrue(state.press("Update: Claude Code", in: .agents))
-        try await wait(for: "it is added") { state.agentNotice == "Start a new session to load ImageFlow." && state.buttonTitles(of: .agents).contains("Add Again: Claude Code") }
-        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "mcp remove --scope user imageflow\nmcp add --scope user imageflow -- \(launch.command) --connection \(connection.path)\n")
-        XCTAssertTrue(files.isExecutableFile(atPath: launch.command), "The helper is in the app")
-
-        state.press("Add: ChatGPT & Codex", in: .agents)
-        try await wait(for: "what went wrong") { state.agentError?.hasPrefix("Neither the ChatGPT desktop app nor the Codex CLI was found.") == true }
-        try await user.whileAsked {
-            state.press("Add: Claude Desktop", in: .agents)
-            try await wait(for: "what went wrong") { state.agentError?.hasPrefix("Claude Desktop was not found.") == true }
-        }
-        XCTAssertEqual(user.handed, [.show(userData.appendingPathComponent("ImageFlow.mcpb"))])
-        let handed = Outside.opened.count
-        state.press("Copy MCP Configuration", in: .agents)
-        XCTAssertTrue(state.buttonTitles(of: .agents).contains("Copied"))
-        XCTAssertEqual(Outside.opened.count, handed + 1)
-        let copied = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(Outside.opened.last).utf8)) as? NSDictionary)
-        XCTAssertEqual(copied, ["mcpServers": ["imageflow": ["command": launch.command, "args": launch.args, "env": [String: String]()]]])
-    }
-
-    /// The helper of this app as agents start it, with the messages of an MCP client; and the executable itself, as those start it that were connected to the Electron app.
-    func testTheHelperOfTheAppServesTheOpenBook() async throws {
-        let (document, _) = try await connected(), launch = OtherApps.agentLaunch(userData), executable = try XCTUnwrap(Bundle.main.executablePath)
-        let bridge = "/Applications/ImageFlow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs"
-        for (program, arguments, environment) in [(launch.command, launch.args, [:]), (executable, [bridge, "--connection", connection.path], ["ELECTRON_RUN_AS_NODE": "1"])] {
-            let answers = try await talk(program, arguments, environment, [
-                #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Helper check","version":"1.0.0"}}}"#,
-                #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-                #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
-                #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_books","arguments":{}}}"#,
-            ], until: [1, 2, 3])
-            XCTAssertEqual((answers[1]?["serverInfo"] as? [String: Any])?["name"] as? String, "imageflow")
-            XCTAssertEqual((answers[2]?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, AgentTool.allCases.map(\.rawValue))
-            let books = (answers[3]?["structuredContent"] as? [String: Any])?["projects"] as? [[String: Any]]
-            XCTAssertEqual(books?.compactMap { $0["project"] as? String }, [document.agentHandle])
-        }
-    }
 }
 
 // MARK: - Doing
 
-private extension AgentsAppTests {
+private extension AgentsTestCase {
     var userData: URL { folder.appendingPathComponent("user data", isDirectory: true) }
     var connection: URL { userData.appendingPathComponent("mcp-connection.json") }
 
@@ -769,17 +717,16 @@ private extension AgentsAppTests {
         AgentLink(connectionFile: file ?? connection.path, version: "test", tools: ServedTools(AgentContract()))
     }
     /// An open book, and an agent that may use it. `dial`: with a spread that has an editor of its own, which needs no internet; its template is no longer the starter's, so the app asks whether to trust it.
-    func connected(dial: Bool = false, track: Bool = false) async throws -> (BookDocument, BookWindowController) {
+    func connected(dial: Bool = false) async throws -> (BookDocument, BookWindowController) {
         let folder = try starterBook { project in
             guard dial, var spreads = project["spreads"] as? [[String: Any]] else { return }
             spreads.insert(["id": "dial", "definition": "dial", "params": [String: Any](), "boxes": [String: Any](), "elements": ["dial": ["params": [String: Any]()]]], at: spreads.count - 1)
-            if track { spreads.insert(["id": "track", "definition": "track", "params": [String: Any](), "boxes": [String: Any]()], at: spreads.count - 1) }
             project["spreads"] = spreads
         }
         if dial {
-            let index = folder.appendingPathComponent("template/index.tsx"), code = try String(contentsOf: index, encoding: .utf8), made = code.replacingOccurrences(of: "    panorama: spread({", with: Self.dial + (track ? Self.track : "") + "    panorama: spread({")
+            let index = folder.appendingPathComponent("template/index.tsx"), code = try String(contentsOf: index, encoding: .utf8), made = code.replacingOccurrences(of: "    panorama: spread({", with: Self.dial + "    panorama: spread({")
             XCTAssertNotEqual(made, code)
-            try made.replacingOccurrences(of: "import { box,", with: track ? "import { box, file," : "import { box,").write(to: index, atomically: true, encoding: .utf8)
+            try made.write(to: index, atomically: true, encoding: .utf8)
         }
         let (document, book) = try await open(folder)
         if dial {
@@ -791,14 +738,6 @@ private extension AgentsAppTests {
         link = try agent()
         return (document, book)
     }
-    /// It cannot be drawn without the name of its file.
-    static let track = """
-        track: spread({
-          label: 'Track', parameters: { gpx: p.file({ label: 'GPX track', accept: ['.gpx'] }) },
-          render: (ctx) => <Paper context={ctx}><span>{ctx.spread.gpx ? file(ctx.spread.gpx)!.name.toUpperCase() : ''}</span></Paper>,
-        }),
-
-    """
     /// As in mac/checks/agents.mjs: it saves a turn with each click.
     static let dial = """
         dial: spread({

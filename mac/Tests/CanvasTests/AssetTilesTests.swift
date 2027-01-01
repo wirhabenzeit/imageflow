@@ -16,7 +16,9 @@ final class AssetTilesTests: XCTestCase {
         window.isReleasedWhenClosed = false
         strip = AssetStripView(frame: NSRect(x: 0, y: 0, width: 900, height: AssetStripView.stripHeight))
         window.contentView?.addSubview(strip)
-        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue - 1)
+        // On the screen, and not to be seen.
+        window.alphaValue = 0.001
+        window.ignoresMouseEvents = true
         window.orderBack(nil)
     }
     override func tearDown() async throws { window.close() }

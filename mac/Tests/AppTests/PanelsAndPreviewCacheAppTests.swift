@@ -47,8 +47,8 @@ class DrawnBookTestCase: AppTestCase {
     }
 
     /// Leaves the book only a few of its spreads: a PDF of all of them takes a minute or more.
-    func shorten(_ book: URL, and more: [String] = []) throws {
-        let kept = ["title", "contents", "coast", "notebook", "closing"] + more
+    func shorten(_ book: URL) throws {
+        let kept = ["title", "contents", "coast", "notebook", "closing"]
         try editProject(of: book) { project in
             var spreads = try XCTUnwrap(project["spreads"] as? [[String: Any]])
             spreads.removeAll { !kept.contains($0["id"] as? String ?? "") }

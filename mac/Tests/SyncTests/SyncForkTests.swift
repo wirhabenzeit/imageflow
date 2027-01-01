@@ -4,7 +4,9 @@ import XCTest
 @testable import ImageFlowSync
 
 /// Several versions on the remote at once: nothing that a Mac has sent is dropped, and nothing that a user took back returns by itself.
-class SyncForkTests: EngineTestCase {
+final class SyncForkTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     /// Both changed the title, and `one` a caption, too.
     private func titles() async throws -> (one: Mac, other: Mac, third: Mac) {
         let (one, other) = try await pair()

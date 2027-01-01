@@ -5,6 +5,8 @@ import XCTest
 
 /// What the engine does when nothing goes wrong with the store or the app: `SyncEngineCrashTests` is about the rest.
 class SyncEngineTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     // MARK: - One after the other
 
     func testAnEditGoesFromOneMacToTheOther() async throws {
