@@ -97,23 +97,6 @@ public struct NativeSettings: Sendable {
     public func set(syncAutomatically: Bool) throws { try write(syncAutomatically ? nil : false, for: "syncAutomatically") }
     public var keepOriginals: Bool { read()["keepOriginals"] as? Bool ?? true }
     public func set(keepOriginals: Bool) throws { try write(keepOriginals ? nil : false, for: "keepOriginals") }
-
-    /// The folders of the books that sync on this Mac, as far as they were open here: nothing else lists them (`SyncScheduler.syncClosed`).
-    public var syncedBooks: [URL] { (read()["syncedBooks"] as? [String] ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) } }
-    /// The most that are looked at after a launch. The book that was noted last is the first.
-    static let mostBooks = 100
-    /// `was`: the folder it had before, if it was moved.
-    public func note(_ book: URL, syncs: Bool, was: URL? = nil) throws {
-        func noted(_ before: [String]) -> [String] {
-            var books = before.filter { $0 != was?.path || was == book }
-            if !syncs { books.removeAll { $0 == book.path } } else if !books.contains(book.path) { books.insert(book.path, at: 0) }
-            return Array(books.prefix(Self.mostBooks))
-        }
-        let before = syncedBooks.map(\.path)
-        guard noted(before) != before else { return }
-        // Another book may have been noted since.
-        try update { $0["syncedBooks"] = noted(($0["syncedBooks"] as? [String] ?? []).map { URL(fileURLWithPath: $0, isDirectory: true).path }) }
-    }
 }
 
 /// One `preferences.json`, for all `NativeSettings` of it.

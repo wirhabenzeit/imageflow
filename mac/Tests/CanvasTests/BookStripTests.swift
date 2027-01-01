@@ -39,7 +39,7 @@ final class BookStripTests: XCTestCase {
         XCTAssertEqual(["file", "linked", "lr", "ph"].map { photos[$0]?.provider }, [.package, .linked, .lightroom, .photos])
         XCTAssertEqual([photos["file"]?.name, photos["file"]?.fileName, photos["file"]?.usage], ["Mine", "a.jpg", "Spread 1"])
         XCTAssertEqual(photos["file"]?.photo?.aspectRatio, 1.5)
-        XCTAssertEqual(photos["file"]?.places, [.init("Spread 1", sheet: 0)])
+        XCTAssertEqual(photos["file"]?.places, [.init("Spread 1", sheet: "s")])
         XCTAssertEqual([photos["file"]?.isUnused, photos["linked"]?.isUnused], [false, true])
         XCTAssertEqual(photos["linked"]?.usage, "Not placed")
 

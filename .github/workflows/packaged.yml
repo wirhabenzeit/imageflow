@@ -45,7 +45,7 @@ jobs:
     concurrency:
       group: packaged-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: macos-latest
+    runs-on: macos-26
     # About 25 minutes, and the Swift tests, which without a cached build take 20 more.
     timeout-minutes: 90
     env:
@@ -58,6 +58,8 @@ jobs:
         with:
           node-version: '22.x'
           cache: npm
+      - name: Use the Xcode of mac/xcode.json
+        run: node scripts/select-xcode.mjs
       - name: Check Apple silicon runner
         run: node -e "if (process.arch !== 'arm64') throw new Error('Packaged tests require an arm64 runner')"
       - name: Require a version of the native app

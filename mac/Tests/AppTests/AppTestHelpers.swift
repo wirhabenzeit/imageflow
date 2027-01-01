@@ -156,6 +156,11 @@ class AppTestCase: XCTestCase {
         if let problem { throw problem }
     }
 
+    /// The page answers nothing for two seconds.
+    func holdPage(_ book: BookWindowController) async throws {
+        _ = try await book.engine.evaluate(XCTUnwrap(book.browser), "(setTimeout(() => { for (const end = Date.now() + 2000; Date.now() < end;); }, 0), 'true')")
+    }
+
     /// Has a text, a file and a photo of the starter book linked: "notebook" and "weather" show the text and the photo.
     func linkSources(of document: BookDocument) async throws {
         let book = try XCTUnwrap(document.fileURL), elsewhere = folder.appendingPathComponent("Elsewhere", isDirectory: true)
@@ -267,16 +272,16 @@ final class Answers {
 
 /// What the sidebar tells the window, for the sheet at this place of the book.
 extension BookWindowController {
-    private func sheet(at index: Int) -> String { workspace.sheet(at: index) ?? "none" }
+    fileprivate func sheet(at index: Int) -> String { workspace.sheet(at: index) ?? "none" }
     func choose(_ index: Int) { sidebar.model.onSelect?(sheet(at: index)) }
     func ask(_ command: SpreadCommand, _ index: Int) { sidebar.model.onCommand?(command, workspace.sheets?.ids.isEmpty == true ? [] : [sheet(at: index)]) }
 }
 
 /// What the tests ask of the live editor and of the previews, whose owners the window has.
 extension BookWindowController {
-    var active: Int? { editorBridge.active }
+    var active: Int? { editorBridge.activeIndex }
     var pending: Int? { editorBridge.pending }
-    var requested: Int { editorBridge.requested }
+    var requested: Int { workspace.requestedIndex ?? 0 }
     var browser: NSView? { editorBridge.browser }
     var editorContainer: EditorContainerView? { editorBridge.editorContainer }
     var editorShowsSheet: Bool { editorBridge.editorShowsSheet }
@@ -294,15 +299,16 @@ extension BookWindowController {
         get { editorBridge.filesAsked }
         set { editorBridge.filesAsked = newValue }
     }
-    var selectedPage: PageSide? { editorBridge.selectedPage }
-    var selectedSpread: String? { editorBridge.selectedSpread }
+    var selectedPage: PageSide? { workspace.requestedPage }
+    var selectedSpread: String? { workspace.requestedSheetID }
     var previewTask: Task<Void, Never>? { previews.previewTask }
     var previewPass: PreviewPass? { previews.previewPass }
     var renderingLayoutKey: String? { previews.renderingLayoutKey }
 
-    func select(_ index: Int) { editorBridge.select(index) }
-    func select(_ index: Int, side: PageSide?) { editorBridge.select(index, side: side) }
-    func select(_ index: Int, at point: CGPoint) { editorBridge.select(index, at: point) }
+    func goToSheet(_ index: Int) { goToSheet(sheet(at: index)) }
+    func select(_ index: Int) { editorBridge.select(sheet(at: index)) }
+    func select(_ index: Int, side: PageSide?) { editorBridge.select(sheet(at: index), side: side) }
+    func select(_ index: Int, at point: CGPoint) { editorBridge.select(sheet(at: index), at: point) }
     func choosePage(_ side: PageSide) { editorBridge.choosePage(side) }
     func setEditorVisible(_ view: NSView, _ visible: Bool) { editorBridge.setEditorVisible(view, visible) }
     func expectedEditorFrame(for index: Int) -> NSRect { editorBridge.expectedEditorFrame(for: index) }

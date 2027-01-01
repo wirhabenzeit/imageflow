@@ -15,7 +15,7 @@ import Network
 import Observation
 
 /// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (docs/development/native/sync.md, "What the app wires"). What syncs a book, and when, is the
-/// scheduler's; how it looks in a window is `DocumentSync`'s.
+/// scheduler's; how it looks in a window is `BookSyncModel`'s.
 @MainActor @Observable
 final class AppSync {
     let settings: NativeSettings, scheduler: SyncScheduler
@@ -101,8 +101,9 @@ final class AppSync {
         network.start(queue: DispatchQueue(label: "ImageFlow network"))
         connect()
         // What was saved and not sent when the app last ran. Books that are launched with are open by their turn, or are taken from it.
-        let books = settings.syncedBooks.filter { FileManager.default.fileExists(atPath: $0.path) }
-        Task { [scheduler] in await scheduler.syncClosed(books) }
+        Task { [scheduler, here = locations(userData)] in
+            await scheduler.syncClosed(await BookSession.syncing(locations: here).filter(\.isFound).prefix(Self.mostClosedBooks).map(\.folder))
+        }
     }
 
     /// After the windows have closed, before the app ends.
@@ -260,13 +261,17 @@ final class AppSync {
 
     // MARK: Books that are not open
 
+    /// The most that are looked at after a launch.
+    private static let mostClosedBooks = 100
+    /// The books that sync on this Mac, wherever they are now.
+    func syncing() async -> [BookSession.Syncing] { await BookSession.syncing(locations: locations(userData)) }
+    func unlist(_ bookID: String) async throws { try await BookSession.unlist(bookID, locations: locations(userData)) }
     /// Where this Mac has a book, and how it syncs here.
     func known(_ bookID: String) async -> (folder: URL, record: SyncRecord)? { try? await BookSession.known(bookID, locations: locations(userData)) }
     /// Makes a book of one that only the storage has, which syncs from then on. What a download has brought that was cut off, the next one uses.
     func download(_ bookID: String, to folder: URL, progress: @escaping @Sendable (SyncProgress) async -> Void) async throws {
         try await scheduler.download(bookID, to: folder, staging: userData.appendingPathComponent("sync-downloads", isDirectory: true),
                                      previews: pictures.map { AppPreviews($0.previews) }, templates: Self.compiledTemplates(), progress: progress)
-        try settings.note(BookPlace.canonical(folder), syncs: true)
     }
 
     // MARK: Opening

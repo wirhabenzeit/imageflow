@@ -145,6 +145,41 @@ final class SyncOptionsTests: ScheduleTestCase {
         XCTAssertNil(none)
     }
 
+    /// The state of a book says that it syncs and which folder it is, so a move that nobody saw does not lose it.
+    func testTheBooksThatSyncAreFoundWhereverTheyAre() async throws {
+        let (one, _) = try await pair(), app = try await running(one), files = FileManager.default
+        func syncing() async -> [BookSession.Syncing] { await BookSession.syncing(locations: one.locations) }
+        func path(_ folder: URL?) -> String? { folder?.resolvingSymlinksInPath().path }
+        await app.close()
+        var found = await syncing()
+        XCTAssertEqual(found.map(\.bookID), [Self.bookID])
+        XCTAssertEqual(path(found.first?.folder), path(one.folder))
+
+        let moved = one.folder.deletingLastPathComponent().appendingPathComponent("Moved meanwhile", isDirectory: true)
+        try files.moveItem(at: one.folder, to: moved)
+        found = await syncing()
+        XCTAssertEqual(found.map(\.isFound), [true])
+        XCTAssertEqual(path(found.first?.folder), path(moved))
+
+        // Gone: it is still said, until the user does not want to hear of it any more. That it syncs stays known.
+        let trash = one.folder.deletingLastPathComponent().appendingPathComponent(".Trash", isDirectory: true)
+        try files.createDirectory(at: trash, withIntermediateDirectories: true)
+        try files.moveItem(at: moved, to: trash.appendingPathComponent("Book"))
+        found = await syncing()
+        XCTAssertEqual(found.map(\.isFound), [false])
+        try await BookSession.unlist(Self.bookID, locations: one.locations)
+        found = await syncing()
+        XCTAssertEqual(found, [])
+
+        try files.moveItem(at: trash.appendingPathComponent("Book"), to: one.folder)
+        let record = try await BookSession.known(Self.bookID, locations: one.locations)?.record
+        XCTAssertEqual([record?.isUnlisted, record?.syncsHere], [true, true])
+        XCTAssertNotNil(record?.lastSynced)
+        try await app.scheduler.turnOff(closed: one.folder, on: app.scheduler.asked)
+        found = await syncing()
+        XCTAssertEqual(found, [])
+    }
+
     /// The other Mac syncs while the user reads the question: they are asked again, about that, too. The same for a book that is open, closed, and not on this Mac.
     func testWhatCameAfterTheWarningIsNotDeleted() async throws {
         let (one, other) = try await pair(), app = try await running(one), scheduler = app.scheduler, storage = await scheduler.asked

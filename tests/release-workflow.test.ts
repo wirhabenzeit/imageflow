@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
+type Xcode = { image: string; xcode: string; build: string; sdk: string };
+const { builtWith, isPinned, pinned } = await import(pathToFileURL(resolve('scripts/select-xcode.mjs')).href) as { pinned: Xcode; isPinned(answer: string): boolean; builtWith(xcode: Omit<Xcode, 'image'>): Record<string, string> };
+
 type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 type Job = { 'runs-on'?: string; permissions?: Record<string, string>; concurrency?: { group: string; 'cancel-in-progress': boolean }; needs?: string | string[]; if?: string; environment?: string; env?: Record<string, string>; steps?: Step[] };
 type Needs = Record<string, { result: string; outputs: Record<string, string> }>;
@@ -161,13 +164,29 @@ test('a release asks for no other run, and runs the packaged checks before anyth
 test('the release runs every test of a version commit itself, before anything is signed or uploaded', () => {
   const { 'build-native': native } = workflows['release.yml'].jobs, steps = workflows['packaged.yml'].jobs.packaged.steps!;
   // What the version commit runs, but for what only prepares the Mac.
-  const prepares = /^(?:npm ci|node -e|node scripts\/release-app\.mjs )/;
+  const prepares = /^(?:npm ci|node -e|node scripts\/release-app\.mjs |node scripts\/select-xcode\.mjs)/;
   const tests = steps.flatMap(({ run }) => run && !prepares.test(run) ? run.trim().split('\n') : []);
   assert.deepEqual(tests, ['swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs swift', 'node mac/checks/release.mjs', 'node mac/checks/upgrade.mjs']);
   const at = (line: string) => { const found = native.steps!.findIndex(({ run }) => run?.split('\n').some((one) => one.trim() === line)); assert.ok(found > 0, line); return found; };
   // The release checks its own build, not one that the check would make.
   const upload = native.steps!.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact'));
   for (const line of tests) assert.ok(at(line === 'node mac/checks/release.mjs' ? line + ' --built' : line) < upload, line);
+});
+
+test('every hosted Mac has the image and the Xcode of mac/xcode.json, before anything is built', () => {
+  const select = 'node scripts/select-xcode.mjs', macs: string[] = [];
+  for (const [file, { jobs }] of Object.entries(workflows)) for (const [name, { 'runs-on': image, steps = [] }] of Object.entries(jobs)) {
+    if (!image?.startsWith('macos')) continue;
+    macs.push(file + ' ' + name);
+    assert.equal(image, pinned.image, file + ' ' + name);
+    const at = steps.findIndex(({ run }) => run === select), first = steps.findIndex(({ run }) => run && run !== select && !run.startsWith('node -e '));
+    assert.ok(at >= 0 && at < first, file + ' ' + name + ' selects the Xcode first');
+  }
+  assert.deepEqual(macs.sort(), ['desktop-full.yml native', 'packaged.yml packaged', 'release.yml build-native', 'release.yml sign-and-notarize-native']);
+  assert.ok(isPinned(`Xcode ${pinned.xcode}\nBuild version ${pinned.build}\n`));
+  assert.ok(!isPinned(`Xcode ${pinned.xcode}\nBuild version 1A1\n`));
+  assert.deepEqual(builtWith({ xcode: '26.6', build: '17F113', sdk: 'macosx26.5' }), { DTXcode: '2660', DTXcodeBuild: '17F113', DTSDKName: 'macosx26.5' });
+  assert.equal(builtWith({ xcode: '26.4.1', build: '', sdk: '' }).DTXcode, '2641');
 });
 
 test('a release takes two Macs, and only a job with credentials waits for the approval', () => {

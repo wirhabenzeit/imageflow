@@ -1,0 +1,6 @@
+{
+  "image": "macos-26",
+  "xcode": "26.6",
+  "build": "17F113",
+  "sdk": "macosx26.5"
+}

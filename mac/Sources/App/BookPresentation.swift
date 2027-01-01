@@ -132,8 +132,8 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) else { return QuietChecks.beep() }
-        present(from: ids[editorBridge.requested])
+        guard let sheet = workspace.requestedSheetID else { return QuietChecks.beep() }
+        present(from: sheet)
     }
     @objc func presentFromBeginning() {
         guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
@@ -169,7 +169,7 @@ extension BookWindowController {
         bookPresentation = nil
         guard !editorBridge.coordinator.isClosing, bookWindow.isVisible else { return }
         if let problem { report(problem) }
-        if let index = workspace.sheets?.ids.firstIndex(of: sheet), index != editorBridge.requested { goToSheet(index) }
+        if workspace.index(of: sheet) != nil, sheet != workspace.requestedSheetID { goToSheet(sheet) }
         bookWindow.makeKeyAndOrderFront(nil)
         _ = bookWindow.makeFirstResponder(canvas.document)
     }

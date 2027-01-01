@@ -73,6 +73,10 @@ public struct SyncRecord: Equatable, Sendable {
     public var abandoned: Abandoned?
     /// Only for the remote it names (`copySource`). It goes once the copy has these originals.
     public var copiedFrom: CopySource?
+    /// The user took the book off the list of those that sync, as it was not to be found. It is on it again once it is opened (`Change.listed`).
+    public var isUnlisted = false
+    /// It has begun to sync with a remote on this Mac, and was not stopped.
+    public var syncsHere: Bool { remoteID != nil && isEnabled != false }
     public var copySource: CopySource? { copiedFrom.flatMap { $0.remoteId == remoteID ? $0 : nil } }
 
     public enum Change: Sendable {
@@ -88,6 +92,8 @@ public struct SyncRecord: Equatable, Sendable {
         case toldOfAbandoned
         /// The remote has the originals of `copiedFrom` for this book, too.
         case tookOriginals
+        /// See `isUnlisted`.
+        case unlisted, listed
     }
 
     /// nil when there is none. Throws for one that is damaged, or of a newer version: the book does not sync then.
@@ -98,7 +104,7 @@ public struct SyncRecord: Equatable, Sendable {
             let commitId: String, bookId: String?, bookStateRevision: String, stateDigest: String
             let photoDigests: [String: String], localDigests: [String: String]?, localKeys: [String: String]?
         }
-        struct File: Decodable { let version: Int, remoteId: String?, account: String?, enabled: Bool?, startWith: String?, lastSynced: Synced?, abandoned: Abandoned? }
+        struct File: Decodable { let version: Int, remoteId: String?, account: String?, enabled: Bool?, startWith: String?, lastSynced: Synced?, abandoned: Abandoned?, unlisted: Bool? }
         if let version = JSONObject(bytes)?.number("version"), version > 1 {
             throw BookError.unreadable(file: "sync.json", reason: "A newer version of ImageFlow wrote this book’s sync record.")
         }
@@ -111,7 +117,7 @@ public struct SyncRecord: Equatable, Sendable {
                          localDigests: $0.localDigests ?? [:], localKeys: $0.localKeys ?? [:], localProps: PullPlan.marks(of: bytes, in: state))
         }
         if let synced, !synced.isWellFormed { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
-        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, account: file.account, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned, copiedFrom: copied)
+        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, account: file.account, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned, copiedFrom: copied, isUnlisted: file.unlisted == true)
     }
 
     /// What the record of a copy of this book begins with, as this Mac knows it without the remote; nil for a book that does not sync, or has synced no originals.
@@ -156,6 +162,12 @@ public struct SyncRecord: Equatable, Sendable {
         case .tookOriginals:
             guard let file, let record = JSONObject(file), record.has("copiedFrom") else { return }
             try PullPlan.store(PullPlan.changing(file, setting: ("version", Data("1".utf8)), removing: ["copiedFrom"]), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .unlisted:
+            guard let file else { return }
+            try PullPlan.store(PullPlan.changing(file, setting: ("unlisted", Data("true".utf8)), removing: []), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .listed:
+            guard let file, let record = JSONObject(file), record.has("unlisted") else { return }
+            try PullPlan.store(PullPlan.changing(file, setting: ("version", Data("1".utf8)), removing: ["unlisted"]), marks: PullPlan.marks(of: file, in: state), in: state)
         }
     }
 }
@@ -211,6 +223,40 @@ extension BookSession {
             guard UUID(uuidString: bookID) != nil, let state = try StateFolder(existing: BookClaim.url(bookID, locations)), let home = try BookHome.read(state), home.creating == nil,
                   case .at(let path) = try home.folder.place(lastSeen: home.path) else { return nil }
             return (URL(fileURLWithPath: path, isDirectory: true), try SyncRecord.read(state) ?? SyncRecord())
+        }
+    }
+    /// A book that syncs on this Mac, by its state here.
+    public struct Syncing: Equatable, Sendable {
+        public let bookID: String
+        /// Where it is now, also if it was moved while nobody looked. If it is not found, where it was last seen.
+        public let folder: URL
+        /// False for one that is gone or in the Trash, or whose disk is not connected.
+        public let isFound: Bool
+    }
+    /// The books that sync on this Mac, without opening them; the one that was last noted is the first. The state of each says so, and which folder it is of: no list of paths that a move would make wrong.
+    /// One whose state cannot be read is left out, as it does not sync either.
+    public static func syncing(locations: BookLocations) async -> [Syncing] {
+        let found = try? await offMain { () -> [Syncing] in
+            let books = locations.books
+            guard try BookFiles.infoIfPresent(books.path) != nil else { return [] }
+            return try BookFiles.names(in: books.path).compactMap { name -> (book: Syncing, noted: Int64)? in
+                // Others are kept for an answer of the user.
+                guard UUID(uuidString: name) != nil, let state = try? StateFolder(existing: books.appendingPathComponent(name, isDirectory: true)),
+                      let record = try? SyncRecord.read(state), record.syncsHere, !record.isUnlisted, let home = try? BookHome.read(state), home.creating == nil,
+                      let noted = try? BookFiles.info(state.path + "/" + BookHome.name).st_mtimespec else { return nil }
+                var place = home.path, isFound = false
+                if case .at(let path)? = try? home.folder.place(lastSeen: home.path.isEmpty ? nil : home.path) { (place, isFound) = (path, true) }
+                guard !place.isEmpty else { return nil }
+                return (Syncing(bookID: name.lowercased(), folder: URL(fileURLWithPath: place, isDirectory: true), isFound: isFound), nanoseconds(noted))
+            }.sorted { $0.noted > $1.noted }.map(\.book)
+        }
+        return found ?? []
+    }
+    /// Takes a book that is not to be found off that list. Nothing else of it changes: if it comes back and is opened, it syncs on.
+    public static func unlist(_ bookID: String, locations: BookLocations) async throws {
+        try await offMain {
+            guard UUID(uuidString: bookID) != nil, let state = try StateFolder(existing: BookClaim.url(bookID, locations)) else { return }
+            try SyncRecord.apply(.unlisted, in: state)
         }
     }
     /// The `bookId` and the title in a folder, as they were saved last; nil where there is no book.

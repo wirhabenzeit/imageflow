@@ -32,19 +32,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private(set) var inspectorSheet: String?
     /// The parameter state last applied.
     private var inspectorState: InspectorForm?
-    /// The box identity the crop editor publishes on the edit bar, while its photo is selected.
-    private struct PhotoSelection: Equatable {
-        let spread: String
-        let page: PageSide?
-        let box: String
-        let attached: [String]
-    }
-    private var photoSelection: PhotoSelection? {
-        didSet {
-            book.workspace.select(photo: photoSelection.map { .init(spread: $0.spread, page: $0.page, box: $0.box) })
-            // With a photo the Inspector is read for it all the same (`updateEditBarState`).
-            if photoSelection == nil { book.readUnsettledPanels() }
-        }
+    /// The photo whose crop editor is open, as the editor publishes it on the edit bar. The workspace has it.
+    private var photoSelection: BookWorkspace.Photo? { book.workspace.selectedPhoto }
+    private func select(photo: BookWorkspace.Photo?) {
+        book.workspace.select(photo: photo)
+        // With a photo the Inspector is read for it all the same (`updateEditBarState`).
+        if photo == nil { book.readUnsettledPanels() }
     }
     private var selectedPhotoState: InspectorForm?
     /// Whether the selected-photo section is active (a crop editor is open on the canvas).
@@ -53,8 +46,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private enum Change {
         case layout(definition: String)
         case parameter(ParameterAddress, value: Value)
-        case selectedParameter(ParameterAddress, value: Value, selection: PhotoSelection)
-        case replacePhoto(photo: String, selection: PhotoSelection)
+        case selectedParameter(ParameterAddress, value: Value, selection: BookWorkspace.Photo)
+        case replacePhoto(photo: String, selection: BookWorkspace.Photo)
     }
 
     init(_ book: BookWindowController) {
@@ -126,15 +119,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     func join(_ side: SidePane) {
         self.side = side
-        book.editBar.settings.showsPhotoSettings = side.mode != .expanded
         side.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
             _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
-        side.onMode = { [weak self] next in
+        side.onMode = { [weak self] _ in
             guard let self else { return }
-            self.sections.isCompact = next == .compact
-            self.book.editBar.settings.showsPhotoSettings = next != .expanded
             self.book.panelModeChanged()
             self.tilesMayBeDue()
         }
@@ -159,8 +149,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         if cached != nil { book.previews.tileClock?.finish(cached: true) }
         refreshContents()
         tilesAreDue = false
-        if hasBatch, cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.previews.renderingLayoutKey, let sheet = book.workspace.index(of: state.spreadId) {
-            if needsTiles { book.previews.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
+        if hasBatch, cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.previews.renderingLayoutKey, book.workspace.index(of: state.spreadId) != nil {
+            if needsTiles { book.previews.renderLayoutPreviews(state) } else { tilesAreDue = true }
         }
     }
     /// Whether anything in view comes from the batch: the tiles. Drawing it takes some tenths of a second of work, after every edit.
@@ -227,18 +217,19 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// shows the selected-photo section and asks for its schema and values; closing it hides the section
     /// and restores the spread inspector.
     func updateEditBarState(_ state: EditBarState) {
-        let next: PhotoSelection?
+        let next: BookWorkspace.Photo?
         if state.kind == .crop, let spread = state.spread, !spread.isEmpty,
            let box = state.box, !box.isEmpty {
-            next = PhotoSelection(spread: spread, page: state.page, box: box, attached: state.attached)
+            next = BookWorkspace.Photo(spread: spread, page: state.page, box: box, attached: state.attached)
         } else {
             next = nil
         }
         // An editor on the sheet is open.
         if state.kind != .none { asset.hide() }
-        guard next != photoSelection else { return }
+        // The workspace lets go of a photo by itself when its sheet is gone.
+        guard next != photoSelection || next == nil && selectedPhotoState != nil else { return }
         sections.photo.commitPending()
-        photoSelection = next
+        select(photo: next)
         selectedPhotoState = nil
         sections.photo.apply(nil)
         guard let next else { return }
@@ -255,7 +246,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     func showNoSheet() {
         (stateSheet, statePage, inspectorSheet, inspectorState, layoutsRevision, layoutsPreviewKey) = (nil, nil, nil, nil, nil, nil)
         tilesAreDue = false
-        photoSelection = nil
+        select(photo: nil)
         selectedPhotoState = nil
         layoutPicker.apply(.empty, images: nil)
         sections.parameters.apply(.empty)

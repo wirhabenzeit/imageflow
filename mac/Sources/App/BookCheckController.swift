@@ -20,7 +20,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// Has a mark at each sheet with a problem.
     private let sheets: SheetListModel
     /// What is done in the window with a finding.
-    var goToSheet: (Int) -> Void = { _ in }
+    var goToSheet: (String) -> Void = { _ in }
     var page: () -> PageChannel? = { nil }
     private(set) var panel: BookCheckPanel?
     /// The page outlines a box.
@@ -116,8 +116,8 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     }
 
     private func go(to item: BookCheckRow.Item) {
-        guard let index = workspace.index(of: item.target) else { QuietChecks.beep(); return }
-        goToSheet(index)
+        guard let sheet = item.target, workspace.index(of: sheet) != nil else { QuietChecks.beep(); return }
+        goToSheet(sheet)
         outline(item)
     }
 

@@ -436,11 +436,11 @@ final class AssetPanelAppTests: AppTestCase {
         try await listed("aurora", .photo, book)
         strip.select(ids: ["aurora"], chooses: true)
         let places = try XCTUnwrap(photo("aurora", book)?.sheets)
-        XCTAssertEqual(places.map(\.sheet), try [index("coast", book), index("frames", book)])
+        XCTAssertEqual(places.map(\.sheet), ["coast", "frames"])
         let menu = try XCTUnwrap(strip.contextMenu()?.items.first { $0.title == "Show Placements" }?.submenu)
         XCTAssertEqual(menu.items.map(\.title), places.map(\.label))
         try XCTUnwrap(menu.items.last as? AssetMenuItem).fire()
-        try await wait(for: "the sheet with it") { book.requested == places[1].sheet }
+        try await wait(for: "the sheet with it") { book.workspace.requestedSheetID == places[1].sheet }
     }
 
     func testWhatWasTypedInTheInspectorIsEnteredForItsPhoto() async throws {

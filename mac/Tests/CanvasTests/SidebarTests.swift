@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBook
 import ImageFlowBookCore
 @testable import ImageFlowMacViews
 @testable import ImageFlowUI
@@ -10,13 +11,14 @@ import XCTest
 final class SidebarTests: XCTestCase {
     private var window: NSWindow!
     private var sidebar: ThumbnailSidebar!
+    private let workspace = BookWorkspace()
     private var list: SheetListModel { sidebar.model.list }
 
     override func setUp() async throws {
         _ = NSApplication.shared
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        sidebar = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: 220, height: 600))
+        sidebar = ThumbnailSidebar(frame: NSRect(x: 0, y: 0, width: 220, height: 600), workspace: workspace)
         window.contentView = sidebar
         window.orderBack(nil)
         sidebar.model.groupActions = { _ in .init() }
@@ -31,7 +33,15 @@ final class SidebarTests: XCTestCase {
         state = SheetList(rows: (0..<count).map { .init(id: ExactString("s\($0)"), pages: "\($0 + 1)", name: "", isMovable: true, canSwapPages: true) })
         show(0)
     }
-    private func show(_ index: Int) { sidebar.model.update(items: items, state: state, selection: index) }
+    private func show(_ index: Int) {
+        workspace.show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: state, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: []), split: []))
+        workspace.request(workspace.sheet(at: index))
+        sidebar.model.update(items: items, state: state)
+    }
+    private func setMode(_ mode: PanelMode) {
+        workspace.sidebarMode = mode
+        sidebar.model.modeChanged()
+    }
     private func settle(_ seconds: Double = 0.08) {
         window.layoutIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
@@ -137,13 +147,13 @@ final class SidebarTests: XCTestCase {
         show(30)
         settle()
         XCTAssertGreaterThan(list.frame.minY, 60)
-        sidebar.model.isCompact = true
+        setMode(.compact)
         window.setContentSize(NSSize(width: 88, height: 600))
         settle()
         XCTAssertEqual(list.frame, CGRect(x: 0, y: 0, width: 88, height: 600))
         XCTAssertFalse(list.isCurrentOutOfSight)
         assertDrawn()
-        sidebar.model.isCompact = false
+        setMode(.expanded)
         window.setContentSize(NSSize(width: 220, height: 600))
         settle()
         XCTAssertFalse(list.isCurrentOutOfSight)

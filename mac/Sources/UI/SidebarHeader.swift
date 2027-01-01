@@ -13,8 +13,6 @@ public final class SidebarHeaderModel {
     /// What is being typed for the title; nil while nobody does.
     public var draft: String?
     public var counts = ""
-    /// The sidebar is a rail, of thumbnails alone.
-    public var isCompact = false
     /// What the selected sheet allows.
     /// Which quick actions may run on the currently selected spread.
     public var actions = SheetList.Actions()
@@ -74,7 +72,7 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if !model.header.isCompact {
+            if !model.list.isCompact {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 1) {
                         BookTitleField(model: model.header)

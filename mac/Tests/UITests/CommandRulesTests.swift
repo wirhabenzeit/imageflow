@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowPictures
 @testable import ImageFlowUI
@@ -39,13 +40,13 @@ final class CommandRulesTests: XCTestCase {
     }
 
     func testABookForReadingOnlyKeepsWhatChangesNothing() {
-        let text = AssetSubject(kind: .text, id: "note", provider: .package, state: .available, hasFile: true, sheets: [2])
-        let all: [AssetCommand] = [.edit, .quickLook, .placeOnCurrentSpread, .rename, .reveal, .openInApp, .goTo(2), .remove]
+        let text = AssetSubject(kind: .text, id: "note", provider: .package, state: .available, hasFile: true, sheets: ["coast"])
+        let all: [AssetCommand] = [.edit, .quickLook, .placeOnCurrentSpread, .rename, .reveal, .openInApp, .goTo("coast"), .remove]
         XCTAssertEqual(allowed(all, [text]), all)
-        XCTAssertEqual(allowed(all, [text], readOnly), [.quickLook, .reveal, .openInApp, .goTo(2)])
+        XCTAssertEqual(allowed(all, [text], readOnly), [.quickLook, .reveal, .openInApp, .goTo("coast")])
         XCTAssertEqual(offered(all, [text], readOnly), all, "they stay in the menu, switched off")
         XCTAssertEqual(allowed([.locate, .locateFolder, .copyIntoBook], [photo(.missing)], readOnly), [])
-        XCTAssertEqual(allowed([.goTo(3)], [text]), [], "it is not on that sheet any more")
+        XCTAssertEqual(allowed([.goTo("weather")], [text]), [], "it is not on that sheet any more")
     }
 
     func testPhotosAndTextsArePlacedWhileASheetIsOpen() {
@@ -182,27 +183,32 @@ final class CommandRulesTests: XCTestCase {
             let all = SheetList.Actions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
             return (items, SheetList(rows: ids.map { Self.row($0, isMovable: true, all) }))
         }
-        let model = SidebarModel()
+        let workspace = BookWorkspace(), model = SidebarModel(workspace: workspace)
+        func show(_ items: [SheetItem], _ state: SheetList) {
+            workspace.show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: state, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: []), split: []))
+            workspace.request(state.ids[0])
+            model.update(items: items, state: state)
+        }
         var ran: [(SpreadCommand, [String])] = []
         model.onCommand = { ran.append(($0, $1)) }
 
         let (initialItems, initialState) = sheets(["a", "b", "c"])
-        model.update(items: initialItems, state: initialState, selection: 0)
+        show(initialItems, initialState)
         let menu = try XCTUnwrap(model.menu(for: 0))
         guard case .item(_, _, _, let deleteA) = menu.last else { return XCTFail("Expected Delete Spread item") }
 
         // Remove A while the context menu is open; B becomes selected at index 0.
         let (afterRemovalItems, afterRemovalState) = sheets(["b", "c"])
-        model.update(items: afterRemovalItems, state: afterRemovalState, selection: 0)
+        show(afterRemovalItems, afterRemovalState)
         deleteA()
         XCTAssertTrue(ran.isEmpty, "Deleting removed spread A must not delete spread B")
 
         // If A was reordered from index 0 to index 2 instead of removed, the captured menu still targets A at index 2.
-        model.update(items: initialItems, state: initialState, selection: 0)
+        show(initialItems, initialState)
         let menu2 = try XCTUnwrap(model.menu(for: 0))
         guard case .item(_, _, _, let deleteA2) = menu2.last else { return XCTFail("Expected Delete Spread item") }
         let (reorderedItems, reorderedState) = sheets(["b", "c", "a"])
-        model.update(items: reorderedItems, state: reorderedState, selection: 0)
+        show(reorderedItems, reorderedState)
         deleteA2()
         XCTAssertEqual(ran.count, 1)
         XCTAssertEqual(ran.first?.0, .delete)

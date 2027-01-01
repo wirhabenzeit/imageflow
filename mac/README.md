@@ -72,6 +72,7 @@ A check that fails is run once more by itself. One that then passes is listed as
 ### The compiler of the hosted Macs
 
 GitHub's hosted Macs, which build the releases, have an older compiler than Xcode 27: Swift 6.3.3, of Xcode 26.6. They compile the modules, the tests and the app for a version commit or by hand (`packaged.yml`), each night (`desktop-full.yml`), and in every release, but pull requests are tested with the Swift of your Mac.
+Which one that is, [`xcode.json`](xcode.json) alone says: the image of the hosted Macs, the Xcode, its build and its SDK. `scripts/select-xcode.mjs` selects it in each job, and `mac/checks/release.mjs` asks the app that was built there for it. To move to another one, change that file and `runs-on` in the workflows.
 So what only the older one refuses shows late. To build the app with it on a Mac that has both, without `xcode-select` and in a worktree of its own, so that the two builds do not mix, after `npm ci && npm run build` (`SDKROOT`, since without it `clang++` can take the SDK of the Command Line Tools):
 
 ```sh

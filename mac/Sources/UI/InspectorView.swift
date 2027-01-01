@@ -11,7 +11,7 @@ public final class InspectorSections {
     /// Content that no layout on show has a box for, and what other content replaced.
     public let aside = KeptContents("inspector.keptCollapsed"), replaced = KeptContents("inspector.replacedCollapsed")
     /// The sidebar is a rail: the layouts alone, and signs for the contents.
-    public var isCompact = false
+    public var isCompact: Bool { workspace.inspectorMode == .compact }
     /// Says what the Inspector is about.
     public let workspace: BookWorkspace
     /// A photo's crop editor is open.

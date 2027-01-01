@@ -141,13 +141,14 @@ final class DocumentTestControl {
             if command["op"] as? String == "select", let sheet = command["sheet"] as? Int, let id = book.workspace.sheet(at: sheet) { sidebar.model.onSelect?(id) }
             book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             let document = book.canvas.document
-            let ready = book.editorBridge.pending == nil && book.editorBridge.active == book.editorBridge.requested && book.editorBridge.browser?.alphaValue == 1
+            let selection = book.workspace.requestedIndex ?? 0
+            let ready = book.editorBridge.pending == nil && book.editorBridge.holdsRequestedSheet && book.editorBridge.browser?.alphaValue == 1
             let hasFrame = book.editorBridge.browser?.layer?.contents != nil
-            return ["ready": ready && hasFrame, "ids": state.ids, "selection": book.editorBridge.requested,
+            return ["ready": ready && hasFrame, "ids": state.ids, "selection": selection,
                     "revision": book.workspace.currentRevision ?? "",
                     "rendered": book.previews.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
-                    "aligned": document.sheetFrames.indices.contains(book.editorBridge.requested)
-                        && Self.matches(book.editorBridge.editorContainer?.frame, book.editorBridge.expectedEditorFrame(for: book.editorBridge.requested))]
+                    "aligned": document.sheetFrames.indices.contains(selection)
+                        && Self.matches(book.editorBridge.editorContainer?.frame, book.editorBridge.expectedEditorFrame(for: selection))]
         case "inspector":
             let form = book.inspector.sections.parameters
             switch command["op"] as? String {

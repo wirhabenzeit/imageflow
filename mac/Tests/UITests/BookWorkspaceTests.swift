@@ -33,24 +33,20 @@ final class BookWorkspaceTests: XCTestCase {
 
     func testSheetsKeepTheirIDsAndTheirPlacesFollow() {
         let one = workspace()
-        one.follow(requested: 2, active: 1)
-        XCTAssertEqual([one.requestedSheetID, one.activeSheetID], ["b", "a"])
         one.show(sheetIDs: [".cover", "c", "b", "d", "a"])
-        XCTAssertEqual([one.requestedSheetID, one.activeSheetID], ["b", "a"], "ordered anew")
-        XCTAssertEqual([one.requestedIndex, one.activeIndex], [2, 4])
+        XCTAssertEqual(one.requestedSheetID, "b", "ordered anew")
+        XCTAssertEqual([one.requestedIndex, one.index(of: "a")], [2, 4])
         one.show(sheetIDs: [".cover", "new", "c", "b", "d", "a"])
-        XCTAssertEqual([one.requestedIndex, one.activeIndex], [3, 5], "one more before them")
+        XCTAssertEqual([one.requestedIndex, one.index(of: "a")], [3, 5], "one more before them")
         one.show(sheetIDs: [".cover", "b", "d", "a"])
-        XCTAssertEqual([one.requestedIndex, one.activeIndex], [1, 3], "others are gone")
+        XCTAssertEqual([one.requestedIndex, one.index(of: "a")], [1, 3], "others are gone")
         XCTAssertEqual(one.selectedSheetIDs, ["b"])
     }
 
     func testOnlyARequestedSheetThatIsGoneIsReplaced() {
         let one = workspace()
-        one.follow(requested: 2, active: 2)
         one.show(sheetIDs: [".cover", "a", "c", "d"])
         XCTAssertEqual(one.requestedSheetID, "c", "the one in its place")
-        XCTAssertNil(one.activeSheetID)
         XCTAssertEqual(one.selectedSheetIDs, ["c"])
         one.request("d")
         one.show(sheetIDs: [".cover", "a", "c"])
@@ -67,10 +63,8 @@ final class BookWorkspaceTests: XCTestCase {
         let one = workspace()
         one.request("gone")
         XCTAssertNil(one.requestedSheetID)
-        one.follow(requested: 9, active: nil)
-        XCTAssertNil(one.requestedSheetID)
-        XCTAssertNil(one.activeSheetID)
-        one.follow(requested: 3, active: nil)
+        XCTAssertNil(one.sheet(at: 9))
+        one.request(one.sheet(at: 3))
         XCTAssertEqual(one.requestedSheetID, "c")
     }
 
@@ -225,9 +219,10 @@ final class BookWorkspaceTests: XCTestCase {
 
     func testAnAnswerOfTheOtherPageIsNotShown() {
         let one = workspace("a")
-        one.request(page: .left)
+        one.show(sheetIDs: sheets, split: ["a"])
+        one.request(side: .left)
         let left = one.read(.inspector, of: "a", page: .left), layouts = one.read(.layouts, of: "a", page: .left)
-        one.request(page: .right)
+        one.request(side: .right)
         XCTAssertFalse(one.takes(left))
         XCTAssertFalse(one.takes(layouts))
         XCTAssertFalse(one.isAbout("a", page: .left), "a click on a tile of the left page")
@@ -235,29 +230,35 @@ final class BookWorkspaceTests: XCTestCase {
         let right = one.read(.inspector, of: "a", page: .right), wrong = one.read(.inspector, of: "a", page: .left)
         XCTAssertFalse(one.takes(wrong), "asked for a page that is not selected")
         XCTAssertTrue(one.takes(right))
-        one.request(page: nil)
+        let both = one.selectionGeneration
+        one.show(sheetIDs: sheets)
         XCTAssertTrue(one.isAbout("a", page: nil), "both pages have one layout now")
-        one.request(page: .right)
+        XCTAssertGreaterThan(one.selectionGeneration, both)
+        XCTAssertEqual(one.requestedSide, .right, "and the same one is selected")
+        one.show(sheetIDs: sheets, split: ["a"])
         one.request("a")
         XCTAssertEqual(one.requestedPage, .right, "the same sheet again")
         one.request("b")
-        XCTAssertNil(one.requestedPage, "a page is one of its sheet")
+        XCTAssertNil(one.requestedSide, "a page is one of its sheet")
+        one.request("a")
+        XCTAssertEqual(one.requestedPage, .left, "the panels are about the left one until another is chosen")
         one.request(nil)
-        one.request(page: .left)
+        one.request(side: .left)
         XCTAssertNil(one.requestedPage)
     }
 
     func testEveryStepOfASliderIsShownUntilANewerOneIs() {
         let one = workspace("a")
-        one.request(page: .left)
+        one.show(sheetIDs: sheets, split: ["a"])
+        one.request(side: .left)
         let generation = one.selectionGeneration, steps = (0..<5).map { _ in one.read(.inspector, of: "a", page: .left) }
         for step in [steps[0], steps[1], steps[3]] {
             // The editor tells of the same selection again and again, and the panels are other ones.
-            one.follow(requested: 1, active: 1)
-            one.request(page: .left)
+            one.request("a")
+            one.request(side: .left)
             one.select(photo: nil)
-            one.show(sheetIDs: one.sheetIDs.reversed())
-            one.show(sheetIDs: sheets)
+            one.show(sheetIDs: one.sheetIDs.reversed(), split: ["a"])
+            one.show(sheetIDs: sheets, split: ["a"])
             XCTAssertTrue(one.takes(step))
         }
         XCTAssertEqual(one.selectionGeneration, generation)
@@ -286,7 +287,7 @@ final class BookWorkspaceTests: XCTestCase {
         one.show(sheetIDs: sheets)
         let first = one.read(.bookSettings), second = one.read(.bookSettings)
         one.request("b")
-        one.request(page: .right)
+        one.request(side: .right)
         XCTAssertTrue(one.takes(second))
         XCTAssertFalse(one.takes(first), "older than what is shown")
         XCTAssertTrue(one.isSettled(.bookSettings))
@@ -295,9 +296,9 @@ final class BookWorkspaceTests: XCTestCase {
 }
 
 extension BookWorkspace {
-    /// A book of which only the sheets are said.
-    func show(sheetIDs: [String]) {
+    /// A book of which only the sheets are said, and which of them have a layout for each page.
+    func show(sheetIDs: [String], split: Set<String> = []) {
         let list = SheetList(rows: sheetIDs.map { .init(id: ExactString($0), pages: "", name: "", isMovable: true, canSwapPages: false) })
-        show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: list, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: []), split: []))
+        show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: list, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: sheetIDs.map { $0 == ".cover" ? [] : [.left, .right] }), split: split))
     }
 }

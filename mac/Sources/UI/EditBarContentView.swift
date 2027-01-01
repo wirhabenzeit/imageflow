@@ -76,7 +76,9 @@ public final class EditBarController {
     /// The photo whose crop editor is open, as the Inspector shows it.
     @ObservationIgnored public var photo: SelectedPhoto?
     /// The Inspector is closed, and so the bar has the settings and the caption of the photo.
-    public var showsPhotoSettings = false
+    public var showsPhotoSettings: Bool { workspace.map { $0.inspectorMode != .expanded } ?? false }
+    /// Of the window that the bar is in.
+    @ObservationIgnored public weak var workspace: BookWorkspace?
     /// What the crop bar shows besides, one at a time.
     public enum CropPanel: String, Sendable { case photos, values, settings }
     public var cropPanel: CropPanel? {

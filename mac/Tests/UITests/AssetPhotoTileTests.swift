@@ -36,7 +36,7 @@ final class AssetPhotoTileTests: XCTestCase {
 
     func testBadgesFollowThePhotoAndTheViewSettings() {
         let one = AssetItem(.photo(.init(rating: 4, flag: .pick, color: .red, isFavorite: true, captured: "2025-08-02T09:05:00", isEstimated: true)), source: "a", name: "Harbour", fileName: "a.jpg",
-                            provider: .linked, usage: "Page 3", places: [.init("Page 3", sheet: 1), .init("Book settings", sheet: nil)], isUnused: false)
+                            provider: .linked, usage: "Page 3", places: [.init("Page 3", sheet: "coast"), .init("Book settings", sheet: nil)], isUnused: false)
         let bare = AssetPhotoBadges(one, detail: AssetTileDetail())
         XCTAssertEqual([bare.count, bare.time, bare.state, bare.mark], ["✓", nil, nil, "flag.fill"])
         XCTAssertNil(bare.source)
