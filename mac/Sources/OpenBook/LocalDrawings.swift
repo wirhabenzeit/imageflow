@@ -198,23 +198,8 @@ public final class LocalDrawings {
         url.queryItems = query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         return url.string!
     }
-    /// The sheets whose own settings name one of these photos, texts or files; nil, which is all of them, if the book names one elsewhere. Not on the main thread.
-    nonisolated private static func sheets(of book: PageBook, naming ids: Set<String>) async -> Set<String>? {
-        guard var project = (try? JSONSerialization.jsonObject(with: book.project)) as? [String: Any] else { return nil }
-        func names(_ value: Any) -> Bool {
-            switch value {
-            case let text as String: return ids.contains { text == $0 || text.hasSuffix(":" + $0) }
-            case let list as [Any]: return list.contains(where: names)
-            case let fields as [String: Any]: return fields.contains { ids.contains($0.key) || names($0.value) }
-            default: return false
-            }
-        }
-        var found: Set<String> = []
-        for case let spread as [String: Any] in project["spreads"] as? [Any] ?? [] { if let id = spread["id"] as? String, names(spread) { found.insert(id) } }
-        if let cover = project["cover"], names(cover) { found.insert(".cover") }
-        (project["spreads"], project["cover"]) = (nil, nil)
-        return names(project) ? nil : found
-    }
+    /// `PageBook.sheets(naming:)`, not on the main thread.
+    @concurrent nonisolated private static func sheets(of book: PageBook, naming ids: Set<String>) async -> Set<String>? { book.sheets(naming: ids) }
 
     // MARK: The template
 
@@ -333,7 +318,7 @@ public final class LocalDrawings {
         return await "\(loads) " + Self.contents(session.current.snapshot)
     }
     /// Not on the main thread: it reads the whole book.
-    nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
+    @concurrent nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
 
     /// Where the layouts of a sheet are drawn, all on one page (`view=layouts` of src/render.tsx); nil unless this very book is drawn, with its pictures.
     public func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {

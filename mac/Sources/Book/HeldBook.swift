@@ -16,6 +16,7 @@ public struct BookDeclarations: Sendable {
 public final class HeldBook: Sendable {
     public let project: Data, photos: Data
     private let read: Mutex<(book: LiveBook, declarations: UUID)?>
+    private let named = Mutex<Choice?>(nil)
 
     /// Manifests that nobody has read yet.
     public init(project: Data, photos: Data) {
@@ -34,6 +35,21 @@ public final class HeldBook: Sendable {
         let book = try LiveBook(project: Array(project), photos: Array(photos), template: declarations.template)
         read.withLock { $0 = (book, declarations.id) }
         return book
+    }
+    /// The template and the format that the book names.
+    public struct Choice: Equatable, Sendable {
+        public let templateID: String, format: String?
+    }
+    /// What it names, before there are declarations to read the book by; nil if `project.json` is no book. That file is read once for this, and not at all where the book was read.
+    public var choice: Choice? {
+        if let known = named.withLock({ $0 }) { return known }
+        struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named, format: String? }
+        let choice: Choice
+        if let book = read.withLock({ $0?.book }), let id = book.templateID { choice = Choice(templateID: id.text, format: book.chosenFormat?.text) }
+        else if let project = try? JSONDecoder().decode(Project.self, from: project) { choice = Choice(templateID: project.template.id, format: project.format) }
+        else { return nil }
+        named.withLock { $0 = choice }
+        return choice
     }
     /// Whether it is of a book with these manifests. Texts do not matter: the core knows them by their names alone.
     public func isOf(project: Data, photos: Data) -> Bool { self.project == project && self.photos == photos }
