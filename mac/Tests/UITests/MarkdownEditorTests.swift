@@ -90,6 +90,42 @@ final class MarkdownEditorTests: XCTestCase {
         await model.resolve(keepingTyped: true, seen: "Theirs again")
         XCTAssertEqual([file.text, model.status.rawValue], ["Mine, more", "Saved"])
     }
+    /// What was typed is taken back, so that nothing is unsaved. The version outside is another one still, and a job that needs the text settled would have to guess which one is meant.
+    func testAConflictEndsOnlyWithAChoiceOrWithOneVersion() async {
+        let file = File("One"), model = editor(file)
+        func conflict() async {
+            model.type("Mine")
+            file.text = "Theirs"
+            await model.refresh()
+            model.type("One")
+        }
+        await conflict()
+        XCTAssertFalse(model.isEdited)
+        for _ in 0..<2 {
+            let isSettled = await model.settle()
+            XCTAssertFalse(isSettled)
+            XCTAssertEqual([model.conflict, model.text, file.text, model.status.rawValue], ["Theirs", "One", "Theirs", "Changed outside ImageFlow"])
+        }
+        await model.resolve(keepingTyped: true, seen: "Theirs")
+        var isSettled = await model.settle()
+        XCTAssert(isSettled)
+        XCTAssertEqual([file.text, model.text], ["One", "One"])
+
+        await conflict()
+        await model.resolve(keepingTyped: false, seen: "Theirs")
+        isSettled = await model.settle()
+        XCTAssert(isSettled)
+        XCTAssertEqual([file.text, model.text], ["Theirs", "Theirs"])
+
+        // The other program took its change back.
+        model.type("One")
+        await model.save()
+        await conflict()
+        file.text = "One"
+        isSettled = await model.settle()
+        XCTAssert(isSettled)
+        XCTAssertNil(model.conflict)
+    }
     func testAChangeBetweenTheLookAndTheWrite() async {
         let file = File("One"), model = editor(file)
         file.meanwhile = { file.text = "Theirs" }
