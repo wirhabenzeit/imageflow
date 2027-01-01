@@ -99,12 +99,17 @@ extension BookEditing {
     }
 }
 
-/// A host without a browser: what a page would say of the template is never asked for, as the rules have it already.
+/// A host without a browser. Tests of compiled templates can supply the declarations that a working page would return.
 @MainActor
-private final class NoPages: HiddenPageHost {
+final class NoPages: HiddenPageHost {
+    private let declarations: String?
+    init(declarations: String? = nil) { self.declarations = declarations }
     var printFolder: String?, sites: ReachableSites?
     private let none = HiddenPageReply(failure: "unavailable", message: "There is no browser.")
-    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply { none }
+    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply {
+        guard let declarations, request.url.hasSuffix("?view=declarations") else { return none }
+        return HiddenPageReply(value: declarations)
+    }
     func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply { none }
     func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply { none }
     func close(_ page: String) {}

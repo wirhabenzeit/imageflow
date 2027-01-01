@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 @testable import ImageFlowOpenBook
 @testable import ImageFlowTemplateCompiler
 import XCTest
@@ -40,12 +41,14 @@ final class MissingTemplateTests: OpenBookTestCase {
     }
 
     func testAChangedTemplateIsNotDrawnWithTheOneBefore() async throws {
-        let editing = try await open()
+        let editing = try await open(pages: NoPages(declarations: Self.declarations()))
+        _ = try await editing.declarations.current()
         try await editing.drawings.open()
         let drawn = try XCTUnwrap(editing.drawings.drawing)
+        let reported = StateChanges()
         var problems: [String] = []
         var window = DrawingObserver()
-        window.onProblem = { problems.append($0) }
+        window.onProblem = { problems.append($0); reported.note() }
         let token = editing.drawings.observe(window)
         defer { token.cancel() }
 
@@ -59,12 +62,15 @@ final class MissingTemplateTests: OpenBookTestCase {
         XCTAssertTrue(editing.drawings.problem.contains("on a Mac first"), editing.drawings.problem)
         // What was drawn last stays, and the user is told once.
         XCTAssertEqual(editing.drawings.drawing?.id, drawn.id)
-        XCTAssertEqual(problems.count, 1, "\(problems)")
+        // shows() can see the failed draw before the final queued redraw notifies the window.
+        if problems.isEmpty { try await reported.next(within: .seconds(5)) }
+        XCTAssertEqual(problems, [editing.drawings.problem])
 
         try compileElsewhere()
         let report = await editing.drawings.templateReport(), isMended = await editing.drawings.showsTemplate()
         XCTAssertFalse(report?.issues?.contains { $0.code == "template-compiler-failed" } == true)
         XCTAssertTrue(isMended)
+        XCTAssertEqual(problems.count, 1, "\(problems)")
         XCTAssertNotEqual(editing.drawings.drawing?.id, drawn.id)
         XCTAssertNil(editing.drawings.drawing?.previews["half"])
     }
