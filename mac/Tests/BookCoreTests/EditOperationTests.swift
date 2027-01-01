@@ -28,7 +28,7 @@ final class EditOperationTests: XCTestCase {
     /// Each field of an operation of every kind in turn with values it cannot have, left out, and beside one that is unknown: the operation is refused as the shape of its record says, whether it
     /// could be read or not, or it is taken. Nobody else compares the checks of the commands with the shapes.
     func testAMalformedOperationIsRefusedAsItsShapeSays() throws {
-        let bad: [Value] = [.null, .bool(false), .bool(true), .number(-1), .number(0.5), .number(1e7), .text(""), .text("no id!"), .text("$new"), .text("constructor"), .text(coverID), .text(ExactString(String(repeating: "a", count: 300))),
+        let bad: [Value] = [.null, .bool(false), .bool(true), .number(-1), .number(-0.5), .number(0.5), .number(1_000_000.5), .number(1e7), .text(""), .text("no id!"), .text("$new"), .text("constructor"), .text(coverID), .text(ExactString(String(repeating: "a", count: 300))),
                             .list([]), .list([.text("no id!")]), .list([.record(Record())]), .record(Record()), .record(Record(["no id!": .number(1)])), .record(Record(["__proto__": .number(1)]))]
         func variants(_ value: Value, isWhole: Bool = false) -> [Value?] {
             var all: [Value?] = isWhole ? [] : [nil] + bad

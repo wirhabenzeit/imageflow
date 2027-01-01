@@ -75,7 +75,7 @@ struct AddSources: OperationCommand {
 
 extension PassedOver {
     fileprivate static let names = ["existing", "skipped", "failed"]
-    fileprivate static let count = Check.number(0...1e6)
+    static let count = Check.number(0...1e6)
 
     /// What the user is told of an import that left something out.
     fileprivate func words(photos: Int, texts: Int, files: Int) -> String {

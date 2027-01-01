@@ -228,8 +228,8 @@ private struct OperationReader {
     private mutating func passedOver() throws -> PassedOver {
         func count(_ key: ExactString, _ counts: inout OperationReader) throws -> Int {
             guard counts.has(key) else { return 0 }
-            guard let count = Int(exactly: try counts.number(key).rounded(.towardZero)) else { throw Unread() }
-            return count
+            // Check the original number before truncating a fractional count.
+            return Int(try PassedOver.count.take(counts.number(key)))
         }
         return PassedOver(existing: try count("existing", &self), skipped: try count("skipped", &self), failed: try count("failed", &self))
     }
