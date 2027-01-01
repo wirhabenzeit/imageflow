@@ -664,8 +664,8 @@ private extension AssetStripModel {
 
 // MARK: - Quick Look item
 
-@MainActor
-private final class AssetPreviewItem: NSObject, @MainActor QLPreviewItem {
+/// Of no actor: Quick Look also reads an item on a thread of its own while it loads the file, which its declaration in Objective-C does not say. One of the main actor would stop the app there.
+final class AssetPreviewItem: NSObject, QLPreviewItem, Sendable {
     private let url: URL
     private let title: String
 
