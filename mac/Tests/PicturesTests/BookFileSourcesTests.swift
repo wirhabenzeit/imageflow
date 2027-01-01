@@ -216,6 +216,43 @@ final class BookFileSourcesTests: PicturesTestCase {
         await own.files.close()
     }
 
+    /// What it held before is not what it holds: whoever asks is told that nobody can say. One that is away is known to be so, as the book has its own copy.
+    func testALinkedTextThatCannotBeReadIsNotGivenAsItWas() async throws {
+        let text = outside.appendingPathComponent("t.md"), own = try open(quiet: 600, poll: .seconds(600))
+        func now() async -> LinkedDocument? { await own.files.linked()["markdown:t"] }
+        func allow(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: text.path) }
+        try write(Data("One".utf8), text)
+        await own.files.open([FileSource(.markdown, "t", path: linked("t.md"), isLinked: true)], at: try place(allowing: ["markdown:t": linked("t.md")]))
+        var unread = await own.files.readLinked()
+        XCTAssertEqual(unread, [])
+
+        try write(Data("Two".utf8), text)
+        try allow(0o000)
+        for _ in 0..<2 {
+            unread = await own.files.readLinked()
+            XCTAssertEqual(unread.map(\.name), ["t.md"])
+            XCTAssertNotNil(unread.first?.problem)
+            let document = await now()
+            XCTAssertEqual(document?.state, .unreadable)
+            XCTAssertNil(document?.contents)
+            XCTAssertNil(document?.digest)
+        }
+        try allow(0o600)
+        unread = await own.files.readLinked()
+        var document = await now()
+        XCTAssertEqual(unread, [])
+        XCTAssertEqual(document?.contents, Data("Two".utf8))
+
+        try unlinkFile("t.md")
+        unread = await own.files.readLinked()
+        document = await now()
+        XCTAssertEqual(unread, [])
+        XCTAssertEqual(document?.state, .missing)
+        await own.files.close()
+        unread = await own.files.readLinked()
+        XCTAssertEqual(unread.map(\.name), ["t.md"], "Nobody looks any more")
+    }
+
     func testATextThatIsRenamedInItsFolderIsTold() async throws {
         let text = linked("note.md"), source = FileSource(.markdown, "n", path: text, isLinked: true), place = try place(allowing: ["markdown:n": text])
         try write(Data("N".utf8), URL(fileURLWithPath: text))

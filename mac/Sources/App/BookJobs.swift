@@ -358,20 +358,13 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             }
             guard checks.isRunning(run) else { return }
         }
-        // Of this book, whatever is edited meanwhile.
-        let book = await editing.session.current.snapshot
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let report = await editing.drawings.templateReport() { return checkEnded(run, BookReport(report)) }
         guard checks.isRunning(run) else { return }
         // The user has begun to edit since.
         if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
-        let hasCover = info?.hasCover == true
-        let task = Task { () -> BookReport? in
-            let types = await editing.drawings.templateTypes()
-            guard !Task.isCancelled else { return nil }
-            return await editing.pages.check(of: book, types: types, cover: hasCover)
-        }
+        let task = Task { await editing.pages.check { await editing.drawings.templateTypes() } }
         checkRequest = (run, { task.cancel() })
         checkEnded(run, await task.value)
     }

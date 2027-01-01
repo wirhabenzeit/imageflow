@@ -303,7 +303,7 @@ public final class LocalDrawings {
                 changedPictures.shown.formUnion(changedPictures.waiting)
                 changedPictures.waiting = []
                 loads += 1
-                pages.changed(linked: changedPictures.linked)
+                pages.changed(sourcesOnly: true)
                 look()
             }
             isTold = false

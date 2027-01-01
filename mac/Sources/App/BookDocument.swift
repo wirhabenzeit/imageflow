@@ -217,12 +217,12 @@ final class BookDocument: NSDocument {
         return nil
     }
     /// Before an export, and a check that the user asks for: has the book take what is being typed in its windows, and has the texts saved that are open in windows of their own. What is then
-    /// in the book is what the job is of. Throws which text is not saved, or what else did not go in: nothing typed is dropped for it, and no other version of a file written over.
+    /// in the book is what the job is of. Throws which text is not saved, what else did not go in, or which linked file cannot be read: nothing typed is dropped for it, and no other version of a file written over.
     func settleForJob() async throws {
         try await settleTexts()
         if let problem = await unsettled() { throw BookEditing.SourceFailure(errorDescription: problem) }
         // The pages know of a linked text that was just saved only when the system tells of it.
-        await editing.pictures?.readLinked()
+        if let unread = await editing.pictures?.readLinked().first { throw unread }
     }
     /// Has the texts saved that are open in windows of their own. Throws if one of them is not.
     func settleTexts() async throws {

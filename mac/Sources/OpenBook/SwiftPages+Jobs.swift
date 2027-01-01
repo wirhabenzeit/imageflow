@@ -1,5 +1,4 @@
 import Foundation
-import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
@@ -72,19 +71,22 @@ extension SwiftPages {
         }
     }
 
-    /// Draws the whole book as it is now, with its `cover` if it has one, and says what the pages found, after `types`. Nil when it was cancelled.
-    public func check(of snapshot: BookSnapshot, types: [CheckFinding], cover: Bool) async -> BookReport? {
+    /// Draws the whole book as it is now, with its cover if it has one, and says what the pages found, after `types`. Nil when it was cancelled.
+    public func check(types: () async -> [CheckFinding]) async -> BookReport? {
+        var found: [CheckFinding] = []
         do {
-            let (book, end) = try await forCheck(snapshot)
+            let inputs = try await checkInputs(types)
+            found = inputs.types
+            let (book, end) = try await forCheck(inputs)
             defer { end() }
             // The cover is a page of its own, as in an export.
-            let outside = cover ? try await coverStatus(book) : nil
+            let outside = inputs.hasCover ? try await coverStatus(book) : nil
             let inside = try await status(book, "?view=check", timedOut: "The Book check did not end in time.", crashed: "The Book check ended with the renderer process of its page.")
-            let made = try await PageReport.make(inside, cover: outside, types: types, book: book.data, sourceMap: book.template.bundle.files["template.js.map"])
+            let made = try await PageReport.make(inside, cover: outside, types: inputs.types, book: book.data, sourceMap: book.template.bundle.files["template.js.map"])
             return BookReport(report: made.report, rows: made.rows)
         } catch {
             if error is CancellationError || Task.isCancelled { return nil }
-            return BookReport(CheckReport(state: "error", issues: types + [CheckFinding(code: "authoring-check-failed", stage: "render", severity: "error", message: error.localizedDescription)]))
+            return BookReport(CheckReport(state: "error", issues: found + [CheckFinding(code: "authoring-check-failed", stage: "render", severity: "error", message: error.localizedDescription)]))
         }
     }
 

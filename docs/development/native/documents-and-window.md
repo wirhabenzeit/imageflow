@@ -128,8 +128,8 @@ not after a parameter that names no source, nor after a crop.
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export, and a check that the user asks for,** is of the book with all that is typed for it, in every window of the book and in those of its texts (`BookDocument.settleForJob()`), and takes the book as it is then. A text that cannot be saved,
-  or has another version outside, ends the job before it has begun: it names the text, whose window has the choice, and writes over neither version. Linked texts are read again first, as the system tells of a file only a
-  moment after it was written. An edit during an export stops it, with the reason. A check that nobody asked for enters nothing ([The automatic Book check](#the-automatic-book-check)).
+  or has another version outside, ends the job before it has begun: it names the text, whose window has the choice, and writes over neither version. That choice has to be made even when what was typed is taken back. Linked texts are read again
+  first, as the system tells of a file only a moment after it was written; one that is there and cannot be read ends the job too, while one that is away is the book’s own copy, as ever. An edit during an export stops it, with the reason. A check that nobody asked for enters nothing ([The automatic Book check](#the-automatic-book-check)).
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as there is no command for them: one step of Undo, saved with the
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
@@ -256,7 +256,7 @@ closed the bar also has the settings of the box and Caption….
 ### The automatic Book check
 
 It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page, as the book is about to be another one. It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
-makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` runs a check in a hidden page and is cancelled like
+makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` reads the book, its sheets, pictures and linked files, the template and its types, and reads all of it again if something of it became another meanwhile, so that a report is of one state; it runs a check in a hidden page and is cancelled like
 an export, which closes the page.
 
 - **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is
