@@ -74,6 +74,7 @@ final class CanvasAccessibilityTests: XCTestCase {
             XCTAssertEqual(coast.accessibilityFrame(), window.convertToScreen(view.document.convert(view.document.sheetFrames[index], to: nil)), words, line: line)
             view.document.selection = -1
             XCTAssertFalse(coast.isAccessibilitySelected(), words, line: line)
+            XCTAssertTrue(coast.isAccessibilityEnabled(), words, line: line)
             XCTAssertTrue(coast.accessibilityPerformPress(), words, line: line)
             XCTAssertEqual(selected.last, index, words, line: line)
             view.document.selection = index
@@ -105,9 +106,11 @@ final class CanvasAccessibilityTests: XCTestCase {
         XCTAssertEqual(coast.accessibilityIndex(), NSNotFound)
         XCTAssertEqual(coast.accessibilityFrame(), .zero)
         XCTAssertFalse(coast.isAccessibilitySelected())
+        XCTAssertFalse(coast.isAccessibilityEnabled())
         XCTAssertFalse(coast.accessibilityPerformPress())
         XCTAssertEqual(selected, [])
         XCTAssertTrue(try elements(view)[1] === before[2])
+        XCTAssertTrue(before[2].isAccessibilityEnabled())
     }
 
     func testAHiddenCoverIsNoElement() throws {

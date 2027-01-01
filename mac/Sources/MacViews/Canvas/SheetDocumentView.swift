@@ -938,7 +938,7 @@ final class SheetAccessibilityElement: NSAccessibilityElement, @unchecked Sendab
     override func accessibilityLabel() -> String? { readSheet { $0.accessibilityTitle(of: $1) } }
     override func accessibilityValue() -> Any? { readSheet { $0.accessibilityDetail(of: $1) } as String? }
     override func isAccessibilitySelected() -> Bool { readSheet { $0.selection == $1 } ?? false }
-    override func isAccessibilityEnabled() -> Bool { read { $0.onSelect != nil } ?? false }
+    override func isAccessibilityEnabled() -> Bool { readSheet { canvas, _ in canvas.onSelect != nil } ?? false }
     override func accessibilityFrame() -> NSRect {
         readSheet { canvas, index in
             guard canvas.window != nil, canvas.sheetFrames.indices.contains(index) else { return nil }
