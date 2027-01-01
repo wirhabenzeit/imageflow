@@ -15,7 +15,9 @@ const { versionChanged } = await script<{ versionChanged(before: string | undefi
 test('the native tests that need no window run nightly in full, and before the rest of `npm run test:mac`', async () => {
   const workflow = await readFile('.github/workflows/desktop-full.yml', 'utf8');
   const scripts = JSON.parse(await readFile('package.json', 'utf8')).scripts as Record<string, string>;
-  assert.match(workflow, /npm run test:mac:headless/);
+  // The steps are those of scripts/mac-suites.mjs, and of no other list.
+  const steps = (parse(workflow).jobs.native.steps as { run?: string }[]).flatMap(({ run }) => run?.trim().split('\n') ?? []);
+  assert.deepEqual(steps, ['npm ci', 'swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs nightly']);
   assert.match(scripts['test:mac'], /npm run build && npm run test:mac:unit && /);
 });
 
@@ -39,12 +41,12 @@ test('the test plan of the Swift package has every test target, and runs their c
 });
 
 test('a pull request needs the Swift tests exactly when the Swift package, or what decides and runs them, changed', () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'mac/ImageFlow.xctestplan', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'mac/ImageFlow.xctestplan', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs', 'scripts/mac-identity.mjs', 'scripts/generate-version.mjs', 'scripts/generate-page-protocol.mjs', 'scripts/page-protocol-swift.mjs', 'scripts/released-templates.mjs', 'scripts/template-hash.mjs']) {
     assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/main.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'mac/web/page-base.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/main.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'scripts/generate-docs.mjs', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   // The job compiles the app too, which these decide.
-  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/check-ios.mjs', 'mac/web/build.mjs', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
+  for (const file of ['mac/build.sh', 'mac/bundle.sh', 'mac/Info.plist', 'mac/entitlements/app.plist', 'mac/identity.mjs', 'mac/check-ios.mjs', 'mac/web/build.mjs', 'mac/web/page-base.ts', 'mac/web/sheet/sheet.css', 'mac/ImageFlow.xcodeproj/project.pbxproj']) assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
 });
 

@@ -108,7 +108,8 @@ public final class OpenEdit: Sendable {
 final class OpenEdits: Sendable {
     private struct State {
         var open: Set<UUID> = []
-        var waiting: [FirstAnswer<Void>] = []
+        /// Each until it has its answer, or has given up.
+        var waiting: [UUID: FirstAnswer<Void>] = [:]
         /// While a synced version is being put in place none can be begun, and this is what is said: `syncing`, or why it cannot be finished yet.
         var held: BookError?
         var whenLetGo: (@Sendable () -> Void)?
@@ -120,6 +121,8 @@ final class OpenEdits: Sendable {
         set { state.withLock { $0.whenLetGo = newValue } }
     }
     var isEmpty: Bool { state.withLock { $0.open.isEmpty } }
+    /// How many wait until none is open; for tests.
+    var waiting: Int { state.withLock { $0.waiting.count } }
 
     fileprivate func begin() throws -> UUID {
         let id = UUID()
@@ -146,19 +149,21 @@ final class OpenEdits: Sendable {
     fileprivate func end(_ id: UUID) {
         let ready = state.withLock { state -> [FirstAnswer<Void>] in
             guard state.open.remove(id) != nil, state.open.isEmpty else { return [] }
-            defer { state.waiting = [] }
-            return state.waiting
+            defer { state.waiting = [:] }
+            return Array(state.waiting.values)
         }
         for one in ready { one.end(.success(())) }
     }
     /// Returns when none is open; throws `CancellationError` at once when the asking task is cancelled, and `closed` with the book.
     func ended() async throws {
-        let call = FirstAnswer<Void>()
+        let (id, call) = (UUID(), FirstAnswer<Void>())
         let isEmpty = state.withLock {
-            if !$0.open.isEmpty { $0.waiting.append(call) }
+            if !$0.open.isEmpty { $0.waiting[id] = call }
             return $0.open.isEmpty
         }
-        if !isEmpty { try await call.answer() }
+        guard !isEmpty else { return }
+        defer { state.withLock { $0.waiting[id] = nil } }
+        try await call.answer()
     }
     /// The same, and throws `SyncRefusal.heldBack` when one is open still at `end`.
     func ended(by end: ContinuousClock.Instant?) async throws {
@@ -167,8 +172,8 @@ final class OpenEdits: Sendable {
     }
     func giveUp() {
         let all = state.withLock { state -> [FirstAnswer<Void>] in
-            defer { state.waiting = [] }
-            return state.waiting
+            defer { state.waiting = [:] }
+            return Array(state.waiting.values)
         }
         for one in all { one.end(.failure(BookError.closed)) }
     }

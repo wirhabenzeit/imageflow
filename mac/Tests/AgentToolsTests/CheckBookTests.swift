@@ -2,6 +2,7 @@ import Foundation
 @testable import ImageFlowAgentTools
 import ImageFlowAgents
 @testable import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency

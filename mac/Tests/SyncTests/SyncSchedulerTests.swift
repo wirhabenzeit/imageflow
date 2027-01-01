@@ -314,4 +314,51 @@ final class SyncSchedulerTests: ScheduleTestCase {
         XCTAssertEqual(cleaned.objects, 0)
         await scheduler.shutDown()
     }
+
+    /// Each connects the book anew, and the last one counts: one sync, and not one for each.
+    func testStoragesThatComeAtOnceConnectABookOnce() async throws {
+        let (one, _) = try await pair(), app = app(one)
+        try await app.open()
+        await app.rest()
+        let before = await app.runs(), remotes = (0..<3).map { _ in SyncRemote(one.store) }
+        await app.scheduler.use(remotes.map { .ready($0, account: "one") })
+        await app.rest()
+        let runs = await app.runs(), isInSync = await app.isInSync
+        XCTAssertEqual(runs, before + 1)
+        XCTAssertTrue(isInSync)
+    }
+
+    func testNothingBeginsOnceItIsShutDown() async throws {
+        let (one, _) = try await pair(), app = app(one)
+        // At once, before anything that the scheduler began has run.
+        await app.scheduler.shutDown()
+        app.signals.send(.networkChanged(isOnline: false))
+        try await app.open()
+        try await one.title("Later")
+        try await one.session.save()
+        try await Task.sleep(for: .milliseconds(50))
+        let (isOnline, isConnected, runs) = (await app.scheduler.isOnline, await app.scheduler.isConnected(app.id), await app.runs())
+        XCTAssertTrue(isOnline)
+        XCTAssertFalse(isConnected)
+        XCTAssertEqual(runs, 0)
+    }
+
+    func testAnOpenBookIsLetGoOfAtShutDown() async throws {
+        let (one, _) = try await pair(), app = app(one)
+        try await app.open()
+        await app.rest()
+        await app.scheduler.shutDown()
+        let hears = await app.scheduler.hearsSaves(app.id)
+        XCTAssertFalse(hears)
+    }
+
+    func testASchedulerThatNobodyHasGoes() async throws {
+        let signals = FakeSignals(), store = MemoryStore(), clock = ManualTime(clock).clock, locations = BookLocations(books: FileManager.default.temporaryDirectory)
+        var scheduler: SyncScheduler? = SyncScheduler(.ready(SyncRemote(store), account: nil), locations: locations, mac: nil, signals: signals, clock: clock) { _ in throw CancellationError() }
+        weak let left = scheduler
+        signals.send(.networkChanged(isOnline: false))
+        await eventually("it listens") { await left?.isOnline == false }
+        scheduler = nil
+        await eventually("it is gone") { left == nil }
+    }
 }

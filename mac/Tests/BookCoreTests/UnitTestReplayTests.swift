@@ -145,7 +145,7 @@ final class UnitTestReplayTests: XCTestCase {
     private func side(_ item: JObject, _ key: String = "prefer") throws -> MergeSide { try XCTUnwrap(item.string(key).flatMap(MergeSide.init)) }
     private func strings(_ item: JObject, _ key: String) -> [String] { item.array(key)?.strings ?? [] }
 
-    /// Where Swift deliberately has something else (mac/README.md, "Known differences from TypeScript"), the case has `why`, and under `typeScript` what the old rules made of it.
+    /// Where Swift deliberately has something else (docs/development/native/document-core.md, "Known differences from TypeScript"), the case has `why`, and under `typeScript` what the old rules made of it.
     func testTexts() throws {
         try rules("texts", count: 76) { item in
             let choice = item.string("choose").flatMap(MergeSide.init)

@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowTemplateCompiler
 
@@ -47,7 +48,7 @@ struct AuthoringContext: Sendable {
         if state == .stale {
             said.append(("notice", .text("template/.imageflow-sdk is from an earlier ImageFlow version and lacks newer API declarations, so editor tooling may flag code that renders fine. Type checks here use the installed SDK. Call rebuild_dependencies to refresh it.")))
         }
-        return AgentValue(.record(AgentFailure.record(said)))
+        return AgentValue(.record(Record.of(said)))
     }
 
     // MARK: Files

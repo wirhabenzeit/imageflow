@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// The synthetic book of some fixtures : the saved one with a spread for each fixture, or a cover,
@@ -42,7 +43,7 @@ struct FixtureBook {
         (self.project, self.photos, self.documents) = (Record(read.project), Record(read.photos), documents)
         let label = formats.string(format) ?? template.record("format").string("label") ?? "", tested = values.label
         marking = Record(["banner": .string("SYNTHETIC FIXTURES · " + label + (tested.isEmpty ? "" : " · " + tested) + " · not the saved book"),
-                          "labels": .record(AgentFailure.record(cells.map { ($0.spread, .string($0.label)) })), "coverPages": coverPages])
+                          "labels": .record(Record.of(cells.map { ($0.spread, .string($0.label)) })), "coverPages": coverPages])
     }
 }
 

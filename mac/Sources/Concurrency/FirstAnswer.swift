@@ -2,10 +2,12 @@ import Synchronization
 
 /// One question that whoever asks may give up: to the document rules, when the caller is cancelled or the book closes, to the disk, which may hang, or to another program. The first answer
 /// counts, and one that comes later is ignored. No task group: that would wait for the question, too.
+///
+/// Several may wait for it. They all hear the same: one of them that is cancelled gives the question up for the others, too.
 public final class FirstAnswer<Answer: Sendable>: Sendable {
     private struct State {
         var result: Result<Answer, any Error>?
-        var waiting: CheckedContinuation<Answer, any Error>?
+        var waiting: [CheckedContinuation<Answer, any Error>] = []
     }
     private let state = Mutex(State())
 
@@ -14,19 +16,19 @@ public final class FirstAnswer<Answer: Sendable>: Sendable {
     /// The first end counts. False for a later one, which nobody hears of.
     @discardableResult
     public func end(_ given: Result<Answer, any Error>) -> Bool {
-        let (isFirst, waiting) = state.withLock { state -> (Bool, CheckedContinuation<Answer, any Error>?) in
-            guard state.result == nil else { return (false, nil) }
+        let (isFirst, waiting) = state.withLock { state -> (Bool, [CheckedContinuation<Answer, any Error>]) in
+            guard state.result == nil else { return (false, []) }
             state.result = given
-            defer { state.waiting = nil }
+            defer { state.waiting = [] }
             return (true, state.waiting)
         }
-        waiting?.resume(with: given)
+        for one in waiting { one.resume(with: given) }
         return isFirst
     }
 
     private func wait(_ continuation: CheckedContinuation<Answer, any Error>) {
         let given = state.withLock { state in
-            if state.result == nil { state.waiting = continuation }
+            if state.result == nil { state.waiting.append(continuation) }
             return state.result
         }
         if let given { continuation.resume(with: given) }

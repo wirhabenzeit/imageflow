@@ -10,7 +10,7 @@ Before they were removed, their unit tests ran once more and every call of eithe
 
 The tests hold the number of cases of each file, so none can go missing unseen.
 
-In 30 of the 76 texts and 3 of the 144 merges Swift deliberately has another result ([Known differences from TypeScript](https://github.com/wirhabenzeit/imageflow/blob/main/mac/README.md#known-differences-from-typescript)). Those cases expect what Swift does, say why, and keep the old answer under `typeScript`. If the two are ever the same again, the replay fails.
+In 30 of the 76 texts and 3 of the 144 merges Swift deliberately has another result ([Known differences from TypeScript](native/document-core.md#known-differences-from-typescript)). Those cases expect what Swift does, say why, and keep the old answer under `typeScript`. If the two are ever the same again, the replay fails.
 
 The three merges are those of `the choice in a conflict over a placeholder is asked for once, and applied`. Both sides change the fields `created` and `title` of a header with a placeholder:
 

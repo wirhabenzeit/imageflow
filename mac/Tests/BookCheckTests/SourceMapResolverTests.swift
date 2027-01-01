@@ -1,5 +1,5 @@
 import Foundation
-@testable import ImageFlowAgentTools
+@testable import ImageFlowBookCheck
 import ImageFlowBookCore
 import XCTest
 

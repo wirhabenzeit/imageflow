@@ -27,6 +27,20 @@ class CanvasTests: XCTestCase {
         return (window, view)
     }
 
+    /// What the canvas draws goes with its viewport: a change is heard before whoever made it goes on. A post from another thread is heard on the main one.
+    func testAChangeOfTheViewportIsHeardAtOnceAndOnTheMainThread() async {
+        let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 6)
+        var heard = 0
+        view.onViewportChange = { heard += 1 }
+        view.contentView.scroll(to: CGPoint(x: 0, y: 100))
+        XCTAssertGreaterThan(heard, 0)
+        let before = heard, clip = view.contentView
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+        XCTAssertEqual(heard, before + 1)
+        await Task.detached { NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip) }.value
+        XCTAssertEqual(heard, before + 2)
+    }
+
     func testEditingAVisibleSheetDoesNotMoveTheCanvas() {
         let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 6)
         let frame = view.document.sheetFrames[2]

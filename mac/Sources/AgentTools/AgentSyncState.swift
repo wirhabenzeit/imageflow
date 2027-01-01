@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowSync
 import ImageFlowSyncSchedule
@@ -86,7 +87,7 @@ struct AgentSyncState {
         if let detail { fields.append(("detail", .text(ExactString(detail)))) }
         let conflicts = (divergence?.conflicts ?? []).compactMap { try? AgentValue(encoding: ResolveSyncConflictsResult.Conflict($0, winner: $0.winner)).value }
         if !conflicts.isEmpty { fields.append(("conflicts", .list(conflicts))) }
-        return AgentValue(.record(AgentFailure.record(fields)))
+        return AgentValue(.record(Record.of(fields)))
     }
 }
 

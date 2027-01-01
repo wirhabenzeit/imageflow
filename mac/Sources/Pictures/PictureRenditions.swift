@@ -90,7 +90,7 @@ final class PictureRenditions: Sendable {
 
     static func folder(userData: URL) -> URL { userData.appendingPathComponent("Cache/renditions", isDirectory: true) }
 
-    /// Eight at once took 0.6 of the time of four on 12 cores (mac/README.md); two cores stay free for the page.
+    /// Eight at once took 0.6 of the time of four on 12 cores; two cores stay free for the page.
     init(folder: URL, atOnce: Int = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount - 2))) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder.realPath ?? folder

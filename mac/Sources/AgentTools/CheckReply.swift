@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCheck
 import ImageFlowBookCore
 
 /// What of a check is told to an agent (`compactRender`, `compactDiagnostics` and `compactFixtures` of desktop/authoring-service.ts). What goes on for a whole book is

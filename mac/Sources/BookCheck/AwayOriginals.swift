@@ -2,11 +2,11 @@ import Foundation
 import ImageFlowBookCore
 
 /// A finding as a page says it (`Issue` of src/desktop.ts).
-struct Issue {
-    let fields: Record
-    init(_ fields: Record) { self.fields = fields }
+package struct Issue {
+    package let fields: Record
+    package init(_ fields: Record) { self.fields = fields }
     /// Those of a list, which is JSON.
-    static func all(_ list: Value?) -> [Issue] { (list?.list ?? []).compactMap(\.record).map(Issue.init) }
+    package static func all(_ list: Value?) -> [Issue] { (list?.list ?? []).compactMap(\.record).map(Issue.init) }
 
     subscript(key: ExactString) -> Value? { fields[key] }
     var message: String { fields.string("message") ?? "" }
@@ -27,9 +27,9 @@ struct Issue {
                                             "source": fields.truthy("source"), "where": fields.truthy("where")])) }
 }
 
-/// Originals that are elsewhere (src/away-originals.ts): a book that syncs is laid out from previews on a Mac without its originals. Each box that prints without its
+/// Originals that are elsewhere (src/away-originals.ts says what a page says of each): a book that syncs is laid out from previews on a Mac without its originals. Each box that prints without its
 /// original is a finding of the page; what is said of them is one sentence for each reason.
-struct AwayNote {
+package struct AwayNote {
     /// In the order they are listed.
     enum Reason: String, CaseIterable {
         case otherMac = "other-mac", catalog, photos, notDownloaded = "not-downloaded", uploading, mirror
@@ -67,7 +67,7 @@ struct AwayNote {
         copies = reason == .mirror ? Copies(own) : nil
     }
 
-    /// `takeAway`: the findings without those of originals that are elsewhere, which become a note for each reason.
+    /// The findings without those of originals that are elsewhere, which become a note for each reason.
     static func take(from errors: [Issue], _ warnings: [Issue]) -> (errors: [Issue], warnings: [Issue], notes: [AwayNote]) {
         let away = (errors + warnings).filter(\.isAway)
         let notes = Reason.allCases.compactMap { reason -> AwayNote? in
@@ -77,7 +77,7 @@ struct AwayNote {
         return (errors.filter { !$0.isAway }, warnings.filter { !$0.isAway }, notes)
     }
 
-    /// `awayText`: "216 originals are on another Mac. Needed for printing."
+    /// "216 originals are on another Mac. Needed for printing."
     var text: String {
         let isOne = sources.count == 1, subject = "\(sources.count)" + (isOne ? " original is " : " originals are ")
         switch reason {
@@ -98,7 +98,7 @@ struct AwayNote {
             + ". " + (isOne ? "Its original" : "Their originals") + " can’t be read on this Mac now."
     }
 
-    /// `awayDiagnostics`: a warning, with every place. It is how a book is edited away from its originals.
+    /// A warning, with every place. It is how a book is edited away from its originals.
     var diagnostic: Value {
         let occurrences = placed.isEmpty ? nil : Value.list(placed.map(\.occurrence))
         func finding(_ code: String, _ message: String, _ details: Record) -> Value {
@@ -116,7 +116,7 @@ struct AwayNote {
     }
 
     /// `withoutReported`: the warnings without those of sources that an error already names on a page.
-    static func withoutReported(_ warnings: [Issue], _ errors: [Issue]) -> [Issue] {
+    package static func withoutReported(_ warnings: [Issue], _ errors: [Issue]) -> [Issue] {
         func key(_ issue: Issue) -> ExactString? { issue.fields.truthy("source").map { ExactString(Value.written(issue["sourceKind"]) + ":" + Value.written($0)) } }
         let unavailable: Set<String> = ["source-unavailable", "photo-missing", "text-source-missing", "file-unreadable", "file-missing"]
         let reported = Set(errors.filter { unavailable.contains($0.code ?? "") && $0.fields.truthy("sourceKind") != nil }.compactMap(key))

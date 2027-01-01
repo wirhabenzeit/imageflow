@@ -74,4 +74,18 @@ final class OneByOneTests: XCTestCase {
         }
         XCTAssertEqual(value, 7)
     }
+
+    func testAllWhoWaitForOneAnswerHearIt() async throws {
+        let call = FirstAnswer<Int>()
+        let waiting = (0..<3).map { _ in Task { try await call.answer() } }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(call.end(.success(7)))
+        XCTAssertFalse(call.end(.success(8)))
+        for one in waiting { let value = try await one.value; XCTAssertEqual(value, 7) }
+        // One that is cancelled gives the question up for all.
+        let other = FirstAnswer<Int>(), first = Task { try await other.answer() }, second = Task { try await other.answer() }
+        for _ in 0..<20 { await Task.yield() }
+        first.cancel()
+        do { _ = try await second.value; XCTFail("It was given up.") } catch { XCTAssertTrue(error is CancellationError) }
+    }
 }

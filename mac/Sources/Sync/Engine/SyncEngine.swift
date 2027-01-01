@@ -7,7 +7,7 @@ import ImageFlowBookRules
 ///
 /// It goes in steps. Each looks at the saved book and at the commits of the remote anew, decides (`SyncDecision`), and does one thing: sends a version, takes one in, or
 /// joins two. So whatever happens between two steps, an edit or a push of another Mac, the next one sees it, and a sync that was cut off anywhere is gone on with by
-/// the next. What the steps write, and what a crash leaves after each, is in mac/README.md.
+/// the next. What the steps write, and what a crash leaves after each, is in docs/development/native/sync.md.
 ///
 /// - `Push.swift`: a version of this Mac goes to the remote.
 /// - `Pull.swift`: a version is downloaded, checked and handed to `BookSession.takeIn`.
@@ -88,9 +88,14 @@ public actor SyncEngine {
     /// From now on the book syncs with this remote, on this Mac. One that synced with another remote does not begin here: its history is there (`off(.otherRemote)`).
     @discardableResult
     public func start() async throws -> SyncOutcome {
-        let record = try await session.syncRecord(), identity = try await remote.identity()
-        guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
-        try await session.change(syncRecord: .start(remoteID: identity, account: options.account))
+        // Not in the middle of a sync, which goes by the record as it found it.
+        try await turns.wait(for: "")
+        do {
+            defer { turns.end("") }
+            let record = try await session.syncRecord(), identity = try await remote.identity()
+            guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
+            try await session.change(syncRecord: .start(remoteID: identity, account: options.account))
+        }
         return try await run(.sync)
     }
     /// The same for a book whose history is elsewhere, or was deleted: what it synced before is forgotten here, stays where it is, and this Mac's version is the first of a new
@@ -111,8 +116,13 @@ public actor SyncEngine {
         }
         return try await run(.sync)
     }
-    /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
-    public func stop() async throws { try await session.change(syncRecord: .stop) }
+    /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here. A sync that is under way is waited for: whoever does not want that
+    /// cancels it before (`SyncScheduler.turnOff`).
+    public func stop() async throws {
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        try await session.change(syncRecord: .stop)
+    }
     /// Deletes the book from the remote, for every Mac, and stops its sync here. The books on the Macs stay, each with the originals it has: what is only on the remote is gone, so the
     /// app asks before, and offers `fetchOriginals`. After `deletionFailed(started: true)` it is called again to finish; when nothing was deleted, the book syncs as before.
     ///

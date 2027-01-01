@@ -1,0 +1,230 @@
+# Pages and the live editor
+
+The browsers that draw the sheets, the live sheet, and the channel between the pages and the app. Part of [How the native app works](index.md). Paths such as `Sources/Book` and `web` are below `mac/`.
+
+## The live sheet
+
+The sheet that is edited is a page of its own, `https://editor/`: `web/sheet-editor.tsx` with the modules of `web/sheet/`. It draws that one sheet and the editors that open on it. The app draws everything around it: the other sheets as previews,
+the panels, the edit bar, the guides and the outline of what is edited. It lays the page out at the size of the sheet.
+
+- **The sheet** is drawn by `src/LiveSheetFrame.tsx`, and so are the editors of a crop, a text, a caption, an element and a document (`src/CropEditor.tsx`,
+  `src/InlineTextEditor.tsx`, `src/EditPopover.tsx`, `src/ElementEditor.tsx`).
+- **The book and its template** are read at addresses of the page (`/__imageflow/project`, `/__imageflow/template`, `EditorPage`); each later change comes as a message, and the page shows its book with that change
+  (`host.ts`, `hostEdits.ts`). The cover that the format completes the book to is a sheet like any other, always with a layout: the app lists a cover only if the format has a layout for one.
+- **A press** is worked out from where the boxes of the drawn sheet are (`geometry.ts`), and does something only while what is drawn is the book as it is (`data-ready`). A click opens the editor of what it is on (`useEditors.ts`), a double click on a
+  text shows it in Quick Look, and a drag moves what is in a box to another box or into a photo set (`useMove.ts`, `moves.ts`).
+- **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
+- **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it, and a release build does not have it: `bundle.sh` gives `web/build.mjs` `--release` for one.
+
+`web/build.mjs` builds all pages: the live sheet, and the renderer (`src/main.tsx`), which draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](documents-and-window.md#the-presentation).
+Every build of the app runs it, into the scratch folder of its own target and configuration, and gets exactly what is there. So a development build, a release build and `npm run build` can run at the same time. It compares the sources and its
+output by their hashes, and builds nothing while both are as they were, for example after a change of Swift alone. `dist`, which `npm run build` leaves, is in no app: it only shows that the renderer can be built.
+
+## The channel between the page and the app
+
+The page and the app send each other messages (#542). Neither asks the other by a timer: the page tells what
+changed when it changes, and the app asks only when it wants something done.
+
+`src/page-protocol.ts` names every message with its shape. TypeScript infers its types from it, and
+`npm run generate:protocol` writes the Swift ones (`Sources/Protocol/PageProtocol.generated.swift`; `npm run build`,
+`mac/build.sh` and `tests/page-channel.test.ts` fail while that file is out of date). The two ends are `src/page-channel.ts`, installed
+in each page by `web/page-base.ts` as its script starts, and `Sources/Protocol/PageChannel.swift`.
+
+- **Requests**, either way: an ID, a kind and a payload, answered once with a reply or an error.
+  `page.request(PageAsksSelectOwner(…))` in Swift, `channel.request('ping', …)` in the page.
+- **Events**, either way: the *present state* of a kind (`editBar`, `editing`, `places`). One of a kind is on its way at a
+  time; until the other side has taken it, a newer one replaces the one that waits. So a burst costs what the receiver
+  can take, and nothing that has to arrive one by one may be an event.
+- **Order.** Messages of one direction arrive in the order they were sent, and a request never overtakes an event sent
+  before it.
+- **Bounds.** 64 requests in flight for each side (the next fails with `busy`; what a person did goes all the same,
+  `mustGo`), and 2 Mi characters for one message (`too-large`, before it is sent). A round trip whose answer is 100 KB
+  takes about 1 ms in CEF and one of 1 MB about 10 ms; with the payload both ways it is 2 and 22 ms. So messages are for what is small. Send what can pass a few hundred KB, a whole book or a picture, as
+  an address the other side fetches.
+- **Errors**: `page-gone`, `closed`, `too-large`, `busy`, `timeout`, `refused` (it came out of its order),
+  `unknown-kind`, `bad-payload`, `failed`, `unavailable`. Every request ends with a reply or one of these, on either
+  side; without another time given, `timeout` comes after 10 seconds.
+- **The edit bar** sends one zoom at a time and joins those that wait into one, so a pinch over a slow page costs one
+  message; any other request sends them first (`EditBarActions`). Every action reaches the page, unless the page goes
+  first; one it does not take, because its editor has been finished and is only closing, is logged and not tried again.
+- **What a person did goes first.** The app finishes the editor and opens a sheet only after what the user did in the page
+  has been answered (`afterActions`, for the requests sent with `mustGo`), for at most the 10 seconds a request may take.
+
+**When the page changes.** Every document has a random name, which every message carries. When the main frame loads a
+document, a document says it is there, or a message cannot be delivered, the app asks the main frame's document who it
+is. If it is another, the requests sent to the old one fail with `page-gone`, requests of the old one still being
+answered are dropped, and requests that had not been sent go to the new one. A renderer that ends fails them the same way;
+the app does not load the page again by itself, as before. Closing the editor fails everything with `closed`.
+
+**Who can speak.** Template code runs in frames of another origin (see [Template code](template-code.md#template-code)).
+
+- A page sends with a function the DevTools protocol installs (`Runtime.addBinding`, `__imageflowToApp`).
+  It goes into the page's own context as the document starts to load, and into no frame the page opens later, so
+  template code does not have it. Nothing rests on that alone: with every call V8 names the JavaScript context it came from, which the caller cannot choose. The app
+  listens to one context: the one that sent back a random secret the app had just passed to a script it ran in the main
+  frame. What another context sends is counted and dropped, unread but for a header of at most 1 KB that can only make
+  the app ask the main frame again.
+- The app answers into that one context (`Runtime.callFunctionOn`), so a reply cannot land in another document or frame.
+- A frame cannot read the page's `__imageflowChannel`: it is cross-origin.
+- Script of the editor page itself is trusted, as it always was: it edits the book.
+
+**When a page connects** the messages of that connection are numbered from 1, and every message names the connection:
+the same document can be connected twice, and what was sent under the first is dropped. The app reads the assets again
+when a second page connects, as the first may have saved something it did not live to say.
+
+**For edits** there are `requestEdit` and `applyChange` (see [Edits from the page](documents-and-window.md#edits-from-the-page)). `readBook` is still reserved in `reservedKinds` and
+answered with `unknown-kind`.
+
+What the channel does not do, and whoever uses it has to:
+
+- **Requests overlap.** They arrive in order, but the second starts while the first is being answered and can be answered
+  before it. For edits there is the [edit queue](document-core.md#the-edit-queue).
+- **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
+  have done it, may yet do it, or never got it. An edit has an ID of its own that makes a repetition harmless.
+- **Payloads are checked on arrival only, and only by the app.** The crop and text editors publish the state of
+  `editBar` as `state: object`: a field renamed there
+  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is.
+
+**What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
+which also works on a page that never connected), the capture of the live sheet, the text
+under the pointer for input methods, and the test control. **What still looks repeatedly**: the hidden pages of
+previews until they are drawn, a preview pass while an edit is under way, and CEF's message pump (at least 30 times a second
+while anything happens, 4 times when nothing has for a quarter of a second, `Bridge.mm`).
+
+## Pages of an open book
+
+`ImageFlowBookPages` answers what the pages of a book load: the editor (`https://editor/`), the live sheet, the previews, the Book
+check and the export (`https://render/`). `checks/no-node.mjs` holds that: the app, copied out of the checkout and with an environment that knows no Node, opens, edits,
+saves, previews, checks and exports a book, and nothing runs but the app and macOS.
+
+- `SwiftPages.editor` and `SwiftPages.host` (`Sources/OpenBook/SwiftPages*.swift`) answer the editor and the hidden pages. Only these two hosts are the app's own in a page; every
+  other address goes through the rules of [the sites](template-code.md#sites-a-template-may-reach).
+- `LocalDrawings` decides which sheets are drawn again, by what each draws of the book, its pictures and its texts.
+- `BookJobs` has the Book check, the export and the changes that end them. An edit during an export stops it, new facts of a picture that was fetched for it do not.
+
+- `PageBook` is a book as its pages know it, made anew after each edit and then never changed: `data` is what a page draws the
+  book from, `summary` what the live sheet knows of it.
+- `BookPageServer` answers `https://render/…` with the built app, the data, the photos (`photo`, `thumb`, `proof-photo`, turned
+  and at a width), the template and the pictures it draws. Nothing listens on a port. The address of a photo stays the same from edit to edit for as long as the picture does.
+- `FontFile` reads which characters a font has and its PostScript names, from WOFF2 too, without Core Text.
+- `SwiftPages` (in the app) makes the `PageBook` of an open book. `forPrint` makes the copy for an export, with the originals; `PrintCopy.checkIsCurrent` refuses the PDF
+  when the book was changed meanwhile.
+
+The Book check and the print come from the page that drew the book:
+
+- `window.imageflowRenderStatus` is what a page found, as it found it. `PageReport` (`Sources/BookCheck`) makes the report and the rows of the panel from it, and the agents' tools word their findings with the same code.
+  The line of the template that a layout threw at comes from the bundle's source map (`SourceMapResolver`).
+- `window.imageflowPreparePrint()` (`src/print-plan.ts`) marks the pages with unavailable originals and says what the PDF has to be. `PrintedBook.finish` then checks the pages'
+  number and size, the fonts and the transparency, and sets the boxes; `PrintedBook.save` puts the PDF in place in one step. The mark is
+  a picture without transparency, so that it brings neither a font nor anything a format forbids.
+- PDFKit writes the PDF. It keeps every stream of a Chromium PDF byte for byte (photos, fonts, contents), and leaves out a crop or bleed box that is the whole page, which is what a
+  missing one means.
+
+Tests: `BookPagesTests` compares a small book with what the TypeScript gives for it (`Fixtures/book.json`, which stays as it is).
+A book of 43 sheets and 1,193 photos is made in about 0.2 s.
+
+## Text that is being typed
+
+A page keeps a backup of what is typed in its inline editor (`src/inline-draft.ts`), and offers it when that field is opened again after the text was not saved. Its own store,
+`localStorage`, is gone with each editor browser, so the app keeps a copy for it (`InlineDrafts.swift`, `PageDrafts.swift`): it mirrors the page's while a text editor is
+open, after each save (also while the window closes, so a saved text's backup goes) and when the editor is taken down, and puts it into each new editor page before the editor
+is shown, so the page's own recovery offers it. There is one file per book,
+`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the page's key for the book>.json` (the key is `PageBook.viewKey`, under which the
+page files the book's drafts, so a renamed or moved book keeps them),
+written whole and moved into place (mode 0600), so two running apps never overwrite each other's; only the open
+book's backups go into its page. The file goes with its last draft, and files nothing was saved to for 30 days are removed
+when a book opens. A temporary copy keeps its file in its work folder. A run
+under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `--work` folder instead
+(`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
+
+## Off-screen CEF editor (#537)
+
+CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
+exercise the software paint callback.
+
+The live sheet is an AppKit view inside the scrolling document. Its bounds map mouse and drag
+coordinates into a 1200 CSS pixel wide viewport, whose device scale is always 2: a sheet's frame has a process of its own and
+learns of a new scale apart from its new size, so it would paint a frame laid out for the wrong width. Zoom changes only
+how Chromium paints the page (DevTools' emulation scale and the pinch zoom), which no layout sees. Up to 3 pixels
+per CSS pixel the texture shows the whole sheet, in steps of 0.5; above that it shows the part in view at the screen's own resolution,
+so its size follows the window and not the zoom, and scrolling out of the part asks for another.
+The raster follows when the zoom pauses for 60 ms. Until then, and until the new paint is there, the previous image is stretched.
+The size of a frame does not tell what it shows: after a change the page marks two corners of what it should paint, and the first frame
+without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`).
+A heavy sheet is drawn sharp at the new scale only after that, in its own process, and Chromium may not hand over the picture with that last
+change. So the page goes on changing one invisible pixel for 3 s after a zoom (`view.follow`), which brings it.
+The other sheets have only their previews, 2400 pixels wide. Where one is shown more than 1.25 times as large, the part in view is drawn in a
+hidden page at the screen's resolution, and laid over the preview (`SheetDetailDrawer`, `SheetDetail`). There are two such pages while the canvas is
+zoomed in, and they have the sheets ready that may come into view next: to begin a page and lay out a sheet with a map takes up to a second, another part of it some hundredths of one.
+So the parts follow a scroll: the next one is drawn once half of the room around what is in view is used up. The page paints the part itself (DevTools' `viewport`, which has no limit
+of 3 but leaves the frame of the live sheet stretched), and the frame is taken from the paint callback. After a change of the scale the first frames can still be stretched, so the page marks two corners here too (`PagePart`).
+Without a marked frame within 5 s the part is captured as a PNG, which takes about a tenth of a second.
+The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
+each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
+
+When jumping beyond the canvas cache, the canvas can use the matching sidebar thumbnail until
+the full-size decode completes. A replacement preview has its own ID even at the same file path.
+
+For visual evaluation, pinch back and forth with those editors open, scroll, resize the window,
+and try dead keys and candidate windows with your usual keyboard layout.
+
+CEF lends the IOSurface only during the paint callback, so this version
+uses a Metal blit into an app-owned IOSurface and waits for completion before returning to CEF.
+It reuses up to three surfaces per size, skipping the current image and surfaces still in use.
+A 3600 × 1818 BGRA frame alone costs about 25 MiB, a part in a window that fills a 5K display about 40 MiB. Software paints and unsupported textures
+use a CPU copy into an immutable CGImage.  Live editor accessibility remains incomplete.
+
+### Pointer input
+
+The live view translates Chromium cursor updates into AppKit cursor rectangles. CEF supplies the
+menu model for right-click and Control-click. AppKit displays it and returns the command or cancellation.
+Dropdown widgets paint into a separate layer in sheet coordinates. A wheel over a dropdown scrolls
+the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop editor can handle the gesture.
+
+Text goes into the frames of the template too (a heading edited on the page). Whether such a frame shares the editor page's
+renderer process or has its own, as now, matters to an input method: Chromium then leaves the sizes of composed characters unscaled and does not report
+a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
+
+In test mode the menu is built normally but
+the harness chooses or cancels its command without entering AppKit's modal menu loop. For a manual
+check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
+menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
+
+## Books shown with WebKit
+
+**Settings → General → Experimental → Show books with WebKit** (off at first) tries on real books what an iPad has to use. It is read once, when the app starts.
+
+| | WebKit | Chromium, as always |
+| --- | --- | --- |
+| **Shown** | The live sheet and its editing, the previews, the layout picker, the presentation | |
+| **Decided, or leaves the app** | | What a template declares, the Book check, PDFs, agents' checks and pictures |
+
+A line can therefore break elsewhere in a PDF than in the window. The Book check goes by the PDF.
+
+- `WebKitEngine` (`Sources/Editor/WebKit`) is the `EditorEngine` of this mode. It has a `CEFEngine` for the right column, so Chromium still starts and its memory is not all saved.
+- `Sources/WebPages` is what an iPad app would share: the hidden pages, the live page, and what keeps a template in.
+- WebKit lets no app answer `https`. So a book that is shown is at `imageflow-render://render` and its editor at `imageflow-editor://editor`, and a copy that is checked or printed stays at
+  `https://render` (`PageOrigins`; `BookPageServer.origins` and `apart`).
+- **Zoom:** the canvas would only stretch a web view. `WebSheetView` makes it as large as the sheet is on the screen and zooms the page by as much, once the pinch pauses. The page stays 1200 points
+  wide, for which the view has to be a whole number of points wide, and `testASheetIsLaidOutTheSameAtEveryZoom` checks that its lines break at the same words. Before macOS 27 WebKit draws no
+  letter smaller than 9 points of the web view, so a page that was zoomed out had larger letters and other line breaks: there the page is never zoomed below its own size, and the view shrinks its
+  picture (`leastZoom`). WebKit draws the page in a process of its own, some frames after the view has its new size, so a picture of the old drawing covers the page until then (`WebSheetView.redraw`,
+  with public calls alone, as an iPad needs it). For the same reason the view of a sheet that was opened comes only once WebKit has drawn it, and the canvas keeps its preview until then (`setShown`).
+- **What must not depend on the zoom:** WebKit counts the zoom of a page into `devicePixelRatio` and rounds `offsetWidth` in zoomed points, so a sheet and its preview would draw their maps in other sizes:
+  a page gets the screen's pixel ratio, and `boxSize` (`src/rendered-image.tsx`) the exact size. `text-wrap: pretty` breaks the lines at other words at each zoom, and narrower than its box: a template's
+  styles come without it (`WebPages.evenlyWrapped`). `balance` is the same at every zoom.
+  So is every named font, but not the system's, which has other widths at each size: a label on a sheet (`.if-placeholder`) has `font-optical-sizing: none`.
+- **Network:** a content rule list blocks everything but the app's own schemes and the sites the template may reach, before the first page loads and again when trust is taken away. No rule and no policy sees WebRTC,
+  which gets out of a page. So a template's page has an origin of its own (`sandbox allow-scripts`, `WebPages.apart`), and a script removes the `RTC…` names from every window. Neither is enough alone;
+  together they need no private API ([`spikes/webkit-isolation`](../../../spikes/webkit-isolation)). Messages from such a page come from the origin `null`: who listens goes by `event.source`.
+- **Hidden pages** are in a window that is never on the screen and says that it is (`Backstage`): WebKit gives a page that nobody can see no `requestAnimationFrame`, and a map would never be done.
+  Whoever shows the book makes the stage and hands it over (`WebHiddenPages(on: WebStage())`; on an iPad `WebStage(behind:)` with a view of the scene): two scenes share none, and nothing is static.
+- **Keys and menus:** a frame of another origin gets the keys only from the app, so the field of a text asks for them (`WebEditorPage.focusField`). A right click goes to the frame that draws the sheet although it
+  takes no clicks; the page gets it back. A drag that the app takes over is ended with `pointercancel` (`EditorEngine.endDrag`), as WebKit goes by the button of the mouse itself.
+- **Animation frames:** WebKit gives a frame of another origin only 30 a second until the user has done something in it, and the frame that draws a sheet takes no clicks. The sheet waits for four frames before
+  it says that it is drawn, so another sheet came after 133 ms where Chromium takes 67. A script that the app runs in a frame counts as the user's doing: `WebEditorPage.lively` runs an empty one in each frame as it
+  gets a document. The template's page is then one the user "has been active" in, and may do no more for it: a new window, the file panel and moving the top page stay refused. WebKit does not promise the frames
+  ([`spikes/ipad-webkit`](../../../spikes/ipad-webkit#what-closes-the-difference-in-showing)).
+- The previews are kept apart from Chromium's (`PreviewCache` goes by the engine's name).
+
+`WebPagesTests` tries the ways out of a page against a listener on this Mac, and the zoom, clicks, typing and undo of a sheet. `ImageFlowAppTests` run with Chromium; those of `SurfaceInputAndPopupsAppTests` are about its surface alone.

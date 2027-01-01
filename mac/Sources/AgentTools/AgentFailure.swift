@@ -1,4 +1,5 @@
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowEditing
 
@@ -10,13 +11,8 @@ public struct AgentFailure: Error, Equatable {
     public init(_ code: String, _ message: String, _ details: AgentMap<AgentValue> = [:]) { (self.code, self.message, self.details) = (code, message, details) }
 
     /// `authoringErrorResult` of desktop/authoring-errors.ts.
-    public var result: AgentValue { AgentValue(.record(Self.record([("state", .text("error")), ("error", error)]))) }
-    var error: Value { .record(Self.record(details.entries.map { ($0.key, $0.value.value) } + [("code", .text(ExactString(code))), ("message", .text(ExactString(message)))])) }
-    static func record(_ fields: [(ExactString, Value)]) -> Record {
-        var record = Record()
-        for (key, value) in fields { record.set(key, value) }
-        return record
-    }
+    public var result: AgentValue { AgentValue(.record(Record.of([("state", .text("error")), ("error", error)]))) }
+    var error: Value { .record(Record.of(details.entries.map { ($0.key, $0.value.value) } + [("code", .text(ExactString(code))), ("message", .text(ExactString(message)))])) }
 
     public static let closed = AgentFailure("PROJECT_CLOSED", "This book is no longer open. Call list_books for current handles.")
     static let readOnly = AgentFailure("READ_ONLY", "This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.")

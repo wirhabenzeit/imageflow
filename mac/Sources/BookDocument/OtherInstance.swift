@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a release build does when an app with its bundle ID runs already. The Electron app has the same one, and does not see which books are open here (mac/README.md, State of this Mac),
+/// What a release build does when an app with its bundle ID runs already. The Electron app has the same one, and does not see which books are open here (docs/development/native/book-store.md, State of this Mac),
 /// so both must not run at once. macOS prevents that only for one bundle at one place.
 public enum OtherInstance: Equatable, Sendable {
     /// None runs: start.

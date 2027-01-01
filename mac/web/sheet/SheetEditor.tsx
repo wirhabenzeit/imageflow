@@ -2,7 +2,7 @@
 // panels, the edit bar — and lays this page out at the sheet's size. The page answers what the app asks (lifecycle.ts),
 // follows the book (useBook.ts), draws the sheet with the shared LiveSheetFrame, and says what a pointer or a key is on
 // (geometry.ts). A click opens the editor of what it is on (useEditors.ts), and a drag moves what is in a box to another (useMove.ts).
-// Their edits go to the app one after the other (edits.ts, mac/README.md, "Edits from the page").
+// Their edits go to the app one after the other (edits.ts, docs/development/native/documents-and-window.md, "Edits from the page").
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { CanvasHover } from '../../../src/CanvasHover';

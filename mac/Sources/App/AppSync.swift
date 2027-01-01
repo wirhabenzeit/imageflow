@@ -15,7 +15,7 @@ import ImageFlowUI
 import Network
 import Observation
 
-/// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (mac/README.md, "What the app wires"). What syncs a book, and when, is the
+/// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (docs/development/native/sync.md, "What the app wires"). What syncs a book, and when, is the
 /// scheduler's; how it looks in a window is `DocumentSync`'s.
 @MainActor @Observable
 final class AppSync {

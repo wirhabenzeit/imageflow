@@ -17,6 +17,8 @@ public actor AgentLink {
 
     private var connection: Connection?
     private var connecting: Task<Void, any Error>?
+    /// Takes what the app sends. It does not keep the link, which closes the connection when nobody has it any more.
+    private var reading: Task<Void, Never>?
     private var waiting: [String: CheckedContinuation<Record, any Error>] = [:]
     /// The answer to `hello`, which has no id.
     private static let greeting = ""
@@ -24,6 +26,10 @@ public actor AgentLink {
     public init(connectionFile path: String, version: String, tools: ServedTools, limits: AgentLimits = AgentLimits(),
                 onTools: @escaping @Sendable () async -> Void = {}, onConnection: @escaping @Sendable () async -> Void = {}) {
         (self.path, self.version, self.tools, self.limits, self.onTools, self.onConnection) = (path, version, tools, limits, onTools, onConnection)
+    }
+    deinit {
+        reading?.cancel()
+        connection?.channel.close()
     }
 
     /// `client`: the name of the agent's program, which the app shows.
@@ -38,11 +44,11 @@ public actor AgentLink {
         let channel = LineChannel(socket, longestLine: limits.responseBytes, longestReply: limits.requestBytes, stall: limits.stall), new = Connection(file, channel)
         let (lines, source) = AsyncStream<[UInt8]?>.makeStream()
         channel.start(line: { source.yield($0); return true }, broken: { source.yield(nil) }, closed: { source.finish() })
-        Task {
-            for await line in lines { self.take(line, from: new) }
-            self.end(new, LinkError.closed)
-        }
         connection = new
+        reading = Task { [weak self] in
+            for await line in lines { await self?.take(line, from: new) }
+            await self?.end(new, LinkError.closed)
+        }
         let task = Task { try await self.greet(new, as: client) }
         connecting = task
         try await task.value
@@ -120,7 +126,8 @@ public actor AgentLink {
     private func end(_ connection: Connection, _ problem: LinkError) {
         connection.channel.close()
         guard self.connection === connection else { return }
-        (self.connection, connecting) = (nil, nil)
+        reading?.cancel()
+        (self.connection, connecting, reading) = (nil, nil, nil)
         let left = waiting.values
         waiting = [:]
         for continuation in left { continuation.resume(throwing: problem) }

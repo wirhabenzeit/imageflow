@@ -390,13 +390,11 @@ final class BookDocument: NSDocument {
     override func print(withSettings settings: [NSPrintInfo.AttributeKey: Any], showPrintPanel: Bool, delegate: Any?, didPrint selector: Selector?,
                         contextInfo: UnsafeMutableRawPointer?) {
         AppKitRefusals.note()
-        IFInvokeBoolDelegateCallback(delegate, selector, self, false, contextInfo)
+        answerAppKit(delegate, selector, from: self, false, contextInfo)
     }
     override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation { throw AppKitRefusals.note() }
     override func runPageLayout(_ sender: Any?) { AppKitRefusals.note() }
     override func saveToPDF(_ sender: Any?) { AppKitRefusals.note() }
-    /// AppKit's, though not in its headers.
-    @objc func shareUbiquitousDocument(_ sender: Any?) { AppKitRefusals.note() }
     override func lock(_ sender: Any?) { AppKitRefusals.note() }
     override func lock(completionHandler: ((Error?) -> Void)? = nil) { completionHandler?(AppKitRefusals.note()) }
     override func unlock(_ sender: Any?) { AppKitRefusals.note() }
@@ -456,7 +454,7 @@ final class BookDocument: NSDocument {
             onRunLoop { [may] in
                 // The others were closed meanwhile: now it is the book that closes.
                 if may, self.books.count == 1 { return self.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
-                IFInvokeBoolDelegateCallback(delegate, selector, self, may, contextInfo)
+                answerAppKit(delegate, selector, from: self, may, contextInfo)
             }
         }
     }
@@ -493,7 +491,7 @@ final class BookDocument: NSDocument {
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         let delegate = delegate as AnyObject
         let answer = { [unowned self] (may: Bool) in
-            IFInvokeBoolDelegateCallback(delegate, selector, self, may, contextInfo)
+            answerAppKit(delegate, selector, from: self, may, contextInfo)
         }
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
         // It would cover what the user may be asked.

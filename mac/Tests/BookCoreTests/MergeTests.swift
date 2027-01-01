@@ -40,7 +40,7 @@ final class MergeTests: XCTestCase {
 
 }
 
-/// Replays recorded merges. A run holds what the merge is to answer. Where Swift deliberately has something else than TypeScript had (mac/README.md, "Known differences from TypeScript"), the run
+/// Replays recorded merges. A run holds what the merge is to answer. Where Swift deliberately has something else than TypeScript had (docs/development/native/document-core.md, "Known differences from TypeScript"), the run
 /// has `why`, and under `typeScript` the files, conflicts and summary of the old rules.
 final class MergeReplay {
     private let bases: [String: LineBase], content: JObject

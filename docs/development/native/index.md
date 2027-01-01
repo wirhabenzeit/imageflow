@@ -1,0 +1,82 @@
+# How the native app works
+
+What the parts of the app are, and how they work together. How to build, run and test it is in [`mac/README.md`](../../../mac/README.md). Paths such as `Sources/Book` and `web` are below `mac/`.
+
+| Page | What is in it |
+| --- | --- |
+| [Template code](template-code.md) | What keeps the code of a template in, which sites it reaches, and how a template is compiled and checked. |
+| [Pages and the live editor](pages-and-editor.md) | The browsers that draw the sheets, the live sheet, and the channel between the pages and the app. |
+| [Pictures and linked files](pictures.md) | Where the pictures, texts and files of a book come from, and how they are drawn and printed. |
+| [Documents and the window](documents-and-window.md) | Books as documents of the app, the template library, and the window of a book. |
+| [The book store](book-store.md) | How a book is opened, saved and kept whole. |
+| [The rules of a book](document-core.md) | The rules by which a book is read, edited and merged, and the queue that every edit goes through. |
+| [Sync](sync.md) | The storage that books sync through, the engine, and when books sync. |
+| [Agents](agents.md) | The tools that agents call, and how they reach the app. |
+
+A file in `desktop/` and `src/App.tsx` are of the Electron app, on the branch [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1), whose books, settings and sync this app took over. It is named only where what it wrote or did still matters here.
+
+## How the pieces work together
+
+1. A book is opened by its `BookDocument`: `BookSession` reads it and takes its lock, `BookTemplate` compiles the template, and `TemplatePages` reads what it declares. The window shows the sheets
+   the book has, with the previews kept from an earlier launch.
+2. `SwiftPages` answers the pages. Previews are drawn two at a time in hidden pages: visible sheets first, then the
+   selected one, then outwards. Sheets that still draw pictures are rendered again in pages of their own.
+3. Selecting a sheet places the editor over it. Leaving it asks the page to finish, captures the live
+   sheet as its new preview, and opens the next sheet. Only the latest selection opens.
+4. Every edit, of a panel, a menu, the page or an agent, goes through the [edit queue](document-core.md#the-edit-queue) to the session. The page and the panels show it at once,
+   the sheets slide to their new places, and only the spreads whose output can have changed are drawn again.
+
+Every replacement preview is decoded before it is installed, so neither the canvas nor the sidebar flashes a
+placeholder.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `Sources/SyncConnection` | `ImageFlowSyncConnection`: the one place that chooses iCloud and opens its store. The settings (`ImageFlowSyncSetup`), their views and the agents' tools are without CloudKit. |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookWorkspace`, `BookChromeState`, `StatusBarContentView`, `EmptyBookContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetStripModel` (what the asset strip lists: tab, search, filters, sort, sections), `AssetPhotoTile`/`AssetPhotoTileModel` (a photo of the strip, with its badges and its picture from `AssetThumbnailCache`), `AssetTextCard` and `AssetFileCard` (its texts and files), `AssetTilesModel`/`AssetTilesView` (the row of them: what is in sight, selected and scrolled to, over the places that `AssetTileLayout` works out), `AssetHeaderState`/`AssetHeaderContentView`, `AssetFilterState`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `LayoutPickerModel`/`LayoutPickerView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`), and the logic behind the AppKit views of `ImageFlowMacViews` that needs no AppKit (`SheetLayout`, `SheetDetail`, `SheetPlaces`, `EditBarState`, `EditBarActions`, `PageMarkMemory`, `LayoutPreviewCache`, and how an `AssetState` is made of a book's sources). Compiles for both macOS 26 and iPadOS 18 (`node mac/check-ios.mjs`). |
+| `Sources/MacViews/Canvas` | Part of `ImageFlowMacViews` (which also holds `Sidebar`, `Assets` and `Inspector`): `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
+| `Sources/MacViews/Sidebar` | Part of `ImageFlowMacViews`: `ThumbnailSidebar`, which hosts `ImageFlowUI`'s [`SidebarView`](documents-and-window.md#the-list-of-sheets) and gives it the keys and the menus of AppKit, and `PanelMenu` (`NSMenu` mode builders). |
+| `Sources/MacViews/Inspector` | Part of `ImageFlowMacViews`: macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView`) and `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`). |
+| `Sources/Protocol` | `ImageFlowPageChannel`: `PageChannel`, the app's end of the channel to the editor page, with the Swift types generated from `src/page-protocol.ts`; what a hidden page may do (`HiddenPageRules`); and the Book check's report and the rows its panel lists. |
+| `Sources/PhotosFake` | A fake Photos library for tests and checks: `ImageFlowPhotosFake` for the package's tests, and compiled into the app itself, which leaves it out of a release. |
+| `Sources/Photos` | `ImageFlowPhotosLibrary`: the Photos library as the app needs it (`PhotosLibraryPort`), through PhotoKit, and drags out of the Photos app (`PhotosDrop`). Compiles for iPadOS too: it is one of the portable modules that `node mac/check-ios.mjs` builds. |
+| `Sources/App` | `BookWindowController` is the window of a book: it makes and owns the parts named here and goes between them. What the window shows of the book is in `ImageFlowUI`'s `BookWorkspace` (the sheets, and for each its preview and whether that is out of date; what is requested, live and selected; the modes of the panels), and every part reads it there. `WorkspaceShell` is the window's AppKit frame: two `NSSplitViewController`s (the sidebar at full height; canvas and Inspector above `StatusBarView`) and the `NSToolbar`, with `PanelPreferences`, file drops and live split-resize hooks; `AssetStripController` has the place of the asset strip below the canvas; what the toolbar and the status bar show is `BookChromeState`, which follows its owners ([The bars of the window](documents-and-window.md#the-bars-of-the-window)); `SidebarController` turns sidebar actions into book edits; `BookEditing+Mac.swift` supplies the Mac compiler, caches and Lightroom hooks for `ImageFlowOpenBook`'s `BookEditing`; `UndoRouting.swift` shares one Undo/Redo target resolver across menus, toolbar and commands; `PreviewCache` keeps previews between launches. Parts of the window's work have classes of their own: `PreviewPipeline` draws the pictures of the sheets that are not live (the previews of the canvas and the sidebar, one pass at a time, and the tiles of the layout picker), `EditorBridge` hands the live editor from sheet to sheet and is the window's side of its page, `BookJobs` exports and checks the book, `CanvasController` says how the canvas shows it, and `AssetOperationsController` does what the asset strip and its menus ask for. `SheetHost` asks a question in a SwiftUI sheet and answers once; `HostedWindow.swift` sets up the windows that hold one SwiftUI view. |
+| `Sources/Editor` | `EditorEngine`, which the app asks for its browsers, `CEF`, Chromium, like the Electron app's artwork and print path, and `WebKit`, which shows books with the system's engine when the user turns it on (see [Books shown with WebKit](pages-and-editor.md#books-shown-with-webkit)). |
+| `Sources/WebPages` | `ImageFlowWebPages`: the pages of a book in WebKit, for the Mac and an iPad: `WebHiddenPages`, `WebEditorPage`, `WebWall` (what they reach), and the Mac's `WebSheetView`. |
+| `Sources/OpenBook` | `ImageFlowOpenBook`: the logic of an open book, without its window and without AppKit: `BookEditing` (queueing edits, undo history, texts, sources and copies), `BookPlacement` (validated spread placement planning and commit), `SwiftPages` (the pages it answers, its check and its print), `TemplatePages`, `BookSites`, `LocalDrawings`, `DocumentPictures`, `TemplateSync`, `TileClock` and `LaunchClock`, with the hidden pages (`HiddenPageHost`). Compiles for iPadOS (`node mac/check-ios.mjs`). |
+| `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
+| `web` | The page of the [live sheet](pages-and-editor.md#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
+| `checks` | What drives the built app: see [Checks](../../../mac/README.md#checks). |
+| `Sources/Concurrency` | `ImageFlowConcurrency`: an answer that is waited for at most so long (`FirstAnswer`), work done one after the other (`OneByOne`), and a continuation that several callbacks may try (`Once`); see [Threads](#threads). |
+| `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](book-store.md#the-book-store)). |
+| `Sources/Locations` | `ImageFlowLocations`: `FileBookmark`, the only caller of the bookmark and security-scope functions, and `SourceLocations`, the only code that knows where a linked file is (see [Where linked files are](pictures.md#where-linked-files-are)). |
+| `Sources/LegacyImport` | `ImageFlowLegacyImport`: all that reads what the Electron app left on a Mac, and the record of what was imported of it (see [What the Electron app left](book-store.md#what-the-electron-app-left)). The store asks it through `FormerApp`, and nothing else names that app's data. |
+| `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](documents-and-window.md#books-as-documents)). |
+| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift (see [The document core](document-core.md#the-document-core)). |
+| `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
+| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles (see [Compiling templates in Swift](template-code.md#compiling-templates-in-swift)). |
+| `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book (see [Compiling templates in Swift](template-code.md#compiling-templates-in-swift)). |
+| `Sources/BookPages` | `ImageFlowBookPages`: what the pages of an open book load, answered by the app, and the finishing of a printed PDF (see [Pages of an open book](pages-and-editor.md#pages-of-an-open-book)). |
+| `Sources/BookCheck` | `ImageFlowBookCheck`: what is said of what pages found: the report and the rows of the Book check, the question and the notice of an export, and the findings that agents are told (see [The automatic Book check](documents-and-window.md#the-automatic-book-check)). |
+| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes (see [The edit queue](document-core.md#the-edit-queue)). |
+| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift (see [The sync storage](sync.md#the-sync-storage) and [The sync engine](sync.md#the-sync-engine)). |
+| `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI (see [When books sync](sync.md#when-books-sync)). |
+| `Sources/SyncSetup` | `ImageFlowSyncSetup`: what sync is set to and through what it goes, and how a status is said, in the status bar and the menu (see [Sync in the app](sync.md#sync-in-the-app)). |
+| `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](agents.md#the-agent-contract)). |
+| `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](agents.md#agent-access)). |
+| `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](agents.md#agent-access)). |
+| `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](agents.md#agent-access)). |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue, document core and the open book (`swift test --package-path mac`). |
+
+## Threads
+
+What more than one thread uses is an actor, belongs to the main actor, or is in a `Mutex` that holds it, so that the compiler sees that nobody gets at it otherwise. `@unchecked Sendable` is for what the
+compiler cannot know: a type of the system that does not say what it is safe for, a bare pointer, or what belongs to a dispatch queue on which the system calls. A line above it says which of these it is. An
+`NSLock` guards only what is not memory, such as a file that is read and then written, or a folder in which a name is taken.
+
+`FirstAnswer` gives up waiting for a question after a time, or when whoever asks is cancelled, but the work it waited for may go on. What has to wait for the end of the work it cancels (`ClosedBooks`), to end a
+process (`ProgramRun`), or to tell the other side (`AgentLink`) does so itself. `OneByOne` runs each piece whatever became of the one before; the edits of a book have a queue of their own (`EditQueue`), which
+takes them from any thread.
+
+The blocks that the app hands to CEF say in their headers where they are called: `NS_SWIFT_UI_ACTOR` for the main thread, `NS_SWIFT_SENDABLE` for any other.

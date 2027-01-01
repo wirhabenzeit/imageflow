@@ -222,7 +222,9 @@ private final class SheetWebView: WKWebView {
         super.init(frame: frame, configuration: configuration)
         // What is dropped on a sheet is the canvas's.
         unregisterDraggedTypes()
-        // Behind another app's windows an edit is still drawn, and pictured for the preview: an agent's, say. Without this private setting it is once the window is seen again.
+        // Behind another app's windows an edit is still drawn, and pictured for the preview: an agent's, say. Without this private setting it is once the window is seen again: a page in a window
+        // that is covered is `hidden` and draws no frame, whatever `WKPreferences.inactiveSchedulingPolicy` says, and there is no public setting for it (tried on macOS 27.3). This file is for the Mac
+        // alone, whose app does not go through the App Store; an iPad has no covered windows. Where WebKit has it no more, such an edit waits until the window is seen.
         let name = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
         if let method = class_getInstanceMethod(WKWebView.self, name) {
             typealias Set = @convention(c) (WKWebView, Selector, Bool) -> Void

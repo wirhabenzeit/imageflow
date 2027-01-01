@@ -289,7 +289,7 @@ The download button of the website (`site/.vitepress/theme/Download.vue`) offers
 | `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, until they are sorted (#809, #792). `src/main.tsx` and `index.html` have two of the pages of the native app: the render frame and the presentation. The policy of the viewer's frames is in `viewer/csp.ts` |
 | `mac/checks/handover.mjs` | builds the bridge from the maintenance branch, with that branch's scripts (`mac/checks/bridge.mjs`, [below](#what-only-a-signed-build-proves)) |
 | `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` and `mac/checks/*` | what they import of `scripts/` stays there, without what only the Electron app needed (#811). The entitlements are compared with a list in `mac/sign.mjs`, no longer with those of 1.1 |
-| The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([`mac/README.md`](../../mac/README.md)) |
+| The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([The golden cases](native/document-core.md#the-golden-cases)) |
 | The template bundles that the Swift compiler has to match | fixtures in `mac/Tests/TemplateCompilerTests/Fixtures`, as `desktop/project.ts` of 1.1 made them |
 | `scripts/released-templates.mjs` | hashes with `scripts/template-hash.mjs` beside it |
 | `scripts/generate-update-feeds.mjs`, `src/update-feed.ts`, `scripts/release-app.mjs` | whole: the feeds of both apps and the refusal of a 1.1.x on `main` go by them |
@@ -317,9 +317,9 @@ Until `1.2.0-beta.1`, `mac/credentials.mjs` refused to sign or notarize the nati
 2. **The bridge** ([above](#the-macos-cut-off)) is released as `1.1.0-beta.8`, which does not open the native app. `1.1.0-beta.9`, which [does](#what-squirrel-does-not-do), and `1.1.0` are to follow.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
-   - **One writer per book**, whichever app opens it first: from `1.1.0-beta.9` on the bridge holds a lock of the kernel while it has a book open for editing, and the native app takes the same one (`desktop/shared-lock.ts`, `mac/Sources/Book/BridgeLock.swift`; `mac/README.md`, *One writer across both apps*). It asks for nothing else since #803: `1.1.0-beta.9` and `1.1.0` have that lock, and no older bridge hands over.
+   - **One writer per book**, whichever app opens it first: from `1.1.0-beta.9` on the bridge holds a lock of the kernel while it has a book open for editing, and the native app takes the same one (`desktop/shared-lock.ts`, `mac/Sources/Book/BridgeLock.swift`; [One writer across both apps](native/book-store.md#one-writer-across-both-apps)). It asks for nothing else since #803: `1.1.0-beta.9` and `1.1.0` have that lock, and no older bridge hands over.
    - A copy older than the bridge (1.0.x, and the betas of 1.1 before this lock) takes no such lock and knows nothing of the native app. It can open a book that is open there, and both would then save it. That is accepted.
-   - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
+   - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since ([State of this Mac](native/book-store.md#state-of-this-mac)).
 
 ## The workflow
 

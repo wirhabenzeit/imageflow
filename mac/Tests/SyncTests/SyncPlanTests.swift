@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowSyncSchedule
 
-/// When the next sync is due, by the times of mac/README.md.
+/// When the next sync is due, by the times of docs/development/native/sync.md.
 final class SyncPlanTests: XCTestCase {
     /// A plan whose first sync ended at 0.
     private func synced() -> SyncPlan {

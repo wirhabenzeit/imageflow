@@ -312,12 +312,12 @@ public final class CanvasScrollView: NSScrollView {
     }
 }
 
-/// What a view hears of windows and views, which post on the main thread. It ends with the view it belongs to.
+/// What a view hears of windows and views. They post on the main thread, where it is heard at once; what came from another would be heard there next. It ends with the view it belongs to.
 private final class Observations {
     private var tokens: [any NSObjectProtocol] = []
 
     @MainActor func add(_ name: Notification.Name, of object: AnyObject, _ body: @escaping @MainActor () -> Void) {
-        tokens.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { _ in MainActor.assumeIsolated { body() } })
+        tokens.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { body() } })
     }
     deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }

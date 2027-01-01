@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageFlowAgents
+import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageIO
 import UniformTypeIdentifiers

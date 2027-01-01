@@ -55,16 +55,17 @@ test('the skill fits the size limits of skills served over MCP', async () => {
   assert.ok(total <= 400_000, 'The skill is ' + total + ' bytes; the limit is 400 KB.');
 });
 
-test('validation.md documents every finding code mapped in issue-groups.ts', async () => {
+test('validation.md documents every finding code that Book check has words for', async () => {
   const validation = await readFile(resolve('docs/template-api/validation.md'), 'utf8');
-  const groups = await readFile(resolve('src/issue-groups.ts'), 'utf8');
-  const start = groups.indexOf('const texts:');
-  const end = groups.indexOf('const states:');
-  assert.ok(start >= 0 && end > start, 'Could not locate the finding code table in src/issue-groups.ts');
-  const table = groups.slice(start, end);
+  const source = 'mac/Sources/BookCheck/CheckRows.swift';
+  const rows = await readFile(resolve(source), 'utf8');
+  const start = rows.indexOf('static let texts:');
+  const end = rows.indexOf('static let states:');
+  assert.ok(start >= 0 && end > start, 'Could not locate the finding code table in ' + source);
+  const table = rows.slice(start, end);
   const legacyAliases = new Set(['photo-decode', 'font-load']);
-  const codes = [...table.matchAll(/^\s+'([a-z0-9-]+)':/gm)].map(([, code]) => code).filter((code) => !legacyAliases.has(code));
-  assert.ok(codes.length > 0, 'Expected at least one finding code in src/issue-groups.ts');
+  const codes = [...table.matchAll(/^\s+"([a-z0-9-]+)": CheckText\(/gm)].map(([, code]) => code).filter((code) => !legacyAliases.has(code));
+  assert.ok(codes.length > 40, 'Expected the finding codes in ' + source + ', found ' + codes.length);
   for (const code of codes) {
     assert.ok(validation.includes('`' + code + '`'), 'docs/template-api/validation.md is missing finding code ' + code);
   }

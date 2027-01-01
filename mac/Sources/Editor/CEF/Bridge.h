@@ -123,10 +123,6 @@ void IFCEFCapturePNG(NSView *view, double x, double y, double width, double heig
 /// removes the temporary cache directory. Call from the main thread.
 void IFStopCEF(void);
 
-/// Safely invokes an AppKit document/document-controller delegate callback with signature
-/// `-(void)callback:(id)sender result:(BOOL)result contextInfo:(void *)contextInfo`.
-void IFInvokeBoolDelegateCallback(id _Nullable delegate, SEL _Nullable selector, id sender, BOOL result, void * _Nullable contextInfo);
-
 #ifdef __cplusplus
 }
 #endif

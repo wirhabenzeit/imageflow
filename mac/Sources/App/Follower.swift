@@ -25,7 +25,10 @@ final class Follower {
     private func run() {
         isDue = false
         guard !hasEnded else { return }
-        withObservationTracking(body) { [weak self] in MainActor.assumeIsolated { self?.again() } }
+        withObservationTracking(body) { [weak self] in
+            // On the thread of whoever changes it, which for what belongs to no actor may be any.
+            if Thread.isMainThread { MainActor.assumeIsolated { self?.again() } } else { DispatchQueue.main.async { self?.again() } }
+        }
     }
 }
 

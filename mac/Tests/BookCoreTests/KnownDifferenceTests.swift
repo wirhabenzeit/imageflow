@@ -3,7 +3,7 @@ import Foundation
 @testable import ImageFlowBookCore
 
 /// Where Swift deliberately does not do what TypeScript does, or can hold less, pinned without any golden case: a fixture
-/// made anew would only show what TypeScript does. mac/README.md lists these differences for people.
+/// made anew would only show what TypeScript does. docs/development/native/document-core.md lists these differences for people.
 final class KnownDifferenceTests: XCTestCase {
     private let photos = #"{"a":{"path":"photos/a.jpg"},"b":{"path":"photos/b.jpg"}}"#
     private func template() throws -> Template {

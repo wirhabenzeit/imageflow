@@ -270,4 +270,21 @@ final class BookFileSourcesTests: PicturesTestCase {
         XCTAssertEqual(["0000:00:00 00:00:00", "2026:02:29 10:00:00", "2024:02:29 10:00:00", "2024:02:29 24:00:00", ""].map(PhotoFile.dateTime), [nil, nil, "2024-02-29T10:00:00", nil, nil])
         XCTAssertEqual(["+14:00", "+14:30", "-12:00", "-13:00", "-00:00", "02:00"].map(PhotoFile.offset), ["+14:00", nil, "-12:00", nil, "+00:00", nil])
     }
+
+    func testNothingGoesOnOnceItIsClosed() async throws {
+        let ids = (0..<150).map { "t\($0)" }
+        for id in ids { try write(Data(id.utf8), outside.appendingPathComponent(id + ".md")) }
+        let own = try open(poll: .milliseconds(5)), place = try place(allowing: Dictionary(uniqueKeysWithValues: ids.map { ("markdown:" + $0, linked($0 + ".md")) }))
+        let sources = ids.map { FileSource(.markdown, $0, path: linked($0 + ".md"), isLinked: true) }
+        let opening = Task { await own.files.open(sources, at: place) }
+        await eventually("it looks for them") { await !own.files.documents.isEmpty }
+        await own.files.close()
+        // The look that `open` had begun has come to its end, with what it gave to the mirror.
+        let (found, readings) = (await own.files.documents.count, own.heard.readings.count)
+        XCTAssertEqual(found, ids.count)
+        XCTAssertEqual(readings, ids.count)
+        await opening.value
+        let polls = await own.files.polls
+        XCTAssertFalse(polls)
+    }
 }

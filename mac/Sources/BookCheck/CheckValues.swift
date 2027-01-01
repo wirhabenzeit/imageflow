@@ -3,7 +3,7 @@ import ImageFlowBookCore
 
 /// What a check needs of JavaScript where it shows in an answer. The statuses of pages, templates and findings stay the JSON they are, so that what this version does not
 /// know of them reaches the agent as well.
-extension Value {
+package extension Value {
     /// `!!value`.
     var isTruthy: Bool {
         switch self {
@@ -26,9 +26,17 @@ extension Value {
     }
 }
 
-extension Record {
+package extension Record {
+    /// Of fields in this order; the last of a key wins.
+    static func of(_ fields: [(ExactString, Value)]) -> Record {
+        var record = Record()
+        for (key, value) in fields { record.set(key, value) }
+        return record
+    }
     func string(_ key: ExactString) -> String? { self[key]?.text?.text }
     func record(_ key: ExactString) -> Record { self[key]?.record ?? Record() }
+    /// A count, such as a line.
+    func whole(_ key: ExactString) -> Int? { self[key]?.number.flatMap(Int.init(exactly:)) }
     func list(_ key: ExactString) -> [Value] { self[key]?.list ?? [] }
     /// `record[key] || undefined`.
     func truthy(_ key: ExactString) -> Value? { self[key].flatMap { $0.isTruthy ? $0 : nil } }
@@ -46,10 +54,10 @@ extension Record {
         return copy
     }
     func without(_ keys: ExactString...) -> Record { filter { key, _ in !keys.contains(key) } }
-    func filter(_ isKept: (ExactString, Value) -> Bool) -> Record { AgentFailure.record(entries.filter { isKept($0.key, $0.value) }.map { ($0.key, $0.value) }) }
+    func filter(_ isKept: (ExactString, Value) -> Bool) -> Record { Record.of(entries.filter { isKept($0.key, $0.value) }.map { ($0.key, $0.value) }) }
 }
 
-extension Sequence where Element: Hashable {
+package extension Sequence where Element: Hashable {
     /// `[...new Set(this)]`.
     var unique: [Element] {
         var seen = Set<Element>()
@@ -58,7 +66,7 @@ extension Sequence where Element: Hashable {
 }
 
 /// By bytes and UTF-16 units, as JavaScript looks at a text. What Swift takes for a character may hold more than the mark that is looked for.
-extension String {
+package extension String {
     var endsWithStop: Bool { utf8.last == UInt8(ascii: ".") }
     /// `replace(/\.$/, '')`.
     var withoutStop: String { endsWithStop ? String(decoding: utf8.dropLast(), as: UTF8.self) : self }
@@ -72,4 +80,4 @@ extension String {
 }
 
 /// "1 photo", "2 photos".
-func counted(_ number: Int, _ word: String) -> String { "\(number) \(word)" + (number == 1 ? "" : "s") }
+package func counted(_ number: Int, _ word: String) -> String { "\(number) \(word)" + (number == 1 ? "" : "s") }

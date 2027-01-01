@@ -10,6 +10,8 @@ public enum ExportReport {
     /// The warning of a proof whose cover could not be drawn and was left out.
     private static let proofCoverUnavailable = "proof-cover-unavailable"
 
+    private struct Unreadable: LocalizedError { let errorDescription: String? = "What the export found could not be read." }
+
     /// What the question before an export lists. Originals that cannot be had are summed up by their cause, with one line for all the photos of a Lightroom Classic that is not
     /// running, say; the other errors are listed as they are.
     public static func exportErrors(_ errors: [PrintPlan.Finding]) -> String {
@@ -43,11 +45,11 @@ public enum ExportReport {
             + omitted.map { " " + $0.message.withStop }.joined()
     }
 
-    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics` and `panel`. `book`: what was drawn, which nobody keeps but in the bytes that the page
+    /// The Book check it leaves. `book`: what was drawn, which nobody keeps but in the bytes that the page
     /// takes (`PageBook.data`). They can be megabytes long: this does not run on the caller's actor.
     public static func exportCheck(_ found: PrintedBook.Finished, book: Data) async throws -> (findings: [CheckFinding], rows: [BookCheckRow]) {
         let errors = found.errors.map(Issue.init), warnings = found.warnings.map(Issue.init)
-        guard let book = try Value(JSONParser.parse(book)).record else { throw AgentFailure("AUTHORING_FAILED", "What the export found could not be read.") }
+        guard let book = try Value(JSONParser.parse(book)).record else { throw Unreadable() }
         return (RenderFindings.all(errors, warnings).compactMap(\.record).map(CheckFinding.init), CheckPanel(book: book).rows(errors, warnings))
     }
 }
@@ -56,7 +58,7 @@ extension Issue {
     /// One of a page that drew the book for print, with all that it says.
     init(_ finding: PrintPlan.Finding) {
         func text(_ value: String?) -> Value? { value.map(Value.string) }
-        let details = finding.details.map { AgentFailure.record($0.map { key, detail in
+        let details = finding.details.map { Record.of($0.map { key, detail in
             switch detail {
             case .text(let text): return (ExactString(key), .string(text))
             case .number(let number): return (ExactString(key), .number(number))
@@ -66,20 +68,5 @@ extension Issue {
                           "box": text(finding.box), "element": text(finding.element), "source": text(finding.source), "parameter": text(finding.parameter), "page": text(finding.page),
                           "details": details.map(Value.record), "suggestion": text(finding.suggestion), "sourceKind": text(finding.sourceKind), "state": text(finding.state),
                           "problem": text(finding.problem), "away": text(finding.away)]))
-    }
-}
-
-private extension CheckFinding {
-    /// What an agent is told of it, as the app has it.
-    init(_ diagnostic: Record) {
-        self.init(code: diagnostic.string("code"), stage: diagnostic.string("stage"), severity: diagnostic.string("severity") ?? "", message: diagnostic.string("message") ?? "",
-                  suggestion: diagnostic.string("suggestion"), location: diagnostic["location"]?.record.map(FindingPlace.init),
-                  occurrences: diagnostic["occurrences"]?.list.map { $0.compactMap(\.record).map(FindingPlace.init) },
-                  needsPermission: diagnostic.record("details").string("networkPending")?.isEmpty == false ? true : nil)
-    }
-}
-private extension FindingPlace {
-    init(_ place: Record) {
-        self.init(spread: place.string("spread"), cover: place["cover"].map(\.isTrue), page: place.string("page"), box: place.string("box"), place: place.string("where"))
     }
 }
