@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceStatus } from '../src/source-locations';
 import { sourceWarnings, withoutReported } from '../src/away-originals';
-import type { Issue } from '../src/desktop';
+import type { Issue } from '../src/render-status';
 
 // What Book check makes of these findings is tested in mac/Tests/BookCheckTests.
 const elsewhere = (id: string, extra: Partial<SourceStatus> = {}) => ({ key: 'photo:' + id, kind: 'photo', id, name: id + '.jpg', locator: { provider: 'linked', path: '/imageflow-unlocated/' + id + '.jpg' },

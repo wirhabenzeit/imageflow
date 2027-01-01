@@ -1,7 +1,8 @@
 // The menus of the sheet editor and what it leaves to its window. The menus are described by commands
 // (src/commands.ts), and the app shows them.
-import { commandState, emptyMenuState } from '../../src/commands';
-import type { BookMenuState, ContextMenuItem, ContextMenuResult, SpreadCommand, TextHost } from '../../src/desktop';
+import { commandLabel, isSpreadCommand } from '../../src/commands';
+import type { ContextMenuItem, ContextMenuResult, SpreadCommand, SpreadCommandState } from '../../src/commands';
+import type { TextHost } from '../../src/page-hosts';
 import type { PageChannel } from '../../src/page-channel';
 import type { AppAsks } from '../../src/page-protocol';
 
@@ -12,9 +13,6 @@ type Source = { kind: 'photo' | 'text'; id: string };
 /** A menu stays open as long as the user likes. */
 const patience = 60 * 60_000;
 
-/** What the native app has no way to do for the page yet; an entry that does nothing would be worse than none. */
-const missing = new Set(['book-check']);
-
 /** Without separators at the ends or next to each other. */
 function tidy(items: Item[]): Item[] {
   const isLine = (item?: Item) => !!item && item.id === undefined && !item.submenu;
@@ -22,19 +20,14 @@ function tidy(items: Item[]): Item[] {
   return isLine(single.at(-1)) ? single.slice(0, -1) : single;
 }
 
-/** The entries of a context menu, and what each stands for by its id. */
-export function commandItems(items: ContextMenuItem[], snapshot?: BookMenuState) {
-  const state: BookMenuState = { ...emptyMenuState, ...snapshot, document: true, writable: snapshot?.writable ?? true };
+/** The entries of a context menu, and what each stands for by its id. `can`: which of the spread commands among them the sheet can take. */
+export function commandItems(items: ContextMenuItem[], can?: SpreadCommandState) {
   const results: ContextMenuResult[] = [];
-  const build = (items: ContextMenuItem[]): Item[] => tidy(items.flatMap((entry): Item[] => {
-    if (typeof entry === 'object' && 'type' in entry) return [{}];
-    const request = typeof entry === 'string' ? { command: entry } : entry;
-    if (missing.has(request.command)) return [];
-    const { label, enabled, checked } = commandState(request.command, state);
-    const isChecked = request.checked ?? checked;
-    return [{ label: request.label ?? label, enabled: enabled && request.enabled !== false, ...(isChecked !== undefined ? { checked: isChecked } : {}),
-      ...(request.items ? { submenu: build(request.items) }
-        : { id: String(results.push({ command: request.command, ...(request.value !== undefined ? { value: request.value } : {}) }) - 1) }) }];
+  const build = (items: ContextMenuItem[]): Item[] => tidy(items.map((entry): Item => {
+    if (typeof entry === 'object' && 'type' in entry) return {};
+    const { command, value, label, enabled = true, checked, items } = typeof entry === 'string' ? { command: entry } as Exclude<ContextMenuItem, string | { type: 'separator' }> : entry;
+    return { label: label ?? commandLabel(command), enabled: enabled && (!can || !isSpreadCommand(command) || can[command]), ...(checked !== undefined ? { checked } : {}),
+      ...(items ? { submenu: build(items) } : { id: String(results.push({ command, ...(value !== undefined ? { value } : {}) }) - 1) }) };
   }));
   return { items: build(items), results };
 }
@@ -88,8 +81,8 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): TextHos
 export function createPageMenus(channel: Pick<PageChannel, 'request'>) {
   return {
     /** Shows a menu at the pointer, and answers with the entry that was chosen. */
-    async showContextMenu(input: ContextMenuItem[], snapshot?: BookMenuState): Promise<ContextMenuResult | null> {
-      const { items, results } = commandItems(input, snapshot);
+    async showContextMenu(input: ContextMenuItem[], can?: SpreadCommandState): Promise<ContextMenuResult | null> {
+      const { items, results } = commandItems(input, can);
       if (!items.length) return null;
       const isSheet = results.some(({ command }) => command === 'delete-spread');
       // An app that is closing the window, or gone, shows no menu, and nothing was chosen.

@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dropAt, locate } from '../mac/web/sheet/geometry';
-import type { BookGeometry } from '../src/desktop';
+import type { BookGeometry } from '../src/book-geometry';
 
 const geometry: BookGeometry = {
-  type: 'geometry', width: 1000, height: 500, fitWidth: 1000,
+  type: 'geometry', width: 1000, height: 500,
   sheets: [{ spread: 'one', x: 0, y: 0, width: 1000, height: 500, zoom: 1 }],
   boxes: [
     { spread: 'one', id: 'hero', type: 'photo', upright: true, x: 100, y: 100, width: 300, height: 200 },

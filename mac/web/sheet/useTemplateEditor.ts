@@ -2,8 +2,8 @@
 // template's code, in a frame of the renderer's origin that says only which values it has: in place of what they edit
 // where they ask for that and it fits (`presentation`), else in a panel over the sheet.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InlineEditing } from '../../../src/BookFrame';
-import type { EditOperation } from '../../../src/desktop';
+import type { InlineEditing } from '../../../src/LiveSheetFrame';
+import type { EditOperation } from '../../../src/edit-operations';
 import { documentEditorFor, editorTargetGone } from '../../../src/editor-session';
 import { targetKey } from '../../../src/edit-targets';
 import type { FinishRef } from '../../../src/editor-session';

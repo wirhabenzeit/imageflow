@@ -5,7 +5,7 @@
 // `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in docs/development/native/pages-and-editor.md.
 import { createPageChannel, type PageChannel } from '../../src/page-channel';
 import { sheetPlaces } from '../../src/sheet-places';
-import type { SheetMetadata } from '../../src/desktop';
+import type { SheetMetadata } from '../../src/book-geometry';
 
 /** The channel of this page. `announce` it once everything the app may ask has its answer. */
 export function connectPage(): PageChannel {

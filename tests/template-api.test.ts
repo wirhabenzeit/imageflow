@@ -6,7 +6,7 @@ import { geometry } from '../src/geometry';
 import { capabilities, runtimeExports } from '../src/runtime-exports';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { frameView, projectSchema, renderView } from '../src/project';
+import { projectSchema, renderView } from '../src/project';
 import type { RenderProject, RenderView } from '../src/project';
 import { box, chooseFormat, issue, runtime, SpreadView, templateIssueSchema, templateSchema } from '../src/template';
 import type { RenderContext } from '../src/template';
@@ -239,12 +239,7 @@ test('Text with paragraphs renders one <p> per paragraph and validates multiline
   assert.throws(() => render({ as: 'h1' }), /cannot render as h1/);
 });
 
-test('only the book frame is the canvas; other and unknown frames are previews, and export is always export', () => {
-  assert.equal(frameView('book'), 'canvas');
-  assert.equal(frameView('thumbs'), 'thumbnail');
-  assert.equal(frameView('layouts'), 'layout-preview');
-  assert.equal(frameView('something-new'), 'thumbnail');
-  assert.equal(frameView(null), 'thumbnail');
+test('an exported book is always the export view, and an editor frame is the canvas unless it says otherwise', () => {
   assert.equal(renderView({ mode: 'export', view: 'canvas' }), 'export');
   assert.equal(renderView({ mode: 'edit' }), 'canvas');
 });

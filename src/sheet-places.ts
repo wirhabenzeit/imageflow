@@ -1,4 +1,4 @@
-import type { SheetMetadata } from './desktop';
+import type { SheetMetadata } from './book-geometry';
 import type { PageEvents } from './page-protocol';
 
 /** Where a drop on a sheet can land, as the native app is told: `locate` of App.tsx without a page. */

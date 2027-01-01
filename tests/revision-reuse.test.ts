@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderOrigin } from '../src/desktop';
 import type { RenderProject } from '../src/project';
 import { canReuseRender } from '../src/revision-reuse';
 
@@ -10,7 +9,7 @@ function book(overrides: Partial<RenderProject> = {}): RenderProject {
     project: { schemaVersion: 1, title: 'Test', template: { id: 'starter', version: '1' }, format: 'book', params: {}, spreads: [], texts: {}, files: {} },
     photos: {}, texts: {}, files: {},
     network: ['https://tiles.example', 'https://fonts.example'],
-    template: { script: renderOrigin + '/render/' + 'c'.repeat(64) + '/template/template.js', hash: 'c'.repeat(64), assets: {} },
+    template: { script: 'https://render/render/' + 'c'.repeat(64) + '/template/template.js', hash: 'c'.repeat(64), assets: {} },
     ...overrides,
   } as RenderProject;
 }

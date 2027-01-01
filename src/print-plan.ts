@@ -1,7 +1,7 @@
 import { coverTrimBox, printSpecificationSchema, resolveCover } from './cover';
-import type { Issue, RenderStatus } from './desktop';
+import type { Rect } from './book-geometry';
+import type { Issue, RenderStatus } from './render-status';
 import { formatSchema, pdfPoints, resolveFormat, trimBox } from './format';
-import type { Rect } from './desktop';
 import { parseDocument } from './project';
 import { isUnavailableSource } from './source-diagnostics';
 

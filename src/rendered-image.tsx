@@ -90,12 +90,6 @@ export function pauseRenderedImages(hold: boolean) {
 }
 /** Whether picture starts are currently held by one or more overlapping two-pass renders. */
 export const renderedImagesPaused = () => pauseCount > 0;
-/** Lets every picture draw, after a frame drew only those of some spreads first (`activeSpreads`). */
-export function activateAllRenderedImages() {
-  if (!settings.activeSpreads) return;
-  settings = { ...settings, activeSpreads: undefined };
-  for (const listener of activationListeners) listener();
-}
 // Presentation draws pictures only for the current spread and its neighbours. Checks and exports draw all.
 export function activateRenderedImageSpreads(spreads: string[]) {
   if (!settings.activeSpreads) return;
@@ -128,11 +122,6 @@ export function watchRenderedImages(listener: () => void) {
   watchers.add(listener);
   return () => { watchers.delete(listener); };
 }
-/** The pictures still drawing and the failures on the page now, without waiting. */
-export function renderedImageState() {
-  return { pending: pending.size, failures: [...failures].filter(([node]) => node.isConnected).map(([, failure]) => failure) };
-}
-
 /** Whether a picture is being drawn now; the purity guards allow the declared rendering work meanwhile. */
 export const renderingImages = () => running > 0;
 
@@ -160,7 +149,7 @@ export async function settleRenderedImages(): Promise<RenderedImageFailure[]> {
 /** The notes of the pictures on the page now, for the Book check. */
 export const renderedImageNotes = () => [...notes].filter(([node]) => node.isConnected).flatMap(([, list]) => list);
 
-// A replacement book or thumbnail frame must restore cached pictures before it becomes visible. Cache misses still draw
+// A page that replaces another or is pictured must restore cached pictures before it becomes visible. Cache misses still draw
 // progressively: a slow new map must not delay every other page.
 export async function settleRestoredImages() {
   while (restoring.size) await Promise.allSettled([...restoring]);

@@ -1,7 +1,7 @@
 // The editor of a node with parameters, or of a box or element (src/EditPopover.tsx). The app draws it as a bar, but for
 // a photo box, whose photo is chosen in it on the page.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { EditOperations } from '../../../src/desktop';
+import type { EditOperations } from '../../../src/edit-operations';
 import type { FinishRef } from '../../../src/editor-session';
 import { targetKey } from '../../../src/edit-targets';
 import type { BoxOperation } from '../../../src/BoxContent';

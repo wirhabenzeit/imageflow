@@ -1,4 +1,4 @@
-import type { BookGeometry } from './desktop';
+import type { BookGeometry } from './book-geometry';
 import { isParameterValue } from './parameters';
 import type { Parameter } from './parameters';
 import { readEdit, resolveEditPath, writeEdit } from './editing';

@@ -3,7 +3,8 @@ import { pageNumbers } from './format';
 import type { pageSequence, PrintSide, UnitPages } from './format';
 import type { SpreadState } from './project';
 import { identifier } from './project';
-import type { RenderStatus, TemplateInfo } from './desktop';
+import type { RenderStatus } from './render-status';
+import type { TemplateInfo } from './template-info';
 
 export const maxPreviewEdge = 1600;
 export const previewTargets = 'Use {spread} for a spread, {spread, page: "left"} or "right" for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family\'s picker.';

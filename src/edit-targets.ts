@@ -1,4 +1,4 @@
-import type { BookGeometry, Rect } from './desktop';
+import type { BookGeometry, Rect } from './book-geometry';
 import type { PageSide } from './project';
 
 type EditTarget = BookGeometry['targets'][number];

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contactSheetLayout, fixtureBannerHeight } from '../src/authoring-artwork';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { mm } from '../src/format';
 import type { PrintFormat } from '../src/format';
 import { p } from '../src/parameters';

@@ -1,12 +1,14 @@
 import { composingKey } from './editor-keys';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { renderOrigin, renderTarget } from './desktop';
-import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
+import type { BookGeometry } from './book-geometry';
+import type { ProjectSummary } from './book-summary';
+import type { EditOperations } from './edit-operations';
+import { renderOrigin, renderTarget } from './origins';
+import type { TemplateInfo } from './template-info';
 import { readEdit, resolveEditPath } from './editing';
 import type { Edit } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
-import type { EditOperations } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, editBarHost, useBarRevision } from './EditBar';
@@ -45,7 +47,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   const layout = scopeSpread(spread, target.page)?.definition ?? '';
   // One stable frame and baseline per opening. Saves and unrelated book redraws never replace pending typing.
   const [opened] = useState(() => {
-    const frameSource = (query: string) => renderOrigin + '/render/' + projectId + '?view=inline-text&spread=' + encodeURIComponent(spread.id) +
+    const frameSource = (query: string) => renderOrigin() + '/render/' + projectId + '?view=inline-text&spread=' + encodeURIComponent(spread.id) +
       (target.page ? '&page=' + target.page : '') + query + '&occurrence=' + target.occurrence;
     if (target.caption !== undefined) {
       // A caption starts from the text the template printed, and belongs to the photo the box showed when it opened.
@@ -192,10 +194,10 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   function keepEditing() {
     setConfirming(false);
     frame.current?.focus({ preventScroll: true });
-    frame.current?.contentWindow?.postMessage({ type: 'text-focus' }, renderTarget);
+    frame.current?.contentWindow?.postMessage({ type: 'text-focus' }, renderTarget());
   }
   function restore(draft: NonNullable<typeof recovered>) {
-    frame.current?.contentWindow?.postMessage({ type: 'text-replace', value: draft.text }, renderTarget);
+    frame.current?.contentWindow?.postMessage({ type: 'text-replace', value: draft.text }, renderTarget());
     forgetInlineDraft(opened.backup, draft.session);
     setRecovered(undefined);
   }
@@ -254,7 +256,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     };
   }, []);
   useEffect(() => {
-    if (ready) frame.current?.contentWindow?.postMessage({ type: 'text-disabled', disabled }, renderTarget);
+    if (ready) frame.current?.contentWindow?.postMessage({ type: 'text-disabled', disabled }, renderTarget());
   }, [ready, disabled]);
   const onShown = useEffectEvent(shown);
   useEffect(() => { onShown(ready && !failed); return () => onShown(false); }, [ready, failed]);
@@ -274,7 +276,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     if (!result.ok || !('itemId' in result)) return;
     if (result.itemId === 'discard') close();
     else if (result.itemId === 'done') requestClose();
-    else frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: result.itemId }, renderTarget);
+    else frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: result.itemId }, renderTarget());
   }
   // The native Mac shell draws this bar itself (window.__imageflowEditBar); in the standalone app nothing listens.
   // The frame does not report which marks are active at the caret, so formatting buttons never show as pressed.
@@ -283,7 +285,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   barRun.current = (name, payload) => {
     if (name === 'format' && formatting && typeof payload.id === 'string' && ['bold', 'italic', 'strike'].includes(payload.id)) {
       if (disabled || !ready) return false;
-      frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: payload.id }, renderTarget);
+      frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: payload.id }, renderTarget());
     } else if (name === 'done') {
       if (finishing || flushing !== undefined) return false;
       requestClose();

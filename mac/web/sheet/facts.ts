@@ -8,7 +8,8 @@ import { pageSequence, resolveFormat } from '../../../src/format';
 import type { ResolvedFormat, UnitPages } from '../../../src/format';
 import { layoutFootprint } from '../../../src/layouts';
 import { coverInstance, coverSheet, emptyCoverSheet } from '../../../src/project';
-import type { ProjectSummary, TemplateInfo } from '../../../src/desktop';
+import type { ProjectSummary } from '../../../src/book-summary';
+import type { TemplateInfo } from '../../../src/template-info';
 import type { SpreadState } from '../../../src/project';
 
 export type BookFacts = {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { formatSchema, mm } from '../src/format';
 import { listProblems, newItemId, p, parameterSchema, parameterWarnings, resolveParams, resolveValue, sameValue } from '../src/parameters';
 import type { ListParameter } from '../src/parameters';

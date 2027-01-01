@@ -2,10 +2,13 @@ import { layoutFootprint } from './layouts';
 import { hasFacingPages, pageLabel, pageNumbers, pageSequence } from './format';
 import type { PrintSide } from './format';
 import type { CoverState, SpreadState } from './project';
-import type { TemplateInfo } from './desktop';
+import type { Rect } from './book-geometry';
+import type { TemplateInfo } from './template-info';
 import { coverLayoutsFor } from './cover';
 
 export type PresentationUnit = { spread: string; side: PrintSide; pages: number[]; label: string };
+/** Where the sheets landed in the frame of a presentation, in its own coordinates: the one on show, or all of the overview, which is as high as `height`. */
+export type PresentationGeometry = { type: 'geometry'; width: number; height: number; overview: boolean; sheets: (Rect & { spread: string })[] };
 export type PresentationView = { spread: string; side: PrintSide; bounds: 'trim' | 'bleed'; overview: boolean; overviewTop?: number };
 // Screen-sized pictures, not camera originals: overview cells small ones, the spread on screen as wide as its box shows
 // them. Six decoded originals took hundreds of megabytes, twice over while a new revision replaced the previous one,

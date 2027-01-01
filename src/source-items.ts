@@ -1,6 +1,6 @@
 import { photoName, sourceFileName, sourcePath } from './source-locations';
 import type { SourceReference, TextReference } from './source-locations';
-import type { ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
 import { splitFrontmatter } from './frontmatter';
 import { textDialect } from './dialects';
 import type { TextDialect } from './text-dialect';

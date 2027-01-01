@@ -1,4 +1,5 @@
-import type { EditOperation, TemplateInfo } from './desktop';
+import type { EditOperation } from './edit-operations';
+import type { TemplateInfo } from './template-info';
 import { parameterAddress } from './inspector-model';
 import { resolveParams, sameValue } from './parameters';
 import { coverInstance, scopeSpread, sheetIn } from './project';

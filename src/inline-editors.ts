@@ -1,7 +1,7 @@
-import type { BookGeometry, Rect } from './desktop';
+import type { BookGeometry, Rect } from './book-geometry';
 import type { PageSide } from './project';
 import type { EditorTarget } from './editor-session';
-import type { InlineEditing } from './BookFrame';
+import type { InlineEditing } from './LiveSheetFrame';
 
 // Where an open custom editor is shown (#102). An editor that asks for `presentation: 'inline'` edits on the page, in
 // the rectangle of what it was opened from: its element, or for a document editor the marked node that was clicked

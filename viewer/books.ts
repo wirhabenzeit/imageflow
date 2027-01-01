@@ -3,7 +3,7 @@ import { providedFieldNames } from '../src/asset-facts';
 import { sourceLinked, sourcePath } from '../src/source-locations';
 import { readableFileName } from '../src/source-locator';
 import type { PhotoIndex, Project, ProjectFile, RenderProject } from '../src/project';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
 import { bookOf, type State } from './sync-format';
 import { assetTypes, buildTemplate, type BuiltTemplate } from './template-build';
 import { bundledFontCoverage } from './font-coverage';

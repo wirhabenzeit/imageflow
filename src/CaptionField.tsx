@@ -1,7 +1,7 @@
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton, DiscardPrompt } from './EditingBar';
-import type { ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
 import type { SourceUsage, Edit } from './editing';
 import { captionSwitch, resolveValue } from './parameters';
 import type { Parameters } from './parameters';

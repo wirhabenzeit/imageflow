@@ -14,7 +14,8 @@ import { moveEdit } from '../mac/web/sheet/moves';
 import { nextNode } from '../mac/web/sheet/owner';
 import { createParameterSaves, ownedPaths } from '../mac/web/sheet/parameters';
 import { fieldTarget, isOwnClick } from '../mac/web/sheet/useEditors';
-import type { ProjectSummary, TemplateInfo } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
+import type { TemplateInfo } from '../src/template-info';
 import { finishEdits } from '../mac/web/sheet/finishEdits';
 import type { Project, SpreadState } from '../src/project';
 

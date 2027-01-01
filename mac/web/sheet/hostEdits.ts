@@ -5,7 +5,8 @@
 // Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
-import type { CaptionRequest, EditOperation, HistoryState, ProjectChange, ProjectSummary } from '../../../src/desktop';
+import type { HistoryState, ProjectChange, ProjectSummary } from '../../../src/book-summary';
+import type { CaptionRequest, EditOperation } from '../../../src/edit-operations';
 import type { PageChannel } from '../../../src/page-channel';
 import type { AppAsks } from '../../../src/page-protocol';
 import type { PageSide, Project, RenderProject, SpreadState } from '../../../src/project';

@@ -2,13 +2,12 @@
 // spread, the menu key opens its menu, and ⇧W shows the book in its presentation. An open editor takes the keys itself.
 import { useEffect, useEffectEvent } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { commandState } from '../../../src/commands';
-import type { SpreadCommand } from '../../../src/desktop';
+import type { SpreadCommand } from '../../../src/commands';
 import { composingKey } from '../../../src/editor-keys';
 import { coverInstance } from '../../../src/project';
 import { sheetOf } from './facts';
 import type { SheetHost } from './host';
-import { sheetMenuState } from './sheetMenu';
+import { sheetCommands } from './sheetMenu';
 import type { SheetView } from './view';
 
 const arrows: Partial<Record<string, 'up' | 'down' | 'left' | 'right'>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -19,8 +18,7 @@ export function useSheetKeys(host: SheetHost, { facts, template, spread }: Sheet
   const runSpread = (command: SpreadCommand) => {
     const sheet = sheetOf(facts, spread);
     if (!book || !template || !sheet || !spread || isEditing) return false;
-    const state = sheetMenuState({ spreads: book.project.spreads, template, sequence: facts.sequence }, sheet, true, spread === coverInstance);
-    if (!commandState(command, state).enabled) return false;
+    if (!sheetCommands({ spreads: book.project.spreads, template, sequence: facts.sequence }, sheet, { isCover: spread === coverInstance })[command]) return false;
     void host.spreadCommand(command, spread);
     return true;
   };

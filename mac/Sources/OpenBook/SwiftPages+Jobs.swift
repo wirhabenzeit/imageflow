@@ -91,7 +91,7 @@ extension SwiftPages {
     public func printed(_ copy: PrintCopy, cover: Bool) async throws -> (pdf: URL, found: PrintedBook.Finished) {
         host.printFolder = copy.folder.path
         let printed = copy.folder.appendingPathComponent("printed.pdf"), finished = copy.folder.appendingPathComponent("finished.pdf")
-        let plan = try await drawn(copy.book, cover ? "?view=cover" : "", print: true, idleMs: 180_000) { page in
+        let plan = try await drawn(copy.book, cover ? "?view=cover" : "?view=print", print: true, idleMs: 180_000) { page in
             let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: "window.imageflowPreparePrint().then(JSON.stringify)", timeoutMs: Self.printMs, maxLength: Self.maxLength))
             let text = try Self.value(said, timedOut: "Timed out preparing the PDF.", crashed: "The PDF could not be prepared: the renderer process of its page ended.")
             let plan = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(PrintPlan.self, from: Data(text.utf8)) }.value

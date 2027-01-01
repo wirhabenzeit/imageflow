@@ -1,4 +1,4 @@
-import type { Issue } from './desktop';
+import type { Issue } from './render-status';
 import type { SequenceIssue } from './format';
 
 type Sequence = { count: number; issues: SequenceIssue[]; shortfall?: { add?: number; remove?: number } };

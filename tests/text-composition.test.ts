@@ -7,7 +7,7 @@ import { mm, printFormat } from '../src/format';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
-import type { BoxDefinition } from '../src/desktop';
+import type { BoxDefinition } from '../src/template-info';
 import { box, chooseFormat, normalizeTemplate, Spread, templateInfo, templateSchema, textComposition } from '../src/template';
 import type { TextComposition } from '../src/template';
 import { installPurityGuards } from '../src/purity';

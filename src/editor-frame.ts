@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { isRenderOrigin, renderTarget } from './desktop';
+import { isRenderOrigin, renderTarget } from './origins';
 
 // The messages a template-supplied editor frame (an element editor or layout-family controls) posts to its host.
 // Drafts and committed values are the frame's own report, so each host validates them before using them.
@@ -108,7 +108,7 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
     setFlushing(request);
     setFlushTimedOut(false);
     setError('');
-    target.postMessage({ type: 'editor-flush', request }, renderTarget);
+    target.postMessage({ type: 'editor-flush', request }, renderTarget());
     return true;
   }
 

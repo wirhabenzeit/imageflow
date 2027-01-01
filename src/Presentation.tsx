@@ -1,11 +1,13 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookFrame } from './BookFrame';
+import { PresentationFrame } from './PresentationFrame';
 import { withDefaultCover } from './default-cover';
-import { isRenderOrigin, renderTarget } from './desktop';
-import type { BookGeometry, PresentationHost, ProjectSummary, TemplateInfo } from './desktop';
+import type { ProjectSummary } from './book-summary';
+import { isRenderOrigin, renderTarget } from './origins';
+import type { PresentationHost } from './page-hosts';
+import type { TemplateInfo } from './template-info';
 import { hasFacingPages } from './format';
 import { presentationPage, presentationUnits, presentsCover } from './presentation-model';
-import type { PresentationUnit } from './presentation-model';
+import type { PresentationGeometry, PresentationUnit } from './presentation-model';
 import { coverInstance } from './project';
 import { usePresentationZoom } from './usePresentationZoom';
 import type { CoverResolution } from './cover';
@@ -30,7 +32,7 @@ export function Presentation({ host: app, summary, start, close, onLoadingDone, 
   const [overview, setOverview] = useState(false);
   const overviewRef = useRef(overview);
   overviewRef.current = overview;
-  const [overviewGeometry, setOverviewGeometry] = useState<BookGeometry>();
+  const [overviewGeometry, setOverviewGeometry] = useState<PresentationGeometry>();
   const [help, setHelp] = useState(false);
   const [digits, setDigits] = useState('');
   const [active, setActive] = useState(true);
@@ -161,7 +163,7 @@ export function Presentation({ host: app, summary, start, close, onLoadingDone, 
     const send = () => {
       frameId = 0;
       const iframe = scroller.querySelector<HTMLIFrameElement>('iframe.book-frame-present:not(.book-frame-pending)');
-      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderTarget);
+      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderTarget());
     };
     const schedule = () => { if (!frameId) frameId = requestAnimationFrame(send); };
     send();
@@ -188,8 +190,8 @@ export function Presentation({ host: app, summary, start, close, onLoadingDone, 
         The cover's frame is only as large as the cover sheet, so it is scaled from here. */}
     <div ref={stage} className="presentation-stage">
       <div className="presentation-frame-host" style={overview && overviewGeometry ? { height: overviewGeometry.height } : undefined}>
-        <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view} presentationZoom={zoom.view}
-          onGeometry={(next) => { if (overviewRef.current && next?.overview) setOverviewGeometry(next); }} onStatus={(status) => {
+        <PresentationFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view} zoom={zoom.view}
+          onGeometry={(next) => { if (overviewRef.current && next.overview) setOverviewGeometry(next); }} onStatus={(status) => {
             if (status.state === 'ready') { setReady(true); setError(''); setStale(''); setTemplate(status.template); }
             else if (ready) setStale(status.message);
             else setError(status.message);
@@ -208,7 +210,7 @@ export function Presentation({ host: app, summary, start, close, onLoadingDone, 
         style={{ transform: zoom.transform }}>
         <div className="presentation-cover-sheet" style={sheet ? { aspectRatio: sheet.width / sheet.height,
           width: 'min(100%, calc((100vh - 48px) * ' + sheet.width / sheet.height + '))' } : { width: '100%', height: '100%' }}>
-          <BookFrame project={summary.id} view="cover" title="Presentation cover artwork" onStatus={(status) => {
+          <PresentationFrame project={summary.id} view="cover" title="Presentation cover artwork" onStatus={(status) => {
             if (status.state === 'ready') { setCoverError(''); if (status.cover) setSheet(status.cover.geometry.sheet); }
             else if (!sheet) setCoverError(status.message);
           }} />

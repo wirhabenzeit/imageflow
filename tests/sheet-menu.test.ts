@@ -3,14 +3,14 @@
 // items are read as the app reads them (commandItems of page-menus.ts), labels and checkmarks included.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandState } from '../src/commands';
-import type { ContextMenuItem, TemplateInfo } from '../src/desktop';
+import type { ContextMenuItem } from '../src/commands';
+import type { TemplateInfo } from '../src/template-info';
 import type { AppAsks } from '../src/page-protocol';
 import { mm, pageSequence, printFormat } from '../src/format';
 import { layoutFootprint } from '../src/layouts';
 import { coverInstance, type SpreadState } from '../src/project';
 import { commandItems } from '../mac/web/page-menus';
-import { sheetMenuItems, sheetMenuState, takeSheetMenu } from '../mac/web/sheet/sheetMenu';
+import { sheetCommands, sheetMenuItems, takeSheetMenu } from '../mac/web/sheet/sheetMenu';
 import type { SheetHost } from '../mac/web/sheet/host';
 
 const format = printFormat({ label: 'Book', trim: { width: mm(200), height: mm(200) }, bleed: mm(3), safe: mm(5),
@@ -32,7 +32,7 @@ const spreads: SpreadState[] = [
 const book = { spreads, template, sequence: pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), format) };
 
 /** The menu as the app shows it: the page's items with their words, as `showContextMenu` hands them over. */
-const shown = (items: ContextMenuItem[], state: ReturnType<typeof sheetMenuState>) => commandItems(items, state).items;
+const shown = (items: ContextMenuItem[], state: ReturnType<typeof sheetCommands>) => commandItems(items, state).items;
 type Shown = AppAsks['showMenu']['params']['items'];
 /** An entry's word, a group's with its choices, and a separator as a dash; a group holds titles again. */
 type Title = string | Title[];
@@ -40,7 +40,7 @@ const titles = (items: Shown): Title[] => items.map((item) =>
   Object.keys(item).length === 0 ? '—' : item.submenu ? [item.label ?? '', ...titles(item.submenu)] : item.label ?? '');
 
 const menuOf = (sheet: SpreadState, side?: 'left' | 'right') => {
-  const state = sheetMenuState(book, sheet, true);
+  const state = sheetCommands(book, sheet);
   return { state, menu: sheetMenuItems(template, sheet.id, sheet, book.spreads.findIndex(({ id }) => id === sheet.id),
     book.spreads.length, state, side) };
 };
@@ -54,20 +54,20 @@ test('the sheet\'s menu carries the spread commands and its layouts', () => {
   const group = shown(menu.items, state).find((item) => item.submenu);
   assert.ok(group?.submenu?.some((item) => item.checked === true));
   assert.deepEqual(menu.layouts, [{ value: 'full' }, { value: 'photo', page: 'left' }, { value: 'text', page: 'left' }]);
-  assert.ok(state.writable && state.enabled['delete-spread'] && state.enabled['duplicate-spread']);
+  assert.ok(state['delete-spread'] && state['duplicate-spread']);
   // The opening page is a single right page, so nothing moves the middle spread over it.
-  assert.equal(state.enabled['move-spread-up'], false);
+  assert.equal(state['move-spread-up'], false);
 });
 
 test('the first spread cannot move up, and its layouts are for the page it prints', () => {
   const { state, menu } = menuOf(spreads[0], 'right');
   assert.ok(menu);
-  assert.equal(commandState('move-spread-up', state).enabled, false);
+  assert.equal(state['move-spread-up'], false);
   // The first page of a book is a right page: a layout for it needs no page named, the sheet has only that one.
   assert.deepEqual(menu.layouts, [{ value: 'photo' }, { value: 'text' }]);
   // A single layout to choose from is no choice: the menu leaves the group out.
   const one: TemplateInfo = { ...template, spreads: { photo: template.spreads.photo } };
-  const stateOf = sheetMenuState({ ...book, template: one }, spreads[1], true);
+  const stateOf = sheetCommands({ ...book, template: one }, spreads[1]);
   const single = sheetMenuItems(one, spreads[1].id, spreads[1], 1, 3, stateOf);
   assert.ok(single);
   assert.ok(!titles(shown(single.items, stateOf)).some((title) => title instanceof Array && title[0] === 'Change Layout'));
@@ -75,10 +75,12 @@ test('the first spread cannot move up, and its layouts are for the page it print
 
 test('the cover has no menu of the page; its commands are the canvas\'s own', () => {
   const cover = { ...spreads[1], id: coverInstance };
-  const state = sheetMenuState(book, cover, true, true);
+  const state = sheetCommands(book, cover, { isCover: true });
   assert.equal(sheetMenuItems(template, coverInstance, cover, 1, 3, state), undefined);
-  assert.equal(commandState('delete-spread', state).enabled, false);
-  assert.equal(commandState('add-spread', state).enabled, false);
+  assert.equal(state['delete-spread'], false);
+  assert.equal(state['add-spread'], false);
+  // An open editor has the keys: nothing happens to its spread meanwhile.
+  assert.ok(!Object.values(sheetCommands(book, spreads[1], { isEditing: true })).some(Boolean));
 });
 
 test('what the menu\'s answer does: the window carries out the command, or switches the layout', () => {

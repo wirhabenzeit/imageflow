@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Issue, RenderStatus } from '../src/desktop';
+import type { Issue, RenderStatus } from '../src/render-status';
 import { mm, pdfPoints, printFormat } from '../src/format';
 import { printPlan } from '../src/print-plan';
 

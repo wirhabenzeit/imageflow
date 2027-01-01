@@ -7,9 +7,12 @@ import markURL from '../resources/brand/logo/imageflow-mark.svg';
 import { Presentation } from '../src/Presentation';
 import { compileBook, packageBook, type CompiledBook, type PreviewRecord } from './books';
 import { isNetworkOrigin } from './policy';
-import { renderAt } from './origins';
+import { setOrigins } from '../src/origins';
+import { renderAt, viewerAt } from './origins';
 import { mergeBookCache, type BookCache } from './sync-cache';
 import { isNewer, newerReason, readHeader, readState, type Header } from './sync-format';
+
+setOrigins({ editor: viewerAt, render: renderAt });
 
 /*
  * A read-only viewer of the books a user syncs to iCloud (#440), straight from the browser with CloudKit JS: no server.

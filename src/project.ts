@@ -292,12 +292,8 @@ export type RenderProject = {
   // or the desktop app's in the test run without template frames (`IMAGEFLOW_NO_TEMPLATE_FRAMES=1`). Absent: it has all.
   without?: HostSurface[];
 };
-// `'canvas'` is the interactive book in the editor; thumbnails and layout previews are edit-mode renders nobody clicks.
+// `'canvas'` is the interactive sheet in the editor, and the picture of it. A layout preview is an edit-mode render nobody clicks, as is a thumbnail, which no page of this version draws.
 export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
-// The book frame's `?view=` decides which edit-mode render is the canvas. Only the book view itself is; an unknown
-// frame counts as a preview, so a new frame never shows editing scaffolding by accident.
-export const frameView = (view: string | null): Exclude<RenderView, 'export'> =>
-  view === 'book' || view === 'canvas' || view === 'sheet' || view === 'book-status' ? 'canvas' : view === 'layouts' ? 'layout-preview' : 'thumbnail';
 export const renderView = (book: Pick<RenderProject, 'mode' | 'view'>): RenderView =>
   book.mode === 'export' ? 'export' : book.view ?? 'canvas';
 export type FixtureMarking = { banner: string; labels: Record<string, string>; coverPages?: number };

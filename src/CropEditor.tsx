@@ -5,7 +5,7 @@ import { editBarHost } from './EditBar';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import type { Rect } from './desktop';
+import type { Rect } from './book-geometry';
 import type { PageSide } from './project';
 import { centered, getCrop, maxZoom, placementOf } from './spread';
 import type { Dimensions, Placement, Turn } from './spread';

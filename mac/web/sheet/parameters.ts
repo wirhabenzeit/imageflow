@@ -1,7 +1,8 @@
 // The parameters an editor saves: the popover of a marked node, box or element, and the editors a template brings. An
 // edit names the values the book stores for what it replaces, so that it does not write over another one the user has
 // not seen. Of two saves made in a row, the second replaces what the first one said and the page does not show yet.
-import type { EditOperation, TemplateInfo } from '../../../src/desktop';
+import type { EditOperation } from '../../../src/edit-operations';
+import type { TemplateInfo } from '../../../src/template-info';
 import type { EditorTarget } from '../../../src/editor-session';
 import { fieldPath, ownerEditPaths } from '../../../src/inspector-model';
 import type { FieldTarget } from '../../../src/inspector-model';

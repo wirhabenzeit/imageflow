@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { coverProofLayout, proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from '../src/proof-sheet';
-import { commandState, emptyMenuState } from '../src/commands';
 import { presentationPhotoSource } from '../src/presentation-model';
 
 const fits = (layout: ReturnType<typeof proofLayout>, unit: { width: number; height: number }) => {
@@ -49,14 +48,6 @@ test('proof photos and pictures use sizes the editor and presentation already ma
   assert.equal(proofPixelRatio(.2), .5);
   assert.equal(proofPixelRatio(.66), 1);
   assert.equal(proofPixelRatio(2), 2);
-});
-
-test('Export Proof needs a rendered book with spreads, not an exportable cover', () => {
-  const book = { ...emptyMenuState, document: true, writable: true, canProof: true };
-  assert.equal(commandState('export-proof', book).enabled, true);
-  assert.equal(commandState('export-proof', { ...book, view: 'cover', canExport: false }).enabled, true, 'a cover that cannot export');
-  assert.equal(commandState('export-proof', { ...book, canProof: false }).enabled, false);
-  assert.equal(commandState('export-proof', { ...book, busy: true }).enabled, false);
 });
 
 test('the cover proofs as a whole wrap on one A4 sheet, in the orientation that shows it largest (F-061)', () => {

@@ -1,6 +1,5 @@
 import { layoutFootprint, shownLayoutStates } from './layouts';
 import { Component, createContext, createElement, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { flushSync } from 'react-dom';
 import { RenderedImage } from './rendered-image';
 import { Choice } from './choice';
 import { parseFormatted, plainFormatted } from './formatted-text';
@@ -33,7 +32,7 @@ import { declarationConflicts, familyProblems } from './layouts';
 import type { VariantTags } from './layouts';
 import { captionSwitch, isParameterValue, p, parametersSchema, resolveParams } from './parameters';
 import type { Parameters } from './parameters';
-import type { BoxDefinition, PhotoSetDefinition, SpreadDefinition, TemplateInfo } from './desktop';
+import type { BoxDefinition, PhotoSetDefinition, SpreadDefinition, TemplateInfo } from './template-info';
 import { boundGeometry, geometry, lenientFormat } from './geometry';
 import type { BoundGeometry, Rect } from './geometry';
 import { coverFlowMessage, coverSetMessage, rememberDocument } from './declaration-check';
@@ -1004,9 +1003,6 @@ export function setLivePlacement(spread: string, box: string, placement: CropPla
   for (const listener of liveListeners) listener();
 }
 const subscribeLive = (listener: () => void) => { liveListeners.add(listener); return () => { liveListeners.delete(listener); }; };
-// Lazy book views tell callback boxes when their spread comes near the screen (see photoLoader in render.tsx).
-export const photoNearEvent = 'imageflow-photo-near';
-
 const pixelsPerMm = 96 / 25.4;
 // The photo and its crop as a callback sees them, from the box's size in CSS pixels.
 export function photoRender(photo: Photo & { src: string }, placement: CropPlacement, size: { width: number; height: number }, src: string): PhotoRender {
@@ -1024,38 +1020,7 @@ export function photoRender(photo: Photo & { src: string }, placement: CropPlace
   };
 }
 
-// The editor's book view draws callback boxes after its first render (when their spread comes near) and again during
-// crop gestures, outside the render pass that reports errors. A callback that throws there is caught per box: the box
-// shows that it failed and the failure reaches the live Book check, instead of the whole book view unmounting.
-export type PhotoRenderFailure = { spread: string; page?: PageSide; box: string; message: string };
-const photoRenderFailures = new Map<string, PhotoRenderFailure>();
-const failureListeners = new Set<() => void>();
-export const currentPhotoRenderFailures = () => [...photoRenderFailures.values()];
-export function watchPhotoRenderFailures(listener: () => void) { failureListeners.add(listener); return () => { failureListeners.delete(listener); }; }
-function setPhotoRenderFailure(key: string, failure: PhotoRenderFailure | undefined) {
-  if (failure) photoRenderFailures.set(key, failure);
-  else if (!photoRenderFailures.delete(key)) return;
-  for (const listener of failureListeners) listener();
-}
-type BoundaryProps = { spread: string; page?: PageSide; box: string; reset: string; children: ReactNode };
-export class PhotoRenderBoundary extends Component<BoundaryProps, { failed: boolean }> {
-  state = { failed: false };
-  private get key() { return this.props.spread + '\u0000' + (this.props.page ?? '') + '\u0000' + this.props.box; }
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error: unknown) {
-    setPhotoRenderFailure(this.key, { spread: this.props.spread, ...(this.props.page ? { page: this.props.page } : {}), box: this.props.box, message: error instanceof Error ? error.message : String(error) });
-  }
-  // A new crop, size or parameter value draws again.
-  componentDidUpdate(previous: BoundaryProps) {
-    if (previous.reset === this.props.reset) return;
-    if (previous.spread !== this.props.spread || previous.box !== this.props.box || previous.page !== this.props.page) setPhotoRenderFailure(previous.spread + '\u0000' + (previous.page ?? '') + '\u0000' + previous.box, undefined);
-    if (this.state.failed) { setPhotoRenderFailure(this.key, undefined); this.setState({ failed: false }); }
-  }
-  componentWillUnmount() { setPhotoRenderFailure(this.key, undefined); }
-  render() { return this.state.failed ? <span className="if-placeholder" data-photo-render-failed="">Photo could not be drawn</span> : this.props.children; }
-}
-
-// Calls a box's render callback as its own component, so a boundary around it catches what it throws.
+// Calls a box's render callback as its own component, so that its hooks and what it throws are its own.
 function PhotoRenderCall({ render, photo, state, spread }: { render: PhotoBoxRender; photo: PhotoRender; state: PhotoBoxState; spread: string }) {
   renderingSpread(spread);
   try {
@@ -1089,10 +1054,6 @@ export function PhotoBox({ id: declaredId, item, className, style, rect, childre
   // A callback needs the box's size. A `rect` gives it at once; otherwise the box is measured before it is painted.
   const [size, setSize] = useState<{ width: number; height: number } | null>(() =>
     rect && rect.width > 0 && rect.height > 0 ? { width: rect.width * pixelsPerMm, height: rect.height * pixelsPerMm } : null);
-  // The editor draws callback boxes as they come near. Presentation (export mode) copies its spreads from a
-  // hidden render, so their callback boxes draw at once there.
-  const deferred = lazyPhotos && book.mode === 'edit';
-  const [near, setNear] = useState(!deferred);
   const liveOf = () => render && book.mode === 'edit' ? livePlacements.get(liveKey(spread.id, id, page)) : undefined;
   const live = useSyncExternalStore(subscribeLive, liveOf, liveOf);
   const placement = live ?? saved;
@@ -1126,31 +1087,18 @@ export function PhotoBox({ id: declaredId, item, className, style, rect, childre
     return () => observer.disconnect();
   }, [photo, saved.centerX, saved.centerY, saved.zoom, renderPhotos, !!render]);
 
-  useLayoutEffect(() => {
-    const element = frame.current;
-    if (!element || !render || !deferred) return;
-    const listener = (event: Event) => flushSync(() => setNear(!!(event as CustomEvent<boolean>).detail));
-    element.addEventListener(photoNearEvent, listener);
-    return () => element.removeEventListener(photoNearEvent, listener);
-  }, [!!render, deferred]);
-
   let content: ReactNode = null;
-  if (photo && renderPhotos && render && size && near) {
+  if (photo && renderPhotos && render && size) {
     const shown = photoRender(photo, placement, size, '');
     // Export loads a rendition sized for the saved crop at print resolution; the editor its preview or thumbnail.
     shown.src = book.mode === 'edit' ? photo.src : exportSource(photo, size.width / getCrop(photo, saved, size.width / size.height).width, format, book.proofScale);
     const state = { id, uid: photoBoxUid(spread.id, id, page), params: resolved?.params ?? {}, photo: resolved?.photo ?? null };
     content = <PhotoRenderCall render={render} photo={shown} state={state} spread={spread.id} />;
-    // In a deferred editor view, a throw can affect only this box since the frame may already be visible.
-    if (deferred) {
-      content = <PhotoRenderBoundary spread={spread.id} page={page} box={id}
-        reset={JSON.stringify([shown.src, shown.placement, shown.box, state.params, state.photo])}>{content}</PhotoRenderBoundary>;
-    }
   }
 
   return (
     <div ref={frame} data-box={id} data-box-type="photo" data-set={item !== undefined ? declaredId : undefined} data-empty={photo ? undefined : ''}
-      data-photo-render={render ? 'custom' : undefined} data-pending={render && photo && renderPhotos && !(size && near) ? '' : undefined}
+      data-photo-render={render ? 'custom' : undefined} data-pending={render && photo && renderPhotos && !size ? '' : undefined}
       data-edit={editTarget(book, 'boxes.' + id + '.', parameters, marked)}
       className={['if-photo', className].filter(Boolean).join(' ')} style={place(rect, style)} {...decorativeOn(decorative)} {...issueOn(marker)}>
       {photo && renderPhotos && !render &&

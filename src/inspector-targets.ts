@@ -1,5 +1,5 @@
 import type { PageSide } from './project';
-import type { BookGeometry } from './desktop';
+import type { BookGeometry } from './book-geometry';
 
 // The Inspector lists editable content; pixel geometry belongs to the canvas. Retain
 // identity and reading order here and resolve the current rectangle when opening an editor.

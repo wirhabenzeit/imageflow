@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { compactParameter } from '../src/compact-controls';
 import { visibleControls } from '../src/controls';
 import type { ControlItem } from '../src/controls';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';

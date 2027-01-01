@@ -4,8 +4,8 @@
 import { useRef } from 'react';
 import { CropEditor } from '../../../src/CropEditor';
 import { declaresCaptionBoxes, printsCaption } from '../../../src/CaptionField';
-import { photoPreviewUrl } from '../../../src/desktop';
-import type { Rect } from '../../../src/desktop';
+import type { Rect } from '../../../src/book-geometry';
+import { photoPreviewUrl } from '../../../src/book-summary';
 import type { SourceUsage } from '../../../src/editing';
 import { printedCaption } from '../../../src/inline-caption';
 import { attachedEditPaths } from '../../../src/inspector-model';

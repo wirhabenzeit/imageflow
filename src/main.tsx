@@ -1,11 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import './styles.css';
-import type { PresentationHost } from './desktop';
+import { setAppOrigins } from './app-origins';
+import type { PresentationHost } from './page-hosts';
 
 // The two pages of the native app that the build of this folder makes (`editor` in mac/bundle.sh): the frames that draw the sheets, and the presentation. The page of the canvas is mac/web.
+setAppOrigins(window.location);
 const root = document.getElementById('root')!;
-// Render frames: the book's own host, and the thumbnails' (src/desktop.ts).
-if ((window.location.hostname === 'render' || window.location.hostname === 'thumbs') && window.location.pathname.startsWith('/render/')) {
+if (window.location.hostname === 'render' && window.location.pathname.startsWith('/render/')) {
   void import('./render').then(({ startRender }) => startRender(root));
 } else if (window.location.pathname === '/presentation') {
   document.title = 'Presentation';
