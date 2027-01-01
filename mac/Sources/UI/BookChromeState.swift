@@ -26,6 +26,27 @@ public protocol BookChromeSource: AnyObject {
 /// shell bind to the same workspace state.
 @MainActor @Observable
 public final class BookChromeState {
+    /// What the status line was last told: the words, and what of them the app acts on later.
+    public enum Status: Equatable, Sendable {
+        /// Nothing to say, as where the selection hint was taken back.
+        case none
+        /// Sheets are being drawn or opened. The selection hint replaces it once they are.
+        case preparing(String)
+        case selectionHint
+        /// An edit was refused.
+        case refusal(String)
+        /// The book cannot be drawn with its template. It is taken back when that is mended.
+        case drawingProblem(String)
+        case message(String)
+
+        public var text: String {
+            switch self {
+            case .none: ""
+            case .selectionHint: BookChromeState.selectionHint
+            case .preparing(let text), .refusal(let text), .drawingProblem(let text), .message(let text): text
+            }
+        }
+    }
     public struct TaskProgress: Equatable, Sendable {
         public let text: String
         public let done: Int?
@@ -67,10 +88,10 @@ public final class BookChromeState {
     // MARK: - Status bar state
 
     /// The editing hint shown while nothing is selected and no other status message occupies the bar.
-    public static let selectionHint = "Click a photo or text to edit"
+    public nonisolated static let selectionHint = "Click a photo or text to edit"
 
     /// The last reported status message, shown whenever no problem or active task takes precedence.
-    public var reportedStatus = "Starting the editor…"
+    public private(set) var reportedStatus = Status.message("Starting the editor…")
     /// A persistent problem shown ahead of every report and active task.
     public var problem: String?
     /// The user has said that this book of ImageFlow 1.1 is not to be converted, so it cannot be edited (`ConversionQuestionState`).
@@ -131,7 +152,9 @@ public final class BookChromeState {
     public var assetsVisible: Bool { assetsMode != .hidden }
     public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌥⌘3)" }
     public var agentsTooltip: String { agents.map { $0.isEmpty ? "No agent connected" : "Connected: " + $0.joined(separator: ", ") } ?? "" }
-    public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus }
+    public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus.text }
+    /// Whether the line shows just this, and neither a problem nor a task in front of it.
+    public func shows(_ status: Status) -> Bool { problem == nil && activeTask == nil && reportedStatus == status }
     public var showsSpinner: Bool { isBusy && activeTask == nil }
 
     public var canExport: Bool { isExporting || canExportContent }
@@ -144,15 +167,18 @@ public final class BookChromeState {
     public var focusTooltip: String { isFocusMode ? "Leave Focus Mode (⌥⌘0)" : "Focus Mode (⌥⌘0)" }
 
     public func report(_ message: String) {
-        if reportedStatus != message { reportedStatus = message }
+        // The same words again leave what they are.
+        if reportedStatus.text != message { reportedStatus = message.isEmpty ? .none : .message(message) }
+    }
+    public func report(_ status: Status) {
+        if reportedStatus != status { reportedStatus = status }
     }
 
     public func setSelectionHint(_ visible: Bool) {
-        if visible, reportedStatus.isEmpty || reportedStatus == Self.selectionHint || reportedStatus.hasPrefix("Preparing spread")
-            || reportedStatus.hasPrefix("Rendering") {
-            report(Self.selectionHint)
-        } else if !visible, reportedStatus == Self.selectionHint {
-            report("")
+        switch reportedStatus {
+        case .none where visible, .preparing where visible: report(.selectionHint)
+        case .selectionHint where !visible: report(.none)
+        default: break
         }
     }
 

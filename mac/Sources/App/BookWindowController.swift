@@ -362,7 +362,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvasShows.start()
         followState()
         editorBridge.startEventMonitors()
-        report("Rendering previews…")
+        report(.preparing("Rendering previews…"))
         openBook()
     }
 
@@ -410,6 +410,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func report(_ message: String) {
         statusBar.report(message)
+        note(message)
+    }
+    func report(_ status: BookChromeState.Status) {
+        statusBar.report(status)
+        note(status.text)
+    }
+    private func note(_ message: String) {
         assetManager?.note(message)
         fputs(message + "\n", stderr)
     }

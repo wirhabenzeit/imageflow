@@ -205,7 +205,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         defer { exportTask = nil }
         do {
             await host.holdSyncBack()
-            if let problem = await host.settleForJob(isAskedFor: true) { return finish("Export failed: \(problem)", alert: problem) }
+            if let problem = await host.settleForJob(isAskedFor: true) { return finish(.failed(problem)) }
             let (copy, draw, saved) = try await prepared()
             defer { copy.end() }
             let (pdf, found) = try await draw()
@@ -217,11 +217,10 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             progress = JobProgress(text: "Saving PDF…")
             try await offMain { try PrintedBook.save(pdf, at: place) }
             await saved(found)
-            lastOutcome = "saved:" + place.path
-            finish(notice + ExportReport.exportFound(found, isProof: kind == .proof))
+            finish(.saved(at: place), notice + ExportReport.exportFound(found, isProof: kind == .proof))
         } catch {
-            if cancelRequested || error is CancellationError || Task.isCancelled { return finish("Export cancelled.") }
-            finish("Export failed: \(error.localizedDescription)", alert: error.localizedDescription)
+            if cancelRequested || error is CancellationError || Task.isCancelled { return finish(.cancelled) }
+            finish(.failed(error.localizedDescription))
         }
     }
 
@@ -236,17 +235,22 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         checks.printed(BookReport(report: report, rows: all.rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
     }
 
-    private func finish(_ notice: String, alert message: String? = nil) {
-        if let message { lastOutcome = "failed:" + message }
-        else if notice.hasPrefix("Export cancelled") { lastOutcome = "cancelled" }
-        let notice = isWithdrawn && lastOutcome == "cancelled" ? "Export cancelled: this book’s template is not trusted any more. No PDF was saved." : notice
+    private enum Ending { case saved(at: URL), failed(String), cancelled }
+    /// `found`: what is said of a PDF that was saved.
+    private func finish(_ ending: Ending, _ found: String = "") {
+        let notice: String
+        switch ending {
+        case .saved(let place): (notice, lastOutcome) = (found, "saved:" + place.path)
+        case .failed(let message): (notice, lastOutcome) = ("Export failed: " + message, "failed:" + message)
+        case .cancelled: (notice, lastOutcome) = (isWithdrawn ? "Export cancelled: this book’s template is not trusted any more. No PDF was saved." : "Export cancelled.", "cancelled")
+        }
         isWithdrawn = false
         phase = .idle
         progress = nil
         destination = nil
         cancelRequested = false
         host.report(notice)
-        if let message, !Self.automated {
+        if case .failed(let message) = ending, !Self.automated {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The PDF could not be exported"

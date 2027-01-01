@@ -56,7 +56,7 @@ extension BookWindowController {
 
     /// `isError`: words that the user was told already are not told again.
     func show(notice text: String, isError: Bool) {
-        guard !text.isEmpty, !(isError && editing.refusals.words == text && statusText == text) else { return }
+        guard !text.isEmpty, !(isError && editing.refusals.words == text && chrome.shows(.refusal(text))) else { return }
         notices.show(.init(text, isError: isError))
         fputs(text + "\n", stderr)
     }

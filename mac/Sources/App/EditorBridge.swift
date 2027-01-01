@@ -259,7 +259,7 @@ final class EditorBridge {
             editorContainer = container
             prepareEditor(view, container: container, rect: rect)
         }
-        host.reportStatus("Preparing spread \(index + 1)…")
+        host.report(.preparing("Preparing spread \(index + 1)…"))
         sendOpen(index)
     }
 
