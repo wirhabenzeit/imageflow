@@ -180,7 +180,7 @@ final class SwiftPanels {
         let (book, snapshot) = try await queue.book()
         return PanelAnswer(state: await Self.bookSettings(book, readOnly: isReadOnly || snapshot.bookID == nil), revision: snapshot.revision)
     }
-    nonisolated private static func bookSettings(_ book: LiveBook, readOnly: Bool) async -> InspectorForm {
+    @concurrent nonisolated private static func bookSettings(_ book: LiveBook, readOnly: Bool) async -> InspectorForm {
         let model = book.bookSettings()
         return InspectorForm(model, readOnly: readOnly, files: files(for: model.sections, of: book))
     }

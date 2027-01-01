@@ -1,6 +1,6 @@
 import AppKit
-import CoreServices
 import ImageFlowConcurrency
+import ImageFlowLocations
 import ImageFlowUI
 import SwiftUI
 
@@ -115,7 +115,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     private let text: BookText
     private weak var book: BookWindowController?
     /// Watches the parent folder of an external linked file so outside edits show without polling.
-    private var fileWatch: LinkedFileWatcher?
+    private var fileWatch: (folder: String, task: Task<Void, Never>)?
     /// Looks every few seconds where the file is on a volume of another computer: FSEvents tells nothing of what is changed there.
     private var slowLook: Timer?
     private var isAsking = false, isDone = false
@@ -133,13 +133,16 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         updateFileWatch()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { fileWatch?.task.cancel() }
 
     private func updateFileWatch() {
         let folder = model.linkedPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
         guard folder != fileWatch?.folder else { return }
         stopWatching()
         guard let folder else { return }
-        fileWatch = LinkedFileWatcher(folder: folder) { [weak self] in Task { @MainActor in self?.look() } }
+        fileWatch = (folder, Task { [weak self, changes = FolderChanges.stream(in: [folder])] in
+            for await _ in changes { self?.look() }
+        })
         Task { [weak self] in
             // Not on the main thread, which would wait for a server that does not answer. A folder that cannot be asked may be on a volume that is away.
             let isLocal = await offMain { (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? false }
@@ -148,7 +151,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         }
     }
     private func stopWatching() {
-        fileWatch?.stop()
+        fileWatch?.task.cancel()
         fileWatch = nil
         slowLook?.invalidate()
         slowLook = nil
@@ -326,47 +329,4 @@ private struct MarkdownSource: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {}
-}
-
-/// Watches the parent folder of an external linked text via FSEvents instead of polling on a timer.
-private final class LinkedFileWatcher {
-    let folder: String
-    /// Runs on `queue`. The pointer it travels in hides that from the compiler, so its type has to say it: a block of the main actor would stop the app there.
-    private final class Callback: Sendable { let run: @Sendable () -> Void; init(_ run: @escaping @Sendable () -> Void) { self.run = run } }
-    private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.text-editor-watch", qos: .utility)
-    private var stream: FSEventStreamRef?
-
-    init(folder: String, onChange: @escaping @Sendable () -> Void) {
-        self.folder = folder
-        var context = FSEventStreamContext(
-            version: 0,
-            info: Unmanaged.passRetained(Callback(onChange)).toOpaque(),
-            retain: nil,
-            release: { Unmanaged<Callback>.fromOpaque($0!).release() },
-            copyDescription: nil
-        )
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)
-        stream = FSEventStreamCreate(
-            nil,
-            { _, info, _, _, _, _ in Unmanaged<Callback>.fromOpaque(info!).takeUnretainedValue().run() },
-            &context,
-            [folder] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.2,
-            flags
-        )
-        guard let stream else { return }
-        FSEventStreamSetDispatchQueue(stream, queue)
-        FSEventStreamStart(stream)
-    }
-
-    func stop() {
-        guard let stream else { return }
-        self.stream = nil
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
-    }
-
-    deinit { stop() }
 }

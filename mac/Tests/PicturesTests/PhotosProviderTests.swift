@@ -111,15 +111,79 @@ final class PhotosProviderTests: PicturesTestCase {
         let calls = Counter()
         let zones = PlaceZones(lookup: { _, _ in await calls.add(); return .zone(TimeZone(identifier: "Europe/Zurich")!) })
         let winter = droneFacts("2026-01-05T12:00:00"), summer = droneFacts("2026-07-05T12:00:00")
-        XCTAssertTrue(zones.placed(winter).isUnknown)
+        let isUnknown = await zones.placed(winter).isUnknown
+        XCTAssertTrue(isUnknown)
         // Two books at once ask once.
         async let one = zones.look([("w", winter)])
         async let two = zones.look([("s", summer), ("x", PictureFacts(width: 1, height: 1))])
         let found = await [one, two]
         XCTAssertEqual(found, [["w"], ["s"]])
-        XCTAssertEqual([winter, summer].map { zones.placed($0).facts.captured?.offset }, ["+01:00", "+02:00"])
+        let placed = await [zones.placed(winter), zones.placed(summer)]
+        XCTAssertEqual(placed.map(\.facts.captured?.offset), ["+01:00", "+02:00"])
         let count = await calls.count
         XCTAssertEqual(count, 1)
+    }
+
+    /// Lightroom's pictures and those of Apple Photos ask the same zones.
+    func testAPlaceIsAskedOnceForAllWhoWait() async throws {
+        let calls = Counter(), (answers, answer) = AsyncStream<PlaceZones.Answer>.makeStream(), zurich = PlaceZones.Answer.zone(TimeZone(identifier: "Europe/Zurich")!)
+        let zones = PlaceZones { _, _ in
+            await calls.add()
+            return await answers.first { _ in true } ?? .unknown
+        }
+        let first = Task { await zones.zone(latitude: 47.37, longitude: 8.54) }
+        await eventually("asked") { await calls.count == 1 }
+        // In the same cell. This one does not wait on, and the question is still that of the other.
+        let given = Task { await zones.zone(latitude: 47.41, longitude: 8.53) }
+        await eventually("both wait") { await zones.waiting(latitude: 47.4, longitude: 8.5) == 2 }
+        given.cancel()
+        let none = await given.value
+        XCTAssertEqual(none, .unknown)
+        answer.yield(zurich)
+        let told = await first.value, known = await zones.zone(latitude: 47.4, longitude: 8.5), count = await calls.count
+        XCTAssertEqual([told, known], [zurich, zurich])
+        XCTAssertEqual(count, 1)
+    }
+
+    func testAQuestionEndsWithTheLastWhoWaits() async throws {
+        let calls = Counter(), ended = Counter()
+        let zones = PlaceZones { _, _ in
+            await calls.add()
+            if await calls.count > 1 { return .none }
+            try? await Task.sleep(for: .seconds(600))
+            await ended.add()
+            return .none
+        }
+        let asked = Task { await zones.zone(latitude: 0, longitude: 0) }
+        await eventually("asked") { await calls.count == 1 }
+        asked.cancel()
+        let given = await asked.value
+        XCTAssertEqual(given, .unknown)
+        await eventually("the lookup is cancelled") { await ended.count == 1 }
+        // What it said then is not kept: the next one asks anew.
+        let sea = await zones.zone(latitude: 0, longitude: 0), count = await calls.count
+        XCTAssertEqual(sea, PlaceZones.Answer.none)
+        XCTAssertEqual(count, 2)
+    }
+
+    func testAFailedLookupIsNotKept() async throws {
+        let calls = Counter(), facts = droneFacts("2026-01-05T12:00:00")
+        let zones = PlaceZones(timeout: .milliseconds(20)) { _, _ in
+            await calls.add()
+            // The first is over only when its time is.
+            if await calls.count == 1 { try? await Task.sleep(for: .seconds(600)) }
+            return await calls.count < 3 ? .unknown : .none
+        }
+        var found = [await zones.zone(latitude: 47.37, longitude: 8.54)]
+        _ = await zones.look([("a", facts)])
+        // For a while now `look` asks nothing, but whoever asks for the zone does.
+        _ = await zones.look([("a", facts)])
+        var count = await calls.count
+        XCTAssertEqual(count, 2)
+        found.append(await zones.zone(latitude: 47.37, longitude: 8.54))
+        XCTAssertEqual(found, [.unknown, .none])
+        count = await calls.count
+        XCTAssertEqual(count, 3)
     }
 }
 actor Counter { private(set) var count = 0; func add() { count += 1 } }

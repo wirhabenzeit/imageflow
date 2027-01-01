@@ -49,7 +49,7 @@ public final class PictureLibraries: Sendable {
     }
     #if os(macOS)
     convenience init(_ options: Options, photos: PhotosSource, listener: LightroomListener.Options) throws {
-        try self.init(options, photos: photos, lightroom: LightroomProvider(listener: LightroomListener(listener), places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil))
+        try self.init(options, photos: photos, lightroom: LightroomProvider(listener: LightroomListener(listener), places: options.looksUpPlaces ? PlaceZones.shared : nil))
     }
     private var listener: LightroomListener { lightroom.listener }
     #endif

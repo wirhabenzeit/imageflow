@@ -127,7 +127,7 @@ final class LightroomProvider: PictureProvider {
                     guard let row = rows[place.uuid] else { results[index] = .failure(Self.gone); continue }
                     let revisions = PictureRevisions(revision: row.revision, contentRevision: row.develop ?? (known[index]?.revision == row.revision ? known[index]?.contentRevision : nil))
                     if revisions.contentRevision != nil { state.withLock { $0.hashes[place.catalog + ":" + place.uuid] = revisions } }
-                    let placed = places?.placed(row.facts) ?? (facts: row.facts, isUnknown: false)
+                    let placed = await places?.placed(row.facts) ?? (facts: row.facts, isUnknown: false)
                     if placed.isUnknown { unplaced.append((pictures[index].id, row.facts)) }
                     results[index] = .success(PictureObserved(revisions: revisions, facts: placed.facts))
                 }

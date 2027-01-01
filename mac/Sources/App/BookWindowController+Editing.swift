@@ -95,7 +95,7 @@ extension BookWindowController {
         while !editorBridge.coordinator.isClosing, !isSo() {
             let left = end.map { $0 - ProcessInfo.processInfo.systemUptime }
             if let left, left <= 0 { break }
-            do { try await stateChanges.next(within: left) } catch { return false }
+            do { try await stateChanges.next(within: left.map { .seconds($0) }) } catch { return false }
         }
         return !editorBridge.coordinator.isClosing
     }

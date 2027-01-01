@@ -836,7 +836,11 @@ private extension AgentsTestCase {
     }
     /// As the page says that it has an edit which is not sent yet.
     func pagePending(_ isPending: Bool, _ book: BookWindowController) async throws {
-        try await wait(for: "the page") { try await evaluate(book, "String(Boolean(window.__imageflowChannel))").contains("true") }
+        // Its view is made with the first preview, which may come after the book can be edited.
+        try await wait(for: "the page") {
+            guard book.browser != nil else { return false }
+            return try await evaluate(book, "String(Boolean(window.__imageflowChannel))").contains("true")
+        }
         _ = try await evaluate(book, "(window.__imageflowChannel.event('pending', { active: \(isPending) }), 'true')")
     }
     /// Until the page and the previews are of the book as it is.

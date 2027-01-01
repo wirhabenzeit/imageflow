@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPageChannel
 import ImageFlowBookCheck
@@ -47,7 +48,8 @@ public final class LocalDrawings {
     private var heard = 0, book: PageBook?
     private var isMaking = false, isDue = false, isTold = false
     private var refused: String?, failure: String?
-    private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    /// The book was drawn, or cannot be, or is closed.
+    private let changes = StateChanges()
     /// How often the pages were given something that is not in the book: pictures, linked files, a template, the sites it may reach.
     public private(set) var loads: Int = 0
     /// Why the types of the template are not checked, once the log says so.
@@ -109,7 +111,7 @@ public final class LocalDrawings {
         for task in following { task.cancel() }
         following = []
         observers.removeAll()
-        settle()
+        changes.note()
     }
 
     private func listen(to books: FollowerBooks) {
@@ -154,7 +156,7 @@ public final class LocalDrawings {
                 await draw()
             }
             isMaking = false
-            settle()
+            changes.note()
             observers.each { $0.onTiles?() }
         }
     }
@@ -167,7 +169,7 @@ public final class LocalDrawings {
             failure = error.localizedDescription
             // The one that waits is drawn first.
             if !isDue { refuse(error.localizedDescription) }
-            return settle()
+            return changes.note()
         }
         failure = nil
         await pageHas?(next.number)
@@ -184,7 +186,7 @@ public final class LocalDrawings {
         if isOther || refused != nil { lookAtTemplate() }
         onBook?(AppBookChanged(id: next.id, order: next.number))
         if let drawing { observers.each { $0.onDrawing?(drawing) } }
-        settle()
+        changes.note()
     }
     private func take(_ book: PageBook, isEdit: Bool = false, redraw: Set<String>? = nil) {
         self.book = book
@@ -196,23 +198,8 @@ public final class LocalDrawings {
         url.queryItems = query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         return url.string!
     }
-    /// The sheets whose own settings name one of these photos, texts or files; nil, which is all of them, if the book names one elsewhere. Not on the main thread.
-    nonisolated private static func sheets(of book: PageBook, naming ids: Set<String>) async -> Set<String>? {
-        guard var project = (try? JSONSerialization.jsonObject(with: book.project)) as? [String: Any] else { return nil }
-        func names(_ value: Any) -> Bool {
-            switch value {
-            case let text as String: return ids.contains { text == $0 || text.hasSuffix(":" + $0) }
-            case let list as [Any]: return list.contains(where: names)
-            case let fields as [String: Any]: return fields.contains { ids.contains($0.key) || names($0.value) }
-            default: return false
-            }
-        }
-        var found: Set<String> = []
-        for case let spread as [String: Any] in project["spreads"] as? [Any] ?? [] { if let id = spread["id"] as? String, names(spread) { found.insert(id) } }
-        if let cover = project["cover"], names(cover) { found.insert(".cover") }
-        (project["spreads"], project["cover"]) = (nil, nil)
-        return names(project) ? nil : found
-    }
+    /// `PageBook.sheets(naming:)`, not on the main thread.
+    @concurrent nonisolated private static func sheets(of book: PageBook, naming ids: Set<String>) async -> Set<String>? { book.sheets(naming: ids) }
 
     // MARK: The template
 
@@ -278,7 +265,7 @@ public final class LocalDrawings {
     public var problem: String { failure ?? "The last changes of the book are not drawn yet. Try again in a moment." }
     /// Whether this book or a later one is drawn, once that is known. If not, `problem` says why.
     public func shows(_ number: Int) async -> Bool {
-        while isOpen, failure == nil, (book?.number ?? 0) < number { await withCheckedContinuation { waiting.append((number, $0)) } }
+        while isOpen, failure == nil, (book?.number ?? 0) < number { do { try await changes.next() } catch { break } }
         return isOpen && (book?.number ?? 0) >= number
     }
     /// Returns once the book is drawn with the template as it is now. False if it cannot be, which `onProblem` says.
@@ -288,15 +275,10 @@ public final class LocalDrawings {
             guard case .bundle(let file) = await template.current(), isOpen else { return false }
             if let book, pages.isMade(book, with: file) { return true }
             if hasWaited, failure != nil, !isMaking, !isDue { return false }
-            await withCheckedContinuation { waiting.append((0, $0)) }
+            do { try await changes.next() } catch { return false }
             hasWaited = true
         }
         return false
-    }
-    private func settle() {
-        let ready = waiting
-        waiting = []
-        for one in ready { one.answer.resume() }
     }
 
     // MARK: Pictures
@@ -336,7 +318,7 @@ public final class LocalDrawings {
         return await "\(loads) " + Self.contents(session.current.snapshot)
     }
     /// Not on the main thread: it reads the whole book.
-    nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
+    @concurrent nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
 
     /// Where the layouts of a sheet are drawn, all on one page (`view=layouts` of src/render.tsx); nil unless this very book is drawn, with its pictures.
     public func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {

@@ -60,8 +60,10 @@ public final class PageBook: Sendable {
     let isApart: Bool
     /// Which book it is of, and which of its states.
     public let revision: BookRevision, number: Int
-    /// The IDs of its sheets, and `project.json` as it is saved, for Swift alone: its pages get `data` and `summary`, whose linked sources are in the form that they read (`BookManifests.forPages`).
-    public let sheets: [String], project: Data
+    /// The IDs of its sheets.
+    public let sheets: [String]
+    /// `project.json` as it is saved, for Swift alone: its pages get `data` and `summary`, whose linked sources are in the form that they read (`BookManifests.forPages`).
+    private let project: Record
     public let template: PageTemplate
     /// How its photos, texts and files are, as its pages are told: JSON.
     public let sources: Data
@@ -100,7 +102,7 @@ public final class PageBook: Sendable {
         let sources = PageSources(manifests, content, files)
         (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
         isApart = isForPrint || content.isForCheck
-        (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
+        (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, manifests.project)
         let told = manifests.forPages, statusRecord = Record(sources.statuses), project = JSONText.compact(.record(told.project)), texts = Self.text(.record(sources.texts)), statuses = JSONText.compact(.record(statusRecord))
         let origin = origins.render, base = origin + "/render/" + id, network = Value.list(content.network.map(Value.string))
 
@@ -160,6 +162,28 @@ public final class PageBook: Sendable {
 
     /// Whether both are drawn with the same code.
     public func hasTemplate(of other: PageBook) -> Bool { template === other.template }
+    /// The sheets whose own settings name one of these photos, texts or files; nil, which is all of them, if the book names one elsewhere. Not for the main thread.
+    public func sheets(naming ids: Set<String>) -> Set<String>? {
+        func names(_ value: Value) -> Bool {
+            switch value {
+            case .text(let text): return ids.contains { text.text == $0 || text.text.hasSuffix(":" + $0) }
+            case .list(let list): return list.contains(where: names)
+            case .record(let record): return record.entries.contains { ids.contains($0.key.text) || names($0.value) }
+            case .null, .bool, .number: return false
+            }
+        }
+        var found: Set<String> = []
+        for entry in project.entries {
+            switch entry.key {
+            case "spreads":
+                guard case .list(let spreads) = entry.value else { continue }
+                for spread in spreads { if let id = spread.record?["id"]?.text, names(spread) { found.insert(id.text) } }
+            case "cover": if names(entry.value) { found.insert(".cover") }
+            default: if ids.contains(entry.key.text) || names(entry.value) { return nil }
+            }
+        }
+        return found
+    }
 
     /// Whether the pages draw this photo, or the placeholder of one without a picture, as those of `other` do.
     public func draws(photo id: String, as other: PageBook) -> Bool {

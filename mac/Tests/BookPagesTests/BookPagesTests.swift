@@ -200,6 +200,27 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(try shown(JSONText.file(unnamed), converted.photos)["texts"]?.record?["tx-unnamed"]?.record?.string("path"), "tx-unnamed")
     }
 
+    /// What is drawn again when a source has changed.
+    func testABookKnowsWhichSheetsNameASource() throws {
+        var content = try open().content
+        let own = try XCTUnwrap(Record(parsing: content.book.documents["project.json"]!))
+        func sheets(_ ids: Set<String>, _ changes: [(String, String)] = []) throws -> Set<String>? {
+            var project = own
+            for (key, json) in changes { project = project.setting([ExactString(key)], try Value(parsing: Data(json.utf8))) }
+            var documents = content.book.documents
+            documents["project.json"] = Data(JSONText.file(project))
+            content.book = BookSnapshot(revision: content.book.revision, folder: content.book.folder, documents: documents, resources: content.book.resources)
+            return try PageBook(content, id: "a", scope: "b", files: OwnFiles()).sheets(naming: ids)
+        }
+        func spread(_ id: String, _ params: String) -> String { #"{"id":"\#(id)","definition":"one","params":\#(params),"elements":{},"boxes":{}}"# }
+        let all = [("spreads", "[" + [spread("one", #"{"a":"ph-file"}"#), spread("two", #"{"a":[{"b":"photo:ph-file"}]}"#), spread("three", #"{"ph-file":1}"#), spread("four", #"{"a":"ph-file-2"}"#)].joined(separator: ",") + "]")]
+        XCTAssertEqual(try sheets(["ph-file"], all), ["one", "two", "three"])
+        XCTAssertEqual(try sheets(["ph-gone"], all), [])
+        // The book lists its texts itself, and its parameters are those of every sheet.
+        XCTAssertNil(try sheets(["tx-own"], all))
+        XCTAssertNil(try sheets(["ph-file"], all + [("params", #"{"logo":"ph-file"}"#)]))
+    }
+
     /// However a book is drawn: in the window, for a check or a proof, with fixtures, and for print.
     func testEveryPageIsToldOfLinkedSourcesAlike() throws {
         let live = try open().content

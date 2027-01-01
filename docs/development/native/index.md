@@ -48,9 +48,9 @@ placeholder.
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheet that the editor holds, by its ID, and what the page was asked; which sheet is selected only the `BookWorkspace` of the window says), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. Also what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](documents-and-window.md#books-as-documents)). |
 | `web` | The page of the [live sheet](pages-and-editor.md#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](../../../mac/README.md#checks). |
-| `Sources/Concurrency` | `ImageFlowConcurrency`: an answer that is waited for at most so long (`FirstAnswer`), work done one after the other (`OneByOne`, `Turns`), blocking work away from the tasks (`offMain`), and a continuation that several callbacks may try (`Once`); see [Threads](#threads). |
+| `Sources/Concurrency` | `ImageFlowConcurrency`: an answer that is waited for at most so long (`FirstAnswer`), a wait for the next change of a state (`StateChanges`), work done one after the other (`OneByOne`, `Turns`), blocking work away from the tasks (`offMain`), and a continuation that several callbacks may try (`Once`); see [Threads](#threads). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](book-store.md#the-book-store)), and `SwiftBookRules`, the document core as the `BookRules` that the store asks. |
-| `Sources/Locations` | `ImageFlowLocations`: `FileBookmark`, the only caller of the bookmark and security-scope functions, and `SourceLocations`, the only code that knows where a linked file is (see [Where linked files are](pictures.md#where-linked-files-are)). |
+| `Sources/Locations` | `ImageFlowLocations`: `FileBookmark`, the only caller of the bookmark and security-scope functions, `SourceLocations`, the only code that knows where a linked file is (see [Where linked files are](pictures.md#where-linked-files-are)), and `FolderChanges`, the only caller of FSEvents. |
 | `Sources/LegacyImport` | `ImageFlowLegacyImport`: all that reads what the Electron app left on a Mac, and the record of what was imported of it (see [What the Electron app left](book-store.md#what-the-electron-app-left)). The store asks it through `FormerApp`, and nothing else names that app's data. |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift (see [The document core](document-core.md#the-document-core)). |
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles (see [Compiling templates in Swift](template-code.md#compiling-templates-in-swift)). |
@@ -74,7 +74,14 @@ compiler cannot know: a type of the system that does not say what it is safe for
 `LightroomListener`) is an actor that runs on that queue. A `Mutex(())` guards what is not memory, such as a file that is read and then written, or a folder in which a name is taken.
 
 Work that blocks its thread (files, decoding a picture, another program) goes through `offMain` and not `Task.detached`: Swift's own threads are as many as the processor has cores, and a few slow disks would
-hold up every task of the app. `Task.detached` is for what only computes, or only awaits.
+hold up every task of the app. `Task.detached` is for what only computes, or only awaits. Finding the one path that a folder has whichever way it is written asks the disk, too: it is done once, where
+the folder comes in, and the path is kept beside it (`SyncedBookRow.resolved`, `RecentBooks`). An `async` function that is there to compute away from the main thread says so with `@concurrent`; `nonisolated`
+alone says only that it does not need the main actor.
+
+A task that waits until something is so looks at it in a loop, and waits in between for the next change with `StateChanges`: not with a list of continuations of its own, nor by looking every few
+milliseconds. One that is cancelled stops waiting at once with a `CancellationError`. What has to go on all the same does not wait this way, and says why: an edit that was made waits until the book takes it
+(`BookSession.takesEdits`), and what follows typed text waits until that is in the book (`BookEditing.whenDone`). What changes in a folder is such a wait, too: `FolderChanges.stream` is an `AsyncStream` over FSEvents,
+which ends with the task that goes through it.
 
 `FirstAnswer` gives up waiting for a question after a time, or when whoever asks is cancelled, but the work it waited for may go on. What has to wait for the end of the work it cancels (`ClosedBooks`), to end a
 process (`ProgramRun`), or to tell the other side (`AgentLink`) does so itself. `OneByOne` runs each piece whatever became of the one before; the edits of a book have a queue of their own (`EditQueue`), which

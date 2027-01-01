@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowAppSupport
+import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -12,8 +13,8 @@ import UniformTypeIdentifiers
 final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     let state = WelcomeState()
     private let recents: RecentBooks, synced: SyncedBooks, books: BookDocumentController
-    /// Where those are that were looked for.
-    private var places: [String: URL]?, looked: Set<String> = [], looking: Task<Void, Never>?, timer: Timer?
+    /// Where those are that were looked for, and the one URL of each folder.
+    private var places: [String: URL]?, resolved: [String: URL] = [:], looked: Set<String> = [], looking: Task<Void, Never>?, timer: Timer?
 
     init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController, _ updates: UpdatesState) {
         (self.recents, self.synced, self.books) = (recents, synced, books)
@@ -64,9 +65,9 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         guard window?.isVisible == true else { return }
         looking?.cancel()
         looking = Task {
-            let books = recents.books, places = await RecentBooks.places(of: books)
+            let books = recents.books, places = await RecentBooks.places(of: books), resolved = await WelcomeBook.resolved(books, at: places)
             guard !Task.isCancelled else { return }
-            (self.places, looked) = (places, Set(books.map(\.id)))
+            (self.places, self.resolved, looked) = (places, resolved, Set(books.map(\.id)))
             show()
         }
         show()
@@ -78,7 +79,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         state.problem = app.setting == nil ? nil : (app.problem ?? synced.problem).map { "Couldn’t load the books in sync. " + $0 }
         // One that was added a moment ago has no place yet.
         let known = places?.merging(recents.books.filter { !looked.contains($0.id) }.map { ($0.id, $0.folder) }) { old, _ in old }
-        let books = WelcomeBook.list(recents.books, at: known, rows)
+        let books = WelcomeBook.list(recents.books, at: known, resolved: resolved, rows)
         if state.books != books { state.books = books }
         state.covers = Dictionary(uniqueKeysWithValues: books.map { book in
             let file = book.recentID.map(recents.cover), changed = file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
@@ -125,7 +126,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         let names = await BookSession.names(in: place)
         guard let names else { throw AnotherBook(title: book.title, isBook: false) }
         if let known = book.bookID, let found = names.id, known.lowercased() != found.lowercased() { throw AnotherBook(title: book.title, isBook: true) }
-        recents.move(id, to: BookPlace.canonical(place))
+        await recents.move(id, to: await offMain { BookPlace.canonical(place) })
     }
     private func place(of book: WelcomeBook, _ window: NSWindow) async -> URL? {
         let asked = AppPorts.Opening(purpose: .locateBook, title: "Locate Book", message: "Where is “\(book.title)” now?", prompt: "Locate", types: [UTType(BookDocument.type)].compactMap(\.self))

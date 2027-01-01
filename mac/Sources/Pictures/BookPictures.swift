@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import Synchronization
 
 /// What an open book hears of its pictures.
@@ -178,7 +179,8 @@ actor BookPictures {
     private var lastLook = 0
     private var answeredBy: [String: Int] = [:]
     private var looksUnderWay = 0
-    private var waitingForLooks: [CheckedContinuation<Void, Never>] = []
+    /// The last look that was under way has ended.
+    private let looked = StateChanges()
 
     private let reports = PictureReports()
     private var looks: [PictureProviderKind: Task<Void, Never>] = [:]
@@ -253,12 +255,12 @@ actor BookPictures {
     /// Returns when no preview is on its way and no look is under way or due: neither one that `open`, `retry` or `refresh`
     /// began, nor one for a change that a library reported before this call. `states` and the facts hold what the libraries
     /// answered last; a picture that cannot be had keeps the fact recorded before. `events` may still come: what changed
-    /// last is told up to `Pace.events` later, or once the user is done editing.
+    /// last is told up to `Pace.events` later, or once the user is done editing. A task that is cancelled does not wait for looks.
     func settle() async {
         while true {
             for kind in providers.keys { startLook(kind) }
             if let task = looks.values.first ?? workers.values.first { await task.value }
-            else if looksUnderWay > 0 { await withCheckedContinuation { waitingForLooks.append($0) } }
+            else if looksUnderWay > 0 { do { try await looked.next() } catch { return } }
             else { return }
         }
     }
@@ -269,10 +271,7 @@ actor BookPictures {
         looksUnderWay += 1
         defer {
             looksUnderWay -= 1
-            if looksUnderWay == 0 {
-                for own in waitingForLooks { own.resume() }
-                waitingForLooks = []
-            }
+            if looksUnderWay == 0 { looked.note() }
         }
         var overtaken: Set<String> = []
         for kind in PictureProviderKind.allCases {

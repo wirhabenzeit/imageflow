@@ -60,9 +60,8 @@ public actor BookSession {
     /// The access to the folder, where a sandbox keeps it from the app. The session reads and writes as long as it is open, so it has it as long as that.
     var folderAccess: FileAccess?
     let outsideChanges: OutsideChanges
-    #if os(macOS)
-    var watcher: BookWatcher?
-    #endif
+    /// Looks whenever something in the folder changes (`OutsideChanges.watched`).
+    var watcher: Task<Void, Never>?
     var coordination = Coordinated()
     let edits = Turns()
     let files = Turns()
@@ -111,7 +110,7 @@ public actor BookSession {
     nonisolated let queues = EditQueues()
     /// Whoever closes the book waits here for these edits.
     var draining: [UUID: FirstAnswer<Void>] = [:]
-    /// Those who wait until the book takes edits again, or is closed.
+    /// Those who wait until the book takes edits again, or is closed. No `StateChanges`, which a task that is cancelled does not wait for: an edit that was made is carried out all the same.
     var atTheDoor: [CheckedContinuation<Void, Never>] = []
     var isPrepared = false
     var closed = false
@@ -193,6 +192,7 @@ public actor BookSession {
     }
 
     deinit {
+        watcher?.cancel()
         if holdsProcess { saving.holdsProcess(false) }
         if !closed, !saving.automatic, shown.hasUnsavedEdits {
             assertionFailure("A book that saves on request only was let go of with unsaved edits.")

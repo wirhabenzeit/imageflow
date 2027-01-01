@@ -68,16 +68,25 @@ public final class RecentBooks {
 
     // MARK: What changes it
 
-    /// The book was opened, or has this place, name or ID now. `isOpening`: it becomes the first.
-    public func note(_ folder: URL, title: String, bookID: String?, isOpening: Bool = true, at time: Date = Date()) {
+    /// Those of one place are noted one after the other.
+    private let notes = Turns()
+    /// The book was opened, or has this place, name or ID now. `isOpening`: it becomes the first. Returns once the disk has been asked, which may take a while where it is asleep.
+    public func note(_ folder: URL, title: String, bookID: String?, isOpening: Bool = true, at time: Date = Date()) async {
+        await notes.enter(folder.path)
+        defer { notes.end(folder.path) }
         // As the file has it, which counts from another year and so keeps a little less of it.
         let bookID = bookID?.lowercased(), time = Date(timeIntervalSince1970: time.timeIntervalSince1970)
         // The same place is the same book for the list, whatever is there now. One that has moved is known by its ID, unless the book that had it is still where it was: a copy the Finder made.
-        let at = index(of: folder) ?? books.firstIndex { $0.bookID != nil && $0.bookID == bookID && !FileManager.default.fileExists(atPath: $0.folder.path) }
+        let listed = index(of: folder).map { books[$0] }, sameID = listed == nil && bookID != nil ? books.filter { $0.bookID == bookID } : []
+        let isMarked = listed?.bookmark != nil && listed?.folder == folder
+        let (moved, bookmark) = await offMain {
+            (Set(sameID.filter { !FileManager.default.fileExists(atPath: $0.folder.path) }.map(\.id)), isMarked ? nil : FileBookmark(folder, readOnly: false).data)
+        }
+        let at = index(of: folder) ?? books.firstIndex { moved.contains($0.id) }
         guard at != nil || isOpening else { return }
         var book = at.map { books[$0] } ?? RecentBook(id: UUID().uuidString.lowercased(), folder: folder, title: title, openedAt: time, bookID: bookID)
+        if !isMarked { book.bookmark = bookmark }
         (book.folder, book.title, book.bookID) = (folder, title, bookID ?? book.bookID)
-        if book.bookmark == nil || at.map({ books[$0].folder != folder }) == true { book.bookmark = FileBookmark(folder, readOnly: false).data }
         if isOpening {
             book.openedAt = time
             if let at { books.remove(at: at) }
@@ -93,12 +102,13 @@ public final class RecentBooks {
     private func index(of folder: URL) -> Int? { books.firstIndex { $0.folder.standardizedFileURL.path == folder.standardizedFileURL.path } }
 
     /// Locate…: the user showed where the book is.
-    public func move(_ id: String, to folder: URL) {
+    public func move(_ id: String, to folder: URL) async {
+        let bookmark = await offMain { FileBookmark(folder, readOnly: false).data }
         guard let at = books.firstIndex(where: { $0.id == id }) else { return }
         // It may be in the list with that place already.
         if let other = index(of: folder), other != at { return remove(id) }
         books[at].folder = folder
-        books[at].bookmark = FileBookmark(folder, readOnly: false).data
+        books[at].bookmark = bookmark
         write()
     }
     public func remove(_ id: String) {

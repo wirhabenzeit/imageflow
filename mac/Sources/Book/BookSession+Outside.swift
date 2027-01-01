@@ -83,8 +83,9 @@ extension BookSession {
     func watch() {
         #if os(macOS)
         guard case .watched = outsideChanges else { return }
-        watcher = BookWatcher(snapshot.folder) { [weak self] in
-            Task { [weak self] in await self?.changeSeen() }
+        watcher?.cancel()
+        watcher = Task { [weak self, changes = FolderChanges.stream(in: [snapshot.folder.path])] in
+            for await _ in changes { await self?.changeSeen() }
         }
         // What changed between reading the book and now.
         Task { [weak self] in await self?.changeSeen() }

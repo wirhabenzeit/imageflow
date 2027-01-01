@@ -65,6 +65,8 @@ public struct LiveBook: Sendable {
     public var title: ExactString { titleSection.value.text ?? "" }
     /// The print format the book chose (`format`); nil while it has the template's default.
     public var chosenFormat: ExactString? { settings.first { $0.key == "format" }?.value.text }
+    /// The ID of the template that the book is made with.
+    public var templateID: ExactString? { settings.first { $0.key == "template" }?.value.record?["id"]?.text }
     /// Whether imports copy into the book or link (`importMode`), where it says so.
     var chosenImportMode: String? { settings.first { $0.key == "importMode" }?.value.text?.text }
     /// The title, the settings and the keys of a newer version: the members of project.json that are a value of their own.

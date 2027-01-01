@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
@@ -125,25 +126,30 @@ public final class SyncedBooks {
             }
         }
     }
+    private func plain(_ folder: URL) async -> URL { await offMain { SyncScheduler.plain(folder) } }
     private func local() async -> [LocalSyncedBook] {
         var books: [LocalSyncedBook] = [], known: Set<URL> = []
         for book in library.openBooks {
             guard let words = book.sync.status else { continue }
-            let folder = await book.session.current.snapshot.folder
-            known.insert(SyncScheduler.plain(folder))
+            let folder = await book.session.current.snapshot.folder, resolved = await plain(folder)
+            known.insert(resolved)
             // One that never synced has no place here.
             if case .off(.neverStarted) = words.state { continue }
-            books.append(LocalSyncedBook(folder: folder, bookID: await book.session.bookID, title: await BookSession.names(in: folder)?.title ?? "", status: words, syncs: book.sync.syncs))
+            books.append(LocalSyncedBook(folder: folder, resolved: resolved, bookID: await book.session.bookID, title: await BookSession.names(in: folder)?.title ?? "", status: words, syncs: book.sync.syncs))
         }
-        for book in await app.syncing() where known.insert(SyncScheduler.plain(book.folder)).inserted {
+        for book in await app.syncing() {
+            let resolved = await plain(book.folder)
+            guard known.insert(resolved).inserted else { continue }
             let names = book.isFound ? await BookSession.names(in: book.folder) : nil
-            books.append(LocalSyncedBook(folder: book.folder, bookID: book.bookID, title: names?.title ?? "", status: app.overview.closed[SyncScheduler.plain(book.folder)], syncs: true, isThere: names != nil))
+            books.append(LocalSyncedBook(folder: book.folder, resolved: resolved, bookID: book.bookID, title: names?.title ?? "", status: app.overview.closed[resolved], syncs: true, isThere: names != nil))
         }
         // Those that were stopped, or synced last with the Electron app.
         let listed = Set(books.compactMap(\.bookID))
         for listing in remote ?? [] where !listed.contains(listing.book.bookID) {
-            guard let (folder, record) = await app.known(listing.book.bookID), known.insert(SyncScheduler.plain(folder)).inserted else { continue }
-            books.append(LocalSyncedBook(folder: folder, bookID: listing.book.bookID, title: listing.title, status: nil, syncs: record.remoteID != nil && record.isEnabled != false))
+            guard let (folder, record) = await app.known(listing.book.bookID) else { continue }
+            let resolved = await plain(folder)
+            guard known.insert(resolved).inserted else { continue }
+            books.append(LocalSyncedBook(folder: folder, resolved: resolved, bookID: listing.book.bookID, title: listing.title, status: nil, syncs: record.remoteID != nil && record.isEnabled != false))
         }
         return books
     }
@@ -178,8 +184,8 @@ public final class SyncedBooks {
         }
     }
     private func document(_ row: SyncedBookRow) async -> BookSyncModel? {
-        guard let folder = row.folder.map(SyncScheduler.plain) else { return nil }
-        for book in library.openBooks where SyncScheduler.plain(await book.session.current.snapshot.folder) == folder { return book.sync }
+        guard let folder = row.resolved else { return nil }
+        for book in library.openBooks where await plain(book.session.current.snapshot.folder) == folder { return book.sync }
         return nil
     }
     private func open(_ row: SyncedBookRow) async throws -> BookSyncModel? {

@@ -35,14 +35,9 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     }
     public func accountChanges() -> AsyncStream<Void> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
-            let observer = Observer(NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { _ in stream.yield() })
-            stream.onTermination = { _ in NotificationCenter.default.removeObserver(observer.token) }
+            let observer = Mutex(NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { _ in stream.yield() })
+            stream.onTermination = { _ in observer.withLock { NotificationCenter.default.removeObserver($0) } }
         }
-    }
-    /// `@unchecked`: the token of an observer is no type that Swift knows. It is only handed back to the center that made it, which takes it on any thread.
-    private struct Observer: @unchecked Sendable {
-        let token: NSObjectProtocol
-        init(_ token: NSObjectProtocol) { self.token = token }
     }
     public func saveSubscription(_ id: String) async throws {
         let subscription = CKDatabaseSubscription(subscriptionID: id), info = CKSubscription.NotificationInfo()

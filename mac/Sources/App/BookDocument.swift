@@ -193,7 +193,7 @@ final class BookDocument: NSDocument {
     func note(isOpening: Bool) {
         guard let folder = fileURL else { return }
         let title = shownTitle
-        Task { setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: isOpening) }
+        Task { await setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: isOpening) }
     }
     /// The picture that Welcome shows of the book.
     func keepCover() async {

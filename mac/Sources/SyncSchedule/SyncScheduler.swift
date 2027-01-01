@@ -183,19 +183,20 @@ public actor SyncScheduler {
         }
     }
     /// A folder that is being opened, and that nothing here opens meanwhile.
-    public struct Opening: Sendable { public let folder: URL; let wasWaiting: Bool, reservation: ClosedBookSyncs.Reservation }
+    public struct Opening: Sendable { public let folder: URL; let plain: URL, wasWaiting: Bool, reservation: ClosedBookSyncs.Reservation }
 
     /// Before the app opens a book: ends a sync that has it open without a window, and returns when the book is free.
     public func willOpen(_ folder: URL) async -> Opening {
-        await noAction(on: Self.plain(folder))
-        let wasWaiting = closedFolders.remove(Self.plain(folder)) != nil
-        return Opening(folder: folder, wasWaiting: wasWaiting, reservation: await closedBooks.stop(Self.plain(folder)))
+        let plain = await offMain { Self.plain(folder) }
+        await noAction(on: plain)
+        let wasWaiting = closedFolders.remove(plain) != nil
+        return Opening(folder: folder, plain: plain, wasWaiting: wasWaiting, reservation: await closedBooks.stop(plain))
     }
     /// What can be done about it, the best first (`SyncRepair`); empty for an error that has nothing to do with sync.
     @discardableResult
     public func failedToOpen(_ opening: Opening, _ error: any Error) async -> [SyncRepair] {
         await closedBooks.release(opening.reservation)
-        if opening.wasWaiting { closedFolders.insert(Self.plain(opening.folder)) }
+        if opening.wasWaiting { closedFolders.insert(opening.plain) }
         return SyncRepair.after(error)
     }
     /// The book has a window now, and syncs from here on if it does on this Mac.
@@ -275,7 +276,7 @@ public actor SyncScheduler {
     /// The session is closed and has let go of the folder. What is left to send goes without a window.
     public func closed(_ id: OpenBookID) async {
         guard let book = books.removeValue(forKey: id) else { return }
-        let last = await book.book.session.current.snapshot, folder = last.folder
+        let last = await book.book.session.current.snapshot, folder = await offMain { Self.plain(last.folder) }
         book.cutOff()
         book.saves?.cancel()
         for listener in book.listeners.values { listener.finish() }
@@ -283,12 +284,12 @@ public actor SyncScheduler {
         switch book.status.state {
         // Without the user nothing comes of a sync. What needs them is shown on.
         case .off: break
-        case .deleted, .needsUpdate, .question, .convertedElsewhere, .diverged, .templateMissing: overview.closed[Self.plain(folder)] = book.status
-        default: if book.sent != last.revision { closedFolders.insert(Self.plain(folder)) }
+        case .deleted, .needsUpdate, .question, .convertedElsewhere, .diverged, .templateMissing: overview.closed[folder] = book.status
+        default: if book.sent != last.revision { closedFolders.insert(folder) }
         }
         tell()
         await closedBooks.release(book.reservation)
-        if closedFolders.contains(Self.plain(folder)) { syncClosed(folder, after: book.before) }
+        if closedFolders.contains(folder) { syncClosed(folder, after: book.before) }
     }
 
     /// Whenever the storage is another one: what runs with the one before ends, and every book goes on with this.
@@ -611,11 +612,11 @@ public actor SyncScheduler {
     // MARK: - Books that are not open
 
     /// At launch, the books of this app that sync, as far as it knows them; any others are opened once to find out that they do not. One at a time, and none that is open.
-    public func syncClosed(_ folders: [URL]) { for folder in folders { syncClosed(folder, after: nil) } }
+    public func syncClosed(_ folders: [URL]) async { for folder in await offMain({ folders.map(Self.plain) }) { syncClosed(folder, after: nil) } }
 
+    /// `folder`: as `plain` has it.
     private func syncClosed(_ folder: URL, after before: Task<Void, Never>?) {
         guard !isQuitting else { return }
-        let folder = Self.plain(folder)
         closedFolders.insert(folder)
         guard overview.unavailable == nil, isOnline, isAutomatic else { return }
         let others = closedBefore
@@ -628,7 +629,7 @@ public actor SyncScheduler {
     /// Does something with a book that has no window, as the user asks for it. Throws `alreadyOpen` for one that has. `endsSync`: it does not sync here any more once that is done. In
     /// every other case it goes on as before, and what waited to be sent waits on.
     func withClosed<Answer: Sendable>(_ folder: URL, on storage: SyncStorageID, endsSync: Bool, _ body: @escaping @Sendable (SyncEngine) async throws -> Answer) async throws -> Answer {
-        let folder = Self.plain(folder), own = UUID()
+        let folder = await offMain { Self.plain(folder) }, own = UUID()
         await noAction(on: folder)
         try check(storage)
         let make = try engineMaker.get()
@@ -663,7 +664,7 @@ public actor SyncScheduler {
         if case .none(let reason) = storage { throw SyncScheduleError.unavailable(reason: reason) }
         guard storage.id == asked else { throw SyncScheduleError.changedMeanwhile }
     }
-    /// One URL for a folder, however it was written.
+    /// One URL for a folder, however it was written. Asks the disk, so not for the main thread or an actor: what it says is kept.
     public static func plain(_ folder: URL) -> URL { URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true) }
     private func syncClosedAgain() { for folder in closedFolders { syncClosed(folder, after: nil) } }
 

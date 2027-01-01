@@ -46,7 +46,8 @@ public final class TemplatePages: TemplateDeclarationsSource {
     private let host: HiddenPageHost, origins: PageOrigins
     private var book: (session: BookSession, template: BookTemplate, rules: SwiftBookRules)?
     private var isEnded = false
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// There is a book, or there will be none any more.
+    private let changes = StateChanges()
     private var following: Task<Void, Never>?
     private var looking: Task<Void, Never>?
     private var reading: Reading?
@@ -62,7 +63,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
     public func begin(_ session: BookSession, _ template: BookTemplate, _ rules: SwiftBookRules) {
         following?.cancel()
         (book, isEnded) = ((session, template, rules), false)
-        wake()
+        changes.note()
         following = Task { [weak self, updates = session.updates] in
             for await update in updates where BookTemplate.isConcerned(by: update) { self?.look() }
         }
@@ -73,11 +74,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         following?.cancel()
         looking?.cancel()
         stopReading()
-        wake()
-    }
-    private func wake() {
-        for one in waiting { one.resume() }
-        waiting = []
+        changes.note()
     }
 
     /// The template has changed. Until the new declarations are there an edit is judged by those before, as one a moment earlier was; so it is if there never are any.
@@ -129,7 +126,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         while true {
             guard let book else {
                 if isEnded { throw BookError.closed }
-                await withCheckedContinuation { waiting.append($0) }
+                try await changes.next()
                 continue
             }
             let templateID = await Self.templateID(of: book.session.current.snapshot), outcome = await book.template.current()
@@ -235,14 +232,14 @@ public final class TemplatePages: TemplateDeclarationsSource {
     func answerForBook() async throws -> Data {
         let (bundle, _) = try await read()
         guard let book, let reading else { throw BookError.closed }
-        let answer = try await reading.task.value.answer, project = await Self.project(of: book.session.current.snapshot)
+        let answer = try await reading.task.value.answer, choice = await Self.choice(of: book.session.current.snapshot)
         struct Default: Decodable { let defaultFormatId: String? }
-        guard let format = project?.format, format != (try? JSONDecoder().decode(Default.self, from: answer))?.defaultFormatId else { return answer }
+        guard let format = choice?.format, format != (try? JSONDecoder().decode(Default.self, from: answer))?.defaultFormatId else { return answer }
         if let inFormat, inFormat.bundle == bundle, inFormat.format == format { return inFormat.answer }
         let page = UUID().uuidString.lowercased()
         defer { host.close(page) }
         opened += 1
-        let other = try await Self.answer(of: bundle, project?.template.id ?? "", format, host, origins, page)
+        let other = try await Self.answer(of: bundle, choice?.templateID ?? "", format, host, origins, page)
         inFormat = (bundle, format, other)
         return other
     }
@@ -259,9 +256,9 @@ public final class TemplatePages: TemplateDeclarationsSource {
         return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
     }
 
-    private struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named, format: String? }
-    nonisolated private static func project(of book: BookSnapshot) async -> Project? { try? JSONDecoder().decode(Project.self, from: book.project) }
-    nonisolated private static func templateID(of book: BookSnapshot) async -> String { await project(of: book)?.template.id ?? "" }
+    /// Not on the main thread: the manifest may have to be read for it.
+    @concurrent nonisolated private static func choice(of book: BookSnapshot) async -> HeldBook.Choice? { book.held.choice }
+    nonisolated private static func templateID(of book: BookSnapshot) async -> String { await choice(of: book)?.templateID ?? "" }
 
     // MARK: What is wrong
 

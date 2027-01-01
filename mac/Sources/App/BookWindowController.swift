@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAppSupport
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowBookPages
 import ImageFlowLocations
@@ -47,7 +48,7 @@ struct BookWindowState: Equatable {
         lhs.book.standardizedFileURL == rhs.book.standardizedFileURL && lhs.sheet == rhs.sheet && lhs.layout == rhs.layout
     }
 
-    /// Resolves the saved book at its path or via its bookmark if renamed/moved while closed, refusing anything in the Trash.
+    /// Resolves the saved book at its path or via its bookmark if renamed/moved while closed, refusing anything in the Trash. Blocks, as `existingFolder`.
     func resolvedBook() -> URL? {
         if let direct = Self.existingFolder(book) { return direct }
         return FileBookmark(data: bookmark, path: book.path).resolve().flatMap { Self.existingFolder($0.url) }

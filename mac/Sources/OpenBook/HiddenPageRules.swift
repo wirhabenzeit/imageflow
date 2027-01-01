@@ -1,6 +1,7 @@
 // The decisions about hidden pages that need no browser: what one may load, how long a job on one may take and how
 // its result is read. The browser itself is the CEF build's (Editor/CEF/CEFHiddenPages.swift).
 import Foundation
+import ImageFlowConcurrency
 import Synchronization
 
 /// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it, and matched as the page's security policy matches it.
@@ -316,38 +317,24 @@ public enum HiddenPagePrintPath {
 /// What settles it later is ignored.
 @MainActor
 public final class HiddenPageJob<Value: Sendable> {
-    private var result: Value?
-    private var waiting: [CheckedContinuation<Value, Never>] = []
+    private let first = FirstAnswer<Value>()
 
     public init() {}
 
-    public func settle(_ value: Value) {
-        guard result == nil else { return }
-        result = value
-        let continuations = waiting
-        waiting = []
-        for continuation in continuations { continuation.resume(returning: value) }
-    }
+    public func settle(_ value: Value) { first.end(.success(value)) }
 
     /// The value, once there is one. Without one after `timeout` the job settles as `expired`, and if the task that
     /// waits is cancelled, as `cancelled`.
     public func value(within timeout: Duration? = nil, expired: Value? = nil, cancelled: Value) async -> Value {
         let deadline = timeout.map { timeout in
-            Task { [weak self] in
+            Task { [first] in
                 do { try await Task.sleep(for: timeout) } catch { return }
-                self?.settle(expired ?? cancelled)
+                first.end(.success(expired ?? cancelled))
             }
         }
         defer { deadline?.cancel() }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if let result { continuation.resume(returning: result) }
-                else if Task.isCancelled { settle(cancelled); continuation.resume(returning: cancelled) }
-                else { waiting.append(continuation) }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.settle(cancelled) }
-        }
+        // It fails only for a wait that was cancelled.
+        return (try? await first.answer()) ?? cancelled
     }
 }
 

@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPageChannel
 import ImageFlowPictures
@@ -41,8 +42,9 @@ public final class BookEditing {
     private var livePages: [LivePage] = []
     private var latest: FollowerBook?
     private var following: Task<Void, Never>?
-    private var delivered = 0
-    private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    private var delivered = 0, hasEnded = false
+    /// The page has been told of another book, or will be told of none any more.
+    private let changes = StateChanges()
     /// What Undo and Redo would do now.
     public private(set) var history = BookHistoryState(undo: nil, redo: nil)
     /// For checks: when the page last said that it shows a book.
@@ -90,7 +92,7 @@ public final class BookEditing {
         }
         following = Task { [weak self, books = queue.follow()] in
             for await book in books { await self?.follow(book) }
-            self?.settle(all: true)
+            self?.stopFollowing()
         }
     }
 
@@ -103,7 +105,7 @@ public final class BookEditing {
         declarations.end()
         sites.end()
         Task { [template] in await template.end() }
-        settle(all: true)
+        stopFollowing()
         observers.removeAll()
     }
 
@@ -236,8 +238,9 @@ public final class BookEditing {
     }
     /// How many of them the book has not answered.
     public private(set) var running = 0
+    /// No `StateChanges`, which a task that is cancelled does not wait for: what was typed is to be in the book before the next step all the same.
     private var idle: [CheckedContinuation<Void, Never>] = []
-    /// Returns when every edit of the app's own controls has been answered. Not for use in one of them.
+    /// Returns when every edit of the app's own controls has been answered, also when the task is cancelled. Not for use in one of them.
     public func whenDone() async {
         if running > 0 { await withCheckedContinuation { idle.append($0) } }
     }
@@ -362,7 +365,7 @@ public final class BookEditing {
         if !isToldOfHistory { history = book.history }
         defer {
             delivered = book.number
-            settle()
+            changes.note()
         }
         // The first one is what the page loads.
         guard let before else { return }
@@ -378,15 +381,11 @@ public final class BookEditing {
         for page in asked where await page.value && !isSame { pageTook = (book.number, ProcessInfo.processInfo.systemUptime) }
     }
 
-    /// Returns when the page has been told of this book.
-    private func pageHas(_ number: Int) async {
-        guard delivered < number, following?.isCancelled == false else { return }
-        await withCheckedContinuation { waiting.append((number, $0)) }
-    }
-    private func settle(all: Bool = false) {
-        let ready = waiting.filter { all || $0.number <= delivered }
-        waiting.removeAll { all || $0.number <= delivered }
-        for one in ready { one.answer.resume() }
+    /// Returns when the page has been told of this book, nobody tells it of one (any more), or the task is cancelled.
+    private func pageHas(_ number: Int) async { while delivered < number, following != nil, !hasEnded { do { try await changes.next() } catch { return } } }
+    private func stopFollowing() {
+        hasEnded = true
+        changes.note()
     }
 }
 

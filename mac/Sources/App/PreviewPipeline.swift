@@ -629,7 +629,7 @@ final class PreviewPipeline {
             let now = ProcessInfo.processInfo.systemUptime, since = quietSince ?? now
             quietSince = since
             guard now - since < settle else { return }
-            try await changes.next(within: settle - (now - since))
+            try await changes.next(within: .seconds(settle - (now - since)))
         }
     }
 
@@ -651,7 +651,7 @@ final class PreviewPipeline {
         renderer.beforePictured = { [weak editor, changes] in
             let end = ProcessInfo.processInfo.systemUptime + 0.4
             while let editor, editor.pending != nil || !editor.holdsRequestedSheet, case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
-                do { try await changes.next(within: left) } catch { return }
+                do { try await changes.next(within: .seconds(left)) } catch { return }
             }
         }
         return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
@@ -716,44 +716,6 @@ final class PreviewPass {
         let visible = visible(document)
         return !visible.contains(index) && !visible.isDisjoint(with: incomplete)
     }
-}
-
-/// Lets a task wait until something has changed, in place of looking every few milliseconds. Whoever waits looks at the state, and calls `next` when
-/// it is not as wanted yet: both on the main actor with nothing in between, so no change is missed.
-@MainActor
-final class StateChanges {
-    private var waiting: [Int: CheckedContinuation<Void, Never>] = [:]
-    private var last = 0
-
-    /// Those that wait look again, once whoever changes the state is done with it.
-    func note() {
-        guard !waiting.isEmpty else { return }
-        let woken = waiting.values
-        waiting = [:]
-        for one in woken { one.resume() }
-    }
-
-    /// Returns after the next change, or when the time is up. Throws once the task is cancelled.
-    func next(within limit: TimeInterval? = nil) async throws {
-        try Task.checkCancellation()
-        last += 1
-        let id = last
-        let timer = limit.map { limit in
-            Task {
-                try await Task.sleep(for: .seconds(limit))
-                self.wake(id)
-            }
-        }
-        defer { timer?.cancel() }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { waiting[id] = $0 }
-        } onCancel: {
-            Task { @MainActor in self.wake(id) }
-        }
-        try Task.checkCancellation()
-    }
-
-    private func wake(_ id: Int) { waiting.removeValue(forKey: id)?.resume() }
 }
 
 /// Serializes all preview file writes and immediate cache hard-links for one window on a dedicated off-main FIFO
