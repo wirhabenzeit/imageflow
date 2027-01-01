@@ -3,7 +3,7 @@
 import ImageFlowBookCore
 
 public enum PageProtocol {
-    public static let version = 1
+    public static let version = 2
     /// The most UTF-16 code units one message may have.
     public static let maxMessage = 2097152
     /// The most requests one side may have in flight.
