@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowLocations
 
 /// How a linked text or parameter file of an open book is now.
@@ -79,8 +80,7 @@ actor BookFileSources {
     private var poll: Task<Void, Never>?
     private var lookAgain: Task<Void, Never>?
     private var isLookDue = false
-    private var turn: Task<Void, Never>?
-    private var mirroring: Task<Void, Never>?
+    private var turn = OneByOne(), mirroring = OneByOne()
     private var mirrored: Set<String>?
 
     private var changes: Set<String> = [], linkedChanges: Set<String> = []
@@ -177,7 +177,7 @@ actor BookFileSources {
     /// Returns when all that was read is stored and with the book.
     func flush() async {
         memory.save()
-        await mirroring?.value
+        await mirroring.ended()
     }
     func close() async {
         isClosed = true
@@ -227,13 +227,7 @@ actor BookFileSources {
 
     /// One look after the other: what a later one finds is newer.
     private func look(tell: Bool) async {
-        let before = turn
-        let task = Task {
-            await before?.value
-            await self.lookNow(tell: tell)
-        }
-        turn = task
-        await task.value
+        await turn.add { await self.lookNow(tell: tell) }.value
     }
 
     private struct Seen: Sendable { let source: FileSource; let found: Result<FileSource.Found, PictureProblem>; let head: PictureFacts? }
@@ -414,11 +408,7 @@ actor BookFileSources {
         let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))
         guard !readings.isEmpty || linked != mirrored else { return }
         mirrored = linked
-        let (before, mirror) = (mirroring, mirror)
-        mirroring = Task {
-            await before?.value
-            await mirror(readings, linked)
-        }
+        mirroring.add { [mirror] in await mirror(readings, linked) }
     }
 
     /// Says of the linked files whose bookmark is out of date where they are now, once for each place: they have another name or folder, or a program has put a new file in their place, which the

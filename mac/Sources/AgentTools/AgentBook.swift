@@ -3,6 +3,7 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
@@ -184,7 +185,7 @@ public actor AgentBook {
     static let maximumReceipts = 1000
 
     /// The change before, which has its answer first.
-    private var last: Task<Void, Never>?
+    private var last = OneByOne()
 
     public func apply(_ request: ApplyBookChangesArguments, by client: AgentCaller) async throws -> ApplyBookChangesResult {
         guard request.dryRun else { return try await change(request, client) }
@@ -197,12 +198,7 @@ public actor AgentBook {
     /// Throws an `AgentFailure`, or a `CancellationError` when the calling task was cancelled before the change was made. One that was made is seen through whether or not
     /// anybody waits: it is saved, recorded, and its answer kept for the same request sent again.
     private func change<Request: BookWrite>(_ request: Request, _ client: AgentCaller) async throws -> Request.Answer {
-        let wish = Wish()
-        let work = Task { [last] in
-            await last?.value
-            return try await carryOut(request, client, wish)
-        }
-        last = Task { _ = await work.result }
+        let wish = Wish(), work = last.attempt { try await self.carryOut(request, client, wish) }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { wish.end() }
     }
 

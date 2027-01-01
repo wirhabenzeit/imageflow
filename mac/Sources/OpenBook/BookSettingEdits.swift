@@ -1,5 +1,6 @@
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 
 /// The edits that one window makes to the settings of the whole book: its parameters and its format.
@@ -16,7 +17,7 @@ public final class BookSettingEdits {
     /// The books that this window's last edit of each setting made, by its path.
     private var made: [String: BookRevision] = [:]
     /// One after another: the next one has to know what the one before made.
-    private var last: Task<Bool, Never>?
+    private var last = OneByOne()
 
     public init(_ editing: BookEditing) { self.editing = editing }
 
@@ -29,15 +30,12 @@ public final class BookSettingEdits {
     }
 
     private func make(_ operation: EditOperation, of setting: String, label: String, shown: BookRevision?) async -> Bool {
-        let next = Task { [before = last] in
-            _ = await before?.value
+        await last.add { [self] in
             var basis = shown
             if let shown, let own = made[setting], editing.queue.isKnown(shown, before: own) { basis = own }
             guard let revision = await editing.making([operation], label: label, basedOn: basis, ifStale: .applyBeside) else { return false }
             made[setting] = revision
             return true
-        }
-        last = next
-        return await next.value
+        }.value
     }
 }

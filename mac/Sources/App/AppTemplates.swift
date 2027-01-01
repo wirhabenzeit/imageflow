@@ -3,6 +3,7 @@ import CryptoKit
 import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
@@ -17,7 +18,7 @@ final class AppTemplates {
     private(set) var templates: [LibraryTemplate]?
     private var listeners: [() -> Void] = []
     private let engine: any EditorEngine
-    private var reading: Task<Void, Never>?, drawing: Task<Void, Never>?
+    private var reading = OneByOne(), drawing = OneByOne()
     /// The templates, by their hashes and the sites they could reach, that a picture was tried of.
     private var tried: Set<[String]> = []
 
@@ -56,17 +57,11 @@ final class AppTemplates {
     func onChange(_ listener: @escaping () -> Void) { listeners.append(listener) }
 
     /// Reads the library, which another app may have changed. The first time takes as long as the templates take to load.
-    func look() {
-        let before = reading
-        reading = Task {
-            await before?.value
-            await read()
-        }
-    }
+    func look() { reading.add { await self.read() } }
     /// The templates as they are now.
     func current() async -> [LibraryTemplate] {
         look()
-        await reading?.value
+        await reading.ended()
         return templates ?? []
     }
     private func read() async {
@@ -94,9 +89,7 @@ final class AppTemplates {
 
     /// Draws those that have none, one after the other. One that may not reach its sites is drawn when it may: without them its picture would lack something.
     private func draw() {
-        let before = drawing
-        drawing = Task {
-            await before?.value
+        drawing.add { [self] in
             for template in templates ?? [] {
                 guard let sites = trust.sitesToDraw(template, isOwn: BookSites.isOwn(template.hash)), tried.insert([template.hash] + sites).inserted else { continue }
                 do { if let picture = try await picture(of: template, reaching: sites) { await library.keep(picture, of: template) } } catch {

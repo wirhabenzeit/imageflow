@@ -5,6 +5,7 @@
 public struct OneByOne: Sendable {
     /// Ends with the newest piece. It does not keep what that returned.
     private var last: Task<Void, Never>?
+    private var cancelLast: (@Sendable () -> Void)?
 
     public init() {}
 
@@ -16,7 +17,7 @@ public struct OneByOne: Sendable {
             await before?.value
             return await work()
         }
-        last = Task { _ = await task.value }
+        (last, cancelLast) = (Task { _ = await task.value }, { task.cancel() })
         return task
     }
 
@@ -29,10 +30,12 @@ public struct OneByOne: Sendable {
             await before?.value
             return try await work()
         }
-        last = Task { _ = await task.result }
+        (last, cancelLast) = (Task { _ = await task.result }, { task.cancel() })
         return task
     }
 
     /// Returns when all that was added so far is done.
     public func ended() async { await last?.value }
+    /// Cancels the newest piece alone, as the task that `add` returned would.
+    public func cancelNewest() { cancelLast?() }
 }

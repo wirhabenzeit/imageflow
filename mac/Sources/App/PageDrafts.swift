@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAppSupport
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 
 /// The backups of what is typed on the page, which the app keeps for it (`InlineDraftStore`).
@@ -18,7 +19,7 @@ final class PageDrafts {
     /// The editor page that holds the app's backups.
     private var seeded: ObjectIdentifier?
     /// The last read of the page's backups, which the next one waits for.
-    private var reading: Task<Void, Never>?
+    private var reading = OneByOne()
     /// A copy of the page's backups is due in a moment (`mirror`).
     private var isDue = false
 
@@ -76,13 +77,7 @@ final class PageDrafts {
     /// Reads run one after the other, so the answer of an earlier one is never dropped for a later one's: the last
     /// read to finish is the newest, and a caller that awaits this returns when its own read has been taken in.
     func mirrorNow() async {
-        let previous = reading
-        let read = Task { @MainActor [weak self] in
-            await previous?.value
-            await self?.read()
-        }
-        reading = read
-        await read.value
+        await reading.add { [weak self] in await self?.read() }.value
     }
 
     private func read() async {

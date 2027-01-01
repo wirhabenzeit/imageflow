@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowSyncSchedule
@@ -108,14 +109,10 @@ public final class DocumentPictures {
     }
     /// A synced version brought facts of its pictures.
     private func takeFacts() async {
-        let before = turn
-        let task = Task { [weak self, own, session] in
-            await before?.value
+        await turn.add { [weak self, own, session] in
             let facts = await Self.facts(in: session.current.snapshot.folder), changed = await own.take(facts: facts)
             self?.told(changed)
-        }
-        turn = task
-        await task.value
+        }.value
     }
     public static func facts(in folder: URL) async -> Data? { await Task.detached { try? Data(contentsOf: folder.appendingPathComponent(factsFile)) }.value }
 
@@ -124,9 +121,7 @@ public final class DocumentPictures {
 
     /// One at a time, each with the latest book.
     private func follow() async {
-        let before = turn
-        let task = Task { [weak self, own, session] in
-            await before?.value
+        await turn.add { [weak self, own, session] in
             let place = await Self.place(of: session)
             guard let self, let latest, !following.isEmpty else { return }
             self.place = place
@@ -138,16 +133,14 @@ public final class DocumentPictures {
                 hasLooked = true
                 onFollowed?()
             }
-        }
-        turn = task
-        await task.value
+        }.value
     }
     private func told(_ changed: Set<String>) {
         guard !changed.isEmpty else { return }
         onChange?(changed)
         stripChanged()
     }
-    private var turn: Task<Void, Never>?
+    private var turn = OneByOne()
     private let session: BookSession
     private var latest: FollowerBook?
     private var place: PicturesPlace?
@@ -195,7 +188,7 @@ public final class DocumentPictures {
     }
     /// The originals of all that is not in the book's folder, for a copy that is to have them (`OpenBookPictures.collect`).
     public func collect(into staging: URL, in book: URL, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> [CollectedOriginal] {
-        await turn?.value
+        await turn.ended()
         return try await own.collect(into: staging, mirrored: { BookMirror.copy(of: $0, in: book)?.contents }, progress: progress)
     }
     /// Those of the folders chosen for this book before, and which of these are too large to look in (`OpenBookPictures`).
@@ -223,13 +216,10 @@ public final class DocumentPictures {
         let wasEditing = isEditing
         if isEditingThere { editors.insert(ObjectIdentifier(editor)) } else { editors.remove(ObjectIdentifier(editor)) }
         guard isEditing != wasEditing else { return }
-        let editing = isEditing, before = editingTold
-        editingTold = Task { [own] in
-            await before?.value
-            await own.setEditing(editing)
-        }
+        let editing = isEditing
+        editingTold.add { [own] in await own.setEditing(editing) }
     }
-    private var editingTold: Task<Void, Never>?
+    private var editingTold = OneByOne()
 
     /// The book is closed.
     public func close() {

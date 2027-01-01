@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import Observation
 
 /// A text of the book that is being edited in a window of its own (desktop/markdown-buffer.ts): what is typed, what is saved, and a version from outside that does not fit.
@@ -43,7 +44,7 @@ public final class MarkdownEditorModel {
     @ObservationIgnored private let storage: Storage
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private var timer: Task<Void, Never>?
-    @ObservationIgnored private var last: Task<Void, Never>?
+    @ObservationIgnored private var last = OneByOne()
     @ObservationIgnored private var reading: Task<Void, Never>?
     /// Called when `status` may have changed.
     @ObservationIgnored public var onChange: (() -> Void)?
@@ -161,7 +162,7 @@ public final class MarkdownEditorModel {
             await save()
             if problem != nil { break }
         }
-        await last?.value
+        await last.ended()
         return !isEdited
     }
     public func acknowledge() { isReplaced = false }
@@ -180,12 +181,7 @@ public final class MarkdownEditorModel {
 
     /// Reads and writes come one after the other.
     private func inTurn(_ work: @escaping @MainActor () async -> Void) async {
-        let before = last, task = Task {
-            await before?.value
-            await work()
-        }
-        last = task
-        await task.value
+        await last.add(work).value
     }
 
     private func readSoon() {

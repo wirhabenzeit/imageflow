@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowSync
 import Synchronization
 
@@ -91,7 +92,7 @@ public actor SyncScheduler {
     /// What the user has just asked for with a book that has no window (`withClosed`). It has the book open.
     private var acting: [URL: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Ends when the syncs of the storage before have.
-    private var closedBefore: Task<Void, Never>?
+    private var closedBefore = OneByOne()
 
     /// `open` opens a book without a window, for editing, with rules, facts and pictures as it has them with one; whoever keeps something open beside the session
     /// lets go of it when that closes (`BookSession.waitBeforeClosing`). `mac` is what the user calls this Mac.
@@ -294,11 +295,7 @@ public actor SyncScheduler {
         }
         self.storage = storage
         if case .none(let reason) = storage { overview.unavailable = reason } else { overview.unavailable = nil }
-        let before = closedBefore
-        closedBefore = Task { [closedBooks] in
-            await before?.value
-            await closedBooks!.stopAll()
-        }
+        closedBefore.add { [closedBooks] in await closedBooks!.stopAll() }
         tell()
         for book in books.values {
             book.cutOff()
@@ -617,7 +614,7 @@ public actor SyncScheduler {
         let others = closedBefore
         Task { [closedBooks] in
             await before?.value
-            await others?.value
+            await others.ended()
             await closedBooks!.sync(folder)
         }
     }

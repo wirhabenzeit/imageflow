@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
@@ -50,7 +51,7 @@ public final class BookSites {
     /// What was allowed since the book was opened, nil if nothing was. It holds from the answer on: a look that read the record before the answer was in it must not ask again. In
     /// a book that is only read, which keeps nothing, it holds until the book is closed.
     private var answered: [String]?
-    private var looking: Task<Void, Never>?
+    private var looking = OneByOne()
     private var following: Task<Void, Never>?
 
     public init(_ session: BookSession, _ declarations: TemplatePages) {
@@ -69,7 +70,7 @@ public final class BookSites {
     public func end() {
         isEnded = true
         following?.cancel()
-        looking?.cancel()
+        looking.cancelNewest()
         observers.removeAll()
     }
 
@@ -98,13 +99,7 @@ public final class BookSites {
     public func lookSoon() { Task { await look() } }
     /// Returns once `allowed` is of the template as it is now. While what it declares cannot be read, as of a broken one, that is nothing.
     public func look() async {
-        let before = looking
-        let next = Task {
-            await before?.value
-            await decide()
-        }
-        looking = next
-        await next.value
+        await looking.add { await self.decide() }.value
     }
 
     private func decide() async {

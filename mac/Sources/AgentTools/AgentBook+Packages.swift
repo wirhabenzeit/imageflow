@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowAgents
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 
 /// `rebuild_dependencies`
@@ -33,12 +34,8 @@ extension AgentBook {
 
     /// nil when it is not done by then. `work` goes on: it is not this call's alone.
     private func first<Answer: Sendable>(within limit: Duration, _ work: @escaping @Sendable () async throws -> Answer) async throws -> Answer? {
-        let (answers, mailbox) = AsyncThrowingStream<Answer?, any Error>.makeStream()
-        Task { do { mailbox.yield(try await work()) } catch { mailbox.finish(throwing: error) } }
-        let clock = Task { try await Task.sleep(for: limit); mailbox.yield(nil) }
-        defer { clock.cancel() }
-        for try await answer in answers { return answer }
-        // The caller has gone.
-        throw CancellationError()
+        let task = Task { try await work() }, result: Result<Answer, any Error>
+        do { result = try await FirstAnswer.answer(within: limit) { await task.result } } catch is NoAnswer { return nil }
+        return try result.get()
     }
 }
