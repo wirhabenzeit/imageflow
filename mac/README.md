@@ -55,13 +55,13 @@ tests as `TEST_RUNNER_IMAGEFLOW_FULL_TESTS=1`. Set it after a change of the rule
 
 **The tests in the running app** are in `mac/Tests/AppTests` (`ImageFlowAppTests`, test plan `ImageFlowApp`). A change of the app's window or its views is not tested by the package's tests alone: run these before it is merged. Xcode shares the classes among up to four copies of the app, and each keeps its settings, books, caches and log in
 `.build/xcode/app-tests/<process>` (`TestFolder.swift`). So a test must not use what the copies share: a fixed path outside its folder, or the clipboard for longer than a moment. Nothing takes `/tmp/imageflow-checks.lock` for them: do not run them beside `mac/checks/run.mjs`.
-Most of their time goes into drawing previews. So a test gets a copy of the starter book with small photos and only the sheets its class names (`AppTestCase.sheets`; all 17 only where their number matters), and previews of half the size (`IMAGEFLOW_PREVIEW_WIDTH`). Wait for a state (`wait(for:)`), not for a time, and set
+Most of their time goes into drawing previews. So a test gets a copy of the starter book with small photos and only the sheets its class names (`AppTestCase.sheets`; all 17 only where their number matters), and previews of a quarter of the size (`IMAGEFLOW_PREVIEW_WIDTH`). Wait for a state (`wait(for:)`), not for a time, and set
 the app's own delays low where a test is about what comes after them (`SyncAppTests.timing`).
 
 ### Checks
 
 `node mac/checks/run.mjs` runs the checks in `mac/checks` (`no-node`, `sandbox`, `upgrade`, `release`): what only an external process can show, such as OS sandboxing, Sparkle replacing the app, and the hardened release build. The app stays in the background meanwhile:
-it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps slows assertions about animation (`caffeinate -du` keeps it awake).
+it has no icon in the Dock, never takes the keyboard, and its windows are all but transparent and let clicks through (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance. A display that sleeps slows assertions about animation (`caffeinate -du` keeps it awake).
 
 A check that fails is run once more by itself. One that then passes is listed as `UNSTEADY`: the check needs work, or is to go. No check may take longer than five minutes.
 

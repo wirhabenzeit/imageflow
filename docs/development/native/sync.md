@@ -133,7 +133,7 @@ fixtures are its specification, and it gets no feature.
 - *One with changes of its own is not touched*: the outcome is `convertedElsewhere`, until the user has answered (`BookEditing.convertForSync`). Not Now writes nothing.
 - *A book on the remote whose latest version is of version 2 is downloaded as it is*, and asked about before its first edit.
 
-`FormatTransitionTests` has a test for each case, `NewestFormatTests` runs the engine's tests again with books of format 8, and `SyncVersionTests` has the fixtures.
+`FormatTransitionTests` has a test for each case, the other sync tests have books of format 8, of which `LegacyFormatTests` runs the engine's again with books of format 3, and `SyncVersionTests` has the fixtures.
 
 ### What is written, in which order
 

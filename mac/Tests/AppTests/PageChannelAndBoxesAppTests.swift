@@ -258,12 +258,14 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
         let book = try await settled(starterBook()).book
         try await show("arriving", in: book)
         let text = try await places("markdown", 1, in: book)[0]
-        // The panel lies over all windows for as long as it is open.
-        defer { if QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared().orderOut(nil) } }
+        // The panel lies over all windows for as long as it is open. With an effect it comes and goes past `alphaValue`, which `QuietChecks` keeps low: everybody would see it.
+        let panel = try XCTUnwrap(QLPreviewPanel.shared()), effect = NSSelectorFromString("setDefaultOpenCloseEffect:")
+        if panel.responds(to: effect) { unsafeBitCast(panel.method(for: effect), to: (@convention(c) (AnyObject, Selector, Int) -> Void).self)(panel, effect, 0) }
+        defer { panel.orderOut(nil) }
         for count in 1...2 { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { try book.press(type, text.middle, count) } }
         try await wait(for: "Quick Look of the text", within: 10) { book.filesOpened.contains { $0.hasPrefix("quick-look ") && $0.hasSuffix(".md") } }
         XCTAssertTrue(book.assetStrip.isQuickLookOpen)
-        QLPreviewPanel.shared().orderOut(nil)
+        panel.orderOut(nil)
 
         let chosen = folder.appendingPathComponent("chosen.md")
         try Data("Chosen from the disk.\n".utf8).write(to: chosen)

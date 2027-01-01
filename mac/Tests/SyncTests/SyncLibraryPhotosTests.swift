@@ -11,7 +11,9 @@ private extension TestPictures {
 }
 
 /// Photos of a library that both Macs have. Each makes its own preview of an edit there, so the digests differ, and only the content revision tells that it is the same one (#587).
-class SyncLibraryPhotosTests: EngineTestCase {
+final class SyncLibraryPhotosTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     private func digest(_ mac: Mac, _ content: String) -> String { SyncDigest.of(Data("\(mac.name)'s preview of \(content)".utf8)) }
     /// The library of this Mac shows the photo with this content, and the Mac has made a preview of it.
     private func shows(_ mac: Mac, _ content: String, id: String = "segla", verified: String = "2026-12-01T10:00:00.000Z") async {

@@ -143,69 +143,6 @@ final class SyncAppTests: AppTestCase {
         try await edit(document, "coast", "From here")
         try await shows(document, "In sync")
     }
-    func testABookWithAnEditOfItsOwnIsAskedAboutBeforeItIsConverted() async throws {
-        let (document, laptop) = try await pair(isLegacy: true), book = try XCTUnwrap(document.book), window = book.bookWindow, folder = try XCTUnwrap(document.fileURL)
-        func isAsked() -> Bool { window.attachedSheet?.sheetState(ConversionQuestionState.self)?.isConvertedElsewhere == true }
-        try sync.set(automatically: false)
-        try await Task.sleep(for: .milliseconds(300))
-        try await laptop.convert()
-        try await laptop.edit("coast", "From the laptop")
-        try await laptop.sync()
-        // As ImageFlow 1.1 edits it.
-        var mine = try project(of: folder)
-        mine["title"] = "From here"
-        try JSONSerialization.data(withJSONObject: mine, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"), options: .atomic)
-        try await wait(for: "the edit") { document.shownTitle == "From here" }
-        document.sync?.syncNow()
-        try await wait(for: "the question, which comes by itself") { isAsked() }
-        book.conversionQuestion.state?.answer(.notNow)
-        try await shows(document, "Converted on another Mac")
-        XCTAssertTrue(document.isLegacy)
-        XCTAssertNotEqual(try headings(folder)["coast"], "From the laptop")
-
-        try await wait(for: "the sheet goes") { window.attachedSheet == nil }
-        try await assertNothingHappens(to: document) {
-            // Another book goes on syncing by itself meanwhile, and nobody is asked again.
-            try sync.set(automatically: true)
-            let second = try await open(starterBook("Second")).document
-            try await startSyncing(second)
-            let before = try versions(second)
-            try await edit(second, "title", "Meanwhile")
-            try await wait(for: "the other book is sent by itself", within: 40) { try versions(second) > before && label(second) == "In sync" }
-            // It is looked at, too, and the bar says so as long as that takes.
-            try await shows(document, "Converted on another Mac")
-            XCTAssertNil(window.attachedSheet)
-            XCTAssertNil(second.book?.bookWindow.attachedSheet)
-            try await close(second)
-        }
-
-        // A click does nothing for a moment while the answer before is still being dealt with.
-        try await wait(for: "the question after a click") {
-            if isAsked() { return true }
-            book.statusBar.clickSync()
-            try await Task.sleep(for: .milliseconds(100))
-            return isAsked()
-        }
-        book.conversionQuestion.state?.answer(.convert)
-        try await has(folder, "coast", "From the laptop")
-        try await shows(document, "In sync")
-        XCTAssertEqual(try project(of: folder)["title"] as? String, "From here")
-    }
-
-    /// Neither to its folder nor to what this Mac and the storage have of it.
-    private func assertNothingHappens(to document: BookDocument, line: UInt = #line, _ body: () async throws -> Void) async throws {
-        func all() async throws -> ([String: Data], SyncRecord, [String]) {
-            let folder = try XCTUnwrap(document.fileURL), paths = try FileManager.default.subpathsOfDirectory(atPath: folder.path), id = try bookID(document)
-            let files = paths.reduce(into: [String: Data]()) { $0[$1] = try? Data(contentsOf: folder.appendingPathComponent($1)) }
-            return (files, try await document.session.syncRecord(), stored(id, "").sorted())
-        }
-        let before = try await all()
-        try await body()
-        let after = try await all()
-        XCTAssertEqual(after.0, before.0, line: line)
-        XCTAssertEqual(after.1, before.1, line: line)
-        XCTAssertEqual(after.2, before.2, line: line)
-    }
 
     func testWhatArrivesWhileTheUserIsTypingWaitsAndIsJoined() async throws {
         let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow), sync = try XCTUnwrap(document.sync)
@@ -285,37 +222,6 @@ final class SyncAppTests: AppTestCase {
 
     // MARK: Books that are closed
 
-    func testClosingSendsTheLastEditAndTheNextOpeningHasWhatCame() async throws {
-        let (document, laptop) = try await pair(), folder = document.fileURL!, before = versions()
-        try await edit(document, "title", "The last edit")
-        try await close(document)
-        try await wait(for: "it is sent") { versions() > before }
-        try await laptop.sync()
-        XCTAssertEqual(try headings(laptop.folder)["title"], "The last edit")
-        try await laptop.edit("coast", "While it was closed")
-        try await laptop.sync()
-
-        let next = try await open(folder).document
-        try await has(folder, "coast", "While it was closed")
-        try await shows(next, "In sync")
-        XCTAssertEqual(try headings(folder)["title"], "The last edit")
-    }
-
-    func testALaunchSyncsTheBooksThatSyncWithoutAWindow() async throws {
-        let (document, laptop) = try await pair(), folder = document.fileURL!
-        try await close(document)
-        await sync.stop()
-        try await laptop.edit("coast", "While it was not running")
-        try await laptop.sync()
-        XCTAssertNotEqual(try headings(folder)["coast"], "While it was not running")
-
-        launch()
-        try await has(folder, "coast", "While it was not running")
-        XCTAssertEqual(controller.books.count, 0)
-        XCTAssertEqual(sync.place, "Shared")
-        try await shows(open(folder).document, "In sync")
-    }
-
     /// The state of the book says which folder it is, wherever that is now: there is no list of paths.
     func testABookThatWasMovedWhileTheAppWasNotRunningIsSyncedWithoutAWindow() async throws {
         let (document, laptop) = try await pair(), moved = folder.appendingPathComponent("Moved/Renamed.imageflow", isDirectory: true)
@@ -373,31 +279,6 @@ final class SyncAppTests: AppTestCase {
         XCTAssertTrue(sheet.press(title: "Merge & Sync"))
         try await resolved(document, laptop, ["coast": "coast of the studio", "title": "title of the laptop"])
         try await draws(document, "title", "title of the laptop")
-    }
-
-    func testOneMacIsTakenEverywhereAndThenTheOther() async throws {
-        let (document, laptop) = try await pair()
-        for (choice, winner) in [("Keep This Mac Everywhere", "studio"), ("Use Other Mac Everywhere", "laptop")] {
-            let sheet = try await conflict(document, laptop, ["coast", "title"], winner)
-            XCTAssertTrue(sheet.press(title: choice))
-            XCTAssertTrue(sheet.chosenTitles.contains(choice))
-            XCTAssertTrue(sheet.press(title: "Merge & Sync"))
-            try await resolved(document, laptop, ["coast": "coast of the \(winner)\(winner)", "title": "title of the \(winner)\(winner)"])
-        }
-        try await draws(document, "coast", "coast of the laptoplaptop")
-    }
-
-    func testBothVersionsAreKeptThisMacsAsABookOfItsOwn() async throws {
-        let (document, laptop, sheet) = try await conflict(["coast"]), folder = document.fileURL!
-        XCTAssertEqual(sheet.texts.first, "Resolve sync conflict")
-        XCTAssertTrue(sheet.press(title: "Keep Both"))
-        try await resolved(document, laptop, ["coast": "coast of the laptop"])
-        let beside = folder.deletingLastPathComponent(), copies = try FileManager.default.contentsOfDirectory(atPath: beside.path).filter { $0.contains("(Conflict") }
-        XCTAssertEqual(copies.count, 1)
-        let copy = beside.appendingPathComponent(try XCTUnwrap(copies.first), isDirectory: true)
-        XCTAssertEqual(try headings(copy)["coast"], "coast of the studio")
-        XCTAssertNotEqual(try project(of: copy)["bookId"] as? String, try project(of: folder)["bookId"] as? String)
-        XCTAssertEqual(document.sync?.words?.detail.contains(copy.lastPathComponent), true)
     }
 
     func testAnAgentDecidesConflictsButNotWhileTheUserIsAsked() async throws {

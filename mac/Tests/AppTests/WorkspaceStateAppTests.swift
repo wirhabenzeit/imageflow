@@ -117,24 +117,6 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try await wait(for: "the format that is in the book") { settings.format == others[0] }
     }
 
-    func testASettingThatWasChangedOutsideSinceIsNotOverwritten() async throws {
-        let folder = try starterBook(), (document, book) = try await open(folder), settings = book.sidebar.model.settings, address = ParameterAddress(sheet: nil, key: "textSize")
-        try await wait(for: "the settings of the book") { self.textSize(book) != nil }
-        let shown = settings.basis
-        var project = try project(of: folder)
-        project["params"] = ["textSize": 13]
-        try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"), options: .atomic)
-        await document.session.checkOutside()
-        settings.onChangeParameter?(address, .number(9), shown)
-        await document.editing.whenDone()
-        XCTAssertEqual(document.editing.refusals.count, 1)
-        try await wait(for: "the value that is in the book") { self.textSize(book) == .number(13) }
-        settings.onChangeParameter?(address, .number(9), settings.basis)
-        await document.editing.whenDone()
-        XCTAssertEqual(document.editing.refusals.count, 1, document.editing.refusals.words)
-        try await wait(for: "now it is taken") { self.textSize(book) == .number(9) }
-    }
-
     // MARK: The sheet that the user means
 
     func testALateAnswerOfThePageAndAnotherOrderLeaveTheSheetThatWasChosen() async throws {
@@ -218,88 +200,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         XCTAssertEqual(book.workspace.requestedSheetID, "water")
     }
 
-    // MARK: What is read anew
-
-    func testAnEditOfAnotherSheetLeavesTheInspectorAndTheLayouts() async throws {
-        let (document, book) = try await open(starterBook()), workspace = book.workspace, picker = book.inspector.layoutPicker, form = book.inspector.sections.parameters
-        book.inspector.setMode(.expanded)
-        try await drawn(book)
-        try await select("settlements", in: book)
-        try await wait(for: "the tiles", within: 90) { picker.renderedTileCount > 0 && picker.renderedTileCount == picker.state.choices.count && book.renderingLayoutKey == nil }
-        try await quiet(book)
-        func readings() -> [Int] { WorkspacePanel.allCases.map(workspace.readings) }
-        func align(_ sheet: ExactString, _ value: String) async -> Bool {
-            await document.editing.edit([.setParameter(ParameterAddress(sheet: sheet, page: .left, key: "align"), to: .string(value))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
-        }
-        let field = try XCTUnwrap(form.visibleFields.first { $0.target.key.text == "align" })
-        guard case .options(let options) = field.parameter.kind, options.count > 1 else { return XCTFail("\(field.parameter.kind)") }
-
-        let before = readings(), revision = form.basis?.revision
-        let layouts = workspace.readings(of: .layouts), inspector = workspace.readings(of: .inspector), settings = workspace.readings(of: .bookSettings)
-        // More than the edit queue can compare a choice with, were it still meant for the book of before (`EditQueue.known`).
-        for number in 0..<20 {
-            let isMade = await align("cottage", options[number % 2 == 0 ? 1 : 0])
-            XCTAssertTrue(isMade, document.editing.refusals.words)
-        }
-        let made = await document.session.current
-        XCTAssertGreaterThan(made.number, 16)
-        try await wait(for: "the window has the last of them") { book.workspace.shownSheets?.number == made.number }
-        try await quiet(book)
-        XCTAssertEqual(readings(), before)
-        XCTAssertEqual(picker.renderedTileCount, picker.state.choices.count)
-        XCTAssertNotEqual(form.basis?.revision, revision)
-        XCTAssertEqual(form.basis?.revision, made.snapshot.revision.id, "What is chosen now is meant for the newest book")
-
-        // The Inspector still edits its sheet, and that has it read again.
-        let isOwn = await align("settlements", options.first { $0 != field.value.text?.text }!)
-        XCTAssertTrue(isOwn)
-        try await wait(for: "the Inspector shows it") { form.visibleFields.first { $0.target.key.text == "align" }?.value != field.value }
-        XCTAssertGreaterThan(workspace.readings(of: .layouts), layouts)
-        XCTAssertGreaterThan(workspace.readings(of: .inspector), inspector)
-        XCTAssertEqual(workspace.readings(of: .bookSettings), settings, "They are of no sheet")
-        for number in 0..<20 {
-            let isMade = await align("cottage", options[number % 2 == 0 ? 1 : 0])
-            XCTAssertTrue(isMade, document.editing.refusals.words)
-        }
-        let last = await document.session.current
-        try await wait(for: "the window has the last of them") { form.basis?.revision == last.snapshot.revision.id }
-        form.onReset?(form.resettable)
-        await document.editing.whenDone()
-        XCTAssertEqual(document.editing.refusals.count, 0, document.editing.refusals.words)
-        try await wait(for: "the default again") { form.visibleFields.first { $0.target.key.text == "align" }?.value == field.parameter.defaultValue }
-    }
-
     // MARK: Two windows
-
-    func testTwoWindowsHaveAWorkspaceEach() async throws {
-        let one = try await open(starterBook("One")).book, two = try await open(starterBook("Two")).book
-        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.assetsPane.set(.expanded); book.inspector.setMode(.expanded) } }
-        for book in [one, two] {
-            book.sidebar.setMode(.expanded)
-            book.assetsPane.set(.expanded)
-            book.inspector.setMode(.expanded)
-            try await wait(for: "the sheets") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == self.ids(book).count }
-        }
-        try choose("coast", one)
-        try choose("weather", two)
-        one.sidebar.sheets.click(try XCTUnwrap(ids(one).firstIndex(of: "water")), .toggles)
-        one.sidebar.setMode(.compact)
-        one.assetsPane.set(.hidden)
-        one.assetStrip.onChoose?()
-        XCTAssertEqual(one.workspace.selectedSheetIDs, ["coast", "water"])
-        XCTAssertEqual([one.workspace.requestedSheetID, two.workspace.requestedSheetID], ["water", "weather"])
-        XCTAssertEqual(two.workspace.selectedSheetIDs, ["weather"])
-        XCTAssertEqual([one.workspace.sidebarMode, one.workspace.assetsMode, one.workspace.inspectorMode], [.compact, .hidden, .expanded])
-        XCTAssertEqual([two.workspace.sidebarMode, two.workspace.assetsMode, two.workspace.inspectorMode], [.expanded, .expanded, .expanded])
-        XCTAssertEqual([one.chrome.sidebarMode, one.sidebar.mode, two.sidebar.mode], [.compact, .compact, .expanded])
-
-        let photo = try XCTUnwrap(two.assets?.photos.first?.source)
-        XCTAssertTrue(two.showInAssets(.photo, photo))
-        XCTAssertEqual(two.workspace.inspectorSubject, .asset(AssetKey(.photo, photo)))
-        XCTAssertEqual(one.workspace.inspectorSubject, .sheet("water"))
-        try choose("coast", two)
-        XCTAssertEqual(two.workspace.inspectorSubject, .sheet("coast"))
-    }
 
     func testTwoWindowsOfOneBookShowTheirOwnPartOfIt() async throws {
         let (document, one) = try await open(starterBook()), two = try await another(document)

@@ -609,9 +609,11 @@ final class FormatTransitionTests: EngineTestCase {
         try await inSync(whole.1.engine.keepBoth(whole.2.id, goingOnWith: whole.3))
         let all = steps.value.reduce(into: [SaveStep]()) { if !$0.contains($1) { $0.append($1) } }
         XCTAssertTrue(all.contains(.pullPrepared) && all.contains(.pullMarked) && all.contains(.pullRecorded), "\(all)")
-        for form in [Form.plain, .absolute] {
-            for step in all {
+        for (formIndex, form) in [Form.plain, .absolute].enumerated() {
+            for (stepIndex, step) in all.enumerated() {
                 for isLost in [false, true] {
+                    // Each step once, and the four ways in turn. The nightly run has each step in every way.
+                    guard isFullRun || stepIndex % 4 == formIndex * 2 + (isLost ? 1 : 0) else { continue }
                     let name = "\(form), \(step), \(isLost)", isCut = Locked(false)
                     let (one, other, divergence, theirs) = try await made(form) { if $0 == step { isCut.change { $0 = true } }; if isCut.value { throw Cut() } }
                     let before = try manifests(other.folder)

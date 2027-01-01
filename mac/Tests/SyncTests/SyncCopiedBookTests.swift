@@ -4,7 +4,9 @@ import XCTest
 @testable import ImageFlowSync
 
 /// A duplicate of a book that syncs: its originals are on the remote already, under the other book.
-class SyncCopiedBookTests: EngineTestCase {
+final class SyncCopiedBookTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     private let texts = ["segla": "original of segla", "shore": "original of shore"]
 
     /// iCloud cannot copy.

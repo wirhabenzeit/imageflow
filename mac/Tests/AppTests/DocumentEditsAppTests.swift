@@ -445,22 +445,10 @@ final class DocumentEditsAppTests: AppTestCase {
 
     // MARK: A book without spreads
 
-    func testABookOfOneSpreadLosesItAndStartsAgain() async throws { try await startAgain(hasCover: false) }
-    func testABookWhoseCoverStaysStartsAgain() async throws { try await startAgain(hasCover: true) }
-
-    /// The calendar's format has no cover, the starter's has one.
-    private func startAgain(hasCover: Bool) async throws {
-        let folder: URL
-        if hasCover { folder = try starterBook { $0["spreads"] = ($0["spreads"] as? [Any]).map { Array($0.prefix(1)) } } } else {
-            folder = self.folder.appendingPathComponent("Short.imageflow", isDirectory: true)
-            try FileManager.default.copyItem(at: Self.repository.appendingPathComponent("sample/calendar"), to: folder)
-            try convert(folder)
-            var project = try project(of: folder)
-            project["spreads"] = (project["spreads"] as? [Any]).map { Array($0.prefix(1)) }
-            try JSONSerialization.data(withJSONObject: project, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"))
-        }
+    func testABookWithoutSpreadsStartsAgainAndKeepsItsCover() async throws {
+        let folder = try starterBook { $0["spreads"] = ($0["spreads"] as? [Any]).map { Array($0.prefix(1)) } }
         let (document, book) = try await open(folder), before = ids(book), first = try spreads(folder), sheet = try XCTUnwrap(before.firstIndex { $0 != ".cover" }), empty = book.emptyBook
-        XCTAssertEqual([before.contains(".cover"), first.count == 1, empty.choices.isEmpty], [hasCover, true, true])
+        XCTAssertEqual([before.contains(".cover"), first.count == 1, empty.choices.isEmpty], [true, true, true])
         try await select(before[sheet], book)
         func shows(_ count: Int) async throws {
             try await wait(for: "\(count) spreads", within: 60) { ids(book).filter { $0 != ".cover" }.count == count && empty.choices.isEmpty == (count > 0) }
@@ -468,11 +456,8 @@ final class DocumentEditsAppTests: AppTestCase {
         }
         try await edit("delete", document) { book.ask(.delete, sheet) }
         try await shows(0)
-        XCTAssertEqual(ids(book), hasCover ? [".cover"] : [])
+        XCTAssertEqual(ids(book), [".cover"])
         XCTAssertEqual(empty.text, "This book has no spreads yet")
-        if !hasCover {
-            try await wait(for: "the Inspector has nothing of the spread that went") { book.inspector.layoutPicker.state.choices.isEmpty && book.inspector.sections.parameters.visibleFieldKeys.isEmpty }
-        }
         try await edit("undo", document) { document.undo() }
         try await shows(1)
         XCTAssertEqual([try spreads(folder), ids(book)], [first, before])

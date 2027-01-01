@@ -31,6 +31,8 @@ extension Mac {
 }
 
 class SyncOriginalsTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     private func key(_ digest: String) -> String { "books/\(Self.bookID)/originals/\(digest).jpg" }
     private func isOnRemote(_ digest: String) async throws -> Bool { try await store.head(key(digest)) != nil }
     private func assertQuiet(_ macs: Mac..., line: UInt = #line) async throws {

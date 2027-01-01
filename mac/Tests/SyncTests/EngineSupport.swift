@@ -149,6 +149,9 @@ func object(_ bytes: Data) throws -> NSDictionary { try XCTUnwrap(JSONSerializat
 
 struct Cut: Error {}
 
+/// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
+let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
+
 /// Several Macs over one store, with copies of a book of the edit goldens (Tests/BookCoreTests/Fixtures/edits).
 class EngineTestCase: XCTestCase {
     private(set) var work: URL!

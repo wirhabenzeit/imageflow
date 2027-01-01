@@ -8,6 +8,8 @@ extension TestPictures { func set(cover: Data?) { known.cover = cover } }
 
 /// A Mac that has no book, only the remote.
 class BookDownloadTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     private var place: URL { work.appendingPathComponent("Third/Coast.imageflow", isDirectory: true) }
     private var locations: BookLocations { BookLocations(books: work.appendingPathComponent("Third/state")) }
     private var staging: URL { work.appendingPathComponent("Third/downloads", isDirectory: true) }

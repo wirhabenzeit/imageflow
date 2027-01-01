@@ -161,23 +161,6 @@ class AppTestCase: XCTestCase {
         _ = try await book.engine.evaluate(XCTUnwrap(book.browser), "(setTimeout(() => { for (const end = Date.now() + 2000; Date.now() < end;); }, 0), 'true')")
     }
 
-    /// Has a text, a file and a photo of the starter book linked: "notebook" and "weather" show the text and the photo.
-    func linkSources(of document: BookDocument) async throws {
-        let book = try XCTUnwrap(document.fileURL), elsewhere = folder.appendingPathComponent("Elsewhere", isDirectory: true)
-        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
-        for (key, path) in [("markdown:notebook", "texts/notebook.md"), ("file:kvaenan", "files/kvaenan.gpx"), ("photo:light", "photos/light.jpg")] {
-            let original = elsewhere.appendingPathComponent("My " + (path as NSString).lastPathComponent)
-            try FileManager.default.copyItem(at: book.appendingPathComponent(path), to: original)
-            _ = try await document.editing.locate(key, at: original.path)
-        }
-        try await save(document)
-        let project = try project(of: book), photos = try JSONSerialization.jsonObject(with: Data(contentsOf: book.appendingPathComponent("photos.json"))) as? [String: Any]
-        for (list, id) in [(project["texts"], "notebook"), (project["files"], "kvaenan"), (photos, "light")] {
-            let entry = (list as? [String: Any])?[id] as? [String: Any]
-            XCTAssertTrue(entry?["linked"] is [String: Any] && entry?["path"] == nil, id)
-        }
-    }
-
     /// The menu bar as `window` has it, or the app without one.
     func menus(_ window: NSWindow? = nil) -> MenuBar { MenuBar(window: window) }
 }

@@ -7,6 +7,8 @@ extension TestPictures { func set(linked: Set<String>) { readable = linked } }
 
 /// The copies of texts and files that a book links and only one Mac can read (`mirror/`).
 class SyncMirrorTests: EngineTestCase {
+    override var isLegacy: Bool { false }
+
     private let far = "markdown:far", track = "file:track"
 
     /// The Mac reads its originals, now.
