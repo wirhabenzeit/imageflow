@@ -52,7 +52,7 @@ extension BookWindowController {
     }
 
     private func coverLiveSheet(_ index: Int) {
-        guard index == editorBridge.active, let browser = editorBridge.browser, browser.alphaValue >= 0.5, let container = editorBridge.editorContainer else { return editorBridge.swappedLiveSheet = nil }
+        guard index == editorBridge.activeIndex, let browser = editorBridge.browser, browser.alphaValue >= 0.5, let container = editorBridge.editorContainer else { return editorBridge.swappedLiveSheet = nil }
         // A second swap before the first is drawn is of what is on show.
         let shown = editorBridge.swappedLiveSheet.flatMap { $0.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) } ?? Self.picture(of: browser)
             ?? SheetImageCache.shared.nearestImage(for: canvas.document.sheets[index].id, bucket: SheetImageCache.buckets.last!)

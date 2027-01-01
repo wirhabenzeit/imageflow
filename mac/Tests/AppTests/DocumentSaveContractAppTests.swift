@@ -2,6 +2,7 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowBook
+import Synchronization
 import XCTest
 
 /// What the document promises AppKit, other programs and the user about edits that are not on the disk yet (docs/development/document-save-contract.md). Whether something is safe is asked of
@@ -117,6 +118,79 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
         XCTAssertEqual(try title(at), "Along the coast 1 2 3 4")
         XCTAssertEqual(try number(of: at), inode)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".imageflow") }, [at.lastPathComponent])
+    }
+
+    // MARK: While a save waits for the page
+
+    /// A save asks the page first, which may take its time. What AppKit does with the folder meanwhile may not stop the app (#900).
+    func testARenameWhileASaveWaitsForThePage() async throws {
+        let place = try starterBook("Alpha"), inode = try number(of: place), (document, book) = try await open(place), next = folder.appendingPathComponent("Beta.imageflow")
+        try await wait(for: "the page", within: 60) { book.editorBridge.page?.isConnected == true && book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
+        try await append("renamed", document)
+        try await holdPage(book)
+        let watch = MainThreadWatch(), steps = Steps()
+        defer { watch.stop() }
+        document.save(to: place, ofType: document.fileType!, for: .saveOperation) { steps.saved = .some($0) }
+        // The save has begun and asks the page.
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(steps.saved, "The page has answered already, so this shows nothing")
+        document.move(to: next) { steps.moved = .some($0) }
+        try await wait(for: "both are done") { steps.saved != nil && steps.moved != nil }
+        XCTAssertNil(steps.saved ?? nil)
+        XCTAssertNil(steps.moved ?? nil)
+        XCTAssertLessThan(watch.longest, 1, "The app stood still")
+        try await wait(for: "the document follows") { document.fileURL?.path == next.path }
+        try await append("and edited", document)
+        let problem = await answer(document)
+        XCTAssertNil(problem)
+        XCTAssertEqual(try title(next), "Along the coast renamed and edited")
+        XCTAssertEqual(try number(of: next), inode)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path))
+    }
+
+    func testAnotherProgramMovesTheBookWhileASaveWaitsForThePage() async throws {
+        let place = try starterBook("Alpha"), (document, book) = try await open(place), next = folder.appendingPathComponent("Beta.imageflow")
+        try await wait(for: "the page", within: 60) { book.editorBridge.page?.isConnected == true && book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
+        try await append("moved", document)
+        try await holdPage(book)
+        let watch = MainThreadWatch(), steps = Steps()
+        defer { watch.stop() }
+        document.save(to: place, ofType: document.fileType!, for: .saveOperation) { steps.saved = .some($0) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(steps.saved, "The page has answered already, so this shows nothing")
+        let problem = await Task.detached { () -> NSError? in
+            var problem: NSError?, failed: NSError?
+            let coordinator = NSFileCoordinator()
+            coordinator.coordinate(writingItemAt: place, options: .forMoving, writingItemAt: next, options: .forReplacing, error: &problem) {
+                do {
+                    try FileManager.default.moveItem(at: $0, to: $1)
+                    coordinator.item(at: $0, didMoveTo: $1)
+                } catch { failed = error as NSError }
+            }
+            return problem ?? failed
+        }.value
+        XCTAssertNil(problem)
+        try await wait(for: "the save is answered and the document follows") { steps.saved != nil && document.fileURL?.path == next.path }
+        XCTAssertLessThan(watch.longest, 1, "The app stood still")
+        let after = await answer(document)
+        XCTAssertNil(after)
+        XCTAssertEqual(try title(next), "Along the coast moved")
+    }
+
+    func testAWindowIsClosedWhileASaveWaitsForThePage() async throws {
+        let place = try starterBook("Alpha"), (document, book) = try await open(place)
+        try await wait(for: "the page", within: 60) { book.editorBridge.page?.isConnected == true && book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
+        try await append("closed", document)
+        try await holdPage(book)
+        let watch = MainThreadWatch(), steps = Steps()
+        defer { watch.stop() }
+        document.save(to: place, ofType: document.fileType!, for: .saveOperation) { steps.saved = .some($0) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(steps.saved, "The page has answered already, so this shows nothing")
+        try await close(document)
+        try await wait(for: "the save is answered") { steps.saved != nil }
+        XCTAssertLessThan(watch.longest, 1, "The app stood still")
+        XCTAssertEqual(try title(place), "Along the coast closed")
     }
 
     // MARK: Other programs
@@ -301,5 +375,33 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
             return (title, problem)
         }.value
     }
+}
+
+/// What has been answered so far.
+@MainActor
+private final class Steps {
+    var saved: (any Error)??
+    var moved: (any Error)??
+}
+
+/// Measures how long the main thread answers nothing. One that waits for itself never does again, and the test could not fail: after 20 seconds this ends the app instead, which names the test.
+private final class MainThreadWatch: Sendable {
+    private let state = Mutex((longest: 0.0, isOver: false))
+    var longest: Double { state.withLock { $0.longest } }
+
+    init() {
+        Thread.detachNewThread { [self] in
+            while !state.withLock({ $0.isOver }) {
+                let start = ProcessInfo.processInfo.systemUptime, answer = DispatchSemaphore(value: 0)
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { answer.signal() }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+                if answer.wait(timeout: .now() + 20) == .timedOut { fatalError("The main thread has waited for 20 seconds") }
+                let took = ProcessInfo.processInfo.systemUptime - start
+                state.withLock { $0.longest = max($0.longest, took) }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+    }
+    func stop() { state.withLock { $0.isOver = true } }
 }
 #endif

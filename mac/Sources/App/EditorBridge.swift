@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 final class EditorBridge {
     private unowned let host: BookWindowController
     /// What the window shows of the book: its sheets, of which one is live here.
-    private let workspace: BookWorkspace
+    let workspace: BookWorkspace
     /// Draws the sheets that are not live, and takes the picture of one that leaves the editor.
     private let previews: PreviewPipeline
     /// What is typed on the page has a backup in the app.
@@ -76,9 +76,7 @@ final class EditorBridge {
     private(set) var livePlaces: [String: SheetPlaces] = [:]
     /// What the user is dragging out of a box of the live page, until the drag leaves the sheet.
     private(set) var carried: DraggedContent?
-    /// The page of the selected sheet that the user chose, or that the editor page says is selected.
-    private(set) var selectedSide: PageSide?
-    /// What the editor page last said of it.
+    /// What the editor page last said of the page that is selected there. Which one the window is about the workspace has (`requestedSide`).
     private(set) var reportedSelection: PageSelected?
     /// For automated tests: the files the page last asked for.
     var filesAsked: AppAsksChooseFiles?
@@ -86,7 +84,7 @@ final class EditorBridge {
     private var started = 0.0
     private var captureTask: Task<Void, Never>?
     /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
-    private var queuedClick: CGPoint?
+    private var queuedClick: (sheet: String, at: CGPoint)?
     private var wheelMonitor: Any?
     private var pinchMonitor: Any?
     private var carryMonitor: Any?
@@ -118,47 +116,45 @@ final class EditorBridge {
     var isReadOnly: Bool { editing.session.isReadOnly }
 
     /// The sheet the editor shows, from its open request until it finishes.
-    var active: Int? { coordinator.active }
+    var active: String? { coordinator.active }
+    /// Where that is on the canvas; nil also for a sheet that the book has lost.
+    var activeIndex: Int? { workspace.index(of: active) }
+    /// The sheet that is selected is the one in the editor, or none is and the editor is empty.
+    var holdsRequestedSheet: Bool { active == workspace.requestedSheetID }
     /// The serial number of the command awaiting its reply (or the capture blocking further commands).
     var pending: Int? { coordinator.blockingID }
-    /// The sheet the user selected last.
-    var requested: Int {
-        get { coordinator.requested }
-        set { coordinator.setRequested(newValue) }
-    }
 
     /// The window goes: nothing is captured any more, and the events are left alone.
     func end() {
         captureTask?.cancel()
         removeEventMonitors()
     }
+    /// The book has other sheets, or another order of them. The page would wait in vain to show the sheet once more as it was, and the picture would have the page numbers of before:
+    /// the sheet stays out of date, and is drawn again.
+    func abandonCapture() {
+        guard coordinator.capturing else { return }
+        captureTask?.cancel()
+        finishEndedUI()
+        coordinator.completeCapture()
+    }
     func closeEditor() {
         if let browser { engine.closeEditorView(browser) }
         browser = nil
     }
-    /// The sheets are others: neither a capture nor a click of before is for them.
-    func forgetSheets() {
-        forgetQueued()
-        captureTask?.cancel()
-    }
 
     // MARK: - The selected page
-
-    /// The page that the panels are about, on a sheet whose pages have a layout each.
-    var selectedPage: PageSide? { selectedSpread.flatMap { workspace.shownSheets?.split.contains($0) == true ? workspace.shownSheets?.pages.side(of: requested, selected: selectedSide) ?? .left : nil } }
-    var selectedSpread: String? { workspace.sheet(at: requested) }
 
     private func take(_ selection: PageSelected) {
         reportedSelection = selection
         // While the page opens another sheet it speaks of the one before.
-        guard selection.spread == selectedSpread, active == requested, pending == nil else { return }
+        guard selection.spread == active, holdsRequestedSheet, pending == nil else { return }
         setSide(selection.page.flatMap(PageSide.init))
     }
 
     /// The page has opened the sheet: it shows the page that was chosen meanwhile, or the app takes the one it shows.
     func matchSelectedPage() {
-        guard let spread = selectedSpread else { return }
-        if let side = selectedSide {
+        guard let spread = workspace.requestedSheetID else { return }
+        if let side = workspace.requestedSide {
             if reportedSelection != PageSelected(spread: spread, page: side.rawValue) { page?.send(PageAsksSelectPage(spread: spread, page: side.rawValue)) { _ in } }
         } else if let reportedSelection, reportedSelection.spread == spread { setSide(reportedSelection.page.flatMap(PageSide.init)) }
     }
@@ -170,17 +166,17 @@ final class EditorBridge {
     }
 
     private func setSide(_ side: PageSide?) {
-        let before = selectedPage
-        selectedSide = side
+        let before = workspace.requestedPage
+        workspace.request(side: side)
         showPageOutline()
-        guard selectedPage != before else { return }
+        guard workspace.requestedPage != before else { return }
         host.editorSideDidChange()
     }
 
     func showPageOutline() {
-        guard let spread = selectedSpread, let sheets = workspace.shownSheets else { return canvas.document.pageOutline = nil }
-        let isSplit = sheets.split.contains(spread), side = sheets.pages.side(of: requested, selected: selectedSide) ?? (isSplit ? .left : nil)
-        let isWhole = sheets.pages.halves.indices.contains(requested) && sheets.pages.halves[requested].count < 2
+        guard let spread = workspace.requestedSheetID, let index = workspace.requestedIndex, let sheets = workspace.shownSheets else { return canvas.document.pageOutline = nil }
+        let isSplit = sheets.split.contains(spread), side = sheets.pages.side(of: index, selected: workspace.requestedSide) ?? (isSplit ? .left : nil)
+        let isWhole = sheets.pages.halves.indices.contains(index) && sheets.pages.halves[index].count < 2
         canvas.document.pageOutline = isWhole ? nil : side.map { PageOutline(side: $0, isSplit: isSplit) }
         // Over an editor that came since.
         canvas.document.showPageOutline()
@@ -188,67 +184,66 @@ final class EditorBridge {
 
     // MARK: - Selection and handoff
 
-    func select(_ index: Int) {
-        if index != coordinator.requested {
+    /// A sheet, and the page of it that was clicked or stepped to.
+    func select(_ sheet: String, side: PageSide? = nil) {
+        guard !coordinator.isClosing, let index = workspace.index(of: sheet) else { return }
+        let changed = sheet != workspace.requestedSheetID, page = workspace.requestedPage
+        if changed {
             forgetQueued()
             previews.abandonLayoutPreviewBatch()
-            selectedSide = nil
         }
-        let previous = coordinator.requested
-        let effects = coordinator.select(index, canOpen: !coordinator.hasSheets || !canvas.document.sheets.isEmpty)
-        let changed = coordinator.requested != previous
-        if coordinator.requested == index {
-            if canvas.document.selection != index { canvas.document.selection = index }
-            host.editorSelectionDidMove(to: index, changed: changed)
-            showPageOutline()
-        } else if changed {
-            host.editorSelectionDidMove(to: coordinator.requested, changed: true)
-        }
-        perform(effects)
-    }
-
-    /// A sheet, and the page of it that was clicked or stepped to.
-    func select(_ index: Int, side: PageSide?) {
-        let before = requested
-        select(index)
-        guard requested == index, let side else { return }
-        setSide(side)
+        workspace.request(sheet)
+        if let side { workspace.request(side: side) }
+        coordinator.selected()
+        if canvas.document.selection != index { canvas.document.selection = index }
+        host.editorSelectionDidMove(changed: changed)
+        showPageOutline()
+        if !changed, workspace.requestedPage != page { host.editorSideDidChange() }
+        advance()
         // Otherwise it is told when the sheet is open.
-        if before == index, active == index, pending == nil { matchSelectedPage() }
+        if !changed, side != nil, holdsRequestedSheet, pending == nil { matchSelectedPage() }
     }
 
-    func select(_ index: Int, at point: CGPoint) {
-        select(index, side: workspace.shownSheets?.pages.side(of: index, selected: point.x < 0.5 ? .left : .right))
+    func select(_ sheet: String, at point: CGPoint) {
+        select(sheet, side: workspace.index(of: sheet).flatMap { workspace.shownSheets?.pages.side(of: $0, selected: point.x < 0.5 ? .left : .right) })
     }
 
-    /// Takes the next step towards the requested state: finish the live sheet, or open the requested sheet. Does
+    /// The selected sheet is to be in the editor, also if it could not be opened before.
+    func selectAgain() {
+        if let sheet = workspace.requestedSheetID { select(sheet) }
+    }
+
+    /// Takes the next step towards the selected sheet: finish the live one, or open this one. Does
     /// nothing while a command is in flight; its reply calls this again.
     func advance() {
         // Before the first preview there is no place to open a sheet in; that preview calls this again.
-        if coordinator.hasSheets, canvas.document.sheets.isEmpty { return }
-        perform(coordinator.advance())
+        if workspace.requestedSheetID != nil, canvas.document.sheets.isEmpty { return }
+        switch coordinator.advance(to: workspace.requestedSheetID) {
+        case .open(let sheet): open(sheet)
+        case .finish(let sheet): finishPage(sheet)
+        case nil: break
+        }
     }
 
-    private func open(_ index: Int) {
-        guard canvas.document.sheetFrames.indices.contains(index) else {
-            perform(coordinator.openFailed(index, message: "Cannot prepare the embedded editor."))
-            return
-        }
+    private func openFailed(_ sheet: String, _ message: String) {
+        coordinator.openFailed(sheet)
+        host.reportStatus(message)
+    }
+
+    private func open(_ sheet: String) {
+        guard let index = previews.place(of: sheet), canvas.document.sheetFrames.indices.contains(index) else { return openFailed(sheet, "Cannot prepare the embedded editor.") }
         swappedLiveSheet = nil
         if page?.hasEnded == true { dropEditor() }
         let rect = expectedEditorFrame(for: index)
         if let container = editorContainer, let browser {
             prepareEditor(browser, container: container, rect: rect)
         } else {
-            var parts = URLComponents(string: EditorPage.url(at: engine.origins))!
-            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
             let channel = makePageChannel()
-            guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
+            guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: EditorPage.url(at: engine.origins),
                                                    renderURL: engine.origins.render + "/",
                                                    sites: editing.sites.reachable, channel: channel, server: editing.pages.editor) else {
                 forgetQueued()
-                perform(coordinator.openFailed(index, message: "Cannot create the embedded editor."))
-                return
+                return openFailed(sheet, "Cannot create the embedded editor.")
             }
             let container = EditorContainerView(frame: rect)
             view.frame = container.bounds
@@ -260,20 +255,19 @@ final class EditorBridge {
             prepareEditor(view, container: container, rect: rect)
         }
         host.report(.preparing("Preparing spread \(index + 1)…"))
-        sendOpen(index)
+        sendOpen(sheet)
     }
 
-    private func sendOpen(_ index: Int) {
-        let opened = { [weak self] (succeeded: Bool, command: DocumentCoordinator.Command) in
-            guard let self, succeeded else { return }
-            let effects = self.coordinator.openSucceeded(command)
-            self.perform(effects)
+    private func sendOpen(_ sheet: String) {
+        let opened = { [weak self] in
+            guard let self else { return }
             let live = { [weak self] in
                 guard let self else { return false }
-                return !self.coordinator.isClosing
-                    && self.coordinator.active == command.sheet && self.coordinator.requested == command.sheet
+                return !self.coordinator.isClosing && self.active == sheet && self.holdsRequestedSheet
             }
-            if effects.isEmpty, live() {
+            // The user may have selected another one meanwhile.
+            self.advance()
+            if live() {
                 self.placeBrowser()
                 self.matchSelectedPage()
                 self.showPageOutline()
@@ -300,19 +294,22 @@ final class EditorBridge {
                 }
             }
         }
-        guard let spread = workspace.sheet(at: index), let page, let command = coordinator.beginCommand(.open, sheet: index) else { return }
+        guard let page, let command = coordinator.beginCommand(.open, sheet: sheet) else { return }
         started = ProcessInfo.processInfo.systemUptime
         page.afterActions { [weak self] in
             guard self?.pending == command.id else { return }
-            page.send(PageAsksOpenSheet(spread: spread, page: self?.selectedSide?.rawValue), timeout: .seconds(60), mustGo: true) { [weak self] result in
+            page.send(PageAsksOpenSheet(spread: sheet, page: self?.pageToOpen(of: sheet)?.rawValue), timeout: .seconds(60), mustGo: true) { [weak self] result in
                 guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
-                if case .failure = result, self.workspace.index(of: spread) == nil {
-                    return self.perform(self.coordinator.openOvertaken(command))
+                if case .failure = result, self.workspace.index(of: sheet) == nil {
+                    self.coordinator.openOvertaken(command)
+                    return self.advance()
                 }
-                opened(self.completed(command, result) != nil, command)
+                if self.completed(command, result) != nil { opened() }
             }
         }
     }
+    /// The page of it that was chosen, unless the user has gone on to another sheet since.
+    private func pageToOpen(of sheet: String) -> PageSide? { workspace.requestedSheetID == sheet ? workspace.requestedSide : nil }
 
     /// The page of the editor is gone, and nothing can be read from it: the next sheet gets another one.
     private func dropEditor() {
@@ -325,8 +322,8 @@ final class EditorBridge {
     }
 
     /// Where the app edits the book itself, only the page has something to finish: its edits then are in the book.
-    private func finishPage(_ index: Int) {
-        guard let command = coordinator.beginCommand(.finish, sheet: index) else { return }
+    private func finishPage(_ sheet: String) {
+        guard let command = coordinator.beginCommand(.finish, sheet: sheet) else { return }
         started = ProcessInfo.processInfo.systemUptime
         let ended = { @MainActor @Sendable [weak self] (result: Result<PageFinished, PageFailure>) in
             guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
@@ -340,7 +337,7 @@ final class EditorBridge {
             case .failure: break
             }
             self.drafts.mirror()
-            self.finished(command.sheet, revision: revision, command: command)
+            self.finished(command, revision: revision)
         }
         guard let page, page.isConnected else { return ended(.success(PageFinished())) }
         page.afterActions { [weak self] in
@@ -351,85 +348,75 @@ final class EditorBridge {
 
     /// The reply of an open or a finish; nil when it failed, which the coordinator is told.
     private func completed<Reply>(_ command: DocumentCoordinator.Command, _ result: Result<Reply, PageFailure>) -> Reply? {
-        fputs("\(command.action.rawValue) spread \(command.sheet + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
+        fputs("\(command.action.rawValue) spread \(number(of: command.sheet)): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
         switch result {
         case .success(let reply): return reply
         case .failure(let failure):
             forgetQueued()
-            if command.action == .finish, let live = coordinator.active {
+            if command.action == .finish, let live = activeIndex {
                 // A rejected save leaves the editor live on that sheet, so the highlights the user sees must
                 // go back to it, not stay on the sheet they asked for next.
-                requested = live
+                workspace.request(command.sheet)
                 if canvas.document.selection != live { canvas.document.selection = live }
                 host.editorSyncSidebar()
                 host.editorRevealSelection(animated: true)
             }
-            perform(coordinator.fail(command, message: failure.message))
+            coordinator.fail(command)
+            host.reportStatus(failure.message)
             return nil
         }
     }
 
-    private func perform(_ effects: [DocumentCoordinator.Effect]) {
-        for effect in effects {
-            switch effect {
-            case .report(let message):
-                host.reportStatus(message)
-            case .openSheet(let index):
-                open(index)
-            case .finishSheet(let index):
-                finishPage(index)
-            }
-        }
-    }
-
-    private func finished(_ index: Int, revision: String?, command: DocumentCoordinator.Command) {
-        guard let spread = workspace.sheet(at: index), canvas.document.sheets.indices.contains(index) else { return finishEnded(command) }
-        let preview = workspace.preview(of: spread)
-        capture(index, edited: preview.isDirty, revision: revision, spread: spread, preview: preview.url, command: command)
-    }
+    /// As the log counts the sheets; 0 for one that is gone.
+    private func number(of sheet: String) -> Int { workspace.index(of: sheet).map { $0 + 1 } ?? 0 }
 
     /// Keeps a picture of the sheet that leaves the editor, if it looks different. One without all the pictures its template draws is
     /// shown for now, and the sheet stays owed a preview with them.
-    private func capture(_ index: Int, edited: Bool, revision: String?, spread: String?, preview: String, command: DocumentCoordinator.Command) {
-        guard !coordinator.isClosing, edited || !canvas.document.sheets[index].isReadable, let browser,
+    private func finished(_ command: DocumentCoordinator.Command, revision: String?) {
+        let sheet = command.sheet, preview = workspace.preview(of: sheet)
+        guard !coordinator.isClosing, let index = previews.place(of: sheet), preview.isDirty || !canvas.document.sheets[index].isReadable, let browser,
               coordinator.beginCapture() else {
             finishEnded(command)
             return
         }
         // Hold further commands until the capture is installed.
         let started = ProcessInfo.processInfo.systemUptime
-        workspace.setDirty(true, at: index)
+        workspace.markDirty([sheet])
         captureTask = Task { @MainActor [weak self, weak host] in
-            defer { self?.captureTask = nil }
+            // One that was abandoned may end after the next has begun.
+            defer { if !Task.isCancelled { self?.captureTask = nil } }
             guard let self, let host else { return }
             // The window stays until its capture has ended.
             defer { withExtendedLifetime(host) {} }
             var cancelled = false
             do {
-                let places = spread.flatMap { self.livePlaces[$0] }
-                let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision, spread: spread)
+                let places = self.livePlaces[sheet]
+                let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision, spread: sheet)
                 try Task.checkCancellation()
                 guard !self.coordinator.isClosing else { cancelled = true; return }
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
-                if live.pictures != .drawing || self.workspace.isDirty(at: index) {
-                    try await self.previews.install(live, places: places, at: index)
+                if live.pictures != .drawing || self.workspace.preview(of: sheet).isDirty {
+                    try await self.previews.install(live, places: places, of: sheet)
                 }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
                 // sheet, so the handoff completes without waiting for them.
                 // Not under a book that is older than the picture.
-                if live.pictures == .drawn, !self.previews.hasChangesToDraw { self.previews.storeInCache(live.png, places: places, index: index, previewURL: preview) }
+                if live.pictures == .drawn, !self.previews.hasChangesToDraw, let index = self.workspace.index(of: sheet) {
+                    self.previews.storeInCache(live.png, places: places, index: index, previewURL: preview.url)
+                }
             } catch {
                 if !Task.isCancelled && !self.coordinator.isClosing {
-                    fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
+                    fputs("Live preview of spread \(self.number(of: sheet)) failed: \(error.localizedDescription)\n", stderr)
                 }
                 cancelled = Task.isCancelled || self.coordinator.isClosing
             }
-            fputs("preview spread \(index + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
+            fputs("preview spread \(self.number(of: sheet)): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
             guard !cancelled, !self.coordinator.isClosing else { return }
-            if self.workspace.isDirty(at: index) { self.previews.drawOwedPictures(index) }
+            if let index = self.previews.place(of: sheet), self.workspace.isDirty(at: index) { self.previews.drawOwedPictures(index) }
             self.finishEndedUI()
-            self.perform(self.coordinator.completeCapture())
+            self.coordinator.completeCapture()
+            self.advance()
         }
     }
 
@@ -448,13 +435,14 @@ final class EditorBridge {
 
     private func finishEnded(_ command: DocumentCoordinator.Command) {
         finishEndedUI()
-        perform(coordinator.finishSucceeded(command))
+        coordinator.finishSucceeded(command)
+        advance()
     }
 
     /// Whether the live editor shows the selected sheet: it sits at 0.01 while it prepares one.
     var editorShowsSheet: Bool {
         guard let browser else { return false }
-        return browser.alphaValue >= 0.5 && active == requested
+        return browser.alphaValue >= 0.5 && holdsRequestedSheet
     }
 
     /// The page, for something the panels ask of the sheet that is open in it. Nil while none is.
@@ -466,13 +454,15 @@ final class EditorBridge {
 
     /// `point`: in parts of the selected sheet.
     func clickWhenLive(at point: CGPoint) {
-        queuedClick = point
+        queuedClick = workspace.requestedSheetID.map { ($0, point) }
         deliverClickIfReady()
     }
     private func deliverClickIfReady() {
-        guard let point = queuedClick, pending == nil, active == requested,
+        guard let (sheet, point) = queuedClick, pending == nil, holdsRequestedSheet,
               let browser, browser.alphaValue == 1 else { return }
         queuedClick = nil
+        // It was meant for a sheet that is gone, and this one has come in its place.
+        guard sheet == active else { return }
         engine.click(browser, at: CGPoint(x: point.x * browser.bounds.width, y: point.y * browser.bounds.height))
     }
 
@@ -624,8 +614,8 @@ final class EditorBridge {
             if case .success(let reply) = result, reply.ok { return }
             (pageHasEdits, pageUnconfirmed) = (false, nil)
             dropEditor()
-            if let active { perform(coordinator.openFailed(active, message: "The editor did not answer and was opened anew.")) }
-            select(requested)
+            if let active { openFailed(active, "The editor did not answer and was opened anew.") }
+            selectAgain()
         }
     }
 
@@ -664,7 +654,7 @@ final class EditorBridge {
 
     /// Outlines what the open editor of the live sheet edits.
     private func showEditedBox() {
-        let sheet = active.flatMap { index in workspace.sheet(at: index).map { $0 == pageEdited?.spread } == true ? index : nil }
+        let sheet = pageEdited?.spread == active ? activeIndex : nil
         guard editBarFollows, let browser, browser.alphaValue >= 0.5, let sheet, let place = pageEdited?.place else { return canvas.document.edited = nil }
         canvas.document.edited = .init(sheet: sheet, box: CGRect(x: place.x, y: place.y, width: place.width, height: place.height))
     }

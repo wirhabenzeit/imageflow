@@ -127,7 +127,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try choose("weather", book)
         XCTAssertNotNil(book.pending, "The page is to finish the coast first")
         try choose("settlements", book)
-        XCTAssertEqual([book.workspace.requestedSheetID, book.workspace.activeSheetID], ["settlements", "coast"])
+        XCTAssertEqual([book.workspace.requestedSheetID, book.editorBridge.active], ["settlements", "coast"])
 
         // Not by this window, which would go along with the sheet it moves.
         let old = book.workspace.requestedIndex
@@ -136,7 +136,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try await wait(for: "the other order") { self.ids(book).firstIndex(of: "coast")! > self.ids(book).firstIndex(of: "weather")! }
         XCTAssertNotNil(book.pending, "The page has not answered yet")
         XCTAssertNotEqual(book.workspace.requestedIndex, old)
-        XCTAssertEqual([book.workspace.requestedSheetID, book.workspace.activeSheetID], ["settlements", "coast"])
+        XCTAssertEqual([book.workspace.requestedSheetID, book.editorBridge.active], ["settlements", "coast"])
         try await settled(on: "settlements", book)
     }
 
@@ -299,19 +299,15 @@ private extension WorkspaceStateAppTests {
         book.sidebar.sheets.click(try XCTUnwrap(ids(book).firstIndex(of: id), id))
         XCTAssertEqual(book.workspace.requestedSheetID, id)
     }
-    /// The page answers nothing for two seconds.
-    func holdPage(_ book: BookWindowController) async throws {
-        _ = try await book.engine.evaluate(XCTUnwrap(book.browser), "(setTimeout(() => { for (const end = Date.now() + 2000; Date.now() < end;); }, 0), 'true')")
-    }
     /// The sidebar, the canvas, the page and the Inspector are all about this sheet.
     func settled(on id: String, _ book: BookWindowController, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await wait(for: "all of the window is about " + id, within: 60, file: file, line: line) {
             isLive(book) && book.workspace.requestedSheetID == id && book.inspector.sections.parameters.state.spreadId == id && book.inspector.layoutPicker.state.spreadId == id
         }
         let index = ids(book).firstIndex(of: id)
-        XCTAssertEqual([book.requested, book.active, book.canvas.document.selection, book.sidebar.sheets.currentIndex, book.workspace.requestedIndex, book.workspace.activeIndex],
+        XCTAssertEqual([book.requested, book.active, book.canvas.document.selection, book.sidebar.sheets.currentIndex, book.workspace.requestedIndex, book.editorBridge.activeIndex],
                        Array(repeating: index, count: 6), file: file, line: line)
-        XCTAssertEqual([book.selectedSpread, book.sidebar.sheets.current, book.workspace.activeSheetID, book.inspector.inspectorSheet, book.inspector.stateSheet], Array(repeating: id, count: 5), file: file, line: line)
+        XCTAssertEqual([book.selectedSpread, book.sidebar.sheets.current, book.editorBridge.active, book.inspector.inspectorSheet, book.inspector.stateSheet], Array(repeating: id, count: 5), file: file, line: line)
         XCTAssertEqual(book.workspace.inspectorSubject, .sheet(id), file: file, line: line)
         XCTAssertEqual(book.editorBridge.reportedSelection?.spread, id, "the page", file: file, line: line)
     }

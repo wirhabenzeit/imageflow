@@ -83,7 +83,7 @@ extension BookWindowController {
             canvas: Follower { [weak self] in self?.canvasShows.refresh() },
             position: Follower { [weak self] in
                 guard let self else { return }
-                let place = editorBridge.requested, count = canvas.document.sheets.count
+                let place = workspace.requestedIndex ?? 0, count = canvas.document.sheets.count
                 chrome.set(\.spreadPosition, count > 0 ? "Spread \(min(place, count - 1) + 1) of \(count)" : "")
             },
             presentation: Follower { [weak self] in

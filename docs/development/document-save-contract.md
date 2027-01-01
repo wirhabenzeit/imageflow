@@ -43,6 +43,17 @@ A draft of the first two kinds that is refused stops what was asked for. The use
 
 Between the end of its session and the end of the app a document keeps its window, so that macOS can note it for the next launch (`endedDuringQuit`). A quit that is cancelled closes these windows.
 
+**While a save waits for the page** it holds the document's file access, which ends only on the main thread. A synchronous file access there meanwhile would stop the app for good (#900). None of these takes one; the tests measure that the main thread goes on:
+
+| Meanwhile | What happens |
+|---|---|
+| `move(to:completionHandler:)` | The save and the move are both answered, and the book is saved at its new place |
+| Another program moves the folder, coordinated | The save is answered and the document follows |
+| The window is closed | The book closes once it is saved |
+| Save As, Duplicate, Revert, Versions, Lock, iCloud | Refused before they touch the folder (`AppKitRefusals`) |
+
+The tests call `move(to:)` and do not type a name into the title bar, which a window in the background does not allow.
+
 ## What the user sees
 
 `BookDocument.show(_:)` is the only way from the session to the window, and runs for each value of `BookSession.durability`.

@@ -41,7 +41,7 @@ public final class AssetInspectorModel {
     public private(set) var details: Details = .file
     public private(set) var fields: [AssetField] = []
     public private(set) var isEnabled = true
-    @ObservationIgnored public var onGoTo: ((Int) -> Void)?
+    @ObservationIgnored public var onGoTo: ((String) -> Void)?
     @ObservationIgnored public var onAction: ((Action, AssetItem) -> Void)?
     /// The photo's ID, the field and what it holds; nil has its library's count again.
     @ObservationIgnored public var onField: ((String, AssetField, String?) -> Void)?

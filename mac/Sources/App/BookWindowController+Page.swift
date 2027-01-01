@@ -20,22 +20,21 @@ extension BookWindowController {
         guard !editorBridge.coordinator.isClosing, let count = workspace.sheets?.ids.count else { return false }
         sidebar.sheets.selectCurrentOnly()
         let pages = workspace.shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
-        let next: PageSteps.Place?
+        let next: PageSteps.Place?, from = workspace.requestedIndex ?? 0
         switch key {
-        case "left", "right": next = pages.page(from: .init(sheet: editorBridge.requested, side: editorBridge.selectedPage ?? editorBridge.selectedSide), forward: key == "right")
+        case "left", "right": next = pages.page(from: .init(sheet: from, side: workspace.requestedPage ?? workspace.requestedSide), forward: key == "right")
         case "up", "down":
             // In a grid, the sheet above or below in the same column.
-            let columns = canvas.document.columns, to = editorBridge.requested + (key == "down" ? columns : -columns)
-            next = columns == 1 ? pages.sheet(from: editorBridge.requested, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
+            let columns = canvas.document.columns, to = from + (key == "down" ? columns : -columns)
+            next = columns == 1 ? pages.sheet(from: from, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
         default: return false
         }
         // The keys go from the selection, which may have been scrolled away.
-        if next == nil || next?.sheet == editorBridge.requested { revealSelection() }
-        guard let next, canvas.document.sheetFrames.indices.contains(next.sheet), !canvas.document.hiddenSheets.contains(next.sheet) else { return false }
-        let isOther = next.sheet != editorBridge.requested
-        editorBridge.select(next.sheet, side: next.side)
-        if isOther, editorBridge.requested == next.sheet { canvas.focusSheetForEditing(next.sheet, animated: true) }
-        return editorBridge.requested == next.sheet
+        if next == nil || next?.sheet == from { revealSelection() }
+        guard let next, let sheet = workspace.sheet(at: next.sheet), canvas.document.sheetFrames.indices.contains(next.sheet), !canvas.document.hiddenSheets.contains(next.sheet) else { return false }
+        editorBridge.select(sheet, side: next.side)
+        if next.sheet != from { canvas.focusSheetForEditing(next.sheet, animated: true) }
+        return true
     }
     func step(_ key: NSEvent.SpecialKey) {
         let names: [NSEvent.SpecialKey: String] = [.upArrow: "up", .downArrow: "down", .leftArrow: "left", .rightArrow: "right"]
@@ -104,16 +103,15 @@ extension BookWindowController {
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
 
     func editorCoordinatorDidChange() {
-        workspace.follow(requested: editorBridge.requested, active: editorBridge.active)
-        followPage()
         historyChanged()
         stateChanges.note()
         jobs.checkSoon()
         previews.windowChanged()
     }
-    func editorSelectionDidMove(to index: Int, changed: Bool) {
+    /// The user has selected a sheet: another one, or the same again.
+    func editorSelectionDidMove(changed: Bool) {
         if changed {
-            previews.tileClock = TileClock(sheet: index)
+            previews.tileClock = TileClock(sheet: workspace.requestedIndex ?? 0)
             // An edit that is still on its way goes without the selection: the user has chosen another sheet since.
             (sheetToSelect, hasSelectedSinceEdit) = (nil, true)
         }
@@ -121,10 +119,7 @@ extension BookWindowController {
         sidebar.sync()
         if changed { refreshSheetPanels() }
     }
-    func editorSideDidChange() {
-        followPage()
-        refreshSheetPanels()
-    }
+    func editorSideDidChange() { refreshSheetPanels() }
     func editorDidBecomeLive() { refreshSheetPanels() }
     func editorWorkStateDidChange() {
         sync?.lookAtWork()
@@ -186,7 +181,7 @@ extension BookWindowController {
     }
 
     func importFile(_ path: String, for ask: AppAsksChooseFiles) {
-        guard let sheet = workspace.sheets?.ids.firstIndex(of: ask.spread) else { return }
+        guard let sheet = workspace.index(of: ask.spread) else { return }
         let place = SheetPlace(kind: ask.kind == "photo" ? "photo" : "markdown", id: ask.box, page: ask.page, x: 0, y: 0, width: 1, height: 1), mode = assets?.importMode ?? .copy
         report("Importing files…")
         assetOperations.changeSources { try await $0.importFiles([path], mode: mode, dragged: [], onto: DropPlace(sheet: sheet, spread: ask.spread, half: ask.page.flatMap(PageSide.init) ?? .left, place: place)).words }

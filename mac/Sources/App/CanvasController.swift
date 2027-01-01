@@ -138,8 +138,8 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     @objc func toggleCanvasCover(_ sender: Any?) {
         // The selection does not stay on a sheet that goes.
         if showsCover, requested == canvas.document.coverIndex {
-            guard ids.count > 1 else { return QuietChecks.beep() }
-            host.goToSheet(requested == 0 ? 1 : 0)
+            guard let other = workspace.sheet(at: requested == 0 ? 1 : 0), ids.count > 1 else { return QuietChecks.beep() }
+            host.goToSheet(other)
             if requested == canvas.document.coverIndex { return }
         }
         shownRequested = requested

@@ -8,9 +8,10 @@ public final class SidebarModel {
     public let header = SidebarHeaderModel()
     /// The book's own settings (the controller wires its commits).
     public let settings = BookSettings()
-    public let list = SheetListModel()
+    public let list: SheetListModel
+    private let workspace: BookWorkspace
 
-    /// A sheet was chosen, by its ID, also the one that was chosen before.
+    /// A sheet was chosen, by its ID, also the one that was chosen before. Whoever hears of it requests it of the workspace, which has the others that are selected with it.
     public var onSelect: ((String) -> Void)?
     /// What is to be done with these sheets, by their IDs and in the book's order. The book may have changed since the list was drawn, so the window asks the rules again.
     public var onCommand: ((SpreadCommand, [String]) -> Void)?
@@ -19,19 +20,22 @@ public final class SidebarModel {
     /// What a selection of several spreads can do, by their IDs. Without it one sheet is selected at a time.
     public var groupActions: ((Set<String>) -> SheetList.Actions)? { didSet { list.selectsSeveral = groupActions != nil } }
 
-    /// The copies of several spreads become the selection once they are listed.
+    /// The copies of several spreads become the selection once the window shows one of them.
     public var selectsNewSheets = false
-    /// Those copies, until the window shows one of them.
     private var added: Set<String> = []
     private var state: SheetList?
 
-    public init() {
+    public init(workspace: BookWorkspace? = nil) {
+        self.workspace = workspace ?? BookWorkspace()
+        list = SheetListModel(workspace: self.workspace)
         header.perform = { [weak self] in self?.run($0.command) }
-        list.onChoose = { [weak self] index in
+        list.onChoose = { [weak self] sheet, together in
             guard let self else { return }
             added = []
+            // Before the one of them that is shown, so that they stay together.
+            self.workspace.select(together)
+            onSelect?(sheet)
             refreshActions()
-            onSelect?(list.sheets[index].id)
         }
         list.onMove = { [weak self] from, to in
             guard let self else { return }
@@ -45,24 +49,23 @@ public final class SidebarModel {
         }
     }
 
-    public var isCompact: Bool {
-        get { list.isCompact }
-        set {
-            if header.isCompact != newValue { header.isCompact = newValue }
-            list.setCompact(newValue)
-        }
-    }
+    public var isCompact: Bool { list.isCompact }
+    /// The workspace has another mode for the sidebar.
+    public func modeChanged() { list.modeChanged() }
 
-    /// `items`: the previews of the sheets. `selection`: the sheet that the window shows.
-    public func update(items: [SheetItem], state: SheetList, selection: Int) {
+    /// `items`: the previews of the sheets. What is selected the workspace has.
+    public func update(items: [SheetItem], state: SheetList) {
         if selectsNewSheets, let old = self.state?.ids, state.ids != old {
             selectsNewSheets = false
             added = Set(state.ids).subtracting(old)
         }
         self.state = state
         let sheets = zip(state.rows, items).map { SheetListModel.Sheet(id: $0.id.text, item: $1, pages: $0.pages, name: $0.name, isMovable: $0.isMovable, isSwappable: $0.canSwapPages) }
-        list.show(sheets, shows: selection, added: added)
-        if !added.isEmpty, added.isSubset(of: list.selection) { added = [] }
+        if added.count > 1, let shown = workspace.requestedSheetID, added.contains(shown) {
+            workspace.select(added)
+            added = []
+        }
+        list.show(sheets)
         header.title = state.title
         header.counts = state == SheetList() ? "" : "\(state.pageCount) pages · \(state.spreadCount) spreads"
         refreshActions()

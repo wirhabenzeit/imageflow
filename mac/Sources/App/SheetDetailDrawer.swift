@@ -105,7 +105,7 @@ final class SheetDetailDrawer {
     /// The sheets in view, if the canvas is zoomed in so far that their previews are too coarse. The small previews of the checks are to be shown as they
     /// are, as long as those of the app would do.
     private var shown: [SheetDetailNeed] { document.detailNeeds.filter { $0.pixelWidth > CGFloat(PreviewCache.fullWidth) } }
-    private func needs(_ shown: [SheetDetailNeed]) -> [SheetDetailNeed] { shown.filter { !($0.index == editor?.active && editor?.editorShowsSheet == true) } }
+    private func needs(_ shown: [SheetDetailNeed]) -> [SheetDetailNeed] { shown.filter { !($0.index == editor?.activeIndex && editor?.editorShowsSheet == true) } }
 
     /// The address of a sheet that can be drawn now: not while another one is opened for editing, nor as long as its preview is to be replaced.
     private func url(of index: Int) -> String? {

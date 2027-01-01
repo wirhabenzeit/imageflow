@@ -65,10 +65,10 @@ final class BookDocument: NSDocument {
     private static let agentReference = AgentReference(skills: resources.appendingPathComponent("skills"), agents: resources.appendingPathComponent("agents"))
     private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self), Self.agentReference)
     let editing: BookEditing
-    private(set) var sync: DocumentSync?
+    private(set) var sync: BookSyncModel?
     /// The same for agents; nil until the book has that.
     var agentSync: AgentSync? {
-        if madeAgentSync == nil, let sync { madeAgentSync = AgentSync(agentHandle, session, sync.forAgents) { [agent] in await agent.revision(of: $0) } }
+        if madeAgentSync == nil, let sync { madeAgentSync = AgentSync(agentHandle, session, sync.forAgents(setup.sync)) { [agent] in await agent.revision(of: $0) } }
         return madeAgentSync
     }
     private var madeAgentSync: AgentSync?
@@ -117,7 +117,7 @@ final class BookDocument: NSDocument {
         await document.readFormat()
         document.show(current)
         document.follow()
-        document.sync = await DocumentSync.begin(setup.sync, document, opening)
+        document.sync = await DocumentSyncWindow.begin(setup.sync, document, opening)
         return document
     }
 

@@ -75,7 +75,7 @@ final class SyncAppTests: AppTestCase {
         XCTAssertGreaterThanOrEqual(versions(), 1)
         XCTAssertEqual(try offered(window), [true, false, true])
         try await wait(for: "status bar shows In sync") { book.statusBar.syncTitle == "In sync" }
-        XCTAssertEqual(try kept()["syncedBooks"] as? [String], [folder.path], "The next launch syncs it, too")
+        try await listed([folder], "The next launch syncs it, too")
 
         // The first version may be sent before the cover is drawn.
         try await wait(for: "the cover", within: 60) { await book.syncCover() != nil }
@@ -220,6 +220,41 @@ final class SyncAppTests: AppTestCase {
         try await has(folder, "coast", "Changed on the laptop")
     }
 
+    // MARK: Books that are closed
+
+    /// The state of the book says which folder it is, wherever that is now: there is no list of paths.
+    func testABookThatWasMovedWhileTheAppWasNotRunningIsSyncedWithoutAWindow() async throws {
+        let (document, laptop) = try await pair(), moved = folder.appendingPathComponent("Moved/Renamed.imageflow", isDirectory: true)
+        try await close(document)
+        await sync.stop()
+        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: document.fileURL ?? folder.appendingPathComponent("Book.imageflow"), to: moved)
+        try await laptop.edit("coast", "While it was moved")
+        try await laptop.sync()
+
+        launch()
+        try await has(moved, "coast", "While it was moved")
+        XCTAssertEqual(controller.books.count, 0)
+        try await listed([moved])
+    }
+
+    /// One that is gone can be taken off the list, and is on it again once it is back and opened.
+    func testABookThatIsNotFoundIsTakenOffTheListUntilItIsBack() async throws {
+        let (document, _) = try await pair(), place = document.fileURL!, id = try XCTUnwrap(project(of: place)["bookId"] as? String).lowercased()
+        try await close(document)
+        let trash = folder.appendingPathComponent(".Trash", isDirectory: true), away = trash.appendingPathComponent("Book.imageflow", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: place, to: away)
+        let books = showList()
+        _ = try await listed(books, "it as not found") { $0.id == id && $0.actions == [.forget] }
+        XCTAssertTrue(books.perform(.forget, id))
+        try await wait(for: "it is off the list") { await !sync.syncing().contains { $0.bookID == id } }
+
+        try FileManager.default.moveItem(at: away, to: place)
+        try await shows(open(place).document, "In sync")
+        try await listed([place])
+    }
+
     // MARK: Conflicts
 
     func testAConflictStaysWhenItIsCancelledAndIsDecidedOneByOne() async throws {
@@ -344,7 +379,7 @@ final class SyncAppTests: AppTestCase {
             XCTAssertEqual(user.savings.map(\.purpose), [.downloadBook, .downloadBook])
             XCTAssertEqual(try project(of: place)["bookId"] as? String, id)
             XCTAssertEqual(try headings(place), try headings(theirs))
-            XCTAssertEqual(try kept()["syncedBooks"] as? [String], [place.path])
+            try await listed([place])
 
             XCTAssertTrue(books.perform(.stop, id))
             _ = try await listed(books, "it as stopped") { $0.id == id && $0.isOn == false }
@@ -377,6 +412,46 @@ final class SyncAppTests: AppTestCase {
         try await shows(document, "In sync")
         try await laptop.sync()
         XCTAssertEqual(try headings(laptop.folder)["title"], "While it was away")
+    }
+
+    func testABookThatIsStoppedGetsAndSendsNothingNorDoesAnyWithSyncOff() async throws {
+        let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow)
+        try menus(window).choose("File", "Sync", "Stop Syncing on This Mac…")
+        try await answer("Cancel", on: window)
+        // It still syncs, and may be about to.
+        try await shows(document, "In sync")
+        try menus(window).choose("File", "Sync", "Stop Syncing on This Mac…")
+        try await answer("Stop Syncing", on: window)
+        try await wait(for: "nothing is shown of it") { label(document) == nil }
+        XCTAssertEqual(try offered(window), [false, true, false])
+        try await listed([], "The next launch leaves it alone")
+
+        try await laptop.edit("coast", "Not taken in")
+        try await laptop.sync()
+        let before = versions(), old = try headings(folder)["coast"]
+        try await edit(document, "title", "Not sent")
+        // Longer than an edit waits to be sent.
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(versions(), before)
+        XCTAssertEqual(try headings(folder)["coast"], old)
+
+        // It goes on from there, and is not asked about again.
+        try menus(window).choose("File", "Sync", "Start Syncing")
+        try await has(folder, "coast", "Not taken in")
+        try await shows(document, "In sync")
+        try await laptop.sync()
+        XCTAssertEqual(try headings(laptop.folder)["title"], "Not sent")
+
+        try sync.choose(nil)
+        try await wait(for: "nothing is shown of it") { label(document) == nil }
+        XCTAssertNil(try kept()["sync"])
+        XCTAssertEqual(try offered(window), [false, false, false])
+        let sent = versions()
+        try await edit(document, "title", "With sync off")
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(versions(), sent)
+        try await chooseFolder()
+        try await wait(for: "it is sent", within: 40) { versions() > sent && label(document) == "In sync" }
     }
 
     // MARK: Files that are away
@@ -606,6 +681,11 @@ private extension SyncAppTests {
         _ = try await book.engine.evaluate(XCTUnwrap(book.browser), "(window.__imageflowChannel.event('pending', { active: \(isPending) }), 'true')")
     }
 
+    /// The books that sync on this Mac, as a launch finds them.
+    func listed(_ folders: [URL], _ why: String = "", line: UInt = #line) async throws {
+        let paths = folders.map { $0.resolvingSymlinksInPath().path }
+        try await wait(for: "the books that sync. " + why, line: line) { await sync.syncing().filter(\.isFound).map { $0.folder.resolvingSymlinksInPath().path } == paths }
+    }
     func showList() -> SyncedBooksWindow {
         let window = SyncedBooksWindow(SyncedBooks(sync, controller))
         list = window

@@ -17,7 +17,7 @@ concurrency:
 jobs:
   native:
     # The checks that drive the packaged app itself need an unlocked Mac and stay local (`npm run test:mac`).
-    runs-on: macos-latest
+    runs-on: macos-26
     # As the job of a version commit (packaged.yml): without a cached build, compiling takes most of it.
     timeout-minutes: 90
     steps:
@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: '22.x'
           cache: npm
+      - name: Use the Xcode of mac/xcode.json
+        run: node scripts/select-xcode.mjs
       - run: npm ci
       # As mac/bundle.sh builds it for the app, and as `swift test` does (scripts/mac-suites.mjs). Xcode has the rest in .build/xcode, which is not kept: it builds anew after a checkout.
       - name: Cache the agent helper

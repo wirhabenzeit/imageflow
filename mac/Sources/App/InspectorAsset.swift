@@ -11,11 +11,11 @@ final class InspectorAsset {
     private unowned let book: BookWindowController
     private let sections: InspectorSections
     private var model: AssetInspectorModel { sections.asset }
-    private var shown: AssetKey? {
-        didSet {
-            book.workspace.select(asset: shown)
-            book.readUnsettledPanels()
-        }
+    /// The workspace has it.
+    private var shown: AssetKey? { book.workspace.selectedAsset }
+    private func show(_ asset: AssetKey?) {
+        book.workspace.select(asset: asset)
+        book.readUnsettledPanels()
     }
     /// An answer that a later question has overtaken is not shown.
     private var asked = 0
@@ -34,7 +34,7 @@ final class InspectorAsset {
     /// The user selected something in the strip. What is more than one asset has no settings.
     func strip(selected ids: [String], _ kind: AssetKind) {
         guard ids.count == 1 else { return hide() }
-        shown = AssetKey(kind, ids[0])
+        show(AssetKey(kind, ids[0]))
         book.inspector.pane.scroll(to: 0)
         refresh()
     }
@@ -42,7 +42,8 @@ final class InspectorAsset {
     func hide() {
         guard shown != nil else { return }
         model.commitPending()
-        (shown, asked) = (nil, asked + 1)
+        asked += 1
+        show(nil)
         model.show(nil)
     }
     /// The assets are others, or the book can or cannot be edited now.

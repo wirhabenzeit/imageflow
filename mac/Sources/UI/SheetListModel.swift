@@ -35,27 +35,32 @@ public final class SheetListModel {
     public var descriptions: [String] { sheets.enumerated().flatMap { [$1.spoken, hint(for: $1, at: $0)] } }
     private(set) var layout = SheetListLayout()
     private(set) var made: [Made] = []
+    /// Has the selection and the mode of the sidebar.
+    private let workspace: BookWorkspace
     /// The IDs of the selected sheets.
-    public private(set) var selection: Set<String> = []
+    public var selection: Set<String> { workspace.selectedSheetIDs }
     /// The one of them that was chosen last, which the window shows or is about to.
-    public private(set) var current: String?
+    public var current: String? { workspace.requestedSheetID }
     /// The sheets the Book check found something on.
     public var marks: [String: BookCheckRow.Level] = [:]
     /// A rail of pictures alone.
-    public private(set) var isCompact = false
+    public var isCompact: Bool { workspace.sidebarMode == .compact }
     /// Keys go to the list.
     public var hasKeys = false
     var position = ScrollPosition()
 
     /// Several spreads can be selected together.
     @ObservationIgnored var selectsSeveral = false
-    @ObservationIgnored var onChoose: (Int) -> Void = { _ in }
+    /// This sheet was chosen, one of these that are selected now. The window requests it of the workspace.
+    @ObservationIgnored var onChoose: (String, Set<String>) -> Void = { _, _ in }
     @ObservationIgnored var onMove: (Int, Int) -> Void = { _, _ in }
     @ObservationIgnored var onSwap: (Int) -> Void = { _ in }
     /// A sheet is being dragged, or not any more.
     @ObservationIgnored public var onDragging: ((Bool) -> Void)?
 
     @ObservationIgnored private var places: [String: Int] = [:]
+    /// The `current` one that the list was last brought to, or that was chosen in it: another one is scrolled to.
+    @ObservationIgnored private var revealed: String?
     /// Where the list is in the sidebar, from its upper left corner.
     @ObservationIgnored public internal(set) var frame = CGRect.zero
     /// The width that the tiles share, and the height of what is in sight.
@@ -73,7 +78,7 @@ public final class SheetListModel {
     /// Where the sheets were, while they slide to their new places.
     @ObservationIgnored private var before: [String: CGFloat] = [:]
 
-    init() {}
+    init(workspace: BookWorkspace) { self.workspace = workspace }
 
     public var ids: [String] { sheets.map(\.id) }
     func index(of id: String?) -> Int? { id.flatMap { places[$0] } }
@@ -84,24 +89,20 @@ public final class SheetListModel {
 
     // MARK: - What is shown
 
-    /// The sheets of the book, and which one the window shows. `added`: those that become the selection once the window shows one of them.
-    func show(_ next: [Sheet], shows wanted: Int, added: Set<String> = []) {
-        let old = sheets, last = currentIndex, group = isGroup ? selection : []
+    /// The sheets of the book.
+    func show(_ next: [Sheet]) {
+        let old = sheets, last = index(of: revealed), group = isGroup
         sheets = next
         places = Dictionary(next.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let isReordered = old.map(\.id) != next.map(\.id), known = Set(old.map(\.id))
         // Not for a new picture or a new name: they come while the user drags.
         if drag != nil, isReordered || !old.elementsEqual(next, by: { $0.isMovable == $1.isMovable && $0.isSwappable == $1.isSwappable }) { giveUp() }
 
-        let id = next.indices.contains(wanted) ? next[wanted].id : nil, isOther = id != current
-        // Sheets that were selected together stay so while the shown one is among them.
-        let together = [added, group].map { $0.filter { places[$0] != nil } }.first { $0.count > 1 && id.map($0.contains) == true }
-        let selected = together ?? Set(id.map { [$0] } ?? [])
-        if selected != selection { selection = selected }
-        if isOther { current = id }
+        let isOther = revealed != current
+        revealed = current
 
         // Those that move together are not slid: with others between them they would cross.
-        let slides = isReordered && old.count == next.count && known == Set(next.map(\.id)) && group.isEmpty && !reducesMotion
+        let slides = isReordered && old.count == next.count && known == Set(next.map(\.id)) && !group && !reducesMotion
         if slides { slide(from: Dictionary(zip(old.map(\.id), layout.rows.map(\.y)), uniquingKeysWith: { first, _ in first })) } else { place() }
         if isOther || isReordered && last != currentIndex, let row = currentIndex { reveal(row) }
     }
@@ -116,6 +117,7 @@ public final class SheetListModel {
 
     private func place() {
         let next = SheetListLayout(aspects: sheets.map(\.item.aspectRatio), width: viewport.width, isCompact: isCompact)
+        if next.isCompact != layout.isCompact { keepsCurrent = true }
         if next != layout { layout = next }
         make()
     }
@@ -132,9 +134,9 @@ public final class SheetListModel {
         }
     }
 
-    func setCompact(_ next: Bool) {
-        guard next != isCompact else { return }
-        (isCompact, keepsCurrent) = (next, true)
+    /// The sidebar has become a rail, or is none any more.
+    func modeChanged() {
+        guard isCompact != layout.isCompact else { return }
         place()
         if let row = currentIndex { reveal(row) }
     }
@@ -210,9 +212,8 @@ public final class SheetListModel {
     @ObservationIgnored private var reach: (from: String, to: String)?
 
     private func choose(_ ids: Set<String>, _ index: Int) {
-        if ids != selection { selection = ids }
-        if current != sheets[index].id { current = sheets[index].id }
-        onChoose(index)
+        revealed = sheets[index].id
+        onChoose(sheets[index].id, ids)
     }
     /// The cover is no spread: it is selected alone.
     private func withoutCover(_ ids: Set<String>) -> Set<String> { ids.count > 1 ? ids.filter { $0 != ".cover" } : ids }
@@ -229,7 +230,7 @@ public final class SheetListModel {
             guard !next.isEmpty, next != selection else { return }
             reach = (id, id)
             // Without the one that was on show the nearest of the others is.
-            let from = next.contains(id) ? index : current.map(next.contains) == true ? currentIndex! : nearest(to: index, of: next)
+            let from = next.contains(id) ? index : currentIndex.flatMap { next.contains(sheets[$0].id) ? $0 : nil } ?? nearest(to: index, of: next)
             choose(next, from)
         case .extends:
             extend(from: reach.flatMap { selection.contains($0.from) ? places[$0.from] : nil } ?? currentIndex ?? index, to: index)

@@ -20,7 +20,7 @@ extension BookWindowController {
         book.willEdit = { [weak self] operations in
             guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
             self.hasSelectedSinceEdit = false
-            guard let spread = self.editorBridge.selectedSpread else { return }
+            guard let spread = self.workspace.requestedSheetID else { return }
             if operations?.contains(where: { $0.isAbout(spread) }) ?? self.editorBridge.pageHasEditor { self.revealSelection() }
         }
         book.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
@@ -222,14 +222,13 @@ extension BookWindowController {
         findPreviews()
         if let drawing = panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { previews.drawOutdatedSoon() }
         // A sheet that has a layout for each page now, or one for both, is another place too.
-        followPage()
         if isOther || workspace.requestedPage != page { refreshSheetPanels() }
         editorBridge.advance()
-        if let id = sheetToSelect, let index = ids.firstIndex(of: id) {
+        if let id = sheetToSelect, ids.contains(id) {
             sheetToSelect = nil
             // This is no choice of the user's: the next of several edits may select another sheet.
             let hasSelected = hasSelectedSinceEdit
-            sidebar.navigate(index, animated: true)
+            sidebar.navigate(to: id, animated: true)
             hasSelectedSinceEdit = hasSelected
         }
         // With a change that is not heard of yet it is not known whether it concerns them.
@@ -267,15 +266,13 @@ extension BookWindowController {
     /// Which of the sheets on show the newest drawing has, and where. The others keep the preview or the placeholder they have.
     func findPreviews() {
         workspace.show(previews: panels.drawing?.previews ?? [:], of: panels.drawing?.id)
-        let urls = workspace.previewURLs
-        editorBridge.coordinator.undrawn = Set(urls.indices.filter { urls[$0].isEmpty })
+        editorBridge.coordinator.undrawn = Set(workspace.sheetIDs.filter { workspace.preview(of: $0).url.isEmpty })
     }
 
     /// The book is drawn for the first time in this window.
     func showFirst(_ sheets: ShownSheets?) {
         workspace.show(sheets)
         sidebar.sync()
-        followPage()
         findPreviews()
         // They are about no sheet, and there may be none.
         refreshBookSettings()
@@ -286,9 +283,9 @@ extension BookWindowController {
     func drawFirstPreviews() {
         if !editorBridge.coordinator.undrawn.isEmpty, let sheets = workspace.shownSheets {
             arrange(sheets, dirty: nil, placeholder: placeholderSize(of: sheets.info))
-            return editorBridge.select(editorBridge.requested)
+            return editorBridge.selectAgain()
         }
-        previews.beginPreviewPass(workspace.previewURLs, first: editorBridge.requested)
+        previews.beginPreviewPass(workspace.previewURLs, first: workspace.requestedIndex ?? 0)
     }
 
     private func refreshAssetsSoon() {
@@ -337,8 +334,6 @@ extension BookWindowController {
         refreshLayouts()
         refreshInspector()
     }
-    /// The workspace knows which page of the sheet is selected. If it is another one than before, the panels are to be read for it.
-    func followPage() { workspace.request(page: editorBridge.selectedPage) }
     /// The Inspector is about something else on the same sheet: answers that were on their way are not taken any more, so what they were asked for is read again.
     func readUnsettledPanels() {
         if !workspace.isSettled(.layouts) { refreshLayouts() }
@@ -461,7 +456,7 @@ extension BookWindowController {
             default:
                 guard let direction = SpreadDirection(command) else { return refuseUnsupported() }
                 // The canvas goes along with the sheet on show. Left behind, it would show whatever now stands there.
-                if let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) { sheetToSelect = ids[editorBridge.requested] }
+                sheetToSelect = workspace.requestedSheetID
                 if await editing.edit([.moveSpreads(spreads, to: direction)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
                 sheetToSelect = nil
             }

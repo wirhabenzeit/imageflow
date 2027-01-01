@@ -100,7 +100,7 @@ final class PreviewPipeline {
         let previews = workspace.sheetIDs.map(workspace.preview(of:)), shown = canvas.document.sheets
         guard !editor.coordinator.isClosing, previews.count == shown.count else { return }
         let dirty = Set(previews.indices.filter { !previews[$0].url.isEmpty && (previews[$0].isDirty || !shown[$0].isReadable) })
-        if !dirty.isEmpty { beginPreviewPass(previews.map(\.url), first: min(editor.requested, previews.count - 1), refreshing: dirty) }
+        if !dirty.isEmpty { beginPreviewPass(previews.map(\.url), first: workspace.requestedIndex ?? 0, refreshing: dirty) }
     }
 
     /// The window tells of whatever is waited for here: what the editor does and which sheet is asked for, the edit bar, and what the canvas shows.
@@ -121,11 +121,11 @@ final class PreviewPipeline {
 
     /// Where the canvas reads a sheet's preview. Named after the spread, so a reorder keeps each file with its spread.
     func previewFile(_ index: Int) -> URL {
-        if let sheet = workspace.sheet(at: index) {
-            let name = SHA256.hash(data: Data(sheet.utf8)).map { String(format: "%02x", $0) }.joined()
-            return directory.appendingPathComponent("spread-\(name).png")
-        }
-        return directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
+        workspace.sheet(at: index).map(previewFile(of:)) ?? directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
+    }
+    private func previewFile(of sheet: String) -> URL {
+        let name = SHA256.hash(data: Data(sheet.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent("spread-\(name).png")
     }
 
     /// Decodes a replacement preview for the sidebar and canvas before it is installed, so neither shows a
@@ -149,16 +149,21 @@ final class PreviewPipeline {
         if frame.height > 0, abs(frame.width / frame.height / item.aspectRatio - 1) > 0.002 { canvas.updateDocumentLayout(preservingViewport: true) }
     }
 
-    /// Shows a capture of the sheet that leaves the editor as its preview, unless a preview that was written since is newer.
-    func install(_ live: SheetPreview, places: SheetPlaces?, at index: Int) async throws {
-        let file = previewFile(index)
+    /// Where the sheet is on the canvas now; nil for one that is gone.
+    func place(of sheet: String) -> Int? {
+        workspace.index(of: sheet).flatMap { canvas.document.sheets.indices.contains($0) ? $0 : nil }
+    }
+
+    /// Shows a capture of the sheet that leaves the editor as its preview, wherever the sheet is by then, unless a preview that was written since is newer.
+    func install(_ live: SheetPreview, places: SheetPlaces?, of sheet: String) async throws {
+        let file = previewFile(of: sheet)
         let token = writes.begin(file, by: .capture)
         let item = try await previewWriter.write(live.png, places: places, to: file)
         try checkOpen()
-        guard writes.isLatest(token) else { return }
-        await prepareReplacement(item, at: index)
+        guard writes.isLatest(token), let before = place(of: sheet) else { return }
+        await prepareReplacement(item, at: before)
         try checkOpen()
-        guard writes.isLatest(token) else { return }
+        guard writes.isLatest(token), let index = place(of: sheet) else { return }
         put(item, at: index)
         workspace.setLacksPictures(live.pictures != .drawn, at: index)
         if live.pictures != .drawing { workspace.setDirty(false, at: index) }
@@ -221,7 +226,7 @@ final class PreviewPipeline {
             } catch is CancellationError {
             } catch where self.changedBeforeShown && !Task.isCancelled {
                 // The book was loaded again meanwhile, and may draw now.
-                self.beginPreviewPass(self.workspace.previewURLs, first: self.editor.requested)
+                self.beginPreviewPass(self.workspace.previewURLs, first: self.workspace.requestedIndex ?? 0)
             } catch {
                 let label = refreshing == nil ? "Previews failed" : "Preview refresh failed"
                 host.report("\(label): \(error.localizedDescription)")
@@ -253,7 +258,7 @@ final class PreviewPipeline {
             try Task.checkCancellation()
             // Nothing is drawn yet: from the start, with the book as it is now.
             if changedBeforeShown {
-                beginPreviewPass(workspace.previewURLs, first: editor.requested)
+                beginPreviewPass(workspace.previewURLs, first: workspace.requestedIndex ?? 0)
                 throw CancellationError()
             }
             pass.completed = await loadCached(urls, first: first, identity: pass.identity)
@@ -312,7 +317,7 @@ final class PreviewPipeline {
         workspace.setLacksPictures(preview.pictures != .drawn, at: first)
         LaunchClock.note("first preview")
         fputs("First preview: sheet \(first + 1) in \(pass.milliseconds) ms (\(preview.times))\n", stderr)
-        editor.select(first)
+        editor.selectAgain()
         pass.completed.insert(first)
         // Without the pictures that its template draws it is owed another one, by a pass that replaces this one too.
         if pass.incomplete.contains(first) { workspace.setDirty(true, at: first) } else if !changed { workspace.setDirty(false, at: first) }
@@ -338,7 +343,7 @@ final class PreviewPipeline {
             try Task.checkCancellation()
             let document = canvas.document
             let lacking = Set(document.sheets.indices.filter { !document.sheets[$0].isReadable })
-            guard let index = nextPreviewIndex(excluding: pass.completed, selected: editor.requested,
+            guard let index = nextPreviewIndex(excluding: pass.completed, selected: workspace.requestedIndex ?? 0,
                                                frames: document.sheetFrames, visible: document.visibleRect, lacking: lacking) else { break }
             pass.current.insert(index)
             defer { pass.current.remove(index) }
@@ -381,7 +386,7 @@ final class PreviewPipeline {
                 while editor.pending != nil || pass.lacksVisible(canvas.document) { try await changes.next() }
                 try Task.checkCancellation()
                 let document = canvas.document
-                guard let index = nextPreviewIndex(excluding: Set(0..<max(pass.urls.count, document.sheets.count)).subtracting(pass.incomplete), selected: editor.requested,
+                guard let index = nextPreviewIndex(excluding: Set(0..<max(pass.urls.count, document.sheets.count)).subtracting(pass.incomplete), selected: workspace.requestedIndex ?? 0,
                                                    frames: document.sheetFrames, visible: document.visibleRect) else {
                     // One that is being drawn may have to give way, and is taken up again then.
                     if pass.isDrawn, pass.picturing == 0 {
@@ -463,7 +468,7 @@ final class PreviewPipeline {
         workspace.setDirty(owesPictures || pass.incomplete.contains(index), at: index)
         host.previewsChanged()
         // A format changed outside the app resizes the sheet under the live editor.
-        if index == editor.active { editor.placeBrowser() }
+        if index == editor.activeIndex { editor.placeBrowser() }
         details.update()
     }
 
@@ -538,7 +543,7 @@ final class PreviewPipeline {
         show(addresses: urls, first)
         host.showItems(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
         workspace.markDirty(Set(outdated.compactMap(workspace.sheet(at:))))
-        editor.select(first)
+        editor.selectAgain()
         return current
     }
 
@@ -551,15 +556,15 @@ final class PreviewPipeline {
     /// The tiles of a sheet the user has just chosen come at once, before the previews of other sheets, and without the pictures that the
     /// template would have to draw for them (`<RenderedImage>`: a map from network tiles takes seconds). Once nothing else is
     /// going on, they are drawn again with these; by then the editor has mostly drawn the sheet's own.
-    func renderLayoutPreviews(_ state: LayoutsState, sheet: Int) {
+    func renderLayoutPreviews(_ state: LayoutsState) {
         layoutRenderGeneration += 1
-        let token = layoutRenderGeneration
+        let sheet = state.spreadId, token = layoutRenderGeneration
         let key = state.previewKey
         renderingLayoutKey = key
         // After an edit there is no choice of a sheet to count from.
         let isChosen = tileClock.map { !$0.isDone } ?? false
         if LayoutPreviewCache.shared.cached(for: key) == nil {
-            if !isChosen { tileClock = TileClock(sheet: sheet) }
+            if !isChosen { tileClock = TileClock(sheet: workspace.index(of: sheet) ?? 0) }
             tileClock?.mark("asked")
         }
         layoutRenderTask?.cancel()
@@ -610,12 +615,12 @@ final class PreviewPipeline {
 
     /// Returns when the book has settled on this sheet and nothing is being opened, saved or typed for a moment, so that drawing
     /// maps for the tiles never competes with a handoff or a key press (the same hold Electron's book view gives its previews).
-    private func waitUntilQuiet(on sheet: Int, afterPreviews: Bool) async throws {
+    private func waitUntilQuiet(on sheet: String, afterPreviews: Bool) async throws {
         var quietSince: TimeInterval?
         let settle: TimeInterval = !afterPreviews && layoutPreviewRenderer == nil ? 0.15 : 0.5
         while true {
             try checkOpen()
-            guard editor.requested == sheet else { throw CancellationError() }
+            guard workspace.requestedSheetID == sheet else { throw CancellationError() }
             guard editor.pending == nil, !(afterPreviews && previewTask != nil), editor.active == sheet, editor.editBarState.kind == .none else {
                 quietSince = nil
                 try await changes.next()
@@ -645,7 +650,7 @@ final class PreviewPipeline {
         // Picturing them takes the graphics process a tenth of a second, which the sheet that is being opened would wait for.
         renderer.beforePictured = { [weak editor, changes] in
             let end = ProcessInfo.processInfo.systemUptime + 0.4
-            while let editor, editor.pending != nil || editor.active != editor.requested, case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
+            while let editor, editor.pending != nil || !editor.holdsRequestedSheet, case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
                 do { try await changes.next(within: left) } catch { return }
             }
         }
