@@ -677,7 +677,11 @@ private extension SyncAppTests {
     }
     /// As the page says that it has an edit which is not sent yet.
     func pagePending(_ isPending: Bool, _ book: BookWindowController) async throws {
-        try await wait(for: "the page") { try await book.engine.evaluate(XCTUnwrap(book.browser), "String(Boolean(window.__imageflowChannel))")?.contains("true") == true }
+        // Its view is made with the first preview, which may come after the book can be edited.
+        try await wait(for: "the page") {
+            guard let browser = book.browser else { return false }
+            return try await book.engine.evaluate(browser, "String(Boolean(window.__imageflowChannel))")?.contains("true") == true
+        }
         _ = try await book.engine.evaluate(XCTUnwrap(book.browser), "(window.__imageflowChannel.event('pending', { active: \(isPending) }), 'true')")
     }
 
