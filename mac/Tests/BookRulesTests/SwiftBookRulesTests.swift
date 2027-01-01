@@ -147,7 +147,9 @@ final class SwiftBookRulesTests: XCTestCase {
         batch.cancel()
         do { _ = try await batch.value; XCTFail("committed") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         // Both wait for the actor. One is given up there, and does nothing when its turn comes.
-        let unwanted = Task { try await rules.apply(BookEdit(.operations(Self.operations(insert))), to: start, context: RulesContext()) }
+        // Made outside the task: Swift 6.3, which the hosted Macs have, cannot check the task if the edit is made in it.
+        let one = try BookEdit(.operations(Self.operations(insert)))
+        let unwanted = Task { try await rules.apply(one, to: start, context: RulesContext()) }
         let next = edit(count)
         unwanted.cancel()
         goOn.signal()
