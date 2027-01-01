@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import Synchronization
 
 extension CEFEngine {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }
@@ -388,8 +389,7 @@ private final class CEFHiddenPages: HiddenPageHost {
 
     /// Has the page's requests answered without the main thread.
     private static func answer(_ delegate: IFHiddenPageDelegate, _ id: String, _ requests: HiddenPageRequests, _ records: HiddenPageRecords?, _ answer: @escaping HiddenPageAnswer) {
-        delegate.loadsAnywhere = true
-        delegate.load = { @Sendable url, body, type, respond in
+        delegate.loadAnywhere = { url, body, type, respond in
             guard requests.take() else {
                 records?.refused(id, "request", url)
                 return respond(0, nil, nil, nil)
@@ -420,15 +420,15 @@ private final class CEFHiddenPages: HiddenPageHost {
         delegate.proxy = HiddenPageProxy(rule.reachable, route: HiddenPageProxy.systemRoute).preference
         delegate.localNetwork = rule.origins.contains(where: \.isLocal)
         // These three come on CEF's IO thread and must not touch the host.
-        delegate.access = { @Sendable url, method in
+        delegate.access = { url, method in
             switch rule.access(url, method: method) {
             case .refused: .refused
             case .own: .own
             case .network: .network
             }
         }
-        delegate.sentCookie = { @Sendable cookie in records?.cookie(id, cookie) }
-        delegate.refused = { @Sendable [weak self, weak page] kind, url in
+        delegate.sentCookie = { cookie in records?.cookie(id, cookie) }
+        delegate.refused = { [weak self, weak page] kind, url in
             records?.refused(id, kind, url)
             guard kind == "upload" else { return }
             // Refusing a request does not free what the page has already queued in Chromium, and a page can queue
@@ -474,42 +474,47 @@ private final class CEFHiddenPages: HiddenPageHost {
 }
 
 /// How many requests a page has sent for the document it is at, and whether it may send another.
-private final class HiddenPageRequests: @unchecked Sendable {
-    private let lock = NSLock(), max: Int
-    private var sent = 0, isOver = false
+private final class HiddenPageRequests: Sendable {
+    private let max: Int
+    private struct State {
+        var sent = 0, isOver = false
+    }
+    private let state = Mutex(State())
     init(max: Int) { self.max = max }
-    func begin() { lock.withLock { sent = 0 } }
-    func end() { lock.withLock { isOver = true } }
+    func begin() { state.withLock { $0.sent = 0 } }
+    func end() { state.withLock { $0.isOver = true } }
     func take() -> Bool {
-        lock.withLock {
-            sent += 1
-            return !isOver && sent <= max
+        state.withLock { state in
+            state.sent += 1
+            return !state.isOver && state.sent <= max
         }
     }
 }
 
 /// What the latest hidden pages did, for the window checks: written from the main and the IO thread.
-private final class HiddenPageRecords: @unchecked Sendable {
-    private let lock = NSLock()
-    private var order: [String] = []
-    private var entries: [String: [String: Any]] = [:]
+private final class HiddenPageRecords: Sendable {
+    private struct State {
+        var order: [String] = []
+        var entries: [String: [String: any Sendable]] = [:]
+    }
+    private let state = Mutex(State())
 
-    private func add(_ id: String, _ key: String, _ value: Any) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var entry = entries[id] else { return }
-        var list = entry[key] as? [Any] ?? []
-        if list.count < 200 { list.append(value) }
-        entry[key] = list
-        entries[id] = entry
+    private func add(_ id: String, _ key: String, _ value: any Sendable) {
+        state.withLock { state in
+            guard var entry = state.entries[id] else { return }
+            var list = entry[key] as? [any Sendable] ?? []
+            if list.count < 200 { list.append(value) }
+            entry[key] = list
+            state.entries[id] = entry
+        }
     }
 
     func opened(_ id: String, url: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        order.append(id)
-        entries[id] = ["page": id, "url": url, "open": false]
-        if order.count > 32 { entries[order.removeFirst()] = nil }
+        state.withLock { state in
+            state.order.append(id)
+            state.entries[id] = ["page": id, "url": url, "open": false]
+            if state.order.count > 32 { state.entries[state.order.removeFirst()] = nil }
+        }
     }
 
     func navigated(_ id: String, _ url: String) { add(id, "navigated", url) }
@@ -521,15 +526,11 @@ private final class HiddenPageRecords: @unchecked Sendable {
 
     func replied(_ id: String, _ reply: HiddenPageReply, _ took: Duration) {
         let (seconds, attoseconds) = took.components
-        var value: [String: Any] = ["ms": Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000)]
+        var value: [String: any Sendable] = ["ms": Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000)]
         if let text = reply.value { value["value"] = text }
         if let failure = reply.failure { value["failure"] = failure }
         add(id, "replies", value)
     }
 
-    func all() -> [[String: Any]] {
-        lock.lock()
-        defer { lock.unlock() }
-        return order.compactMap { entries[$0] }
-    }
+    func all() -> [[String: any Sendable]] { state.withLock { state in state.order.compactMap { state.entries[$0] } } }
 }

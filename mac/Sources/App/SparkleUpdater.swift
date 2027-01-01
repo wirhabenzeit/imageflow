@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowUI
 import ImageFlowUpdates
 import Sparkle
@@ -27,7 +28,7 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
     private var verification: (folder: URL, task: Task<Void, any Error>)?
     /// Starts what is ready. Without an answer, it is installed when the app ends, and not opened.
     private var answer: ((SPUUserUpdateChoice) -> Void)?
-    private var installing: CheckedContinuation<Void, Never>?
+    private var installing: FirstAnswer<Void>?
     private var wasRepeated = false
 
     /// `base`: of the feeds. `team`: whose Developer ID an update must have.
@@ -57,12 +58,13 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
         guard let answer else { return }
         self.answer = nil
         // Sparkle's helper has to know that the app is to open again before the app ends. If it does not answer, the update is installed all the same.
-        let late = Task { try? await Task.sleep(for: .seconds(20)); if !Task.isCancelled { hasBegun() } }
-        await withCheckedContinuation { installing = $0; answer(.install) }
-        late.cancel()
+        let begun = FirstAnswer<Void>()
+        installing = begun
+        answer(.install)
+        try? await FirstAnswer.answer(within: .seconds(20)) { try await begun.answer() }
     }
     private func hasBegun() {
-        installing?.resume()
+        installing?.end(.success(()))
         installing = nil
     }
 

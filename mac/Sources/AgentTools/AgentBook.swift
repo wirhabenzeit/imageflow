@@ -3,9 +3,11 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
+import Synchronization
 
 /// Who calls.
 public struct AgentCaller: Sendable {
@@ -183,7 +185,7 @@ public actor AgentBook {
     static let maximumReceipts = 1000
 
     /// The change before, which has its answer first.
-    private var last: Task<Void, Never>?
+    private var last = OneByOne()
 
     public func apply(_ request: ApplyBookChangesArguments, by client: AgentCaller) async throws -> ApplyBookChangesResult {
         guard request.dryRun else { return try await change(request, client) }
@@ -196,12 +198,7 @@ public actor AgentBook {
     /// Throws an `AgentFailure`, or a `CancellationError` when the calling task was cancelled before the change was made. One that was made is seen through whether or not
     /// anybody waits: it is saved, recorded, and its answer kept for the same request sent again.
     private func change<Request: BookWrite>(_ request: Request, _ client: AgentCaller) async throws -> Request.Answer {
-        let wish = Wish()
-        let work = Task { [last] in
-            await last?.value
-            return try await carryOut(request, client, wish)
-        }
-        last = Task { _ = await work.result }
+        let wish = Wish(), work = last.attempt { try await self.carryOut(request, client, wish) }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { wish.end() }
     }
 
@@ -429,17 +426,15 @@ public actor AgentBook {
 }
 
 /// Whether the caller still wants the change.
-private final class Wish: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isOver = false
-    func end() { lock.withLock { isOver = true } }
-    func check() throws { if lock.withLock({ isOver }) { throw CancellationError() } }
+private final class Wish: Sendable {
+    private let isOver = Mutex(false)
+    func end() { isOver.withLock { $0 = true } }
+    func check() throws { if isOver.withLock({ $0 }) { throw CancellationError() } }
 }
 
 /// What came of an edit on its way through the queue.
-private final class Judged: @unchecked Sendable {
-    private let lock = NSLock()
-    private var known: (report: EditReport, obstacle: Error?) = (EditReport(), nil)
-    var report: EditReport { get { lock.withLock { known.report } } set { lock.withLock { known.report = newValue } } }
-    var obstacle: Error? { get { lock.withLock { known.obstacle } } set { lock.withLock { known.obstacle = newValue } } }
+private final class Judged: Sendable {
+    private let known = Mutex<(report: EditReport, obstacle: Error?)>((EditReport(), nil))
+    var report: EditReport { get { known.withLock { $0.report } } set { known.withLock { $0.report = newValue } } }
+    var obstacle: Error? { get { known.withLock { $0.obstacle } } set { known.withLock { $0.obstacle = newValue } } }
 }

@@ -7,9 +7,11 @@ import CoreImage
 import CoreLocation
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 import ImageIO
 import Photos
+import Synchronization
 import UniformTypeIdentifiers
 
 // The Photos library on this Mac or iPad through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,
@@ -24,75 +26,55 @@ import UniformTypeIdentifiers
 // an older SDK and still uses them wherever macOS has them. A process without `NSPhotoLibraryUsageDescription` in its
 // Info.plist is killed by TCC when it asks for access, so `status` reports such a process as unsupported.
 
-/// A value that is resumed once, however many paths try.
-private final class Once<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-
-    init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
-
-    func resume(_ result: Result<T, Error>) {
-        lock.lock()
-        let taken = continuation
-        continuation = nil
-        lock.unlock()
-        taken?.resume(with: result)
-    }
-}
-
 /// An image request from the call of `image` until its result: it may be cancelled exactly while it may still run.
 /// `handle` is PhotoKit's once its request started; `cancelled` asks a request that has not started yet to stop when
 /// it would. PhotoKit may answer a request before it returns its handle (a picture it has at hand), and PhotoKit is
 /// never called under the lock: a cancel can answer at once, on the same thread.
-private final class ImageRequest: @unchecked Sendable {
-    private let lock = NSLock()
-    private var handle: PHImageRequestID = PHInvalidImageRequestID
-    private(set) var cancelled = false
-    private var finished = false
+private final class ImageRequest: Sendable {
+    private struct State {
+        var handle: PHImageRequestID = PHInvalidImageRequestID
+        var cancelled = false, finished = false
+    }
+    private let state = Mutex(State())
+    var cancelled: Bool { state.withLock { $0.cancelled } }
 
     func cancel() {
-        lock.lock()
-        cancelled = true
-        let named = finished ? PHInvalidImageRequestID : handle
-        lock.unlock()
+        let named = state.withLock { state in
+            state.cancelled = true
+            return state.finished ? PHInvalidImageRequestID : state.handle
+        }
         if named != PHInvalidImageRequestID { PHImageManager.default().cancelImageRequest(named) }
     }
 
     /// False when the request was cancelled before it started.
-    var mayStart: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !cancelled
-    }
+    var mayStart: Bool { !cancelled }
 
     func started(_ id: PHImageRequestID) {
-        lock.lock()
-        // Answered already, before PhotoKit returned: nothing is left to cancel.
-        if !finished { handle = id }
-        let cancel = cancelled && !finished
-        lock.unlock()
+        let cancel = state.withLock { state in
+            // Answered already, before PhotoKit returned: nothing is left to cancel.
+            if !state.finished { state.handle = id }
+            return state.cancelled && !state.finished
+        }
         if cancel { PHImageManager.default().cancelImageRequest(id) }
     }
 
-    func finish() {
-        lock.lock()
-        finished = true
-        lock.unlock()
-    }
+    func finish() { state.withLock { $0.finished = true } }
 }
 
-final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
-    private let subscribers = PhotosSubscribers()
-    private let offsets = CaptureOffsets()
-    private let trackLock = NSLock()
-    private var tracked: PHFetchResult<PHAsset>?
+final class PhotoKitLibrary: PhotosLibraryPort {
+    private let subscribers: PhotosSubscribers
+    private let offsets: CaptureOffsets
+    /// PhotoKit does not declare its results as safe to hand to another thread, but they do not change: a new state of the library is a new result.
+    private struct Tracked: @unchecked Sendable { let photos: PHFetchResult<PHAsset> }
+    private let tracked = Mutex<Tracked?>(nil)
     /// `track` calls run one after another, in the order made: a later set of photos is never replaced by an earlier one.
     private let trackQueue = DispatchQueue(label: "imageflow.photos.track")
-    private var observer: ChangeObserver?
-    private var lastStatus: String?
+    private let observer = Mutex<ChangeObserver?>(nil)
 
     init() {
-        offsets.report = { [weak self] locals in self?.subscribers.send(.changed(locals)) }
+        let subscribers = PhotosSubscribers()
+        self.subscribers = subscribers
+        offsets = CaptureOffsets { subscribers.send(.changed($0)) }
     }
 
     // MARK: Access
@@ -273,14 +255,14 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     private func start(_ request: ImageRequest, local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void,
                        once: Once<PhotosImageResult>) {
-        guard canRead else { request.finish(); return once.resume(.failure(AppFailure.photosNoAccess)) }
+        guard canRead else { request.finish(); return once.resume(with: .failure(AppFailure.photosNoAccess)) }
         // A library on a disk that went away answers no photo at all: that is no photo gone from it.
-        if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { request.finish(); return once.resume(.failure(Self.failure(unavailable))) }
+        if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { request.finish(); return once.resume(with: .failure(Self.failure(unavailable))) }
         let fetch = PHFetchOptions()
         fetch.includeHiddenAssets = true
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [local], options: fetch).firstObject else {
             request.finish()
-            return once.resume(.failure(AppFailure.photosGone))
+            return once.resume(with: .failure(AppFailure.photosGone))
         }
         let options = PHImageRequestOptions()
         options.version = .current
@@ -289,21 +271,21 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         options.isNetworkAccessAllowed = true
         options.progressHandler = { fraction, _, _, _ in progress(fraction) }
         let target = full ? PHImageManagerMaximumSize : CGSize(width: 1400, height: 1400)
-        guard request.mayStart else { request.finish(); return once.resume(.failure(AppFailure.photosCancelled)) }
+        guard request.mayStart else { request.finish(); return once.resume(with: .failure(AppFailure.photosCancelled)) }
         let handle = PHImageManager.default().requestImage(for: asset, targetSize: target, contentMode: full ? .default : .aspectFit, options: options) { image, info in
             if (info?[PHImageResultIsDegradedKey] as? Bool) == true { return }
             request.finish()
-            if (info?[PHImageCancelledKey] as? Bool) == true { return once.resume(.failure(AppFailure.photosCancelled)) }
+            if (info?[PHImageCancelledKey] as? Bool) == true { return once.resume(with: .failure(AppFailure.photosCancelled)) }
             guard let image, let (cg, orientation) = Self.pixels(image) else {
                 let error = info?[PHImageErrorKey] as? Error
-                return once.resume(.failure(error.map(Self.failure) ?? AppFailure.photos("Photos returned no picture.", domain: "ImageFlowPhotos", code: 2)))
+                return once.resume(with: .failure(error.map(Self.failure) ?? AppFailure.photos("Photos returned no picture.", domain: "ImageFlowPhotos", code: 2)))
             }
             // The handler runs on the main thread: the conversion, about 150 ms for a full-size photo, does not.
             DispatchQueue.global(qos: .userInitiated).async {
                 autoreleasepool {
                     do {
-                        once.resume(.success(try Self.writeJPEG(cg, orientation, to: file, quality: full ? 0.95 : 0.86)))
-                    } catch { once.resume(.failure(error)) }
+                        once.resume(with: .success(try Self.writeJPEG(cg, orientation, to: file, quality: full ? 0.95 : 0.86)))
+                    } catch { once.resume(with: .failure(error)) }
                 }
             }
         }
@@ -368,13 +350,12 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
             autoreleasepool {
                 let options = PHFetchOptions()
                 options.includeHiddenAssets = true
-                let result = locals.isEmpty ? nil : PHAsset.fetchAssets(withLocalIdentifiers: locals, options: options)
-                trackLock.lock()
-                tracked = result
-                trackLock.unlock()
-                if observer == nil {
+                let result = locals.isEmpty ? nil : Tracked(photos: PHAsset.fetchAssets(withLocalIdentifiers: locals, options: options))
+                tracked.withLock { $0 = result }
+                let isRegistered = observer.withLock { $0 != nil }
+                if !isRegistered {
                     let next = ChangeObserver(self)
-                    observer = next
+                    observer.withLock { $0 = next }
                     PHPhotoLibrary.shared().register(next as PHPhotoLibraryChangeObserver)
                     PHPhotoLibrary.shared().register(next as PHPhotoLibraryAvailabilityObserver)
                 }
@@ -383,20 +364,19 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     }
 
     fileprivate func libraryChanged(_ change: PHChange) {
-        var ids: [String] = []
-        trackLock.lock()
-        defer { trackLock.unlock() }
-        guard let current = tracked, let details = change.changeDetails(for: current) else { return }
-        ids += (details.changedObjects + details.insertedObjects + details.removedObjects).map(\.localIdentifier)
-        tracked = details.fetchResultAfterChanges
-        // Sent outside the lock's reach of PhotoKit: listeners only hop to their own queue.
-        if !ids.isEmpty { subscribers.send(.changed(ids)) }
+        tracked.withLock { tracked in
+            guard let current = tracked, let details = change.changeDetails(for: current.photos) else { return }
+            let ids = (details.changedObjects + details.insertedObjects + details.removedObjects).map(\.localIdentifier)
+            tracked = Tracked(photos: details.fetchResultAfterChanges)
+            // Sent outside the lock's reach of PhotoKit: listeners only hop to their own queue.
+            if !ids.isEmpty { subscribers.send(.changed(ids)) }
+        }
     }
 
     fileprivate func libraryUnavailable() { subscribers.send(.changed(["*"])) }
 
-    private final class ChangeObserver: NSObject, PHPhotoLibraryChangeObserver, PHPhotoLibraryAvailabilityObserver {
-        private weak var library: PhotoKitLibrary?
+    private final class ChangeObserver: NSObject, PHPhotoLibraryChangeObserver, PHPhotoLibraryAvailabilityObserver, Sendable {
+        private weak let library: PhotoKitLibrary?
         init(_ library: PhotoKitLibrary) { self.library = library }
         func photoLibraryDidChange(_ changeInstance: PHChange) { library?.libraryChanged(changeInstance) }
         func photoLibraryDidBecomeUnavailable(_ photoLibrary: PHPhotoLibrary) { library?.libraryUnavailable() }
@@ -417,16 +397,21 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 /// observes it again and records the right capture time: a few seconds after the first of them, so that many read at
 /// once reload a book once. A photo whose original is not on this Mac is tried again after a while, as it may have
 /// been downloaded meanwhile.
-final class CaptureOffsets: @unchecked Sendable {
+final class CaptureOffsets: Sendable {
     enum Offset: Equatable, Sendable { case minutes(Int), recordsNone }
 
-    private let lock = NSLock()
-    private var offsets: [String: Offset] = [:]
-    private var tried: [String: Date] = [:]
-    private var queued: Set<String> = []
-    private var changed: [String] = []
+    private struct State {
+        var offsets: [String: Offset] = [:]
+        var tried: [String: Date] = [:]
+        var queued: Set<String> = []
+        var changed: [String] = []
+        var zones: [String: ZoneResult] = [:]
+    }
+    private let state = Mutex(State())
     /// Called with the corrections read so far.
-    var report: (@Sendable ([String]) -> Void)?
+    private let report: @Sendable ([String]) -> Void
+
+    init(report: @escaping @Sendable ([String]) -> Void) { self.report = report }
 
     private static let retry: TimeInterval = 600
     /// Enough for the metadata of any original: one read this far without finding it is taken to record no offset.
@@ -440,16 +425,11 @@ final class CaptureOffsets: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "imageflow.photos.offsets", qos: .utility)
     private let zonesQueue = DispatchQueue(label: "imageflow.photos.zones", qos: .userInitiated)
-    private var zones: [String: ZoneResult] = [:]
 
-    enum ZoneResult { case zone(TimeZone), noZone }
+    enum ZoneResult: Sendable { case zone(TimeZone), noZone }
 
     /// The original's own offset, `.recordsNone` for one known to record none, or nil when it is not known yet.
-    func known(_ local: String) -> Offset? {
-        lock.lock()
-        defer { lock.unlock() }
-        return offsets[local]
-    }
+    func known(_ local: String) -> Offset? { state.withLock { $0.offsets[local] } }
 
     /// Minutes of an EXIF offset such as `+06:00`, or nil for anything else.
     static func exifOffsetMinutes(_ text: Any?) -> Int? {
@@ -510,58 +490,60 @@ final class CaptureOffsets: @unchecked Sendable {
     }
 
     /// The state of one original's read, shared by PhotoKit's two handlers.
-    private final class OffsetRead: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        private var done = false
-        private var parseAt = 0
-        private var request: PHAssetResourceDataRequestID = PHInvalidAssetResourceDataRequestID
-        private var cancelWanted = false
-        private(set) var found: Offset?
+    private final class OffsetRead: Sendable {
+        private struct State {
+            var data = Data()
+            var done = false
+            var parseAt = 0
+            var request: PHAssetResourceDataRequestID = PHInvalidAssetResourceDataRequestID
+            var cancelWanted = false
+            var found: Offset?
+        }
+        private let state = Mutex(State())
+        var found: Offset? { state.withLock { $0.found } }
 
         /// True when the read is over.
         func receive(_ chunk: Data, limit: Int, manager: PHAssetResourceManager) -> Bool {
-            var enough = false
-            lock.lock()
-            if done { lock.unlock(); return false }
-            data.append(chunk)
-            // Parsed again each time the data doubled: an original without EXIF is read to its end, and parsed a few times only.
-            if data.count >= parseAt { found = CaptureOffsets.offset(in: data, whole: false); parseAt = data.count * 2 }
-            // One this large records no offset where ImageIO could find it.
-            if found == nil, data.count > limit { found = Offset.recordsNone }
-            enough = found != nil
-            if enough { done = true }
-            lock.unlock()
+            let enough = state.withLock { state in
+                if state.done { return false }
+                state.data.append(chunk)
+                // Parsed again each time the data doubled: an original without EXIF is read to its end, and parsed a few times only.
+                if state.data.count >= state.parseAt { state.found = CaptureOffsets.offset(in: state.data, whole: false); state.parseAt = state.data.count * 2 }
+                // One this large records no offset where ImageIO could find it.
+                if state.found == nil, state.data.count > limit { state.found = Offset.recordsNone }
+                if state.found != nil { state.done = true }
+                return state.done
+            }
             if enough { stop(manager) }
             return enough
         }
 
         func complete(failed: Bool) {
-            lock.lock()
-            defer { lock.unlock() }
-            if done { return }
-            done = true
-            // The whole file came without an offset: it records none. A failure (not on this Mac) tells nothing.
-            if !failed { found = CaptureOffsets.offset(in: data, whole: true) }
+            state.withLock { state in
+                if state.done { return }
+                state.done = true
+                // The whole file came without an offset: it records none. A failure (not on this Mac) tells nothing.
+                if !failed { state.found = CaptureOffsets.offset(in: state.data, whole: true) }
+            }
         }
 
-        func abandon() { lock.lock(); done = true; lock.unlock() }
+        func abandon() { state.withLock { $0.done = true } }
 
         /// The request is named only once `requestData` returns, and its handler may be called before: a stop asked
         /// for then is made as soon as it is named.
         func named(_ id: PHAssetResourceDataRequestID, manager: PHAssetResourceManager) {
-            lock.lock()
-            request = id
-            let cancel = cancelWanted
-            lock.unlock()
+            let cancel = state.withLock { state in
+                state.request = id
+                return state.cancelWanted
+            }
             if cancel { manager.cancelDataRequest(id) }
         }
 
         private func stop(_ manager: PHAssetResourceManager) {
-            lock.lock()
-            let id = request
-            if id == PHInvalidAssetResourceDataRequestID { cancelWanted = true }
-            lock.unlock()
+            let id = state.withLock { state in
+                if state.request == PHInvalidAssetResourceDataRequestID { state.cancelWanted = true }
+                return state.request
+            }
             if id != PHInvalidAssetResourceDataRequestID { manager.cancelDataRequest(id) }
         }
     }
@@ -573,24 +555,20 @@ final class CaptureOffsets: @unchecked Sendable {
     private func zone(at location: CLLocation) -> ZoneResult? {
         let at = location.coordinate
         let cell = String(format: "%.1f,%.1f", (at.latitude * 10).rounded() / 10, (at.longitude * 10).rounded() / 10)
-        lock.lock()
-        let known = zones[cell]
-        lock.unlock()
-        if let known { return known }
-        final class Box: @unchecked Sendable { var found: ZoneResult? }
-        let box = Box()
+        if let known = state.withLock({ $0.zones[cell] }) { return known }
+        let answer = Mutex<ZoneResult?>(nil)
         let done = DispatchSemaphore(value: 0)
         let geocoder = CLGeocoder()
         geocoder.reverseGeocodeLocation(location) { placemarks, error in
-            if error == nil { box.found = placemarks?.first?.timeZone.map { .zone($0) } ?? ZoneResult.noZone }
-            else if let error = error as? CLError, error.code == .geocodeFoundNoResult { box.found = ZoneResult.noZone }
+            if error == nil {
+                let found = placemarks?.first?.timeZone.map { ZoneResult.zone($0) } ?? .noZone
+                answer.withLock { $0 = found }
+            } else if let error = error as? CLError, error.code == .geocodeFoundNoResult { answer.withLock { $0 = .noZone } }
             done.signal()
         }
         if done.wait(timeout: .now() + Self.zoneTimeout) == .timedOut { geocoder.cancelGeocode(); return nil }
-        guard let found = box.found else { return nil }
-        lock.lock()
-        zones[cell] = found
-        lock.unlock()
+        guard let found = answer.withLock({ $0 }) else { return nil }
+        state.withLock { $0.zones[cell] = found }
         return found
     }
 
@@ -609,38 +587,37 @@ final class CaptureOffsets: @unchecked Sendable {
 
     /// Reads the offsets of `assets` in the background (see above); those read or queued already are skipped.
     func read(_ assets: [PHAsset]) {
-        var todo: [PHAsset] = []
-        lock.lock()
-        for asset in assets {
-            let local = asset.localIdentifier
-            if offsets[local] != nil || queued.contains(local) || (tried[local].map { -$0.timeIntervalSinceNow < Self.retry } ?? false) { continue }
-            queued.insert(local)
-            todo.append(asset)
+        let todo = state.withLock { state in
+            assets.filter { asset in
+                let local = asset.localIdentifier
+                if state.offsets[local] != nil || state.queued.contains(local) || (state.tried[local].map { -$0.timeIntervalSinceNow < Self.retry } ?? false) { return false }
+                state.queued.insert(local)
+                return true
+            }
         }
-        lock.unlock()
         guard !todo.isEmpty else { return }
         queue.async { [self, todo] in
             for asset in todo {
                 autoreleasepool {
                     // The original's own offset, else its place's (API-020).
                     let own = offsetByPlace(asset, readOffset(asset))
-                    lock.lock()
-                    queued.remove(asset.localIdentifier)
-                    guard let own else {
-                        tried[asset.localIdentifier] = Date()
-                        lock.unlock()
-                        return
+                    let local = asset.localIdentifier, hasDate = asset.creationDate != nil
+                    let first = state.withLock { state in
+                        state.queued.remove(local)
+                        guard let own else {
+                            state.tried[local] = Date()
+                            return false
+                        }
+                        state.offsets[local] = own
+                        state.tried[local] = nil
+                        // Reported also when it equals this Mac's offset: the book then records it without `offsetGuessed`, so
+                        // another Mac in another zone keeps it rather than guessing anew. Not a visible change, so it reloads nothing.
+                        guard case .minutes = own, hasDate else { return false }
+                        // The first correction since the last report schedules the next one, off this queue: a slow original
+                        // after it does not hold it up.
+                        defer { state.changed.append(local) }
+                        return state.changed.isEmpty
                     }
-                    offsets[asset.localIdentifier] = own
-                    tried[asset.localIdentifier] = nil
-                    // Reported also when it equals this Mac's offset: the book then records it without `offsetGuessed`, so
-                    // another Mac in another zone keeps it rather than guessing anew. Not a visible change, so it reloads nothing.
-                    guard case .minutes = own, asset.creationDate != nil else { lock.unlock(); return }
-                    // The first correction since the last report schedules the next one, off this queue: a slow original
-                    // after it does not hold it up.
-                    let first = changed.isEmpty
-                    changed.append(asset.localIdentifier)
-                    lock.unlock()
                     if first { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.reportDelay) { [weak self] in self?.reportChanges() } }
                 }
             }
@@ -648,11 +625,11 @@ final class CaptureOffsets: @unchecked Sendable {
     }
 
     private func reportChanges() {
-        lock.lock()
-        let ids = changed
-        changed = []
-        lock.unlock()
-        if !ids.isEmpty { report?(ids) }
+        let ids = state.withLock { state in
+            defer { state.changed = [] }
+            return state.changed
+        }
+        if !ids.isEmpty { report(ids) }
     }
 }
 

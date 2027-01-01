@@ -18,12 +18,12 @@ typedef NS_ENUM(NSInteger, IFHiddenPageAccess) {
   IFHiddenPageAccessNetwork,
 };
 /// What `evaluate` got back: the DevTools result of Runtime.evaluate as JSON, or why there is none. `tooLarge` says
-/// the result was over the limit and was left unread.
-typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable error, BOOL tooLarge);
+/// the result was over the limit and was left unread. Called on the main thread.
+typedef void (NS_SWIFT_UI_ACTOR ^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable error, BOOL tooLarge);
 
 /// The page's owner. Set every block before the page is made; they are not changed afterwards, but for `proxy` by `setProxy`.
-/// `NS_SWIFT_SENDABLE` marks those that are called on other threads than the main one: Swift would take a block that is written on the main actor to belong there, and stop the app
-/// when it is called elsewhere.
+/// `NS_SWIFT_UI_ACTOR` marks those that are called on the main thread, and `NS_SWIFT_SENDABLE` those that are called on others: Swift would take a block that is written on the main
+/// actor to belong there, and stop the app when it is called elsewhere.
 @interface IFHiddenPageDelegate : NSObject
 /// What becomes of a request of the page. Called on CEF's IO thread.
 @property(nonatomic, copy) IFHiddenPageAccess (NS_SWIFT_SENDABLE ^access)(NSString *url, NSString *method);
@@ -41,22 +41,23 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 @property(nonatomic) CGSize viewport;
 @property(nonatomic) double deviceScale;
 /// Whether a frame may navigate. Called on the main thread.
-@property(nonatomic, copy) BOOL (^mayNavigate)(NSString *url, BOOL mainFrame);
+@property(nonatomic, copy) BOOL (NS_SWIFT_UI_ACTOR ^mayNavigate)(NSString *url, BOOL mainFrame);
 /// Fetches what an allowed request is answered with. `upload` and `type` are the body of a `PUT` the delegate allows,
 /// which is only a page that stores pictures; nil otherwise. Called on the main thread.
-@property(nonatomic, copy) void (^load)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
-                                        IFHiddenPageRespond respond);
-/// Whether `load` may be called on any thread, which it then is: an editor's many pictures do not wait for the main thread. Its block in Swift has to be `@Sendable` then.
-@property(nonatomic) BOOL loadsAnywhere;
+@property(nonatomic, copy, nullable) void (NS_SWIFT_UI_ACTOR ^load)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
+                                                                    IFHiddenPageRespond respond);
+/// Set instead of `load`, it is called on any thread: an editor's many pictures do not wait for the main thread.
+@property(nonatomic, copy, nullable) void (NS_SWIFT_SENDABLE ^loadAnywhere)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
+                                                                            IFHiddenPageRespond respond);
 /// Something was refused: "request", "navigation", "popup", "download", "dialog". Called on any thread.
 @property(nonatomic, copy) void (NS_SWIFT_SENDABLE ^refused)(NSString *kind, NSString *url);
 /// A request carried a Cookie header, which none of a hidden page's should. Called on CEF's IO thread.
 @property(nonatomic, copy) void (NS_SWIFT_SENDABLE ^sentCookie)(NSString *url);
 /// The page's document arrived: script can be evaluated in it. Called on the main thread.
-@property(nonatomic, copy) void (^committed)(void);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^committed)(void);
 /// The page is of no more use: "crashed" (its renderer ended), "failed" (it did not load) or "closed". Called on the
 /// main thread, possibly more than once.
-@property(nonatomic, copy) void (^gone)(NSString *kind, NSString *message);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^gone)(NSString *kind, NSString *message);
 @end
 
 /// Use on the main thread only.
@@ -74,7 +75,7 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
              scale:(double)scale
 preferCSSPageSize:(BOOL)preferCSSPageSize
    printBackground:(BOOL)printBackground
-        completion:(void (^)(BOOL printed))completion;
+        completion:(void (NS_SWIFT_UI_ACTOR ^)(BOOL printed))completion;
 /// Loads another document in the page, which the delegate's `mayNavigate` must allow. `committed` is called again
 /// once it has arrived.
 - (void)load:(NSString *)url;
@@ -96,19 +97,19 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 /// layout stays that of the viewport. `resize` ends it.
 - (void)showPartX:(double)x y:(double)y scale:(double)scale pixels:(CGSize)pixels;
 /// What the page paints, as BGRA, while somebody wants it. Called on the main thread from within Chromium: the pixels are gone afterwards.
-@property(nonatomic, copy, nullable) void (^painted)(const uint8_t *pixels, NSInteger width, NSInteger height);
+@property(nonatomic, copy, nullable) void (NS_SWIFT_UI_ACTOR ^painted)(const uint8_t *pixels, NSInteger width, NSInteger height);
 /// Has the page hand over what it shows once more.
 - (void)paintAgain;
 /// Closes the page without asking it: the only thing that stops a page that loops.
 - (void)close;
 /// The names of the cookies in the page's own store, which should be none. For the window checks.
-- (void)cookieNames:(void (^)(NSArray<NSString *> *names))completion;
+- (void)cookieNames:(void (NS_SWIFT_UI_ACTOR ^)(NSArray<NSString *> *names))completion;
 @end
 
 /// The PNG in the result of `captureX:y:width:height:scale:completion:`, or nil. Safe on any thread.
 FOUNDATION_EXTERN NSData *_Nullable IFHiddenPageImage(NSData *json);
 
 /// The names of the cookies in the editor's store. For the window checks.
-FOUNDATION_EXTERN void IFEditorCookieNames(void (^completion)(NSArray<NSString *> *names));
+FOUNDATION_EXTERN void IFEditorCookieNames(void (NS_SWIFT_UI_ACTOR ^completion)(NSArray<NSString *> *names));
 
 NS_ASSUME_NONNULL_END

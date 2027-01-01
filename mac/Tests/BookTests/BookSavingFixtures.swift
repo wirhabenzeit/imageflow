@@ -1,8 +1,9 @@
 import XCTest
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 
 /// Waits for `call`, which a test that is right ends soon; one that is wrong fails instead of hanging.
-private func patiently<Value: Sendable>(_ call: RulesCall<Value>, _ what: @autoclosure () -> String, _ file: StaticString, _ line: UInt) async throws -> Value {
+private func patiently<Value: Sendable>(_ call: FirstAnswer<Value>, _ what: @autoclosure () -> String, _ file: StaticString, _ line: UInt) async throws -> Value {
     let limit = Task { try await Task.sleep(nanoseconds: 60_000_000_000); call.end(.failure(NoAnswer())) }
     defer { limit.cancel() }
     do { return try await call.answer() } catch {
@@ -17,7 +18,7 @@ final class ManualClock: @unchecked Sendable {
     private var now: TimeInterval = 0
     /// Until when each timer runs, and who waits for it, which may be later than its start.
     private var timers: [UUID: (until: TimeInterval, wake: CheckedContinuation<Void, Error>?)] = [:]
-    private var watchers: [(fits: ([TimeInterval]) -> Bool, seen: RulesCall<Void>)] = []
+    private var watchers: [(fits: ([TimeInterval]) -> Bool, seen: FirstAnswer<Void>)] = []
 
     var saving: BookSaving { timed(BookSaving()) }
     func timed(_ saving: BookSaving) -> BookSaving {
@@ -50,7 +51,7 @@ final class ManualClock: @unchecked Sendable {
     }
 
     private func change(_ body: () -> Void) {
-        let seen = lock.withLock { () -> [RulesCall<Void>] in
+        let seen = lock.withLock { () -> [FirstAnswer<Void>] in
             body()
             let left = remaining
             defer { watchers.removeAll { $0.fits(left) } }
@@ -61,7 +62,7 @@ final class ManualClock: @unchecked Sendable {
     private var remaining: [TimeInterval] { timers.values.map { (($0.until - now) * 1000).rounded() / 1000 }.sorted() }
 
     private func wait(_ what: String, _ file: StaticString, _ line: UInt, _ fits: @escaping ([TimeInterval]) -> Bool) async throws {
-        let call = RulesCall<Void>()
+        let call = FirstAnswer<Void>()
         let there = lock.withLock { () -> Bool in
             if fits(remaining) { return true }
             watchers.append((fits, call))
@@ -122,7 +123,7 @@ final class Listener<Value: Sendable>: @unchecked Sendable {
 
     /// The first value from the `start`th on that fits. A stream of `durability` begins with the state before anything was done, all of it safe.
     func first(from start: Int = 0, file: StaticString = #filePath, line: UInt = #line, where fits: @escaping @Sendable (Value) -> Bool) async throws -> Value {
-        let call = RulesCall<Value>()
+        let call = FirstAnswer<Value>()
         lock.withLock {
             let check = { [unowned self] () -> Bool in
                 if let value = values.dropFirst(start).first(where: fits) { call.end(.success(value)); return true }
@@ -190,7 +191,7 @@ extension BookTestCase {
 
     /// Closes a book, which is not to wait for the clock: it stands still.
     func closes(_ session: BookSession) async throws -> BookCloseResult {
-        try await RulesCall<BookCloseResult>.answer(within: 60) { await session.close() }
+        try await FirstAnswer<BookCloseResult>.answer(within: .seconds(60)) { await session.close() }
     }
 }
 

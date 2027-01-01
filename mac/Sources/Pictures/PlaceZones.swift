@@ -1,21 +1,24 @@
 import CoreLocation
 import Foundation
+import Synchronization
 
 /// The offset of a capture time that has none, from the place the picture was taken (API-020): a drone's, read through
 /// Lightroom Classic. The rules of desktop/place-zones.ts: a zone is asked once per cell of about 10 km, a failed lookup
 /// is not kept, and after one none is asked for five minutes. Unlike there, nothing waits for a lookup: `placed` uses what
 /// is known, and `look` asks for the rest.
-final class PlaceZones: @unchecked Sendable {
+final class PlaceZones: Sendable {
     enum Answer: Sendable { case zone(TimeZone), none, unknown }
     typealias Lookup = @Sendable (_ latitude: Double, _ longitude: Double) async -> Answer
 
     private let lookup: Lookup
     private let pause: TimeInterval
     private let timeout: Duration
-    private let lock = NSLock()
-    private var zones: [String: Answer] = [:]
-    private var asking: [String: Task<Void, Never>] = [:]
-    private var failed: Date?
+    private struct State {
+        var zones: [String: Answer] = [:]
+        var asking: [String: Task<Void, Never>] = [:]
+        var failed: Date?
+    }
+    private let state = Mutex(State())
 
     init(pause: TimeInterval = 300, timeout: Duration = .seconds(15), lookup: @escaping Lookup) { self.lookup = lookup; self.pause = pause; self.timeout = timeout }
 
@@ -28,7 +31,7 @@ final class PlaceZones: @unchecked Sendable {
     /// With the offset of its place where that is known. `isUnknown` where it has yet to be asked.
     func placed(_ facts: PictureFacts) -> (facts: PictureFacts, isUnknown: Bool) {
         guard let place = Self.place(facts) else { return (facts, false) }
-        let known: Answer? = lock.withLock { zones[place.cell] }
+        let known: Answer? = state.withLock { $0.zones[place.cell] }
         guard let answer = known else { return (facts, true) }
         guard case .zone(let zone) = answer, let offset = Self.offset(of: zone, atWallTime: facts.captured!.dateTime) else { return (facts, false) }
         var placed = facts
@@ -40,11 +43,11 @@ final class PlaceZones: @unchecked Sendable {
     func look(_ pictures: [(id: String, facts: PictureFacts)]) async -> Set<String> {
         for (_, facts) in pictures {
             guard let place = Self.place(facts) else { continue }
-            await lock.withLock { () -> Task<Void, Never>? in
-                if let own = asking[place.cell] { return own }
-                if zones[place.cell] != nil || failed.map({ Date().timeIntervalSince($0) < pause }) == true { return nil }
+            await state.withLock { state -> Task<Void, Never>? in
+                if let own = state.asking[place.cell] { return own }
+                if state.zones[place.cell] != nil || state.failed.map({ Date().timeIntervalSince($0) < pause }) == true { return nil }
                 let own = Task { await ask(place) }
-                asking[place.cell] = own
+                state.asking[place.cell] = own
                 return own
             }?.value
         }
@@ -53,9 +56,9 @@ final class PlaceZones: @unchecked Sendable {
 
     private func ask(_ place: (cell: String, latitude: Double, longitude: Double)) async {
         let answer = (try? await withPictureDeadline(timeout) { [lookup] _ in await lookup(place.latitude, place.longitude) }) ?? .unknown
-        lock.withLock {
-            asking[place.cell] = nil
-            if case .unknown = answer { failed = Date() } else { zones[place.cell] = answer }
+        state.withLock { state in
+            state.asking[place.cell] = nil
+            if case .unknown = answer { state.failed = Date() } else { state.zones[place.cell] = answer }
         }
     }
 

@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contactSheetLayout, fixtureBannerHeight } from '../src/authoring-artwork';
 import type { TemplateInfo } from '../src/desktop';
-import { fixtureRequestSchema } from '../src/fixtures';
 import { mm } from '../src/format';
 import type { PrintFormat } from '../src/format';
-import { parseMcpArguments } from '../src/mcp-contract';
 import { p } from '../src/parameters';
 import type { Project } from '../src/project';
 
@@ -37,12 +35,4 @@ test('fixture contact sheets reserve a banner inside the requested edge', () => 
     assert.ok(grid.cells.every(({ y, label }) => y >= header && label.y + label.height <= grid.height));
   }
   assert.deepEqual(contactSheetLayout([{ widthMm: 100, heightMm: 100 }], 400, 1), contactSheetLayout([{ widthMm: 100, heightMm: 100 }], 400, 1, 0));
-});
-
-test('check_book accepts fixtures only on their own', () => {
-  const project = 'handle';
-  assert.doesNotThrow(() => parseMcpArguments('check_book', { project, fixtures: { formats: 'all', preview: {} } }));
-  assert.throws(() => parseMcpArguments('check_book', { project, fixtures: {}, preview: { target: { spread: 'one' } } }), /fixtures/);
-  assert.throws(() => parseMcpArguments('check_book', { project, fixtures: { cases: ['huge'] } }));
-  assert.throws(() => parseMcpArguments('check_book', { project, fixtures: { preview: { maxEdge: 64 } } }));
 });

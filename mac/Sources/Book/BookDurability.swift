@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What is shown and what is safe: the session changes the book in memory at once and saves it later.
 public struct BookDurability: Equatable, Sendable {
@@ -84,10 +85,9 @@ public enum BookCloseResult: Equatable, Sendable {
 ///
 /// Whoever got a turn ends it with `end`. Both ways to wait run on the caller's actor, so that a turn that is free is taken without
 /// letting anybody else in, and those of one actor are in the order in which they asked.
-public final class Turns: @unchecked Sendable {
-    private let lock = NSLock()
+public final class Turns: Sendable {
     /// The names that are taken, with who waits for each. They are told whether they have the turn, or gave up.
-    private var waiting: [String: [(id: UUID, told: CheckedContinuation<Bool, Never>)]] = [:]
+    private let waiting = Mutex<[String: [(id: UUID, told: CheckedContinuation<Bool, Never>)]]>([:])
 
     public init() {}
 
@@ -97,7 +97,7 @@ public final class Turns: @unchecked Sendable {
         let hasTurn = await withTaskCancellationHandler {
             await turn(name, id, givesUp: true, isolation: isolation)
         } onCancel: {
-            let told: CheckedContinuation<Bool, Never>? = lock.withLock {
+            let told: CheckedContinuation<Bool, Never>? = waiting.withLock { waiting in
                 guard let at = waiting[name]?.firstIndex(where: { $0.id == id }) else { return nil }
                 return waiting[name]?.remove(at: at).told
             }
@@ -113,7 +113,7 @@ public final class Turns: @unchecked Sendable {
 
     private func turn(_ name: String, _ id: UUID, givesUp: Bool, isolation: isolated (any Actor)?) async -> Bool {
         await withCheckedContinuation { told in
-            let answer: Bool? = lock.withLock {
+            let answer: Bool? = waiting.withLock { waiting in
                 // Looked at with the lock: one cancelled later finds itself among those who wait.
                 if givesUp && Task.isCancelled { return false }
                 guard waiting[name] != nil else { waiting[name] = []; return true }
@@ -126,7 +126,7 @@ public final class Turns: @unchecked Sendable {
 
     /// Gives the turn to the next.
     public func end(_ name: String = "") {
-        let next: CheckedContinuation<Bool, Never>? = lock.withLock {
+        let next: CheckedContinuation<Bool, Never>? = waiting.withLock { waiting in
             guard waiting[name]?.isEmpty == false else { waiting[name] = nil; return nil }
             return waiting[name]?.removeFirst().told
         }
@@ -134,5 +134,5 @@ public final class Turns: @unchecked Sendable {
     }
 
     /// How many wait.
-    func count(for name: String = "") -> Int { lock.withLock { waiting[name]?.count ?? 0 } }
+    func count(for name: String = "") -> Int { waiting.withLock { $0[name]?.count ?? 0 } }
 }

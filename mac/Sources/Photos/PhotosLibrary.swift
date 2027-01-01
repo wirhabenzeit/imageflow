@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowPageChannel
+import Synchronization
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.
 // `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
@@ -21,47 +22,30 @@ public enum PhotosEvent: Equatable, Sendable {
 }
 
 /// A subscription to a library's events. Dropping it or `cancel()` ends it.
-public final class PhotosSubscription: @unchecked Sendable {
-    private let lock = NSLock()
-    private var end: (() -> Void)?
+public final class PhotosSubscription: Sendable {
+    private let end: Mutex<(@Sendable () -> Void)?>
 
-    init(_ end: @escaping () -> Void) { self.end = end }
+    init(_ end: @escaping @Sendable () -> Void) { self.end = Mutex(end) }
 
-    public func cancel() {
-        lock.lock()
-        let end = end
-        self.end = nil
-        lock.unlock()
-        end?()
-    }
+    public func cancel() { end.withLock { end in defer { end = nil }; return end }?() }
 
     deinit { cancel() }
 }
 
 /// The subscribers of a library, shared by the real library and the fake.
-public final class PhotosSubscribers: @unchecked Sendable {
-    private let lock = NSLock()
-    private var listeners: [UUID: @Sendable (PhotosEvent) -> Void] = [:]
+public final class PhotosSubscribers: Sendable {
+    private let listeners = Mutex<[UUID: @Sendable (PhotosEvent) -> Void]>([:])
 
     public init() {}
 
     public func add(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription {
         let id = UUID()
-        lock.lock()
-        listeners[id] = listener
-        lock.unlock()
-        return PhotosSubscription { [weak self] in
-            self?.lock.lock()
-            self?.listeners[id] = nil
-            self?.lock.unlock()
-        }
+        listeners.withLock { $0[id] = listener }
+        return PhotosSubscription { [weak self] in self?.listeners.withLock { $0[id] = nil } }
     }
 
     public func send(_ event: PhotosEvent) {
-        lock.lock()
-        let current = Array(listeners.values)
-        lock.unlock()
-        for listener in current { listener(event) }
+        for listener in listeners.withLock({ Array($0.values) }) { listener(event) }
     }
 }
 

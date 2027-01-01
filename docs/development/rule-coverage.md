@@ -1,6 +1,6 @@
 # Where the tests of the TypeScript rules went
 
-Until #873, `src/project-commands.ts` (`applyProjectCommands`) and `src/sync-merge.ts` (`mergeBookStates`) were still in the repository, though only unit tests called them. The app edits and merges books in Swift (`mac/Sources/BookCore`, [ADR 0018](../decisions/0018-native-app-swift-session.md)). What was still used of the two files is now in `src/project-operations.ts`, the form of the operations, and `src/merge-conflicts.ts`, the kinds of conflicts.
+Until #873, `src/project-commands.ts` (`applyProjectCommands`) and `src/sync-merge.ts` (`mergeBookStates`) were still in the repository, though only unit tests called them. The app edits and merges books in Swift (`mac/Sources/BookCore`, [ADR 0018](../decisions/0018-native-app-swift-session.md)). What was still used of the two files, the form of the operations and the kinds of conflicts, moved to Swift with the agent contract (`mac/Sources/Agents`).
 
 Before they were removed, their unit tests ran once more and every call of either one was recorded, with what it answered. The recordings are in `mac/Tests/BookCoreTests/Fixtures/unit-tests`, under the name of the test file, and `UnitTestReplayTests` replays them in Swift without any TypeScript:
 
@@ -26,7 +26,7 @@ These cases come on top of the generated ones in `Fixtures/edits` and `Fixtures/
 
 | Test file | What it asked of the rules | Now | Left in TypeScript |
 | --- | --- | --- | --- |
-| `project-commands` | batches, references, scopes, refusals, sources, cover, formats | `edits/project-commands` | removed; what the schema refuses is in `project-operations.test.ts` |
+| `project-commands` | batches, references, scopes, refusals, sources, cover, formats | `edits/project-commands` | removed; what the schema refuses is in `mac/Tests/AgentsTests` |
 | `kept-commands` | `place_kept`, `discard_kept` | `edits/kept-commands` | removed |
 | `photo-set-commands` | the set commands, and box commands on items | `edits/photo-set-commands` | removed |
 | `list-parameters` | whole lists and single items | `edits/list-parameters` | declarations, values, editors, findings, sample content |

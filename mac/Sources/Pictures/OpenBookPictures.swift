@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowLocations
+import Synchronization
 
 /// How a picture of an open book is now, for whoever shows the book.
 public struct PictureReport: Equatable, Sendable {
@@ -58,7 +59,7 @@ public final class OpenBookPictures: Sendable {
     let store: PicturePreviewStore
     let originalStore: PictureOriginalStore
     private let thumbnails: BookThumbnails
-    private let references = References()
+    private let references = Mutex(References())
     let chosen = ChosenFolders()
 
     init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore, _ renditions: PictureRenditions, _ originals: PictureOriginalStore) {
@@ -66,8 +67,7 @@ public final class OpenBookPictures: Sendable {
         thumbnails = BookThumbnails(renditions) { [mailbox = pictures.mailbox] in mailbox.put(.thumbnails) }
     }
 
-    private final class References: @unchecked Sendable {
-        let lock = NSLock()
+    private struct References {
         var all: [PictureReference] = []
         var files: [FileSource] = []
         var seen: Seen?
@@ -85,7 +85,7 @@ public final class OpenBookPictures: Sendable {
     @discardableResult
     public func follow(photos: Data, project: Data? = nil, at place: PicturesPlace? = nil) async -> Set<String> {
         let now = References.Seen(photos: photos, project: project, place: place)
-        let before: (all: [PictureReference], files: [FileSource], seen: References.Seen?)? = references.lock.withLock {
+        let before: (all: [PictureReference], files: [FileSource], seen: References.Seen?)? = references.withLock { references in
             guard references.seen != now else { return nil }
             defer { references.seen = now }
             return (references.all, references.files, references.seen)
@@ -113,7 +113,7 @@ public final class OpenBookPictures: Sendable {
     }
     private func libraries(have now: [PictureReference], before: [PictureReference]) async -> Set<String> {
         guard now != before else { return [] }
-        references.lock.withLock { references.all = now }
+        references.withLock { $0.all = now }
         let places = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0.locator) })
         for picture in now { if let old = places[picture.id], !old.isSamePicture(as: picture.locator) { facts.forget(picture.id) } }
         let shown = await pictures.states.mapValues(PictureReport.init)
@@ -121,7 +121,7 @@ public final class OpenBookPictures: Sendable {
     }
     private func files(are now: [FileSource], at place: PicturesPlace?, isSame: Bool) async -> Set<String> {
         guard !isSame, let place else { return [] }
-        references.lock.withLock { references.files = now }
+        references.withLock { $0.files = now }
         let photos = now.filter { $0.kind == .photo }.map(\.id)
         let shown = await fileReports(photos)
         await files.open(now, at: place)
@@ -137,8 +137,8 @@ public final class OpenBookPictures: Sendable {
     /// Every picture, or of those asked for the ones the book still has.
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] {
         let states = await pictures.states
-        let all: [PictureReference] = references.lock.withLock { references.all }
-        let given: [FileSource] = references.lock.withLock { references.files }
+        let all: [PictureReference] = references.withLock { $0.all }
+        let given: [FileSource] = references.withLock { $0.files }
         let photos = given.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
         return await all.reduce(into: fileReports(photos)) { reports, picture in
             guard ids?.contains(picture.id) ?? true else { return }
@@ -150,11 +150,11 @@ public final class OpenBookPictures: Sendable {
     /// The files of the photos that are files and were found, by ID.
     func originals() async -> [String: URL] { await files.originals }
     /// The files that the book links.
-    func linkedSources() -> [FileSource] { references.lock.withLock { references.files }.filter(\.isLinked) }
+    func linkedSources() -> [FileSource] { references.withLock { $0.files }.filter(\.isLinked) }
     /// Those of these pictures that are in a library.
     func library(_ ids: [String]) -> [PictureReference] {
         let asked = Set(ids)
-        return references.lock.withLock { references.all }.filter { asked.contains($0.id) }
+        return references.withLock { $0.all }.filter { asked.contains($0.id) }
     }
     func revisions(of all: [PictureReference]) async -> [String: PictureRevisions] { await pictures.revisions(of: all) }
     /// See `PictureProvider.originals`.
@@ -163,7 +163,7 @@ public final class OpenBookPictures: Sendable {
     }
     /// The library of each picture that is in one.
     func providers() -> [String: PictureProviderKind] {
-        let all: [PictureReference] = references.lock.withLock { references.all }
+        let all: [PictureReference] = references.withLock { $0.all }
         return Dictionary(all.map { ($0.id, $0.locator.provider) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -193,7 +193,7 @@ public final class OpenBookPictures: Sendable {
         var all = PicturesForSync()
         all.files = await files.digests()
         let states = await pictures.states
-        for picture in references.lock.withLock({ references.all }) {
+        for picture in references.withLock({ $0.all }) {
             // One whose newer preview is on its way has an older fact, which says nothing of what the library shows.
             guard case .shown(let shown)? = states[picture.id], !shown.isOutOfDate, let fact = facts.fact(picture.id) else { continue }
             all.marks[picture.id] = try? PicturesForSync.Marks(shown.fact.facts.extra, picture.locator.provider)

@@ -1,5 +1,5 @@
 // Editing a book that the native app edits itself (docs/decisions/0018): the page asks the app for an edit, as operations of
-// src/project-operations.ts, and the app tells it what each edit changed, whoever made it. The page then shows its book with
+// mac/Sources/Agents/CommandSchemas.swift, and the app tells it what each edit changed, whoever made it. The page then shows its book with
 // that change instead of loading the book again. mac/README.md, "Edits from the page", describes the whole.
 //
 // Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),

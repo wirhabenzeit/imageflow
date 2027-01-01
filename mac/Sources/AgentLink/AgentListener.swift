@@ -14,6 +14,8 @@ public struct AgentClient: Equatable, Sendable {
 ///
 /// Who can reach it: the socket is in a folder only this user can enter, the process at the other end has to be this user's, and it has to know the token, which is
 /// new each time and only in the connection file.
+///
+/// `@unchecked`, also of the two types in it: all that changes belongs to `queue`, on which the system calls the socket's source, and what is asked from elsewhere goes there first.
 public final class AgentListener: @unchecked Sendable {
     /// Does a call. A `LinkError` it throws is the answer as it is; results with `error` count as failed calls.
     public typealias Answer = @Sendable (AgentCall, AgentClient) async throws -> AgentValue

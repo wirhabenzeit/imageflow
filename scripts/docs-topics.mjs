@@ -1,9 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { capabilities, contract1Capabilities, runtimeExports } from '../src/runtime-exports.ts';
 
 // The template API reference lives in one Markdown file per topic under docs/template-api/, in the order of
 // topics.json. The MCP server serves these files on request, the agent skill ships them as its references, and
-// docs/template-api.md is generated from them as one page. `npm run generate:docs` writes every copy;
+// docs/template-api.md is generated from them as one page. The app has the list of topics, and of what the template API has, in
+// mac/Sources/Agents/Resources/template-api.json. `npm run generate:docs` writes every copy;
 // tests/docs-topics.test.ts fails when a copy is stale.
 
 const intro = `Status: implemented reference for the v1 runtime. The executable schemas in \`src/template.tsx\`, \`src/parameters.ts\`, \`src/format.ts\`, and \`src/project.ts\` govern validation. The authoring declarations are in \`authoring/imageflow.d.ts\`; the complete working example is \`sample/starter/template/index.tsx\`. Historical proposals are not alternative supported APIs.
@@ -54,11 +56,18 @@ export function combinedPage(topics) {
   return ['# Template API (contract 1)', intro, '## Topics', contents, ...sections].join('\n\n') + '\n';
 }
 
+const appFile = 'mac/Sources/Agents/Resources/template-api.json';
+/** What get_authoring_context says of the template API. The features are the baseline and its `extensions`: one list in full would repeat the other. */
+const appFacts = (topics) => ({
+  templateApi: { contract: 1, baseline: contract1Capabilities, extensions: capabilities.filter((name) => !contract1Capabilities.includes(name)), exports: runtimeExports },
+  topics: topics.map(({ id, title, summary }) => ({ id, title, summary })),
+});
+
 /** Every generated file, by repository path. */
 export async function docsOutputs(root) {
   const topics = await readTopics(root);
   const examples = (await readdir(join(root, 'docs/examples'))).filter((name) => name.endsWith('.tsx')).sort();
-  const outputs = { 'docs/template-api.md': combinedPage(topics) };
+  const outputs = { 'docs/template-api.md': combinedPage(topics), [appFile]: JSON.stringify(appFacts(topics), null, 1) + '\n' };
   for (const { id, text } of topics) outputs[skillFolder + '/references/' + id + '.md'] = text;
   for (const name of examples) outputs[skillFolder + '/examples/' + name] = await readFile(join(root, 'docs/examples', name), 'utf8');
   return outputs;

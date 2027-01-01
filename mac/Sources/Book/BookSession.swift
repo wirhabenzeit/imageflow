@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowLocations
 
 public enum BookAccess: Sendable { case edit, readOnly }
@@ -187,7 +188,7 @@ public actor BookSession {
     /// Those who have edits for the book in a queue of their own.
     private nonisolated let queues = EditQueues()
     /// Whoever closes the book waits here for these edits.
-    private var draining: [UUID: RulesCall<Void>] = [:]
+    private var draining: [UUID: FirstAnswer<Void>] = [:]
     /// Those who wait until the book takes edits again, or is closed.
     private var atTheDoor: [CheckedContinuation<Void, Never>] = []
     private(set) var isPrepared = false
@@ -785,7 +786,7 @@ public actor BookSession {
     private func bounded<Answer: Sendable>(_ alarm: Task<Void, Error>?, _ work: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
         let task = Task { try await work() }
         guard let alarm else { return try await task.value }
-        let call = RulesCall<Answer>()
+        let call = FirstAnswer<Answer>()
         Task {
             let result = await task.result
             if !call.end(result), case .failure(let error) = result { tell(error) }
@@ -1062,7 +1063,7 @@ public actor BookSession {
     private func drain(_ alarm: Task<Void, Error>) async throws {
         let waits = queues.all
         guard closing == 0, !waits.isEmpty else { return }
-        let (id, call) = (UUID(), RulesCall<Void>())
+        let (id, call) = (UUID(), FirstAnswer<Void>())
         draining[id] = call
         defer { draining[id] = nil }
         Task {
@@ -1097,7 +1098,7 @@ public actor BookSession {
 
     /// Whether the folder is known not to be there. A disk that does not answer within a second says nothing.
     private func isGone(_ handle: FolderHandle, _ identity: FolderIdentity, _ last: String) async -> Bool {
-        let answer = try? await RulesCall<Bool>.answer(within: 1) {
+        let answer = try? await FirstAnswer<Bool>.answer(within: .seconds(1)) {
             try await offMain {
                 do { _ = try handle.currentURL() } catch BookError.missing {
                     if case .at = try identity.place(lastSeen: last) { return false }
@@ -2054,7 +2055,7 @@ public actor BookSession {
             let waits = queues.all
             if !waits.isEmpty {
                 // Given up when the book closes, since these edits then wait for that.
-                let (id, call) = (UUID(), RulesCall<Void>())
+                let (id, call) = (UUID(), FirstAnswer<Void>())
                 draining[id] = call
                 defer { draining[id] = nil }
                 Task {
@@ -2325,7 +2326,7 @@ public actor BookSession {
     private var calls: [UUID: (forEdit: Bool, end: @Sendable (Error) -> Void)] = [:]
 
     func ask<Answer: Sendable>(forEdit: Bool = true, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
-        let (id, call) = (UUID(), RulesCall<Answer>())
+        let (id, call) = (UUID(), FirstAnswer<Answer>())
         calls[id] = (forEdit, { call.end(.failure($0)) })
         defer { calls[id] = nil }
         let answer = try await call.run(question)

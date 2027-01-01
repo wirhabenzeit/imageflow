@@ -1,16 +1,17 @@
 import Foundation
 import ImageFlowAgentLink
-import ImageFlowAgents
 import ImageFlowBookCore
 import MCP
 import System
 import XCTest
 @testable import AgentHelper
+@testable import ImageFlowAgents
 
 /// The helper with an app's listener in the same process, spoken to in JSON as a client writes it.
 final class HelperTests: XCTestCase {
-    private static let contract = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../Sources/Agents/Resources").standardizedFileURL
-    private static let skills = contract.appendingPathComponent("../../../../skills").standardizedFileURL
+    private static let mac = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../..").standardizedFileURL
+    private static let catalog = mac.appendingPathComponent("Tests/AgentsTests/Fixtures/mcp-catalog.json")
+    private static let skills = mac.appendingPathComponent("../skills").standardizedFileURL
 
     /// An agent's end of the connection.
     private final class Agent {
@@ -19,7 +20,7 @@ final class HelperTests: XCTestCase {
         private var messages: AsyncThrowingStream<Data, any Swift.Error>.AsyncIterator
         private(set) var notifications: [String] = []
 
-        init(_ test: XCTestCase, contract: URL = HelperTests.contract, skills: URL? = nil) async throws {
+        init(_ test: XCTestCase, contract: AgentContract = AgentContract(), skills: URL? = nil) async throws {
             let folder = NSTemporaryDirectory() + "if-helper-test-" + UUID().uuidString
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             connectionFile = folder + "/connection.json"
@@ -62,7 +63,7 @@ final class HelperTests: XCTestCase {
         }
     }
     private func listener(_ agent: Agent, _ answer: @escaping AgentListener.Answer) throws -> AgentListener {
-        let listener = try AgentListener(connectionFile: agent.connectionFile, contract: AgentContract(resources: Self.contract), version: "1.0.0", answer: answer)
+        let listener = try AgentListener(connectionFile: agent.connectionFile, contract: AgentContract(), version: "1.0.0", answer: answer)
         addTeardownBlock { listener.stop() }
         return listener
     }
@@ -82,7 +83,8 @@ final class HelperTests: XCTestCase {
     func testWhatItSaysWithoutTheApp() async throws {
         let agent = try await Agent(self, skills: Self.skills)
         let start = try await agent.begin()
-        let catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: Self.contract.appendingPathComponent("mcp-catalog.json"))).object)
+        // The file is what agents have been told since 1.0, with what was added (mac/Tests/AgentsTests/ContractTests.swift).
+        let catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: Self.catalog)).object)
         XCTAssertEqual(start.string("instructions"), catalog.string("instructions"))
         XCTAssertEqual(start.object("serverInfo")?.string("name"), "imageflow")
         XCTAssertTrue(isTrue(start.object("capabilities")?.object("tools")?["listChanged"]))
@@ -163,21 +165,12 @@ final class HelperTests: XCTestCase {
     }
 
     func testToolsOfANewerApp() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("if-old-contract-" + UUID().uuidString)
-        try FileManager.default.copyItem(at: Self.contract, to: folder)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("mcp-catalog.json")
-        let catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
-        let tools = try XCTUnwrap(catalog.array("tools")).items
-        catalog["tools"] = .array(JArray(Array(tools.dropLast())))
-        try Data(JSONText.compact(ImageFlowBookCore.Value(.object(catalog)))).write(to: file)
-
-        let agent = try await Agent(self, contract: folder)
+        let agent = try await Agent(self, contract: AgentContract(tools: ToolSchema.all.dropLast()))
         _ = try listener(agent) { _, _ in AgentValue(ImageFlowBookCore.Value(try JSONParser.parse(#"{"projects":[]}"#))) }
         _ = try await agent.begin()
         _ = try await agent.call(1, "list_books", "{}")
         let list = try await agent.ask(2, "tools/list")
-        XCTAssertEqual(list.object("result")?.array("tools")?.items.count, tools.count)
+        XCTAssertEqual(list.object("result")?.array("tools")?.items.count, AgentTool.allCases.count)
         XCTAssertEqual(agent.notifications, ["notifications/tools/list_changed"])
     }
 }

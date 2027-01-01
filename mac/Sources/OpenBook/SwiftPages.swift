@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowBookTemplate
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPageChannel
 import ImageFlowPictures
@@ -54,7 +55,7 @@ public final class SwiftPages {
     /// The revisions the book has had since pages were made last, for whose pages an editor may ask.
     private var passed: [(number: Int, revision: String)] = []
     private var made: (number: Int, changes: Int, book: PageBook)?
-    private var making: Task<PageBook, Error>?
+    private var making = OneByOne()
 
     public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current, syntheticPhotos: URL) {
         (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
@@ -93,14 +94,10 @@ public final class SwiftPages {
 
     /// The book as it is now, whose pages are answered when this returns. One after the other: of two that ask at once the second gets the book of the first.
     func current() async throws -> PageBook {
-        let before = making
-        let task = Task { [weak self] in
-            _ = try? await before?.value
+        try await making.attempt { [weak self] in
             guard let self else { throw BookError.closed }
             return try await self.make()
-        }
-        making = task
-        return try await task.value
+        }.value
     }
 
     private func make() async throws -> PageBook {

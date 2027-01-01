@@ -16,14 +16,14 @@ protocol BookCommand: SendableMetatype {
 /// list of its group, in the file the list is in.
 let bookCommands: [any BookCommand.Type] = spreadCommands + valueCommands + boxCommands + sourceCommands
 
-/// The operations of `projectOperationSchema` in its order, which is how its message lists them.
+/// All operations, in the order in which the message lists them: that of `CommandSchemas.swift` of the agent contract.
 private let operationNames = [
     "set_title", "select_format", "set_parameter", "reset_parameter", "insert_list_item", "update_list_item", "remove_list_item",
     "move_list_item", "insert_spread", "insert_page_pair", "clear_page", "swap_pages", "duplicate_spread", "move_spread", "remove_spread",
     "switch_layout", "assign_source", "replace_source", "remove_sources", "clear_box", "place_kept", "discard_kept", "swap_content", "set_crop", "turn_photo", "add_set_items",
     "remove_set_item", "move_set_item", "set_photo_metadata"]
 
-/// Checks a whole batch and reads its operations (`projectOperationsSchema`). An operation of the TypeScript rules that
+/// Checks a whole batch and reads its operations . An operation that
 /// has none among `known`, the Swift commands, is refused as `UNSUPPORTED_OPERATION`.
 func readOperations(_ operations: JSON, limit: Int?, known: [any BookCommand.Type] = bookCommands) throws -> [any BookCommand] {
     guard let items = operations.array?.items else { throw CommandError(invalid: Check.expected("array", operations)) }

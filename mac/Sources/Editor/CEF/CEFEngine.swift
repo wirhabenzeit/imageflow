@@ -21,12 +21,10 @@ final class CEFEngine: EditorEngine {
         let proxy = { sites?.proxy(served: served, route: HiddenPageProxy.systemRoute).preference }
         let notices = IFPageNotices()
         // The view's browser keeps these blocks, and the channel the transport weakly.
-        notices.message = { [weak channel] text, length, context in
-            MainActor.assumeIsolated { channel?.received(text, length: length, from: Int(context)) }
-        }
-        notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
-        notices.input = { [weak channel] in MainActor.assumeIsolated { channel?.onInput?() } }
-        notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
+        notices.message = { [weak channel] text, length, context in channel?.received(text, length: length, from: Int(context)) }
+        notices.loaded = { [weak channel] in channel?.pageMayHaveChanged() }
+        notices.input = { [weak channel] in channel?.onInput?() }
+        notices.ended = { [weak channel] in channel?.pageEnded() }
         guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices, server.map(Self.delegate)) else { return nil }
         sites?.follow { [weak view] in
             guard let view, let proxy = proxy() else { return false }
@@ -40,10 +38,9 @@ final class CEFEngine: EditorEngine {
     /// Answers the page off the main thread.
     private static func delegate(_ answer: @escaping EditorAnswer) -> IFHiddenPageDelegate {
         let delegate = IFHiddenPageDelegate()
-        delegate.loadsAnywhere = true
         delegate.sentCookie = { _ in }
         delegate.refused = { kind, url in DispatchQueue.main.async { fputs("ImageFlow: refused a request of the editor (\(kind)) to \(URL(string: url)?.host ?? "")\n", stderr) } }
-        delegate.load = { @Sendable url, body, type, respond in
+        delegate.loadAnywhere = { url, body, type, respond in
             let upload = body.map { HiddenPageUpload(data: $0, type: type ?? "") }
             Task.detached(priority: .userInitiated) {
                 guard let response = await answer(url, upload) else { return respond(0, nil, nil, nil) }

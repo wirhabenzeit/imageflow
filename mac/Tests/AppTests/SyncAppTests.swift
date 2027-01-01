@@ -786,8 +786,7 @@ private extension SyncAppTests {
         self.agents = agents
         try agents.set(true)
         XCTAssertNil(agents.problem)
-        let contract = try AgentContract(resources: XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("agents"))
-        link = AgentLink(connectionFile: userData.appendingPathComponent("mcp-connection.json").path, version: "test", tools: ServedTools(contract))
+        link = AgentLink(connectionFile: userData.appendingPathComponent("mcp-connection.json").path, version: "test", tools: ServedTools(AgentContract()))
     }
     func agent(_ tool: String, _ arguments: [String: Any] = [:]) async throws -> [String: Any] {
         let asked = Value(try JSONParser.parse(JSONSerialization.data(withJSONObject: arguments))), link = try XCTUnwrap(link), answer = try await link.call(tool, asked, as: "Sync agent")

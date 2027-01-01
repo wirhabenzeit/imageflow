@@ -21,8 +21,10 @@ void IFPrepareApplication(void);
 /// (a sandbox library that cannot be loaded included: CEF is then not started).
 NSString * _Nullable IFStartCEF(void);
 
+// `NS_SWIFT_UI_ACTOR` marks the blocks that are called on the main thread, and `NS_SWIFT_SENDABLE` those that are called on others: the compiler then holds what is written in Swift to it.
+
 /// Whether a frame of the browser may navigate to `url`. Asked on the main thread for every navigation.
-typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
+typedef BOOL (NS_SWIFT_UI_ACTOR ^IFNavigationRule)(NSString *url, BOOL mainFrame);
 /// Whether a page of the browser may load `url`. Called on a thread of Chromium's.
 typedef BOOL (NS_SWIFT_SENDABLE ^IFRequestRule)(NSString *url);
 
@@ -36,13 +38,13 @@ NSString *IFCEFRefusals(void);
 /// A script called `__imageflowToApp(text)`: the text as UTF-8, and how many UTF-16 units it has. `context` names the JavaScript context the call came
 /// from, which V8 says and the caller cannot choose. Only the page's own context is given the function, but nothing
 /// here checks that no other has it. Who may be listened to is the receiver's to decide (PageChannel.swift).
-@property(nonatomic, copy) void (^message)(NSData *text, NSInteger length, int context);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^message)(NSData *text, NSInteger length, int context);
 /// The main frame shows a document, which has the function above now.
-@property(nonatomic, copy) void (^loaded)(void);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^loaded)(void);
 /// A key, a command of the Edit menu or a text input service is about to change what the page has. Called before the page gets it.
-@property(nonatomic, copy) void (^input)(void);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^input)(void);
 /// The page's renderer process ended.
-@property(nonatomic, copy) void (^ended)(void);
+@property(nonatomic, copy) void (NS_SWIFT_UI_ACTOR ^ended)(void);
 @end
 
 /// Creates the view of an off-screen CEF browser. The caller keeps the returned
@@ -65,7 +67,7 @@ void IFSurfaceFillsWindow(NSView *view);
 
 /// Has the page painted whole, however far the canvas is zoomed in, and nothing presented until the matching
 /// IFSurfaceReleaseWhole: for a picture of the sheet. `ready` is called on the main thread, after 3 s at the latest.
-void IFSurfaceHoldWhole(NSView *view, void (^ready)(void));
+void IFSurfaceHoldWhole(NSView *view, void (NS_SWIFT_UI_ACTOR ^ready)(void));
 void IFSurfaceReleaseWhole(NSView *view);
 
 /// Closes an open <select> dropdown (or any other popup widget) of an off-screen editor. Safe when none is open.
@@ -100,12 +102,12 @@ void IFClickBrowser(NSView *view, int x, int y);
 /// via the DevTools protocol (Runtime.evaluate with awaitPromise and
 /// returnByValue). The completion is called on the main thread. `result` is
 /// the string value returned by the expression, or JSON for other values.
-typedef void (^IFCEFScriptCompletion)(NSString * _Nullable result, NSString * _Nullable error);
+typedef void (NS_SWIFT_UI_ACTOR ^IFCEFScriptCompletion)(NSString * _Nullable result, NSString * _Nullable error);
 void IFCEFEvaluateJavaScript(NSView *view, const char *expression, IFCEFScriptCompletion completion);
 
 /// Hands `text` to `__imageflowChannel.receive` in the JavaScript context `context`, and in no other: a context that is
 /// gone is an error. `completion` is called on the main thread, with nil once the page took it.
-void IFCEFPostToPage(NSView *view, NSString *text, int context, void (^completion)(NSString * _Nullable error));
+void IFCEFPostToPage(NSView *view, NSString *text, int context, void (NS_SWIFT_UI_ACTOR ^completion)(NSString * _Nullable error));
 
 /// Puts the page's function into the frames the page has now too. For checks: that a frame can call it must not matter.
 void IFCEFInstallPageFunction(NSView *view);
@@ -114,7 +116,7 @@ void IFCEFInstallPageFunction(NSView *view);
 /// DevTools protocol (Page.captureScreenshot). The completion is called on
 /// the main thread. Pass an empty rect at the origin and scale 1 to capture
 /// the existing viewport without changing its size.
-typedef void (^IFCEFCaptureCompletion)(NSData * _Nullable png, NSString * _Nullable error);
+typedef void (NS_SWIFT_UI_ACTOR ^IFCEFCaptureCompletion)(NSData * _Nullable png, NSString * _Nullable error);
 void IFCEFCapturePNG(NSView *view, double x, double y, double width, double height, double scale, IFCEFCaptureCompletion completion);
 
 /// Closes all embedded browsers, pumps until they are gone, shuts CEF down and

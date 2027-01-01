@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { coverPhotoSets, declarationWarnings, loadIssues } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { resolveEditPath } from '../src/editing';
-import type { FixtureCase } from '../src/fixtures';
 import { mm, pageSequence, printFormat, resolveFormat } from '../src/format';
 import { declarationConflicts, declaredInTemplate, layoutFootprint } from '../src/layouts';
 import { p } from '../src/parameters';

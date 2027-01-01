@@ -250,9 +250,10 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       }
       *handle_request = 0;
       response->refs++;  // until answered
-      dispatch_async(response->delegate.loadsAnywhere ? IFHPFiles() : dispatch_get_main_queue(), ^{
-        response->delegate.load(url, upload, type, ^(int status, NSDictionary<NSString *, NSString *> *headers,
-                                                     NSData *body, NSString *path) {
+      auto anywhere = response->delegate.loadAnywhere;
+      dispatch_async(anywhere ? IFHPFiles() : dispatch_get_main_queue(), ^{
+        auto load = anywhere ?: response->delegate.load;
+        load(url, upload, type, ^(int status, NSDictionary<NSString *, NSString *> *headers, NSData *body, NSString *path) {
           IFHPUploaded(upload);
           response->answer(status, headers, body, path);
           response->cef.base.release(&response->cef.base);

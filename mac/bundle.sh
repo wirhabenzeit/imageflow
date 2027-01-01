@@ -20,7 +20,7 @@ lacks() {
 generated() {
   node scripts/generate-version.mjs --check
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
-  if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
+  if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 }
 # All that the pages load (mac/web/build.mjs), into the scratch folder, which is of this target and configuration alone: a build that runs at the same time, or `npm run build`, has its own.

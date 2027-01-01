@@ -372,7 +372,7 @@ To be noted under each when this record is accepted:
 ## Built differently
 
 - **`inspect_book` and `list_books` report `bookFormat`**, not `format`: that name is the print format there. `notEditable` has the code of the reason. `location.state` is `available`, `missing` or `not-allowed`.
-- **The agent contract** takes `convert` from `scripts/mcp-contract-native.mjs`, as the Electron app shares `src/mcp-contract.ts` and converts nothing.
+- **The agent contract** got `convert` for this app alone, as the Electron app shared the rest of it and converts nothing. Since the schemas are in Swift (`mac/Sources/Agents`), it is one argument like the others.
 - **The refused edit is sent again by the edit queue**, under its own operation ID, and refused as stale if the book has changed meanwhile. Edits that come while the user is asked share the question.
 - **An accepted decision stays after a conversion that failed**, so the next edit converts without a question. The copy that was made stays, too.
 - **An early history of saves in `.imageflow/`** is taken into the state before the converted manifests are saved, not after (step 3 of the order in section 5): afterwards a crash would leave it where nothing reads it. The folder itself goes after the save.

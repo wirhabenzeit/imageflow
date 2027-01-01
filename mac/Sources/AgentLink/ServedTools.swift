@@ -4,7 +4,7 @@ import ImageFlowBookCore
 /// The tools a helper offers. A helper runs until its agent ends it, so it may be older or newer than the app: once connected it serves the tools as the app
 /// describes them, else its own copy (docs/mcp.md, "Bridges and apps of different versions").
 public struct ServedTools: Sendable {
-    /// The name of the call that asks an app for its tools (`mcpCatalogCall`).
+    /// The name of the call that asks an app for its tools.
     static let catalogCall = "__imageflow_tool_catalog"
 
     /// As `tools/list` answers them.
@@ -44,7 +44,7 @@ public struct ServedTools: Sendable {
         return isFormerApp ? former(of: served) ?? served : served
     }
 
-    // MARK: The form in which an app describes its tools (`McpCatalogTool`)
+    // MARK: The form in which an app describes its tools
 
     /// `withFormerNames`: for a bridge from a beta, which serves exactly the tools it is told and calls some by their former names.
     static func catalog(_ contract: AgentContract, withFormerNames: Bool) -> Value {

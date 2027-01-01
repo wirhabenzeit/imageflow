@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 // What the app knows of a picture that is not a file (Apple Photos, Lightroom Classic): where it is (`PictureLocator`),
 // what its library said of it (`PictureFacts`, `PictureRevisions`), and what the book records (`PictureFact`, one entry
@@ -237,10 +238,9 @@ protocol PictureFactStore: AnyObject, Sendable {
 }
 
 /// Facts in memory: for tests, and for a book opened read-only.
-final class PictureFactMemory: PictureFactStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var facts: [String: PictureFact]
-    init(_ facts: [String: PictureFact] = [:]) { self.facts = facts }
-    func fact(_ id: String) -> PictureFact? { lock.withLock { facts[id] } }
-    func record(_ fact: PictureFact, for id: String) { lock.withLock { facts[id] = fact } }
+final class PictureFactMemory: PictureFactStore {
+    private let facts: Mutex<[String: PictureFact]>
+    init(_ facts: [String: PictureFact] = [:]) { self.facts = Mutex(facts) }
+    func fact(_ id: String) -> PictureFact? { facts.withLock { $0[id] } }
+    func record(_ fact: PictureFact, for id: String) { facts.withLock { $0[id] = fact } }
 }

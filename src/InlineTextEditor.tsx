@@ -21,7 +21,7 @@ import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
 import type { FinishRef } from './editor-session';
 
-// The field as the operation `set_parameter` of src/project-operations.ts names it.
+// The field as the operation `set_parameter` of mac/Sources/Agents/CommandSchemas.swift names it.
 function fieldAddress(spread: string, { scope, page, owner }: EditTarget) {
   if (scope === 'document') return { scope };
   const cover = spread === coverInstance;

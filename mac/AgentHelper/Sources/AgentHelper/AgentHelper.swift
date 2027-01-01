@@ -11,9 +11,9 @@ public final class AgentHelper: Sendable {
     private let skills: SkillFolder?
     private let client: ClientName
 
-    /// `contract`: the folder of mcp-catalog.json and mcp-rules.json. `skills`: the folder of the skills that go with the app.
-    public init(connectionFile: String, version: String, contract folder: URL, skills: URL?, transport: any Transport, limits: AgentLimits = AgentLimits()) async throws {
-        let contract = try AgentContract(resources: folder), client = ClientName()
+    /// `skills`: the folder of the skills that go with the app.
+    public init(connectionFile: String, version: String, contract: AgentContract = AgentContract(), skills: URL?, transport: any Transport, limits: AgentLimits = AgentLimits()) async throws {
+        let client = ClientName()
         let skills = skills.flatMap(SkillFolder.init)
         var capabilities: Server.Capabilities = [.tools(listChanged: true)]
         if skills != nil { capabilities = [.tools(listChanged: true), .resources(listChanged: true)] }

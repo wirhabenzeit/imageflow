@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowSync
@@ -35,7 +36,7 @@ final class AppSync {
     private let userData: URL, pictures: PictureLibraries?
 
     private var attempts = ConnectionAttempts()
-    private var connecting: Task<Void, Never>?
+    private var connecting = OneByOne()
     private var listening: [Task<Void, Never>] = []
     private var account: Task<Void, Never>?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -107,7 +108,7 @@ final class AppSync {
 
     /// After the windows have closed, before the app ends.
     func stop() async {
-        connecting?.cancel()
+        connecting.cancelNewest()
         async let library: Void = templates.shutDown()
         await scheduler.shutDown()
         await library
@@ -146,11 +147,10 @@ final class AppSync {
 
     /// One after the other. The books go on with what there is by then.
     private func connect() {
-        let before = connecting, setting = setting
+        let setting = setting
         attempts.began()
-        connecting = Task { [weak self] in
+        connecting.add { [weak self] in
             defer { if self?.attempts.ended() == true, !Task.isCancelled { self?.connectAgain() } }
-            await before?.value
             guard let self, self.setting == setting, !Task.isCancelled else { return }
             let next = await SyncConnection.to(setting, before: connection, keeping: userData.appendingPathComponent("sync-index", isDirectory: true))
             guard self.setting == setting, !Task.isCancelled else { return }

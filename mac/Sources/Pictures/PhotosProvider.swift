@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Pictures in the Photos library of this Mac (ADR 0013), read through a `PhotosSource`: PhotoKit, or a fake
 /// in tests. What it writes into a book is what desktop/providers/photos.ts writes, to the letter: a revision that came
@@ -8,7 +9,7 @@ import Foundation
 ///   caption. A favourite is in neither, so a heart tapped in Photos asks for no picture.
 /// - A photo is found by its cloud identifier where the local one names nothing here, and one this library does not have
 ///   is looked for again now and then, as iCloud Photos may still bring it.
-final class PhotosProvider: PictureProvider, @unchecked Sendable {
+final class PhotosProvider: PictureProvider {
     let kind = PictureProviderKind.photos
 
     static let previewsAtOnce = 4
@@ -22,13 +23,15 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     private let library: PhotosSource
     private let recheck: Duration
     private let stall: Duration
-    private let lock = NSLock()
-    // This Mac's local identifier of each cloud identifier, once looked up: the lookup is costly.
-    private var locals: [String: String] = [:]
-    private var watchers: [UUID: Watcher] = [:]
-    private var recent: [String: Date] = [:]
-    private var lastStatus: String
-    private var subscription: PictureWatch?
+    private struct State {
+        /// This Mac's local identifier of each cloud identifier, once looked up: the lookup is costly.
+        var locals: [String: String] = [:]
+        var watchers: [UUID: Watcher] = [:]
+        var recent: [String: Date] = [:]
+        var lastStatus: String
+        var subscription: PictureWatch?
+    }
+    private let state: Mutex<State>
 
     /// `stall`: how long a picture may take without any progress. A download from iCloud can hang for good, and a few of
     /// them would keep every other picture waiting.
@@ -36,13 +39,14 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
         self.stall = stall
         self.library = library
         self.recheck = recheck
-        lastStatus = library.status
-        subscription = library.subscribe { [weak self] event in
+        state = Mutex(State(lastStatus: library.status))
+        let subscription = library.subscribe { [weak self] event in
             switch event {
             case .status: self?.checkStatus()
             case .changed(let locals): self?.changed(locals)
             }
         }
+        state.withLock { $0.subscription = subscription }
     }
 
     // MARK: Status
@@ -70,10 +74,10 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     /// this when it becomes active.
     func checkStatus() {
         let now = library.status
-        let told: [(UUID, Watcher)] = lock.withLock {
-            guard now != lastStatus else { return [] }
-            lastStatus = now
-            return watchers.map { ($0.key, $0.value) }
+        let told: [(UUID, Watcher)] = state.withLock { state in
+            guard now != state.lastStatus else { return [] }
+            state.lastStatus = now
+            return state.watchers.map { ($0.key, $0.value) }
         }
         for (id, watcher) in told {
             watcher.report(.status(Self.status(now)))
@@ -161,10 +165,10 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     /// The local identifier and facts of each picture, both nil for one this library does not have.
     private func resolve(_ pictures: [PictureReference]) async throws -> [(local: String?, row: PhotosRow?)] {
-        let known: [(cloud: String, local: String?)] = lock.withLock {
+        let known: [(cloud: String, local: String?)] = state.withLock { state in
             pictures.map { picture in
                 guard case .photos(let cloud, let local, _) = picture.locator else { return ("", nil) }
-                return (cloud, locals[cloud] ?? local)
+                return (cloud, state.locals[cloud] ?? local)
             }
         }
         guard !known.isEmpty else { return [] }
@@ -177,7 +181,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
         for (at, index) in missing.enumerated() {
             guard let local = looked[at], let row = again[at] else { continue }
             found[index] = (local, row)
-            lock.withLock { locals[known[index].cloud] = local }
+            state.withLock { $0.locals[known[index].cloud] = local }
         }
         return found
     }
@@ -240,16 +244,16 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     private func changed(_ changedLocals: [String]) {
         let everything = changedLocals.contains("*")
-        let told: [(@Sendable (PictureProviderEvent) -> Void, Set<String>)] = lock.withLock {
+        let told: [(@Sendable (PictureProviderEvent) -> Void, Set<String>)] = state.withLock { state in
             if !everything {
                 let now = Date()
-                for local in changedLocals { recent[local] = now }
-                if recent.count > Self.recentLimit {
-                    recent = recent.filter { now.timeIntervalSince($0.value) < Self.recentFor }
-                    if recent.count > Self.recentLimit { recent = Dictionary(uniqueKeysWithValues: recent.sorted { $0.value > $1.value }.prefix(Self.recentLimit).map { ($0.key, $0.value) }) }
+                for local in changedLocals { state.recent[local] = now }
+                if state.recent.count > Self.recentLimit {
+                    state.recent = state.recent.filter { now.timeIntervalSince($0.value) < Self.recentFor }
+                    if state.recent.count > Self.recentLimit { state.recent = Dictionary(uniqueKeysWithValues: state.recent.sorted { $0.value > $1.value }.prefix(Self.recentLimit).map { ($0.key, $0.value) }) }
                 }
             }
-            return watchers.values.map { watcher in
+            return state.watchers.values.map { watcher in
                 (watcher.report, everything ? Set(watcher.all.map(\.id)) : changedLocals.reduce(into: []) { $0.formUnion(watcher.ids[$1] ?? []) })
             }
         }
@@ -258,11 +262,11 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     func watch(_ pictures: [PictureReference], report: @escaping @Sendable (PictureProviderEvent) -> Void) -> PictureWatch {
         let id = UUID()
-        lock.withLock { watchers[id] = Watcher(ids: [:], all: pictures, report: report, search: nil) }
+        state.withLock { $0.watchers[id] = Watcher(ids: [:], all: pictures, report: report, search: nil) }
         find(id)
         return PictureWatch { [weak self] in
             guard let self else { return }
-            lock.withLock { self.watchers.removeValue(forKey: id) }?.search?.cancel()
+            state.withLock { $0.watchers.removeValue(forKey: id) }?.search?.cancel()
             track()
         }
     }
@@ -270,7 +274,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     /// Finds a watcher's pictures in the library and tracks them, then looks now and then for those that are not there.
     private func find(_ id: UUID) {
         let search = Task { [weak self, recheck] in
-            guard var absent = self?.lock.withLock({ self?.watchers[id]?.all }) else { return }
+            guard var absent = self?.state.withLock({ $0.watchers[id]?.all }) else { return }
             var first = true
             while !Task.isCancelled {
                 guard let self else { return }
@@ -278,18 +282,18 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
                 let found = status == .ready ? (try? await resolve(absent)) ?? [] : []
                 let here = zip(absent, found).compactMap { picture, found in found.local.map { (picture.id, $0) } }
                 if Task.isCancelled { return }
-                let told: Set<String> = lock.withLock {
-                    guard self.watchers[id] != nil else { return [] }
+                let told: Set<String> = state.withLock { state in
+                    guard state.watchers[id] != nil else { return [] }
                     var told: Set<String> = []
                     for (picture, local) in here {
-                        self.watchers[id]!.ids[local, default: []].insert(picture)
+                        state.watchers[id]!.ids[local, default: []].insert(picture)
                         // Found only now, or changed before this book watched it.
-                        if !first || self.recent[local].map({ Date().timeIntervalSince($0) < Self.recentFor }) == true { told.insert(picture) }
+                        if !first || state.recent[local].map({ Date().timeIntervalSince($0) < Self.recentFor }) == true { told.insert(picture) }
                     }
                     return told
                 }
                 if !here.isEmpty { track() }
-                if !told.isEmpty { self.lock.withLock { self.watchers[id]?.report }?(.changed(told)) }
+                if !told.isEmpty { self.state.withLock { $0.watchers[id]?.report }?(.changed(told)) }
                 let ids = Set(here.map(\.0))
                 absent.removeAll { ids.contains($0.id) }
                 if absent.isEmpty { return }
@@ -297,16 +301,16 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
                 try? await Task.sleep(for: recheck)
             }
         }
-        lock.withLock { () -> Task<Void, Never>? in
-            guard watchers[id] != nil else { return search }
-            defer { watchers[id]!.search = search }
-            return watchers[id]!.search
+        state.withLock { state -> Task<Void, Never>? in
+            guard state.watchers[id] != nil else { return search }
+            defer { state.watchers[id]!.search = search }
+            return state.watchers[id]!.search
         }?.cancel()
     }
 
     /// PhotoKit reports changes of one set of photos for the whole app.
     private func track() {
         // Under the lock, so that a later set is never replaced by an earlier one; `track` only queues.
-        lock.withLock { library.track(Set(watchers.values.flatMap(\.ids.keys)).sorted()) }
+        state.withLock { library.track(Set($0.watchers.values.flatMap(\.ids.keys)).sorted()) }
     }
 }

@@ -6,7 +6,7 @@ import ImageFlowBookCore
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A contact sheet of photos, uncropped, with their IDs and capture times: desktop/photo-sheet.ts. It is drawn from the photos' files or previews, not from a page of the book.
+/// A contact sheet of photos, uncropped, with their IDs and capture times. It is drawn from the photos' files or previews, not from a page of the book.
 /// A photo without either is an empty cell that says why.
 struct PhotoSheet {
     struct Photo {

@@ -3,6 +3,7 @@ import Foundation
 @testable import ImageFlowBook
 import ImageFlowBookCore
 @testable import ImageFlowBookRules
+import ImageFlowConcurrency
 
 /// The document core as the rules of a book on disk: an edit, Undo and Redo, and what the store asks the rules for.
 final class SwiftBookRulesTests: XCTestCase {
@@ -127,7 +128,7 @@ final class SwiftBookRulesTests: XCTestCase {
     /// New spreads are named in the reply, for the page to select. They and another format go back and come again.
     /// The caller gives up while the rules are in the middle of a batch: they stop before the next operation, nothing of the batch is in the book, and whoever comes next has them.
     func testAnEditThatIsGivenUpEndsBetweenItsOperationsAndLeavesNothing() async throws {
-        let begun = RulesCall<Void>(), goOn = DispatchSemaphore(value: 0), drawn = Counter()
+        let begun = FirstAnswer<Void>(), goOn = DispatchSemaphore(value: 0), drawn = Counter()
         // Each new spread draws an id. The first is held there, and with it the actor.
         let rules = SwiftBookRules(template: try writeBook(), random: RandomBytes { count in
             if drawn.next() == 1 {
@@ -146,7 +147,9 @@ final class SwiftBookRulesTests: XCTestCase {
         batch.cancel()
         do { _ = try await batch.value; XCTFail("committed") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         // Both wait for the actor. One is given up there, and does nothing when its turn comes.
-        let unwanted = Task { try await rules.apply(BookEdit(.operations(Self.operations(insert))), to: start, context: RulesContext()) }
+        // Made outside the task: Swift 6.3, which the hosted Macs have, cannot check the task if the edit is made in it.
+        let one = try BookEdit(.operations(Self.operations(insert)))
+        let unwanted = Task { try await rules.apply(one, to: start, context: RulesContext()) }
         let next = edit(count)
         unwanted.cancel()
         goOn.signal()

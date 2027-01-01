@@ -38,6 +38,7 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
             stream.onTermination = { _ in NotificationCenter.default.removeObserver(observer.token) }
         }
     }
+    /// `@unchecked`: the token of an observer is no type that Swift knows. It is only handed back to the center that made it, which takes it on any thread.
     private struct Observer: @unchecked Sendable {
         let token: NSObjectProtocol
         init(_ token: NSObjectProtocol) { self.token = token }

@@ -21,11 +21,13 @@ import CoreServices
 /// comparing (`BookSession.look`), so a missed or doubled event does no harm, and the session's own saves show nothing.
 ///
 /// FSEvents rather than a file presenter: a presenter hears reliably only of programs that use file coordination, which git, editors, agents and most sync clients do not.
+///
+/// `@unchecked`: an `FSEventStreamRef` is a bare pointer. It is set here once, and freed when nobody has this any more.
 final class BookWatcher: @unchecked Sendable {
     let folder: URL
     private let changed: @Sendable () -> Void
     private let queue = DispatchQueue(label: "ImageFlow.BookWatcher")
-    private var stream: FSEventStreamRef?
+    private let stream: FSEventStreamRef?
 
     init(_ folder: URL, latency: TimeInterval = 0.2, changed: @escaping @Sendable () -> Void) {
         self.folder = folder

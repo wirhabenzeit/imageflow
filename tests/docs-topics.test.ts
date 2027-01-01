@@ -4,7 +4,6 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 // @ts-expect-error The docs generator is a plain ES module script without declarations.
 import { docsOutputs, readTopics, skillFolder } from '../scripts/docs-topics.mjs';
-import { docTopics } from '../src/doc-topics';
 
 type Topic = { id: string; title: string; summary: string; text: string };
 
@@ -20,9 +19,8 @@ test('generated API page, skill references and skill examples match the topic fi
   }
 });
 
-test('the MCP topic list is the docs manifest, and every topic links only to topics and examples that exist', async () => {
+test('every topic links only to topics and examples that exist', async () => {
   const topics = await readTopics(resolve('.')) as Topic[];
-  assert.deepEqual(docTopics, topics.map(({ id, title, summary }) => ({ id, title, summary })));
   const ids = new Set(topics.map(({ id }) => id));
   const examples = new Set(await readdir(resolve('docs/examples')));
   for (const { id, text } of topics) {
@@ -38,7 +36,7 @@ test('the MCP topic list is the docs manifest, and every topic links only to top
 test('the skill maps every topic and example to its reference file', async () => {
   const skill = await readFile(resolve(skillFolder, 'SKILL.md'), 'utf8');
   assert.match(skill, /^---\nname: imageflow-templates\ndescription: .{20,1024}\n---\n/);
-  for (const { id } of docTopics) assert.ok(skill.includes('(references/' + id + '.md)'), 'SKILL.md does not link ' + id);
+  for (const { id } of await readTopics(resolve('.')) as Topic[]) assert.ok(skill.includes('(references/' + id + '.md)'), 'SKILL.md does not link ' + id);
   for (const name of await readdir(resolve('docs/examples'))) assert.ok(skill.includes('(examples/' + name + ')'), 'SKILL.md does not link ' + name);
   for (const [, target] of skill.matchAll(/\]\(((?:references|examples)\/[^)]+)\)/g)) {
     await assert.doesNotReject(readFile(resolve(skillFolder, target)), target);

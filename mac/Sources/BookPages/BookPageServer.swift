@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ImageFlowPictures
+import Synchronization
 
 /// Where the pages of the app are. Nothing listens at these addresses and nothing resolves them: the browser asks the app for them.
 public struct PageOrigins: Equatable, Sendable {
@@ -35,7 +36,7 @@ public struct PageOrigins: Equatable, Sendable {
 
 /// Answers every request of the pages that show books: the built app, a book's data, its photos and its template, and the drawn pictures they keep. Nothing listens
 /// on a port: the browser asks the app for `https://render/…` (`PageOrigins`), and the app asks here. The addresses are those of the render server in desktop/project.ts.
-public final class BookPageServer: @unchecked Sendable {
+public final class BookPageServer: Sendable {
     public struct Answer: Sendable {
         /// The bytes, or the file that holds them.
         public enum Body: Equatable, Sendable { case data(Data), file(URL) }
@@ -58,11 +59,13 @@ public final class BookPageServer: @unchecked Sendable {
     /// Of the books that are drawn apart (`PageBook.isApart`), which another engine may load than the one that shows the book.
     public let apart: PageOrigins
     private let files: PagePictureFiles?, store: PageStore, patience: Duration
-    private let lock = NSLock()
-    /// The newest last.
-    private var books: [PageBook] = []
-    /// The ids of books that were passed over, with that of the one made instead.
-    private var passed: [String: String] = [:]
+    private struct State {
+        /// The newest last.
+        var books: [PageBook] = []
+        /// The ids of books that were passed over, with that of the one made instead.
+        var passed: [String: String] = [:]
+    }
+    private let state = Mutex(State())
 
     /// `app`: the folder of the built editor app. `files`: nil where the app could not set up its libraries.
     /// `patience`: how long a page waits for a book that is still being made: the editor shows a change before that.
@@ -73,37 +76,37 @@ public final class BookPageServer: @unchecked Sendable {
     /// From now on there are pages of this book. Called before anybody is told of its id.
     /// `passed`: the ids of older ones that came so quickly after one another that nobody made them. Their pages show this one.
     public func add(_ book: PageBook, alsoFor older: [String] = []) {
-        lock.withLock {
-            books.append(book)
-            for id in older where id != book.id { passed[id] = book.id }
+        state.withLock { state in
+            state.books.append(book)
+            for id in older where id != book.id { state.passed[id] = book.id }
             // Those for one page stay until it is done.
-            let others = books.filter { !$0.isApart && $0.scope == book.scope }
+            let others = state.books.filter { !$0.isApart && $0.scope == book.scope }
             if others.count > Self.most {
                 let old = others[0].id
-                books.removeAll { $0.id == old }
-                passed = passed.filter { $0.value != old }
+                state.books.removeAll { $0.id == old }
+                state.passed = state.passed.filter { $0.value != old }
             }
         }
     }
     /// An export or a check is done.
-    public func remove(_ id: String) { lock.withLock { books.removeAll { $0.id == id } } }
+    public func remove(_ id: String) { state.withLock { state in state.books.removeAll { $0.id == id } } }
     /// The book is closed.
     public func close(scope: String) {
-        lock.withLock {
-            books.removeAll { $0.scope == scope }
-            let left = Set(books.map(\.id))
-            passed = passed.filter { left.contains($0.value) }
+        state.withLock { state in
+            state.books.removeAll { $0.scope == scope }
+            let left = Set(state.books.map(\.id))
+            state.passed = state.passed.filter { left.contains($0.value) }
         }
         store.release(scope)
     }
     public func book(_ id: String) -> PageBook? {
-        lock.withLock {
-            let made = books.last { $0.id == id }
-            return made ?? passed[id].flatMap { other in books.last { $0.id == other } }
+        state.withLock { state in
+            let made = state.books.last { $0.id == id }
+            return made ?? state.passed[id].flatMap { other in state.books.last { $0.id == other } }
         }
     }
     /// The one the editor shows.
-    func newest(of scope: String) -> PageBook? { lock.withLock { books.last { $0.scope == scope && !$0.isApart } } }
+    func newest(of scope: String) -> PageBook? { state.withLock { state in state.books.last { $0.scope == scope && !$0.isApart } } }
     /// What `find` finds, now or in a moment.
     func waiting(for find: () -> PageBook?) async -> PageBook? {
         let end = ContinuousClock.now + patience
@@ -158,7 +161,7 @@ public final class BookPageServer: @unchecked Sendable {
     }
     /// `owner`: the hash of a template, or the id of a book whose template has none.
     private func template(_ owner: String, _ encoded: String) -> Answer {
-        let template: PageTemplate? = lock.withLock { books.last { $0.template.hash == owner || $0.id == owner }?.template }
+        let template: PageTemplate? = state.withLock { state in state.books.last { $0.template.hash == owner || $0.id == owner }?.template }
         // A name in the bundle, never a path on the disk.
         guard let name = encoded.removingPercentEncoding, let bytes = template?.bundle.files[name] else { return Self.nothing(404) }
         return Self.answer(bytes, Self.type(of: name), template?.hash == owner ? ["cache-control": "max-age=31536000, immutable"] : [:])
@@ -188,8 +191,8 @@ public final class BookPageServer: @unchecked Sendable {
         guard key.count == 64, Self.isLowerHex(key),
               let asked = Asked(parts[5...]) else { return Self.nothing(404) }
         let scopeString = String(scope), keyString = String(key)
-        let source: PictureSource? = lock.withLock {
-            for book in books.reversed() where book.scope == scopeString { if let source = book.pictures[asked.id], source.key == keyString { return source } }
+        let source: PictureSource? = state.withLock { state in
+            for book in state.books.reversed() where book.scope == scopeString { if let source = book.pictures[asked.id], source.key == keyString { return source } }
             return nil
         }
         guard let source else { return Self.nothing(404) }

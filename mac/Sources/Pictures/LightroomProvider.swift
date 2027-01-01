@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Lightroom Classic where it cannot run, as on an iPad. The photos that a book has from it are out of reach, as they are on a Mac without it: their previews are
 /// shown, and nothing is asked of anybody.
@@ -30,7 +31,7 @@ final class AbsentLightroom: PictureProvider {
 /// - Previews are the thumbnails Lightroom keeps, and rendered where it keeps none. A photo being edited in Develop has
 ///   none: with an older picture it is `deferred`, and the plugin reports it once the user is in Library.
 /// - Everything the plugin sends is checked before it is used: it is another process.
-final class LightroomProvider: PictureProvider, @unchecked Sendable {
+final class LightroomProvider: PictureProvider {
     let kind = PictureProviderKind.lightroom
 
     static let colors = AbsentLightroom.colors
@@ -48,23 +49,26 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
 
     let listener: LightroomListener
     private let places: PlaceZones?
-    private let lock = NSLock()
-    // The develop hash last read of each photo, by catalog and UUID: a photo whose preview the book lacks is observed with
-    // every load, and the plugin reads a hash once per revision.
-    private var hashes: [String: PictureRevisions] = [:]
-    private var watchers: [UUID: Watcher] = [:]
-    private var subscription: PictureWatch?
+    private struct State {
+        /// The develop hash last read of each photo, by catalog and UUID: a photo whose preview the book lacks is observed with
+        /// every load, and the plugin reads a hash once per revision.
+        var hashes: [String: PictureRevisions] = [:]
+        var watchers: [UUID: Watcher] = [:]
+        var subscription: PictureWatch?
+    }
+    private let state = Mutex(State())
 
     init(listener: LightroomListener, places: PlaceZones? = nil) {
         self.listener = listener
         self.places = places
-        subscription = listener.subscribe { [weak self] event in
+        let subscription = listener.subscribe { [weak self] event in
             switch event {
             case .connection: self?.connectionChanged()
             case .changed(let uuids): self?.changed(uuids)
             case .sent: break
             }
         }
+        state.withLock { $0.subscription = subscription }
     }
 
     // MARK: Status
@@ -105,11 +109,11 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
         let open = results.indices.filter { results[$0] == nil }
         for start in stride(from: 0, to: open.count, by: Self.rowsPerJob) {
             let chunk = open[start..<min(open.count, start + Self.rowsPerJob)]
-            let known: [Int: PictureRevisions] = lock.withLock {
+            let known: [Int: PictureRevisions] = state.withLock { state in
                 chunk.reduce(into: [:]) { known, index in
                     let place = Self.place(pictures[index])
                     // Without a stored hash there is nothing to compare: the plugin then reads it.
-                    known[index] = pictures[index].known.flatMap { $0.contentRevision == nil ? nil : $0 } ?? hashes[place.catalog + ":" + place.uuid]
+                    known[index] = pictures[index].known.flatMap { $0.contentRevision == nil ? nil : $0 } ?? state.hashes[place.catalog + ":" + place.uuid]
                 }
             }
             do {
@@ -123,7 +127,7 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
                     let place = Self.place(pictures[index])
                     guard let row = rows[place.uuid] else { results[index] = .failure(Self.gone); continue }
                     let revisions = PictureRevisions(revision: row.revision, contentRevision: row.develop ?? (known[index]?.revision == row.revision ? known[index]?.contentRevision : nil))
-                    if revisions.contentRevision != nil { lock.withLock { hashes[place.catalog + ":" + place.uuid] = revisions } }
+                    if revisions.contentRevision != nil { state.withLock { $0.hashes[place.catalog + ":" + place.uuid] = revisions } }
                     let placed = places?.placed(row.facts) ?? (facts: row.facts, isUnknown: false)
                     if placed.isUnknown { unplaced.append((pictures[index].id, row.facts)) }
                     results[index] = .success(PictureObserved(revisions: revisions, facts: placed.facts))
@@ -141,7 +145,7 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
     }
 
     private func placed(_ ids: Set<String>) {
-        for watcher in lock.withLock({ Array(watchers.values) }) {
+        for watcher in state.withLock({ Array($0.watchers.values) }) {
             let own = ids.intersection(watcher.all)
             if !own.isEmpty { watcher.report(.changed(own)) }
         }
@@ -356,7 +360,7 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
     // MARK: Changes
 
     private func changed(_ uuids: [String]) {
-        for watcher in lock.withLock({ Array(watchers.values) }) {
+        for watcher in state.withLock({ Array($0.watchers.values) }) {
             let ids = uuids.reduce(into: Set<String>()) { $0.formUnion(watcher.ids[$1.lowercased()] ?? []) }
             if !ids.isEmpty { watcher.report(.changed(ids)) }
         }
@@ -366,17 +370,17 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
     // plugin is there again by now: what was asked in between has failed.
     private func connectionChanged() {
         let now = status
-        for watcher in lock.withLock({ Array(watchers.values) }) { watcher.report(.status(now)); watcher.report(.changed(watcher.all)) }
+        for watcher in state.withLock({ Array($0.watchers.values) }) { watcher.report(.status(now)); watcher.report(.changed(watcher.all)) }
     }
 
     func watch(_ pictures: [PictureReference], report: @escaping @Sendable (PictureProviderEvent) -> Void) -> PictureWatch {
         let id = UUID()
         let ids = pictures.reduce(into: [String: Set<String>]()) { $0[Self.place($1).uuid, default: []].insert($1.id) }
-        lock.withLock { watchers[id] = Watcher(ids: ids, all: Set(pictures.map(\.id)), report: report) }
+        state.withLock { $0.watchers[id] = Watcher(ids: ids, all: Set(pictures.map(\.id)), report: report) }
         listener.track(Array(Set(pictures.map(Self.uuid))), for: id)
         return PictureWatch { [weak self] in
             guard let self else { return }
-            lock.withLock { _ = self.watchers.removeValue(forKey: id) }
+            state.withLock { _ = $0.watchers.removeValue(forKey: id) }
             listener.track([], for: id)
         }
     }

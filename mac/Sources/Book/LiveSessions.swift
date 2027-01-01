@@ -1,21 +1,21 @@
 import Foundation
+import Synchronization
 
 /// The sessions of this process that hold a book for editing, also those that nobody else holds any more: such a session keeps itself
 /// while something is unsaved (`BookSession.keeper`), and its book locked.
-final class LiveSessions: @unchecked Sendable {
+final class LiveSessions: Sendable {
     static let shared = LiveSessions()
     private struct Entry { weak var session: BookSession? }
-    private let lock = NSLock()
-    private var entries: [ObjectIdentifier: Entry] = [:]
+    private let entries = Mutex<[ObjectIdentifier: Entry]>([:])
 
     func add(_ session: BookSession) {
-        lock.withLock {
+        entries.withLock { entries in
             entries = entries.filter { $0.value.session != nil }
             entries[ObjectIdentifier(session)] = Entry(session: session)
         }
     }
-    func remove(_ session: BookSession) { lock.withLock { entries[ObjectIdentifier(session)] = nil } }
-    var all: [BookSession] { lock.withLock { entries.values.compactMap(\.session) } }
+    func remove(_ session: BookSession) { entries.withLock { $0[ObjectIdentifier(session)] = nil } }
+    var all: [BookSession] { entries.withLock { $0.values.compactMap(\.session) } }
 }
 
 extension BookSession {

@@ -1,8 +1,10 @@
 import Foundation
+import ImageFlowConcurrency
+import Synchronization
 
 /// The libraries whose pictures are no files, one set for all books of the app: Apple Photos, the connection to Lightroom Classic, and the store of
 /// previews. This is the module's front: `open` gives each open book its own pictures.
-public final class PictureLibraries: @unchecked Sendable {
+public final class PictureLibraries: Sendable {
     public struct Options: Sendable {
         /// The app's data folder (`~/Library/Application Support/ImageFlow`): the Electron app and the plugin find the previews and the bridge file there.
         public var userData: URL
@@ -29,9 +31,12 @@ public final class PictureLibraries: @unchecked Sendable {
     private let lightroom: LightroomProvider
     private let staging: URL
     /// Tests do not wait as long.
-    var filePace = BookFileSources.Pace()
-    private let lock = NSLock()
-    private var books: [ObjectIdentifier: WeakBook] = [:]
+    var filePace: BookFileSources.Pace {
+        get { pace.withLock { $0 } }
+        set { pace.withLock { $0 = newValue } }
+    }
+    private let pace = Mutex(BookFileSources.Pace())
+    private let books = Mutex<[ObjectIdentifier: WeakBook]>([:])
     private struct WeakBook { weak var book: OpenBookPictures? }
 
     /// Fails only where the folder of the previews cannot be made.
@@ -141,7 +146,7 @@ public final class PictureLibraries: @unchecked Sendable {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
         let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
         let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions, originals)
-        lock.withLock {
+        books.withLock { books in
             books = books.filter { $0.value.book != nil }
             books[ObjectIdentifier(book)] = WeakBook(book: book)
         }
@@ -152,7 +157,7 @@ public final class PictureLibraries: @unchecked Sendable {
     /// again in a moment, go by their last use alone.
     public func prune(maximumBytes: Int? = nil) {
         store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
-            let open: [OpenBookPictures] = lock.withLock { books.values.compactMap(\.book) }
+            let open: [OpenBookPictures] = books.withLock { $0.values.compactMap(\.book) }
             return open.contains { $0.shows(digest) }
         }
         renditions.prune()
@@ -161,21 +166,33 @@ public final class PictureLibraries: @unchecked Sendable {
 }
 
 /// The facts of an open book: read at its opening, and handed on as they come.
-final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var facts: [String: PictureFact]
-    private var digests: [String: Int] = [:]
-    private var due: [String: PictureFact?] = [:]
-    /// Those of pictures that have left the book, as Undo may bring them back.
-    private var gone: [String: PictureFact] = [:]
-    private var writing: Task<Void, Never>?, handing: Task<Void, Never>?
+final class PictureFactJournal: PictureFactStore {
+    private struct State {
+        var facts: [String: PictureFact]
+        var digests: [String: Int] = [:]
+        var due: [String: PictureFact?] = [:]
+        /// Those of pictures that have left the book, as Undo may bring them back.
+        var gone: [String: PictureFact] = [:]
+        var writing: Task<Void, Never>?
+        /// One batch after the other: of two facts about a picture the later one counts.
+        var handing = OneByOne()
+
+        mutating func keep(_ fact: PictureFact?, _ id: String) {
+            if let old = facts[id]?.digest { digests[old] = digests[old].flatMap { $0 > 1 ? $0 - 1 : nil } }
+            if let new = fact?.digest { digests[new, default: 0] += 1 }
+            facts[id] = fact
+        }
+    }
+    private let state: Mutex<State>
     private let hand: @Sendable ([String: Data?]) async -> Void
     private let pause: Duration
 
     /// `pause`: many come one after the other, and each time a whole file is written.
     init(_ facts: [String: PictureFact], pause: Duration = .milliseconds(500), record: @escaping @Sendable ([String: Data?]) async -> Void) {
-        (self.facts, self.pause, hand) = (facts, pause, record)
+        (self.pause, hand) = (pause, record)
+        var digests: [String: Int] = [:]
         for fact in facts.values { digests[fact.digest, default: 0] += 1 }
+        state = Mutex(State(facts: facts, digests: digests))
     }
 
     /// The entries of an `assets-meta.json`; none of a file that is damaged or a newer version's.
@@ -184,70 +201,58 @@ final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
         return (json["assets"]?.object ?? [:]).compactMapValues(PictureFact.init(json:))
     }
 
-    func fact(_ id: String) -> PictureFact? { lock.withLock { facts[id] } }
-    func has(_ digest: String) -> Bool { lock.withLock { digests[digest] != nil } }
+    func fact(_ id: String) -> PictureFact? { state.withLock { $0.facts[id] } }
+    func has(_ digest: String) -> Bool { state.withLock { $0.digests[digest] != nil } }
 
     func record(_ fact: PictureFact, for id: String) {
-        lock.withLock {
-            keep(fact, id)
-            note(fact, id)
+        state.withLock { state in
+            state.keep(fact, id)
+            note(fact, id, in: &state)
         }
     }
     /// The book has these pictures now. What was known of the others leaves its file (`prune` in desktop/asset-facts.ts), and is back there with the picture.
     func keep(only ids: Set<String>) {
-        lock.withLock {
-            for (id, fact) in facts where !ids.contains(id) {
-                gone[id] = fact
-                keep(nil, id)
-                note(nil, id)
+        state.withLock { state in
+            for (id, fact) in state.facts where !ids.contains(id) {
+                state.gone[id] = fact
+                state.keep(nil, id)
+                note(nil, id, in: &state)
             }
-            for (id, fact) in gone where ids.contains(id) {
-                gone[id] = nil
-                keep(fact, id)
-                note(fact, id)
+            for (id, fact) in state.gone where ids.contains(id) {
+                state.gone[id] = nil
+                state.keep(fact, id)
+                note(fact, id, in: &state)
             }
         }
     }
     /// The book's file has these now, which came from elsewhere, and they count from here on. What was learned here and is not in the file yet stays. Says which are others.
     func take(_ recorded: [String: PictureFact]) -> Set<String> {
-        lock.withLock {
-            let others = recorded.filter { due[$0.key] == nil && facts[$0.key] != $0.value }
+        state.withLock { state in
+            let others = recorded.filter { state.due[$0.key] == nil && state.facts[$0.key] != $0.value }
             for (id, fact) in others {
-                gone[id] = nil
-                keep(fact, id)
+                state.gone[id] = nil
+                state.keep(fact, id)
             }
             return Set(others.keys)
         }
     }
-    private func note(_ fact: PictureFact?, _ id: String) {
-        due[id] = .some(fact)
-        guard writing == nil else { return }
-        writing = Task { [weak self, pause] in
+    private func note(_ fact: PictureFact?, _ id: String, in state: inout State) {
+        state.due[id] = .some(fact)
+        guard state.writing == nil else { return }
+        state.writing = Task { [weak self, pause] in
             try? await Task.sleep(for: pause)
             await self?.handOver()
         }
     }
     /// Its picture is another one now.
-    func forget(_ id: String) { lock.withLock { keep(nil, id); due[id] = nil; gone[id] = nil } }
+    func forget(_ id: String) { state.withLock { $0.keep(nil, id); $0.due[id] = nil; $0.gone[id] = nil } }
 
-    private func keep(_ fact: PictureFact?, _ id: String) {
-        if let old = facts[id]?.digest { digests[old] = digests[old].flatMap { $0 > 1 ? $0 - 1 : nil } }
-        if let new = fact?.digest { digests[new, default: 0] += 1 }
-        facts[id] = fact
-    }
-
-    /// One batch after the other: of two facts about a picture the later one counts.
     private func handOver() async {
-        await lock.withLock { () -> Task<Void, Never> in
+        await state.withLock { [hand] state in
             var batch: [String: Data?] = [:]
-            for (id, fact) in due { if let fact { if let json = try? fact.json.data() { batch[id] = .some(json) } } else { batch[id] = .some(nil) } }
-            (due, writing) = ([:], nil)
-            let task = Task { [handing, hand] in
-                await handing?.value
-                if !batch.isEmpty { await hand(batch) }
-            }
-            handing = task
-            return task
+            for (id, fact) in state.due { if let fact { if let json = try? fact.json.data() { batch[id] = .some(json) } } else { batch[id] = .some(nil) } }
+            (state.due, state.writing) = ([:], nil)
+            return state.handing.add(isolation: nil) { [batch] in if !batch.isEmpty { await hand(batch) } }
         }.value
     }
     /// Returns when everything recorded so far has been handed on.

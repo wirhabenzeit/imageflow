@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contactSheetLayout } from '../src/authoring-artwork';
-import { parseMcpArguments } from '../src/mcp-contract';
 import { artworkTarget, parsePreviewRequest, PreviewError } from '../src/preview';
 import { mm, pageSequence, printFormat } from '../src/format';
 
@@ -29,27 +28,16 @@ test('a single page on a contact sheet is drawn at the spreads\u2019 scale and l
   assert.ok(grid.cells.every((cell) => cell.label.y - cell.y - cell.height <= 1), 'every cell fills the height of its row');
 });
 
-test('feedback contracts bound targets and require drafts for aliases everywhere', () => {
-  const project = 'handle', expectedRevision = 'a'.repeat(64);
+test('a request for a preview bounds its target', () => {
   assert.throws(() => parsePreviewRequest({ target: { spreads: Array(13).fill('one') } }));
   assert.throws(() => parsePreviewRequest({ target: { spreads: ['one'] }, maxEdge: 127 }));
   assert.throws(() => parsePreviewRequest({ target: { spread: 'one', box: 'hero', element: 'caption' } }));
   assert.throws(() => parsePreviewRequest({ target: { spread: 'one', box: 'hero', paddingMm: 100 } }));
-  for (const extra of [{ preview: { target: { spreads: ['$new'] } } }, { inspect: { spread: '$new' } }]) {
-    assert.throws(() => parseMcpArguments('check_book', { project, ...extra }), /Batch references/);
-    assert.doesNotThrow(() => parseMcpArguments('check_book', { project, expectedRevision, ...extra,
-      draft: { operations: [{ op: 'insert_spread', definition: 'chapter', ref: 'new' }] } }));
-  }
-  assert.throws(() => parseMcpArguments('inspect_book', { project, view: 'elements' }), /spread/);
-  assert.throws(() => parseMcpArguments('inspect_book', { project, view: 'sources', box: 'hero' }), /elements view/);
-  assert.doesNotThrow(() => parseMcpArguments('check_book', { project, typescript: true,
-    preview: { target: { spread: 'one', element: 'caption' } }, inspect: { spread: 'one', element: 'caption' } }));
 });
 
-test('page previews accept the single-page side through the public MCP contract', () => {
+test('page previews accept the single-page side', () => {
   const preview = { target: { spread: 'cover', side: 'page' } };
   assert.equal((parsePreviewRequest(preview).target as { side: string }).side, 'page');
-  assert.doesNotThrow(() => parseMcpArguments('check_book', { project: 'book', preview }));
   assert.throws(() => parsePreviewRequest({ target: { spread: 'cover', side: 'spread' } }));
 });
 
@@ -70,8 +58,6 @@ test('detail previews and element inspection accept explicit facing pages withou
   for (const page of ['left', 'right'] as const) {
     for (const owner of [{ box: 'hero' }, { element: 'map' }]) {
       const preview = { target: { spread: 'one', page, ...owner } };
-      assert.doesNotThrow(() => parseMcpArguments('check_book', { project: 'book', preview, inspect: { spread: 'one', page, ...owner } }));
-      assert.doesNotThrow(() => parseMcpArguments('inspect_book', { project: 'book', view: 'elements', spread: 'one', page, ...owner }));
       const format = printFormat({ label: 'Facing', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
         ends: 'inside-covers', pageCount: { min: 2, max: 20, step: 2 } });
       assert.equal(artworkTarget([{ id: 'one' }], pageSequence(['spread'], format), parsePreviewRequest(preview).target as typeof preview.target).side, page);

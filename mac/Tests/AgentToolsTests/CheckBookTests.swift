@@ -4,6 +4,7 @@ import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 import XCTest
 
@@ -34,7 +35,7 @@ final class CheckBookTests: AgentToolsTestCase {
         var all = try XCTUnwrap(Value(JSONParser.parse(Data(arguments.utf8))).record)
         all.set("project", .text(ExactString(book.handle)))
         // As it arrives: the contract looks at it first.
-        guard case .checkBook(let asked) = try AgentContract(resources: Self.sources.appendingPathComponent("mac/Sources/Agents/Resources")).call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
+        guard case .checkBook(let asked) = try AgentContract().call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
         return try await book.call { try await $0.check(asked, by: Self.caller) }
     }
 
@@ -68,7 +69,7 @@ final class CheckBookTests: AgentToolsTestCase {
     private func asked(_ book: Open, _ work: @escaping @Sendable (AgentBook) async throws -> Void) -> Task<Void, Error> { Task { [agent = book.agent] in try await work(agent) } }
 
     func testACheckThatIsGivenUpInTheLineLeavesAtOnceAndTheOthersKeepTheirPlaces() async throws {
-        let page = Self.page(), book = try await open(page), begun = RulesCall<Void>(), goOn = RulesCall<Void>()
+        let page = Self.page(), book = try await open(page), begun = FirstAnswer<Void>(), goOn = FirstAnswer<Void>()
         page.meanwhile = {
             begun.end(.success(()))
             try? await goOn.answer()
@@ -97,7 +98,7 @@ final class CheckBookTests: AgentToolsTestCase {
     func testGivingUpAsTheTurnComesLosesNoTurn() async throws {
         let page = Self.page(), book = try await open(page), check = CheckBookArguments(project: book.handle)
         for round in 0..<30 {
-            let begun = RulesCall<Void>(), goOn = RulesCall<Void>()
+            let begun = FirstAnswer<Void>(), goOn = FirstAnswer<Void>()
             page.meanwhile = {
                 begun.end(.success(()))
                 try? await goOn.answer()

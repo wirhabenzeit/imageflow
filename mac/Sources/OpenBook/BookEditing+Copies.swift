@@ -2,25 +2,28 @@ import Foundation
 import ImageFlowBook
 import ImageFlowEditing
 import ImageFlowPictures
+import Synchronization
 
 /// One run of Copy into Book, which the user may end.
-public final class CopyTurn: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false, gathering: Task<BookCopies, Never>?
-    public var isCancelled: Bool { lock.withLock { cancelled } }
+public final class CopyTurn: Sendable {
+    private struct State {
+        var cancelled = false, gathering: Task<BookCopies, Never>?
+    }
+    private let state = Mutex(State())
+    public var isCancelled: Bool { state.withLock { $0.cancelled } }
     /// Finds the originals and has the libraries make theirs. A turn that is cancelled returns soon, with what there is.
     func gather(_ body: @escaping @Sendable () async -> BookCopies) async -> BookCopies {
         let task = Task(operation: body)
-        lock.withLock {
-            gathering = task
-            if cancelled { task.cancel() }
+        state.withLock { state in
+            state.gathering = task
+            if state.cancelled { task.cancel() }
         }
         return await task.value
     }
     public func cancel() {
-        lock.withLock {
-            cancelled = true
-            gathering?.cancel()
+        state.withLock { state in
+            state.cancelled = true
+            state.gathering?.cancel()
         }
     }
 }

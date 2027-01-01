@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 
 /// The document core as the rules of an open book: it stands between the store, which keeps a book as bytes, and the core,
 /// which keeps it as a `LiveBook`. The `LiveBook` of a state is with its snapshot (`BookSnapshot.held`). What it is read by, the declarations of the template, is here.
@@ -52,18 +53,10 @@ public actor SwiftBookRules: BookRules {
     }
     private func prepare(for book: BookSnapshot) async throws {
         guard let reading = read(for: book) else { return }
-        // Whichever is first; the end without a value is that of the asking task.
-        let (ends, end) = AsyncStream<Result<Void, Error>>.makeStream()
-        Task { end.yield(await reading.result) }
-        let limit = DispatchWorkItem { end.yield(.failure(TemplateDeclarationsError.late)) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit)
-        defer { limit.cancel() }
-        for await result in ends {
-            // Also after an error of the source `use` may have given them.
-            if case .failure(let error) = result, declared == nil { throw TemplateDeclarationsError.reading(error) }
-            return
-        }
-        throw CancellationError()
+        let result: Result<Void, any Error>
+        do { result = try await FirstAnswer.answer(within: .seconds(patience)) { await reading.result } } catch is NoAnswer { result = .failure(TemplateDeclarationsError.late) }
+        // Also after an error of the source `use` may have given them.
+        if case .failure(let error) = result, declared == nil { throw TemplateDeclarationsError.reading(error) }
     }
 
     /// For what a caller may give up: not begun for one who has, also while it waited for the declarations.
@@ -103,7 +96,7 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
-    // The session gives a call up when its caller does or the book closes, and cancels it (`RulesCall`). A call that waited for the actor meanwhile ends before it does anything, and a batch between
+    // The session gives a call up when its caller does or the book closes, and cancels it (`FirstAnswer`). A call that waited for the actor meanwhile ends before it does anything, and a batch between
     // two of its operations. Nothing is left of either.
 
     public nonisolated var stagedStates: (any StagedStateReader)? { StagedSnapshots() }

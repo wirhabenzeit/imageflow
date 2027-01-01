@@ -1,5 +1,7 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
+import Synchronization
 
 /// A version of the book as a sync has it, and the rules by which versions are compared. The store holds files as bytes and digests; what is in a
 /// manifest, and what a state revision counts, is the document core's (`SyncedSnapshot` in `ImageFlowEditing`).
@@ -93,7 +95,7 @@ public enum SyncTaken: Sendable {
 }
 
 /// Something the user has begun and not entered yet: a text that is open, a crop, a field of a panel. `BookSession.beginEdit` makes it.
-public final class OpenEdit: @unchecked Sendable {
+public final class OpenEdit: Sendable {
     private let edits: OpenEdits
     private let id: UUID
     init(_ edits: OpenEdits) throws { (self.edits, id) = (edits, try edits.begin()) }
@@ -103,72 +105,70 @@ public final class OpenEdit: @unchecked Sendable {
 }
 
 /// Those there are, from any thread.
-final class OpenEdits: @unchecked Sendable {
-    private let lock = NSLock()
-    private var open: Set<UUID> = []
-    private var waiting: [RulesCall<Void>] = []
-    /// While a synced version is being put in place none can be begun, and this is what is said: `syncing`, or why it cannot be finished yet.
-    private var held: BookError?
+final class OpenEdits: Sendable {
+    private struct State {
+        var open: Set<UUID> = []
+        var waiting: [FirstAnswer<Void>] = []
+        /// While a synced version is being put in place none can be begun, and this is what is said: `syncing`, or why it cannot be finished yet.
+        var held: BookError?
+        var whenLetGo: (@Sendable () -> Void)?
+    }
+    private let state = Mutex(State())
     /// Tests look here at what there is when the first can be begun again.
-    var whenLetGo: (@Sendable () -> Void)?
-    var isEmpty: Bool { lock.withLock { open.isEmpty } }
+    var whenLetGo: (@Sendable () -> Void)? {
+        get { state.withLock { $0.whenLetGo } }
+        set { state.withLock { $0.whenLetGo = newValue } }
+    }
+    var isEmpty: Bool { state.withLock { $0.open.isEmpty } }
 
     fileprivate func begin() throws -> UUID {
         let id = UUID()
-        try lock.withLock {
-            if let held { throw held }
-            open.insert(id)
+        try state.withLock {
+            if let held = $0.held { throw held }
+            $0.open.insert(id)
         }
         return id
     }
     /// Lets none begin from here on, unless one is open. The look and the hold are one step.
     func hold() -> Bool {
-        lock.withLock {
-            guard open.isEmpty else { return false }
-            held = .syncing
+        state.withLock {
+            guard $0.open.isEmpty else { return false }
+            $0.held = .syncing
             return true
         }
     }
     /// It takes longer: whoever wants to begin is told why.
-    func stillHeld(_ reason: BookError) { lock.withLock { if held != nil { held = reason } } }
+    func stillHeld(_ reason: BookError) { state.withLock { if $0.held != nil { $0.held = reason } } }
     func letGo() {
-        lock.withLock { held = nil }
+        state.withLock { $0.held = nil }
         whenLetGo?()
     }
     fileprivate func end(_ id: UUID) {
-        let ready = lock.withLock { () -> [RulesCall<Void>] in
-            guard open.remove(id) != nil, open.isEmpty else { return [] }
-            defer { waiting = [] }
-            return waiting
+        let ready = state.withLock { state -> [FirstAnswer<Void>] in
+            guard state.open.remove(id) != nil, state.open.isEmpty else { return [] }
+            defer { state.waiting = [] }
+            return state.waiting
         }
         for one in ready { one.end(.success(())) }
     }
     /// Returns when none is open; throws `CancellationError` at once when the asking task is cancelled, and `closed` with the book.
     func ended() async throws {
-        let call = RulesCall<Void>()
-        let isEmpty = lock.withLock { () -> Bool in
-            if !open.isEmpty { waiting.append(call) }
-            return open.isEmpty
+        let call = FirstAnswer<Void>()
+        let isEmpty = state.withLock {
+            if !$0.open.isEmpty { $0.waiting.append(call) }
+            return $0.open.isEmpty
         }
         if !isEmpty { try await call.answer() }
     }
     /// The same, and throws `SyncRefusal.heldBack` when one is open still at `end`.
     func ended(by end: ContinuousClock.Instant?) async throws {
         guard let end, !isEmpty else { return try await ended() }
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await self.ended() }
-            group.addTask {
-                try await Task.sleep(until: end, clock: .continuous)
-                throw SyncRefusal.heldBack
-            }
-            defer { group.cancelAll() }
-            try await group.next()
-        }
+        do { try await FirstAnswer.answer(by: end) { try await self.ended() } } catch is NoAnswer { throw SyncRefusal.heldBack }
     }
     func giveUp() {
-        let all = lock.withLock { () -> [RulesCall<Void>] in
-            defer { waiting = [] }
-            return waiting
+        let all = state.withLock { state -> [FirstAnswer<Void>] in
+            defer { state.waiting = [] }
+            return state.waiting
         }
         for one in all { one.end(.failure(BookError.closed)) }
     }

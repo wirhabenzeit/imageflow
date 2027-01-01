@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import Synchronization
 
 /// An original for print: the picture source, and its size as it stands upright.
 public struct PrintOriginal: Sendable {
@@ -59,12 +60,14 @@ private func offMainThread(_ body: @escaping @Sendable () -> Void) async {
     await withCheckedContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) } }
 }
 
-private final class PrintOriginals: @unchecked Sendable {
-    private let lock = NSLock()
-    private var found: [String: PrintOriginal] = [:]
-    private var ids: Set<String> = []
-    var all: [String: PrintOriginal] { lock.withLock { found } }
-    var marked: Set<String> { lock.withLock { ids } }
-    func add(_ id: String, _ original: PrintOriginal?) { lock.withLock { found[id] = original } }
-    func mark(_ id: String) { lock.withLock { _ = ids.insert(id) } }
+private final class PrintOriginals: Sendable {
+    private struct State {
+        var found: [String: PrintOriginal] = [:]
+        var ids: Set<String> = []
+    }
+    private let state = Mutex(State())
+    var all: [String: PrintOriginal] { state.withLock { $0.found } }
+    var marked: Set<String> { state.withLock { $0.ids } }
+    func add(_ id: String, _ original: PrintOriginal?) { state.withLock { $0.found[id] = original } }
+    func mark(_ id: String) { state.withLock { _ = $0.ids.insert(id) } }
 }
