@@ -82,6 +82,19 @@ final class BookFileSourcesTests: PicturesTestCase {
         await third.files.close()
     }
 
+    /// Every import by a link tells where one more file is, while the photos of the import before are still read.
+    func testAPhotoIsReadAlsoWhenTheLocationsChangeMeanwhile() async throws {
+        let sources = (0..<4).map { photo("p\($0)", "photos/\($0).jpg") }
+        for number in 0..<4 { try write(testPicture(3000, 2000, (Double(number) / 4, 0.1, 0.1)), book.appendingPathComponent("photos/\(number).jpg")) }
+        let own = try open()
+        await own.files.open(sources, at: try place())
+        await eventually("one is being read") { await own.files.reads > 0 }
+        await own.files.open(sources, at: try place(allowing: ["photo:other": linked("other.jpg")]))
+        await eventually("all are read", within: 10) { await own.files.states.values.allSatisfy(\.isAvailable) }
+        for source in sources { XCTAssertNotNil(own.facts.fact(source.id)) }
+        await own.files.close()
+    }
+
     func testAChangedFileIsReadAgainAndAMissingOneComesBack() async throws {
         let file = outside.appendingPathComponent("b.jpg")
         try write(testPicture(300, 200), file)

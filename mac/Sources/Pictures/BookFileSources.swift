@@ -357,7 +357,11 @@ actor BookFileSources {
         let now = await find()
         reading[key] = nil
         progress.done += 1
-        guard !isClosed, sources[key] == source, self.folder == folder, self.locations == locations else { return }
+        guard !isClosed, sources[key] == source, self.folder == folder, self.locations == locations else {
+            // The book was opened anew meanwhile, and that look left this one out as it was being read.
+            if sources[key] != nil { heard() }
+            return
+        }
         mailbox.put(.progress(progress), from: .files)
         guard case .success(let same) = now, same.stamp == found.stamp else {
             // Another one by now.
