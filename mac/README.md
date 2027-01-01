@@ -1022,7 +1022,7 @@ not after a parameter that names no source, nor after a crop.
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** takes the book as it is then. An edit during an export stops it, with the reason.
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
-  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-operations.ts` has no command for them: one step of Undo, saved with the
+  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as there is no command for them: one step of Undo, saved with the
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
@@ -1165,7 +1165,7 @@ compile) are grouped by their code. Notes that are only good to know are listed 
 
 ### Edits from the page
 
-The page never changes the book itself. It names each edit as operations of `src/project-operations.ts` (`web/sheet/actions.ts`, `moves.ts`) and sends them to the app (`requestEdit`, `hostEdits.ts`) with the revision that it shows;
+The page never changes the book itself. It names each edit as [operations](#the-agent-contract) (`web/sheet/actions.ts`, `moves.ts`) and sends them to the app (`requestEdit`, `hostEdits.ts`) with the revision that it shows;
 the app carries them out, saves the book and tells the page what changed. Edits queue in the page (`edits.ts`), so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 carried out only if everything it changes is still as the page showed it (`ifStale: .applyBeside`): an agent may have changed another sheet a moment ago. Otherwise it is refused, as it may mean another box than there is now.
@@ -1771,7 +1771,7 @@ decided. The app and the modules around it use them. It imports Foundation and n
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
 It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
-Every other operation of `src/project-operations.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
+Every other operation is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
 in JavaScript to learn what it declares.
 
 `Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
@@ -2385,27 +2385,27 @@ IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStre
 
 `Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP. [Agent access](#agent-access) serves it. It needs Foundation and the document core only.
 
-`src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
+The schemas in Swift are the one place the tools are written: `ToolSchemas.swift` (names, titles, descriptions, arguments), `CommandSchemas.swift` (the operations of a batch) and
+`ResultSchemas.swift`. An `AgentSchema` is a value that says what a JSON value looks like and what an agent is told of it. Three things are made of it:
 
-- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is what the
-  Electron app answers to `tools/list`, with what `scripts/mcp-contract-native.mjs` adds for this app alone: `convert`.
-- `Resources/mcp-rules.json`: the schemas of the arguments as the Swift check reads them.
-- `AgentContract.generated.swift`: the types of every tool's arguments and results. A field a result has beyond its schema goes into `more`. The commands
-  of a batch stay JSON, which is what the document core reads.
+- **The tool list** (`SchemaText`), JSON Schema as it goes to the program at `tools/list`. It is made when the app or the helper starts, in about 3 ms.
+- **The check of the arguments** (`ArgumentCheck.swift`, `ArgumentMessages.swift`). `AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an
+  `ArgumentError`. The MCP Swift SDK does not check arguments. The order of the checks and their words are those of zod, which wrote them until the schemas moved to Swift; agents know them.
+  Rules that involve more than one field are in `WrittenRule.swift`.
+- **The Swift types** of every tool's arguments and results, `ContractTypes.generated.swift`. A field a result has beyond its schema goes into `more`. The commands of a batch stay JSON,
+  which is what the document core reads; it checks them again by its own rules (`BookCore/Commands`).
 
-`npm run build`, `mac/build.sh` and `tests/mac-agent-contract.test.ts` fail while one of them is out of date.
-
-`AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an `ArgumentError` with the message
-`parseMcpArguments` gives. The MCP Swift SDK does not check arguments. The order of the checks and their words are Zod's; an update of `zod`
-can change them. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
-their message and refuses one it does not know.
-
-After changing the contract:
+Two files are written from the schemas, and `ContractTests` fails while one of them is out of date: the types, and `Tests/AgentsTests/Fixtures/mcp-catalog.json`, the whole tool list. The second
+is there to be read: its diff is what a change means for agents. `scripts/compat-api.mjs` compares it with what 1.0 had, and the unit tests of the pages take the commands from it. After changing a schema:
 
 ```sh
-npm run generate:mcp-contract
+npm run generate:agent-contract
 npm run test:mac:unit -- -only-testing:AgentsTests
 ```
+
+The types are part of the module whose test writes them. If they come out so that they do not compile, take the last ones back (`git checkout mac/Sources/Agents/ContractTypes.generated.swift`) before the next try.
+
+The pages check the requests for a preview and an inspection once more as they get them, with `src/preview.ts` and `src/inspection.ts`.
 
 ## Agent access
 
@@ -2475,7 +2475,7 @@ whole book, so any open editor refuses them.
   from there. A book counts as changed when its revision is another one, or when `SwiftPages.changes` is: a photo or a linked file looks different, or the template does.
 - `sync` is in the `summary` view, and left out for a book that does not sync. `sdk` says whether `template/.imageflow-sdk` is this app's; `rebuild_dependencies` makes it so.
 - `sheet` is drawn by `PhotoSheet` from the photos' files and previews. A photo whose original is away is drawn from its preview.
-- Topics and examples are those of the skill in `Resources/skills`. `Resources/agents/mcp-context.json` has the guide, the capabilities and the list of topics; `scripts/generate-mcp-contract.mjs` writes it from `src/authoring-context.ts`.
+- Topics and examples are those of the skill in `Resources/skills`. `Resources/agents/template-api.json` has the list of topics and what the template API has; `npm run generate:docs` writes it. The guide and the capabilities are in `AgentReference`.
 
 **A check** (`check_book`, the `elements` view, and the layout in other answers) draws books in hidden pages of their own, beside the window and without a trace in it:
 

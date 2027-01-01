@@ -124,7 +124,7 @@ export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
   ping: { params: ping(), result: pong },
   /** An edit of a book the app edits itself (docs/decisions/0018, decision 2). `operations` is
-   * the JSON of a list of operations of src/project-operations.ts. `basedOn` is the revision the edit was made against: a session that has
+   * the JSON of a list of operations of mac/Sources/Agents/CommandSchemas.swift. `basedOn` is the revision the edit was made against: a session that has
    * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
    * that holds there. The same `operationId` is never carried out twice: sent again, by a page that got no answer, it has the answer of the first.
    *

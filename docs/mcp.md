@@ -615,7 +615,7 @@ ImageFlow ignores `.git` folders at any depth: commits do not change the book's 
 
 ## Verification
 
-`tests/mcp-contract.test.ts` requires a title, a short description and argument descriptions for every tool, an output schema for each, and a size budget for the advertised tool list. `tests/docs-topics.test.ts` fails when the generated `template-api.md` or the skill's references and examples differ from `docs/template-api/` and `docs/examples/` (run `npm run generate:docs`).
+`mac/Tests/AgentsTests` requires a title, a short description and argument descriptions for every tool, an output schema for each, and a size budget for the advertised tool list. `tests/docs-topics.test.ts` fails when the generated `template-api.md` or the skill's references and examples differ from `docs/template-api/` and `docs/examples/` (run `npm run generate:docs`).
 
 `mac/Tests/AgentToolsTests` tests the tools themselves: every call that the golden cases record, with the answers of 1.0 to them, the connection and its token, the limits, the checks, the previews and the template library. `mac/Tests/AppTests/AgentsAppTests.swift` starts the helper as an agent does and works with an open book in the running app ([`mac/README.md`](https://github.com/wirhabenzeit/imageflow/blob/main/mac/README.md#agent-access)).
 

@@ -147,7 +147,7 @@ struct BookInspector: Sendable {
             (!asked.unplaced || photo["usage"]?.list?.isEmpty != false) && (asked.captured.map { Self.isWithin($0, Self.capturedAt(photo)) } ?? true)
         }
     }
-    /// `capturedWithin` of src/photo-sheet.ts. The texts are dates: ASCII.
+    /// The texts are dates: ASCII.
     private static func isWithin(_ range: InspectBookArguments.Captured, _ time: String?) -> Bool {
         guard let time else { return false }
         return (range.from.map { time >= $0 } ?? true) && (range.to.map { time.prefix($0.count) <= $0 } ?? true)

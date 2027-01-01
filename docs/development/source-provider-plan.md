@@ -118,7 +118,7 @@ Two findings concern the later Lightroom phase, not this one:
 | --- | --- |
 | `source-items.ts`, `photo-view.ts`, `SourceInspector.tsx`, `Sources.tsx` | A photo without a title is named by its file name |
 | `SourceManager.tsx`, `asset-menu.ts`, `commands.ts` | The Linked and In Book filter, the linked badge, and the menu items above, enabled by `linked` and the state |
-| The `sources` view in `authoring-service.ts`, `mcp-results.ts` | MCP clients get `path` and `linked` of every source |
+| The `sources` view in `authoring-service.ts`, and its schema | MCP clients get `path` and `linked` of every source |
 
 Templates see none of this: `Photo` has no path.
 

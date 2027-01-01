@@ -1,6 +1,6 @@
 import ImageFlowBookCore
 
-/// What a helper sends the app, one JSON object per line: `hello`, `call` and `cancel` as src/mcp-contract.ts has them. Bridges of the Electron app speak the same.
+/// What a helper sends the app, one JSON object per line: `hello`, `call` and `cancel`. Bridges of the Electron app speak the same.
 enum LinkRequest {
     case hello(token: String, name: String)
     case call(id: String, name: String, arguments: JSON?)
