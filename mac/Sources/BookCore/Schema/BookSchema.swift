@@ -187,17 +187,21 @@ func inside<T>(_ path: String..., body: () throws -> T) throws -> T {
 
 // MARK: - Shapes
 
-/// Reads a value: throws when it is invalid, else returns what the parse makes of it.
-private typealias Shape = @Sendable (JSON) throws -> JSON
+private typealias Shape = DescribedShape<JSON>
 
 private struct Field: Sendable {
     enum Missing: Sendable { case refused, leftOut, becomes(@Sendable () -> JSON) }
     let key: String, shape: Shape, missing: Missing
-    init(_ key: String, _ shape: @escaping Shape, missing: Missing = .refused) { self.key = key; self.shape = shape; self.missing = missing }
-    static func optional(_ key: String, _ shape: @escaping Shape) -> Field { Field(key, shape, missing: .leftOut) }
+    init(_ key: String, _ shape: Shape, missing: Missing = .refused) { self.key = key; self.shape = shape; self.missing = missing }
+    static func optional(_ key: String, _ shape: Shape) -> Field { Field(key, shape, missing: .leftOut) }
     /// A record that is empty when it is missing.
-    static func filled(_ key: String, _ shape: @escaping Shape) -> Field { Field(key, shape, missing: .becomes { .record() }) }
+    static func filled(_ key: String, _ shape: Shape) -> Field { Field(key, shape, missing: .becomes { .record() }) }
+    var says: (key: String, says: Value, missing: String) {
+        let missing = switch self.missing { case .refused: "refused"; case .leftOut: "left out"; case .becomes(let make): Value(make()).jsonText }
+        return (key, shape.says, missing)
+    }
 }
+private func says(_ fields: [Field], _ rules: [String] = []) -> Value { Says.object(fields.map(\.says), unknown: "kept", rules: rules) }
 
 private func readFields(_ value: JSON, _ fields: [Field]) throws -> JObject {
     guard let input = value.object else { throw DocumentError("Invalid input: expected object") }
@@ -213,9 +217,9 @@ private func readFields(_ value: JSON, _ fields: [Field]) throws -> JObject {
     for (key, item) in input.entries where !fields.contains(where: { sameBytes($0.key, key) }) { output[key] = item }
     return output
 }
-private func object(_ fields: [Field]) -> Shape { { .object(try readFields($0, fields)) } }
-private func record(_ item: @escaping Shape) -> Shape {
-    { value in
+private func object(_ fields: [Field]) -> Shape { Shape(says(fields)) { .object(try readFields($0, fields)) } }
+private func record(_ item: Shape) -> Shape {
+    Shape(Says.record(keys: "identifier", item.says)) { value in
         guard let input = value.object else { throw DocumentError("Invalid input: expected record") }
         return .record(try input.entries.map { key, value in
             guard BookSchema.isIdentifier(key) else { throw DocumentError("Use letters, digits, underscores, or hyphens.", at: [key]) }
@@ -223,27 +227,27 @@ private func record(_ item: @escaping Shape) -> Shape {
         })
     }
 }
-private func list(_ item: @escaping Shape) -> Shape {
-    { value in
+private func list(_ item: Shape) -> Shape {
+    Shape(Says.list(item.says)) { value in
         guard let input = value.array else { throw DocumentError("Invalid input: expected array") }
         return .list(try input.items.enumerated().map { n, value in try inside(String(n)) { try item(value) } })
     }
 }
 /// A value that stays as it is when it passes the test.
-private func only(_ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> Shape {
-    { value in
+private func only(_ says: Value, _ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> Shape {
+    Shape(says) { value in
         guard test(value) else { throw DocumentError(expected) }
         return value
     }
 }
 
-private let identifier = only("Use letters, digits, underscores, or hyphens.") { $0.string.map(BookSchema.isIdentifier) ?? false }
-private let text = only("Invalid input: expected string") { $0.string != nil }
-private let flag = only("Invalid input: expected boolean") { $0.bool != nil }
-private let onlyTrue = only("Invalid input: expected true") { $0.bool == true }
-private func oneOf(_ options: Set<ExactString>) -> Shape { only("Invalid option") { $0.string.map { options.contains(ExactString($0)) } ?? false } }
-private func number(_ range: ClosedRange<Double>) -> Shape { only("It is not a number from \(JSONText.number(range.lowerBound)) to \(JSONText.number(range.upperBound)).") { $0.number.map(range.contains) ?? false } }
-private let label: Shape = { value in
+private let identifier = only(Says.text("identifier"), "Use letters, digits, underscores, or hyphens.") { $0.string.map(BookSchema.isIdentifier) ?? false }
+private let text = only(Says.only("string"), "Invalid input: expected string") { $0.string != nil }
+private let flag = only(Says.only("boolean"), "Invalid input: expected boolean") { $0.bool != nil }
+private let onlyTrue = only(Says.constant(.bool(true)), "Invalid input: expected true") { $0.bool == true }
+private func oneOf(_ options: [String]) -> Shape { only(Says.oneOf(options), "Invalid option") { $0.string.map { option in options.contains { sameBytes($0, option) } } ?? false } }
+private func number(_ range: ClosedRange<Double>) -> Shape { only(Says.only("number", [("minimum", .number(range.lowerBound)), ("maximum", .number(range.upperBound))]), "It is not a number from \(JSONText.number(range.lowerBound)) to \(JSONText.number(range.upperBound)).") { $0.number.map(range.contains) ?? false } }
+private let label = Shape(Says.text("trimmed, not empty")) { value in
     guard let string = value.string else { throw DocumentError("Invalid input: expected string") }
     let label = trimmed(string)
     if label.isEmpty { throw DocumentError("It is empty.") }
@@ -254,14 +258,14 @@ private func isScalar(_ value: JSON) -> Bool {
     switch value { case .string, .bool: return true; case .number(let n): return n.isFinite; default: return false }
 }
 /// `values`: a parameter's saved value is a scalar, or the items of a list parameter as flat records.
-private let values = record(only("Invalid input") { value in
+private let values = record(only(.string("a text, a number, a boolean, or a list of records of these"), "Invalid input") { value in
     isScalar(value) || value.array.map { $0.items.allSatisfy { $0.object.map { $0.allValues.allSatisfy(isScalar) } ?? false } } ?? false
 })
 
 // MARK: Layout states
 
 private let centre = [Field("centerX", number(0...1)), Field("centerY", number(0...1))]
-private let boxShape: Shape = { value in
+private let boxShape = Shape(says(boxFields, ["holds a photo or a text, not both", "crops, focus, rotation and mirror only with a photo"])) { value in
     let box = try readFields(value, boxFields)
     let hasPhoto = box.has("photo")
     if hasPhoto && box.has("text") || !hasPhoto && ["crops", "focus", "rotation", "mirror"].contains(where: box.has) {
@@ -269,17 +273,18 @@ private let boxShape: Shape = { value in
     }
     return .object(box)
 }
+private let turns: [Double] = [90, 180, 270]
 private let boxFields: [Field] = [
     .optional("photo", identifier), .optional("text", identifier), .optional("crops", record(object(centre + [Field("zoom", number(1...20))]))),
-    .optional("focus", object(centre)), .optional("rotation", only("Invalid input") { [90, 180, 270].contains($0.number) }),
+    .optional("focus", object(centre)), .optional("rotation", only(.record([("enum", .list(turns.map(Value.number)))]), "Invalid input") { $0.number.map(turns.contains) ?? false }),
     .optional("mirror", onlyTrue), .filled("params", values)]
 
 private let stateFields: [Field] = [.filled("params", values), .filled("boxes", record(boxShape)), .filled("elements", record(object([.filled("params", values)])))]
-private let sets: Field = .optional("sets", record { value in
+private let sets: Field = .optional("sets", record(Shape(Says.only("array", [("items", identifier.says), ("minItems", .number(1))])) { value in
     let items = try list(identifier)(value)
     if items.array?.items.isEmpty == true { throw DocumentError("A photo set without items has no entry in sets.") }
     return items
-})
+}))
 /// Every item of a photo set has a box with a photo, and is an item of one set only.
 private func checkSets(_ state: JObject) throws {
     var seen = Set<ExactString>()
@@ -290,13 +295,14 @@ private func checkSets(_ state: JObject) throws {
 }
 
 private let coverShape = object([Field("definition", identifier)] + stateFields)
-private let pageShape: Shape = { value in
+private let setsRule = "each item of a set is a box with a photo, of one set"
+private let pageShape = Shape(says(pageFields, [setsRule])) { value in
     let page = try readFields(value, pageFields)
     try checkSets(page)
     return .object(page)
 }
 private let pageFields = [.optional("definition", identifier)] + stateFields + [sets]
-private let spreadShape: Shape = { value in
+private let spreadShape = Shape(says(spreadFields, [setsRule, "split only with the state of a page"])) { value in
     let spread = try readFields(value, spreadFields)
     try checkSets(spread)
     if spread.has("split"), !PageSide.allCases.contains(where: { spread.object("pages")?.has($0.rawValue) == true }) {
@@ -306,7 +312,7 @@ private let spreadShape: Shape = { value in
 }
 private let spreadFields: [Field] = [Field("id", identifier), Field("definition", identifier)] + stateFields + [
     sets, .optional("pages", object([.optional("left", pageShape), .optional("right", pageShape)])), .optional("split", onlyTrue),
-    .optional("displaced", list(object([Field("from", oneOf(["spread", "left", "right"])), Field("box", identifier), Field("state", { value in
+    .optional("displaced", list(object([Field("from", oneOf(["spread", "left", "right"])), Field("box", identifier), Field("state", Shape(.record([("allOf", .list([boxShape.says, .string("with a photo or a text")]))])) { value in
         let state = try boxShape(value)
         guard state.object?.has("photo") == true || state.object?.has("text") == true else { throw DocumentError("Only content is set aside: a photo or a text.") }
         return state
@@ -315,10 +321,10 @@ private let spreadFields: [Field] = [Field("id", identifier), Field("definition"
 // MARK: The project
 
 /// zod counts the code points of a string for `max`.
-private let dialect = only("Invalid input") { $0.string.map { (1...64).contains($0.unicodeScalars.count) } ?? false }
+private let dialect = only(Says.only("string", [("minLength", .number(1)), ("maxLength", .number(64))]), "Invalid input") { $0.string.map { (1...64).contains($0.unicodeScalars.count) } ?? false }
 /// What an entry has under `linked`. A name that breaks the rule is no reason to refuse a book: nothing is read by it, and it is not shown (`SourceLocator.name`).
 private let linked = object([.optional("name", text)])
-private let packagePath: Shape = { value in
+private let packagePath = Shape(Says.text("path in the book")) { value in
     guard let path = value.string else { throw DocumentError("Invalid input: expected string") }
     if path.begins(with: "/") { throw DocumentError("A path is one in the book's folder.") }
     return value
@@ -330,14 +336,14 @@ private let dialectText = object([Field("path", text), Field("dialect", dialect)
 private let legacyLinkedFile = object([Field("path", text), Field("linked", onlyTrue)])
 /// A path in the book, or the first of the shapes that fits.
 private func reference(_ shapes: Shape...) -> Shape {
-    { value in
+    Shape(Says.either([Says.only("string")] + shapes.map(\.says))) { value in
         if value.string != nil { return value }
         for shape in shapes { if let reference = try? shape(value) { return reference } }
         throw DocumentError("Invalid input")
     }
 }
 private let legacyTextReference = reference(legacyLinkedText, dialectText)
-private let legacyTextsShape = record { value in
+private let legacyTextsShape = record(Shape(legacyTextReference.says) { value in
     do { return try legacyTextReference(value) } catch {
         // Where only the length of the dialect is wrong, zod names that, unless either shape could be meant.
         guard let text = value.object, text["dialect"]?.string != nil, text["linked"]?.bool != true else { throw error }
@@ -346,12 +352,12 @@ private let legacyTextsShape = record { value in
         guard (try? legacyTextReference(.object(shorter))) != nil else { throw error }
         throw DocumentError("It has to be 1 to 64 characters long.", at: ["dialect"])
     }
-}
+})
 private let legacyFilesShape = record(reference(legacyLinkedFile))
 
 /// A text or a file is a path in the book, `{ "linked": … }`, or a path with what else is said of a text. Never both.
-private func current(_ linked: @escaping Shape, _ package: Shape?) -> Shape {
-    record { value in
+private func current(_ linked: Shape, _ package: Shape?) -> Shape {
+    record(Shape(Says.either([packagePath.says, linked.says] + (package.map { [$0.says] } ?? []))) { value in
         if value.string != nil { return try packagePath(value) }
         guard let entry = value.object else { throw DocumentError("Invalid input") }
         if entry.has("linked") {
@@ -360,7 +366,7 @@ private func current(_ linked: @escaping Shape, _ package: Shape?) -> Shape {
         }
         guard let package else { throw DocumentError("Invalid input") }
         return try package(value)
-    }
+    })
 }
 private let textsShape = current(linkedText, object([Field("path", packagePath), Field("dialect", dialect)]))
 private let filesShape = current(linkedFile, nil)
@@ -378,13 +384,14 @@ func isHash(_ s: String) -> Bool { s.utf8.count == 64 && s.utf8.allSatisfy { isD
 
 private let projectFields = fieldsOfProject(formats: BookSchema.newestFormat...BookSchema.newestFormat, texts: textsShape, files: filesShape)
 private let legacyProjectFields = fieldsOfProject(formats: 1...LegacySchema.newestFormat, texts: legacyTextsShape, files: legacyFilesShape)
-private func fieldsOfProject(formats: ClosedRange<Int>, texts: @escaping Shape, files: @escaping Shape) -> [Field] { [
-    Field("schemaVersion", only("Invalid input") { value in formats.contains { Double($0) == value.number } }),
-    Field("title", label), .optional("bookId", only("Invalid UUID") { $0.string.map(isUUID) ?? false }), .optional("importMode", oneOf(["copy", "link"])),
-    Field("template", object([Field("id", identifier), Field("version", label), .optional("hash", only("Invalid string") { $0.string.map(isHash) ?? false })])),
+private func fieldsOfProject(formats: ClosedRange<Int>, texts: Shape, files: Shape) -> [Field] { [
+    Field("schemaVersion", only(.record([("enum", .list(formats.map { .number(Double($0)) }))]), "Invalid input") { value in formats.contains { Double($0) == value.number } }),
+    Field("title", label), .optional("bookId", only(Says.text("UUID"), "Invalid UUID") { $0.string.map(isUUID) ?? false }), .optional("importMode", oneOf(["copy", "link"])),
+    Field("template", object([Field("id", identifier), Field("version", label), .optional("hash", only(Says.text("SHA-256"), "Invalid string") { $0.string.map(isHash) ?? false })])),
     .optional("format", identifier), .filled("params", values), .filled("texts", texts), .filled("files", files),
     .optional("cover", coverShape), Field("spreads", list(spreadShape))] }
 
+private func says(ofProject fields: [Field], _ rules: [String] = []) -> Value { says(fields, ["the IDs of spreads are unique"] + rules) }
 private func projectShape(_ value: JSON, _ fields: [Field]) throws -> JObject {
     let project = try readFields(value, fields)
     var ids = Set<ExactString>()
@@ -395,20 +402,31 @@ private func projectShape(_ value: JSON, _ fields: [Field]) throws -> JObject {
 }
 
 private let photoTexts: [Field] = ["caption", "title", "credit", "altText"].map { .optional($0, text) }
-    + ["captured", "location", "camera"].map { field in .optional(field) { _ in throw DocumentError("\(field) is read from the photo file and is read-only. Remove it from photos.json.") } }
+    + ["captured", "location", "camera"].map { field in .optional(field, Shape(.string("refused")) { _ in throw DocumentError("\(field) is read from the photo file and is read-only. Remove it from photos.json.") }) }
 private let photoFields: [Field] = [.optional("path", packagePath), .optional("linked", linked)] + photoTexts
 private let legacyPhotoFields: [Field] = [.optional("path", text), .optional("linked", flag)] + photoTexts
 private let unreadableSource = DocumentError("This photo has no path and names no source this version of ImageFlow can read. If a newer version of ImageFlow saved it, update ImageFlow to open it.", at: ["path"])
 
-private let legacyPhotosShape = record { value in
+private let legacyPhotosShape = record(Shape(.record([("allOf", .list([says(legacyPhotoFields), LegacyLocator.says]))])) { value in
     let photo = try readFields(value, legacyPhotoFields)
     if LegacyLocator(photo) == nil { throw unreadableSource }
     return .object(photo)
-}
-private let photosShape = record { value in
+})
+private let photosShape = record(Shape(.record([("allOf", .list([says(photoFields, ["linked without a path", "photos without local"]), SourceLocator.says]))])) { value in
     let photo = try readFields(value, photoFields)
     guard let locator = SourceLocator(photo) else { throw unreadableSource }
     if case .linked = locator, photo.has("path") { throw DocumentError("A linked source has no path.", at: ["path"]) }
     if photo.object("photos")?.has("local") == true { throw DocumentError("What this Mac calls a photo is not kept in the book.", at: ["photos", "local"]) }
     return .object(photo)
+})
+
+// MARK: - What is saved
+
+extension BookSchema {
+    static var described: Value {
+        .record([("project.json", says(ofProject: projectFields, ["requires, if there, names only known features"])), ("knownFeatures", .list(knownFeatures.map(Value.text))), ("photos.json", photosShape.says)])
+    }
+}
+extension LegacySchema {
+    static var described: Value { .record([("project.json", says(ofProject: legacyProjectFields)), ("photos.json", legacyPhotosShape.says)]) }
 }

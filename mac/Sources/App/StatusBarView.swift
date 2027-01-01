@@ -45,6 +45,7 @@ final class StatusBarView: NSView {
 
     /// Sets the status text; the window controller's `report` calls this.
     func report(_ message: String) { chrome.report(message) }
+    func report(_ status: BookChromeState.Status) { chrome.report(status) }
 
     /// The editing hint, only while nothing is selected.
     func setSelectionHint(_ visible: Bool) { chrome.setSelectionHint(visible) }

@@ -446,6 +446,43 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(last["revision"] as? String, revision)
     }
 
+    /// The Inspector never runs a picker component (`PageBook.without`), and the picture is of what the Inspector shows.
+    func testThePictureOfAPickerIsWhatTheInspectorShows() async throws {
+        let (document, _) = try await connected(dial: true), live = try String(contentsOf: template(document), encoding: .utf8)
+        let draft = document.fileURL!.appendingPathComponent("inbox/draft"), revision = try await handle().revision
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        let declared = "choice: { tag: 'style', options: { bleed: 'Full bleed', framed: 'Framed', shaped: 'Shaped' } }", component = "component: () => <button>Of the template</button>"
+        XCTAssertTrue(live.contains(declared))
+        func picker(_ picker: String, choose: String) async throws -> (reply: Answer, image: [String: Any]) {
+            try live.replacingOccurrences(of: declared, with: picker).write(to: draft.appendingPathComponent("index.tsx"), atomically: true, encoding: .utf8)
+            let answer = try await call("check_book", ["project": document.agentHandle, "expectedRevision": revision, "draft": ["template": "inbox/draft"],
+                                                       "preview": ["target": ["spread": "contents", "picker": true, "family": "pagePhoto", "choose": choose]]])
+            return (answer, answer.fields["image"] as? [String: Any] ?? [:])
+        }
+        let both = component + ", choices: [{ label: 'Style', " + declared.dropFirst("choice: { ".count) + "]"
+        let drawn = try await picker(both, choose: "Framed")
+        XCTAssertEqual(drawn.image["picker"] as? String, "choices", "\(drawn.reply.fields)".prefix(900).description)
+        let chosen = (drawn.image["variants"] as? [[String: Any]])?.first { $0["id"] as? String == drawn.image["chosen"] as? String }
+        XCTAssertEqual((chosen?["variant"] as? [String: Any])?["style"] as? String, "framed")
+        let absent = try await picker(both, choose: "Of the template")
+        XCTAssertEqual(absent.reply.code, "PREVIEW_TARGET_NOT_FOUND")
+        let alone = try await picker(component, choose: "Of the template")
+        XCTAssertEqual(alone.reply.code, "PREVIEW_TARGET_NOT_FOUND")
+        XCTAssertNil(alone.reply.picture)
+
+        // Labels too wide for a row make the choice a menu, whose options are chosen in the same way.
+        let wide = "Framed, with a wide margin of white paper on all four sides of the photo", menu = try await picker(declared.replacingOccurrences(of: "'Framed'", with: "'\(wide)'"), choose: wide)
+        XCTAssertEqual(menu.image["chosen"] as? String, drawn.image["chosen"] as? String, "\(menu.reply.fields)".prefix(900).description)
+
+        // A single choice is drawn as the same one among `choices`: with its label, and its options in the order of the picker rather than of the layouts.
+        let turned = "{ tag: 'style', options: { shaped: 'Shaped', framed: 'Framed', bleed: 'Full bleed' } }"
+        let single = try await picker("choice: " + turned, choose: "Framed"), several = try await picker(component + ", choices: [{ label: 'Photo style', " + turned.dropFirst(2) + "]", choose: "Framed")
+        XCTAssertEqual([single.image["picker"] as? String, several.image["picker"] as? String], ["choice", "choices"])
+        XCTAssertEqual(try XCTUnwrap(single.reply.picture?.tiffRepresentation), try XCTUnwrap(several.reply.picture?.tiffRepresentation))
+        let names = try await picker("choice: " + turned, choose: "Round")
+        XCTAssertTrue("\(names.reply.error)".contains("Shaped, Framed, Full bleed"), "\(names.reply.error)")
+    }
+
     /// The draft's files are compiled and drawn in a page of their own: the live template, its book and the open window keep what they have.
     func testAnEditOfTheTemplateIsTriedAsADraft() async throws {
         let (document, _) = try await connected(dial: true), before = try data(document, "project"), live = try String(contentsOf: template(document), encoding: .utf8)

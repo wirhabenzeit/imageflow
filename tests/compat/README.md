@@ -40,7 +40,12 @@ with 1.0.0.
 `api-snapshot.json` records the surfaces existing books, templates and agents depend on. Help text and doc comments are
 left out:
 
-- **Book format:** `schemaVersion` and the JSON Schemas of `project.json` and `photos.json`.
+- **Book format:** the fields and rules of `project.json` and `photos.json` in book format 8, which the app writes, and in
+  formats 1 to 7, which it still reads.
+- **Sync format:** the same of the commit and the state in version 3, and in version 2 for books nobody has converted, and
+  of the other records in the storage. Both come from `mac/Tests/BookCoreTests/Fixtures/saved-formats.json`, which is made
+  of the Swift schemas: a Swift test fails while it is not what they say, and `npm run generate:saved-formats` writes it.
+  A rule in code is there by its name, so give it another name when you change what it accepts.
 - **Template API:** the `imageflow` runtime exports, `contract1Capabilities`, `capabilities`, and every declaration in
   the shipped `authoring/*.d.ts` files.
 - **MCP tools:** each tool's read-only flag and its argument and result schemas.
@@ -51,8 +56,18 @@ an addition is reported. When an addition is intended, run `npm run compat:snaps
 `api-snapshot.json` with it, so the pull request diff shows the API change.
 
 Removed or changed entries are the ones that can break existing books, templates or agents. Added entries are usually
-safe extensions.
+safe extensions. In the book and sync formats some are not, because the books and records there are do not have what the
+addition asks for and would no longer be read. In a shape that the snapshot has, these fail the build too:
 
-CI runs `npm run compat:report -- --strict`, which exits with an error when an entry was removed or changed and only
-reports additions. It was switched on with the `v1.0.0` release commit, when the surface was frozen
+- a new field that is `refused` when missing;
+- a new entry of `rules`, or a further shape in an `allOf`;
+- a new restriction of a value, such as `minimum`, `maxLength`, `is`, `keys`, `const`, or an `enum` or a `type` where there
+  was none.
+
+These extend the format: a new field that may be missing (`left out`, or with a default), an option of an `enum`, an
+alternative at the end of an `anyOf`, a new kind of record, and a new format version, with which `newest` rises. To ask for
+more of a book, add a format version and convert to it.
+
+CI runs `npm run compat:report -- --strict`, which exits with an error when an entry was removed or changed or a saved format
+refuses more, and only reports other additions. It was switched on with the `v1.0.0` release commit, when the surface was frozen
 ([1.0 freeze](../../docs/releasing.md#10-freeze)). Plain `npm run compat:report` reports without failing.

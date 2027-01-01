@@ -152,6 +152,26 @@ final class BookWorkspaceTests: XCTestCase {
         wait(for: [isHeard], timeout: 1)
     }
 
+    func testTheSelectionHintReplacesOnlyWhatIsPassing() {
+        let chrome = BookChromeState()
+        func shown(after status: BookChromeState.Status) -> String {
+            chrome.report(status)
+            chrome.setSelectionHint(true)
+            return chrome.displayedStatus
+        }
+        for passing in [.none, .preparing("Preparing spread 2…")] as [BookChromeState.Status] { XCTAssertEqual(shown(after: passing), BookChromeState.selectionHint) }
+        chrome.setSelectionHint(false)
+        XCTAssertEqual(chrome.displayedStatus, "")
+        // By what it is, not by how it begins.
+        for lasting in [.message("Rendering is off."), .refusal("No."), .drawingProblem("No such map")] as [BookChromeState.Status] {
+            XCTAssertEqual(shown(after: lasting), lasting.text)
+            chrome.report(lasting.text)
+            XCTAssertTrue(chrome.shows(lasting), "the same words again leave what they are")
+        }
+        chrome.problem = "The book is not saved."
+        XCTAssertFalse(chrome.shows(.drawingProblem("No such map")), "a problem stands before it")
+    }
+
     // MARK: What is read anew
 
     func testAnEditOfAnotherSheetReadsNeitherLayoutsNorInspector() {

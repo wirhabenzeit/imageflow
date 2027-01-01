@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 // @ts-expect-error The docs generator is a plain ES module script without declarations.
-import { docsOutputs, readTopics, skillFolder } from '../scripts/docs-topics.mjs';
+import { docsOutputs, readTopics, skillFolder, without } from '../scripts/docs-topics.mjs';
 
 type Topic = { id: string; title: string; summary: string; text: string };
 
@@ -17,6 +17,11 @@ test('generated API page, skill references and skill examples match the topic fi
       assert.ok(skillFolder + '/' + folder + '/' + name in outputs, skillFolder + '/' + folder + '/' + name + ' has no source.');
     }
   }
+});
+
+test('agents are told of the features the Mac app has', async () => {
+  const swift = await readFile(resolve('mac/Sources/BookPages/PageBook.swift'), 'utf8');
+  assert.deepEqual(without, JSON.parse(swift.match(/private static let without = (\[.*\])/)![1]), 'PageBook.without and scripts/docs-topics.mjs name the same surfaces');
 });
 
 test('every topic links only to topics and examples that exist', async () => {

@@ -30,19 +30,25 @@ New books carry the [template skill](../skills/imageflow-templates/SKILL.md) in 
 
 **Skills over MCP:** the bridge also serves the `imageflow-templates` skill to clients that support MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), which needs protocol revision 2026-07-28. Claude Code 2.1.331 or later loads it from the ImageFlow server without an install, as `imageflow:imageflow-templates` for a server added with `claude mcp add`. The feature is in public beta, and [Claude Code's documentation](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) lists where it is unsupported, among them `claude -p`, cloud sessions and servers set up in the Claude Desktop app.
 
-The served skill is the installed app's, also while ImageFlow is closed. Its files are in `skills/` beside the bridge, outside `app.asar`; a bridge without that folder, such as `.build/mcp-bridge.cjs` in a development checkout, serves its tools alone. A bridge that outlives an update reads the new files when it reconnects to the app, or after a read finds a changed file: that read fails and the next one succeeds. The plugin and new books carry copies of their own, so Claude Code can list the skill more than once; they stay for the clients and sessions without skills over MCP. A unit test keeps the skill within the limits Claude Code gives for scanned skills, 100 KB per file and 400 KB in all.
+The served skill is the installed app's, also while ImageFlow is closed: the bridge reads it from `Contents/Resources/skills` of the app it is in, and again when it connects to an app that was updated. The plugin and new books carry copies of their own, so Claude Code can list the skill more than once; they stay for the clients and sessions without skills over MCP. A unit test keeps the skill within the limits Claude Code gives for scanned skills, 100 KB per file and 400 KB in all.
 
-Agents need no separate Node.js installation. Every configuration starts the bridge with ImageFlow’s own executable in Node mode (`ELECTRON_RUN_AS_NODE=1`), so the bridge always matches the installed app. A bridge an agent started before ImageFlow updated keeps running its old code, so it serves the tools and argument schemas the running app reports on every new connection, rather than its own copy, and tells the agent with `notifications/tools/list_changed` when they differ: new tools and arguments work without restarting the agent. [Bridges and apps of different versions](#bridges-and-apps-of-different-versions) says what such a pair does with tool names and errors. The configuration has this form:
+The bridge is a small program inside the app, `Contents/Helpers/imageflow-mcp`, so agents need neither Node.js nor anything else installed, and a bridge that an agent starts always matches the installed app. One that was started before ImageFlow updated keeps running its old code, so it serves the tools and argument schemas the running app reports on every new connection, rather than its own copy, and tells the agent with `notifications/tools/list_changed` when they differ: new tools and arguments work without restarting the agent. [Bridges and apps of different versions](#bridges-and-apps-of-different-versions) says what such a pair does with tool names and errors. The configuration that **Copy** gives has this form, and **Add** enters the same command and arguments:
 
 ```json
 {
-  "command": "/Applications/ImageFlow.app/Contents/MacOS/ImageFlow",
-  "args": ["/Applications/ImageFlow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs", "--connection", "~/Library/Application Support/ImageFlow/mcp-connection.json"],
-  "env": { "ELECTRON_RUN_AS_NODE": "1" }
+  "mcpServers": {
+    "imageflow": {
+      "args": ["--connection", "~/Library/Application Support/ImageFlow/mcp-connection.json"],
+      "command": "/Applications/ImageFlow.app/Contents/Helpers/imageflow-mcp",
+      "env": {}
+    }
+  }
 }
 ```
 
 The configuration contains absolute paths, and `~` above stands for your home folder. If you move ImageFlow.app, add it to your agents again. The Claude Desktop extension then reports the moved app when it starts.
+
+**Added by ImageFlow 1.1 or earlier:** such an entry starts `Contents/MacOS/ImageFlow` with `ELECTRON_RUN_AS_NODE=1` and the path of an `mcp-bridge.cjs`. It goes on working until ImageFlow 1.3.0, as the app then becomes its bridge. No update rewrites the entry: **Settings… → Agents** shows it as one of another copy of ImageFlow, and **Update** replaces it.
 
 **Access:** turn on **Agent access**. No book has to be open for that: agents reach the books that are open when they call, and can change the editable ones. Keep ImageFlow open while using its tools. Settings is a separate window, so the book stays editable while it is open.
 
@@ -50,7 +56,7 @@ The pane shows attached client names. Turning access off closes their app connec
 
 Access is remembered until you turn it off. Quitting ImageFlow closes the connection and removes the connection file; the next launch writes a new one with new credentials, and the existing client configuration reconnects. Agents reach only the books open at the time, and each reopened book gets a new book handle. While ImageFlow is not running, or access is off, calls fail with `CONNECTION_UNAVAILABLE`.
 
-The connection file contains a local Unix socket address and a random access token. It has mode `0600`, and its socket lives in a private `0700` temporary directory. The connection currently supports macOS and Unix systems. The bridge uses the official MCP TypeScript SDK’s stdio transport. [SDK documentation](https://ts.sdk.modelcontextprotocol.io/v2/)
+The connection file contains a local Unix socket address and a random access token. It has mode `0600`, and its socket lives in a private `0700` temporary directory. The bridge uses the official [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)’s stdio transport.
 
 ### Bridges and apps of different versions
 
@@ -274,7 +280,7 @@ Without `photos`, the list is in capture-time order, photos without a capture ti
 
 ### Layout-family pickers
 
-`preview.target: { "spread": "grid", "picker": true }` draws the picker of the layout family the spread shows, as the spread's settings show it: the app's segmented choices for a `choice` or `choices` picker, or the template's own component (the desktop app draws the component when a picker has one, with `choices` beside it as the fallback an app that cannot run it is to draw; no such app exists yet). `family` names another family, `page` a facing page of a split sheet, and `current` the variant to show as chosen (by default the saved layout). `choose: "3 columns"` then clicks the picker control with that label, as the user would, and reports the variant the picker chose; nothing is saved. `image.kind` is `picker`, with `family`, `picker` (`choice`, `choices` or `component`: what the desktop app draws), the `variants` with their tags, `current`, `chosen`, and `notices` when the click changed nothing, such as on a disabled option or a choice of something that is not a variant. A label no control has fails with `PREVIEW_TARGET_NOT_FOUND`, whose message lists the labels it has. Switch the saved layout with `switch_layout`.
+`preview.target: { "spread": "grid", "picker": true }` draws the picker of the layout family the spread shows, as the spread's settings show it: the app's own control for each choice of a `choice` or `choices` picker, with its label and the options in the order the picker declares them, also where the picker has a component of the template beside its `choices`, which the app does not run. A picker that is a component alone is not in the settings, so it fails with `PREVIEW_TARGET_NOT_FOUND`. `family` names another family, `page` a facing page of a split sheet, and `current` the variant to show as chosen (by default the saved layout). `choose: "3 columns"` then chooses the option with that label, as the user would, and reports the variant it leads to; nothing is saved. It works the same where the labels are too wide for a row and the picture shows a menu. `image.kind` is `picker`, with `family`, `picker` (`choice` or `choices`: what is drawn; `component` only from ImageFlow 1.1), the `variants` with their tags, `current`, `chosen`, and `notices` when that changed nothing, because the option was already chosen. An option that no variant has is not drawn. A label no option has fails with `PREVIEW_TARGET_NOT_FOUND`, whose message lists the labels it has. Switch the saved layout with `switch_layout`.
 
 ```json
 { "project": "handle-from-list_books", "preview": { "target": { "spread": "grid", "picker": true, "current": "g22", "choose": "3 rows" } } }
@@ -445,7 +451,7 @@ Layout findings use one envelope: `code`, `severity`, `stage`, `message`, an opt
 | `declaration-span-unused` | A layout for facing pages in a template that has no format with facing pages, so no book can use it; `details.spread` and `span`. A warning. |
 | `declaration-ends-missing` | A format with `ends: 'single-pages'` and no page layout that allows the side such a book opens or closes on; `details.side`. A warning. |
 | `declaration-picker-component-only` | A layout family whose picker is a component with no `choices`: an app that draws its own controls could show only one variant of it; `details.family`. Declare the axes as `choices` beside the component. A warning. |
-| `declaration-host-picker`, `declaration-host-editor` | Only for an app that lacks the `picker-components` or `panel-editors` capability (the desktop app has both; no other app exists yet): a family's picker component is to be shown as its declared choices, or as one variant (`details.family`, `shown`), or a custom editor's parameters as generated controls (`details.editor` or `layout` and `element`, `parameters`). A warning. |
+| `declaration-host-picker`, `declaration-host-editor` | Only for an app that lacks the `picker-components` or `panel-editors` capability (ImageFlow since 1.2 lacks the first): a family's picker component is shown as its declared choices, or not at all (`details.family`, `shown`), or a custom editor's parameters as generated controls (`details.editor` or `layout` and `element`, `parameters`). A warning. |
 | `anchor-missing`, `anchor-ambiguous` | The spread whose `ctx.book.anchor(id)` found no anchor, or several; `anchor`, and `declared` for ambiguous lookups. |
 | `cover-layout-unavailable` | The cover, when the format has an exterior cover and its cover layout is not one the template declares for it. |
 | `cover-text-near-fold` | Box or element on the cover whose text crosses a fold avoidance area of the cover format. |

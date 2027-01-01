@@ -85,8 +85,8 @@ export const contract1Capabilities = [
   // the cover, such as a flap text, assigned and checked as on a page; `cover: true` on its `ctx.book.texts` placement.
   'cover-text',
 ] as const;
-// What an app shell (a host) draws or runs of a template's own code in its panel. The desktop app has all of them; a
-// shell that cannot run template components there lacks them (the native Mac app lacks `picker-components`), and each surface
+// What an app shell (a host) draws or runs of a template's own code in its panel. ImageFlow 1.1 has all of them; a
+// shell that cannot run template components there lacks them (the Mac app since 1.2 lacks `picker-components`), and each surface
 // a host lacks is to degrade to what the declaration already says: a family's `choices`, an editor's generated controls (ADR 0016).
 // Extensions like the rest of the list, appended only; `capabilitiesFor` removes the ones a host lacks. A 1.0 build knows
 // neither name, so a template must not list one in `requires` unless 1.0 builds may refuse it, and tests one at run time

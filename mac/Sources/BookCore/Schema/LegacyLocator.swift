@@ -17,6 +17,10 @@ enum LegacyLocator {
         } else { return nil }
     }
 
+    /// What `init` needs of an entry, as in `SourceLocator.says`.
+    static let says = Says.either([SourceLocator.says("path", []), SourceLocator.saysLightroom,
+                                   SourceLocator.says("photos", [("cloud", SourceLocator.photosForm.says, "refused"), ("local", SourceLocator.photosForm.says, "left out"), SourceLocator.saysName])])
+
     /// Whether both name one picture of a library. Its name there, and what this Mac calls it, may differ.
     func isSamePicture(as other: LegacyLocator) -> Bool {
         switch (self, other) {

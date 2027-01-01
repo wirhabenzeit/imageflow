@@ -33,7 +33,7 @@ extension BookWindowController {
             self?.assetManager?.show(progress: self?.jobs.importing?.text)
         }
         book.onRefusal = { [weak self] message in
-            self?.report(message)
+            self?.report(.refusal(message))
             QuietChecks.beep()
         }
         book.onNotice = { [weak self] in self?.report($0) }
@@ -72,11 +72,11 @@ extension BookWindowController {
         var drawings = DrawingObserver()
         drawings.onProblem = { [weak self] message in
             guard let self, !self.editorBridge.coordinator.isClosing else { return }
-            self.report(message)
+            self.report(.drawingProblem(message))
             QuietChecks.beep()
         }
         drawings.onMended = { [weak self] message in
-            guard let self, !self.editorBridge.coordinator.isClosing, self.statusText == message else { return }
+            guard let self, !self.editorBridge.coordinator.isClosing, self.chrome.shows(.drawingProblem(message)) else { return }
             self.report("Loaded the book as it changed on disk.")
         }
         otherObservations = [editing.sites.observe(sites), editing.drawings.observe(drawings)] + [editing.pictures?.observe(pictures)].compactMap { $0 }
