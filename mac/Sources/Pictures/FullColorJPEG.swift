@@ -155,17 +155,20 @@ public enum FullColorJPEG {
             writer.put(dc.codes[size], dc.lengths[size])
             if size > 0 { writer.put(Self.value(step, size), UInt32(size)) }
             var zeros = 0
-            for at in 1..<64 {
-                let value = Int(block[FullColorJPEG.order[at]])
-                if value == 0 { zeros += 1; continue }
-                while zeros > 15 {
-                    writer.put(ac.codes[0xf0], ac.lengths[0xf0])
-                    zeros -= 16
+            // Without the checks of an array: this is looked at for each coefficient of each picture.
+            FullColorJPEG.zigzag.withUnsafeBufferPointer { order in
+                for at in 1..<64 {
+                    let value = Int(block[order[at]])
+                    if value == 0 { zeros += 1; continue }
+                    while zeros > 15 {
+                        writer.put(ac.codes[0xf0], ac.lengths[0xf0])
+                        zeros -= 16
+                    }
+                    let size = Self.bits(value), symbol = zeros << 4 | size
+                    writer.put(ac.codes[symbol], ac.lengths[symbol])
+                    writer.put(Self.value(value, size), UInt32(size))
+                    zeros = 0
                 }
-                let size = Self.bits(value), symbol = zeros << 4 | size
-                writer.put(ac.codes[symbol], ac.lengths[symbol])
-                writer.put(Self.value(value, size), UInt32(size))
-                zeros = 0
             }
             if zeros > 0 { writer.put(ac.codes[0], ac.lengths[0]) }
             return mean
@@ -233,12 +236,6 @@ public enum FullColorJPEG {
         0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
         35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
     ]
-    /// The same without the checks of an array: it is looked at for each coefficient of each picture.
-    nonisolated(unsafe) private static let order: UnsafePointer<Int> = {
-        let all = UnsafeMutablePointer<Int>.allocate(capacity: 64)
-        all.initialize(from: zigzag, count: 64)
-        return UnsafePointer(all)
-    }()
     private static let luminance = [
         16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
         18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
