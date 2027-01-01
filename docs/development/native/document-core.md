@@ -123,7 +123,7 @@ It differs from TypeScript where a Swift string or the parser holds less, or a r
 ### What the formats are
 
 `BookSchema` and `SyncSchema` say what they take as well as check it (`DescribedShape`). `SavedFormatsTests` compares that with `Tests/BookCoreTests/Fixtures/saved-formats.json`, which has book format 8, the older ones
-and the records of sync. After changing a schema run `npm run generate:saved-formats`. Its diff is what the change means for the books there are, and `npm run compat:report` fails for one that removes or changes something
+and the records of sync. After changing a schema run `npm run generate:saved-formats`. Its diff is what the change means for the books there are, and `npm run compat:report` fails for one that removes or changes something, or asks for more than before
 ([Compatibility checks](../../../tests/compat/README.md)).
 
 ### The golden cases

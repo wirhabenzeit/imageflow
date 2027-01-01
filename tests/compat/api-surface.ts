@@ -71,20 +71,62 @@ export function flatten(value: unknown, path = '', into: Record<string, string> 
   return into;
 }
 
-export type SurfaceChanges = { section: string; added: string[]; removed: string[]; changed: string[] };
+// What a saved format says after `before` that refuses a book or record `before` took, by JSON path. In the words of the
+// Swift schemas (DescribedShape.swift) every word of a shape restricts it, so a new one does, and so does a further rule.
+// What only takes more does not: an option of an `enum`, an alternative of an `anyOf`, a field that may be missing.
+type Tree = { [key: string]: unknown };
+const isTree = (value: unknown): value is Tree => !!value && typeof value === 'object' && !Array.isArray(value);
+function narrowedShape(before: unknown, after: unknown, path: string): string[] {
+  if (!isTree(before) || !isTree(after)) return [];
+  return Object.entries(after).flatMap(([word, now]) => {
+    const at = path + ' › ' + word, then = before[word];
+    if (!Object.hasOwn(before, word)) return [at];
+    if (word === 'fields') {
+      const fields = then as Record<string, Tree>;
+      return Object.entries(now as Record<string, Tree>).flatMap(([name, field]) => Object.hasOwn(fields, name)
+        ? narrowedShape(fields[name].value, field.value, at + ' › ' + name + ' › value')
+        : field.missing === 'refused' ? [at + ' › ' + name] : []);
+    }
+    if (!Array.isArray(then) || !Array.isArray(now)) return narrowedShape(then, now, at);
+    if (word === 'rules') return now.filter((rule) => !then.includes(rule)).map((rule) => at + ' › ' + JSON.stringify(rule));
+    if (word !== 'anyOf' && word !== 'allOf') return [];
+    return now.flatMap((shape, index) => index < then.length ? narrowedShape(then[index], shape, at + ' › ' + index)
+      : word === 'allOf' ? [at + ' › ' + index] : []);
+  });
+}
+// A format version and a kind of record hold shapes; a new one of either has no books or records yet.
+function narrowedFormat(before: unknown, after: unknown, path = ''): string[] {
+  if (!isTree(before) || !isTree(after)) return [];
+  return Object.entries(after).filter(([key]) => Object.hasOwn(before, key)).flatMap(([key, now]) => {
+    const at = path ? path + ' › ' + key : key;
+    return isTree(now) && Object.hasOwn(now, 'type') ? narrowedShape(before[key], now, at) : narrowedFormat(before[key], now, at);
+  });
+}
+
+/** `narrowed`: what was added to a saved format and refuses books or records that were valid. `added` is the rest. */
+export type SurfaceChanges = { section: string; added: string[]; narrowed: string[]; removed: string[]; changed: string[] };
+
+const savedFormats = ['bookFormat', 'syncFormat'];
 
 export function compareSurfaces(before: unknown, after: unknown): SurfaceChanges[] {
   const sections = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
   return [...sections].map((section) => {
-    const [a, b] = [flatten((before as Record<string, unknown>)?.[section]), flatten((after as Record<string, unknown>)?.[section])];
+    const [then, now] = [before, after].map((surface) => (surface as Tree | undefined)?.[section]);
+    const [a, b] = [flatten(then), flatten(now)], saved = savedFormats.includes(section);
+    const refusing = saved ? narrowedFormat(then, now) : [];
+    const narrows = (key: string) => refusing.some((path) => key === path || key.startsWith(path + ' › '));
+    // `newest` rises with a format version that is added beside the others.
+    const extended = (key: string) => saved && key === 'newest' && Number(b[key]) > Number(a[key]) && isTree(now) && Object.hasOwn(now, b[key]) && !Object.hasOwn(then as Tree, b[key]);
+    const added = Object.keys(b).filter((key) => !Object.hasOwn(a, key) || extended(key));
     return {
       section,
-      added: Object.keys(b).filter((key) => !Object.hasOwn(a, key)),
+      added: added.filter((key) => !narrows(key)),
+      narrowed: added.filter(narrows),
       removed: Object.keys(a).filter((key) => !Object.hasOwn(b, key)),
-      changed: Object.keys(b).filter((key) => Object.hasOwn(a, key) && a[key] !== b[key]),
+      changed: Object.keys(b).filter((key) => Object.hasOwn(a, key) && a[key] !== b[key] && !extended(key)),
     };
-  }).filter(({ added, removed, changed }) => added.length + removed.length + changed.length);
+  }).filter(({ added, narrowed, removed, changed }) => added.length + narrowed.length + removed.length + changed.length);
 }
 
-/** The changes a frozen surface does not allow: an entry that was removed or changed. Additions extend it. */
-export const breakingChanges = (changes: SurfaceChanges[]) => changes.filter(({ removed, changed }) => removed.length + changed.length);
+/** The changes a frozen surface does not allow: an entry that was removed or changed, or that makes a saved format refuse what it took. Other additions extend it. */
+export const breakingChanges = (changes: SurfaceChanges[]) => changes.filter(({ narrowed, removed, changed }) => narrowed.length + removed.length + changed.length);

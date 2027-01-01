@@ -56,8 +56,18 @@ an addition is reported. When an addition is intended, run `npm run compat:snaps
 `api-snapshot.json` with it, so the pull request diff shows the API change.
 
 Removed or changed entries are the ones that can break existing books, templates or agents. Added entries are usually
-safe extensions.
+safe extensions. In the book and sync formats some are not, because the books and records there are do not have what the
+addition asks for and would no longer be read. In a shape that the snapshot has, these fail the build too:
 
-CI runs `npm run compat:report -- --strict`, which exits with an error when an entry was removed or changed and only
-reports additions. It was switched on with the `v1.0.0` release commit, when the surface was frozen
+- a new field that is `refused` when missing;
+- a new entry of `rules`, or a further shape in an `allOf`;
+- a new restriction of a value, such as `minimum`, `maxLength`, `is`, `keys`, `const`, or an `enum` or a `type` where there
+  was none.
+
+These extend the format: a new field that may be missing (`left out`, or with a default), an option of an `enum`, an
+alternative at the end of an `anyOf`, a new kind of record, and a new format version, with which `newest` rises. To ask for
+more of a book, add a format version and convert to it.
+
+CI runs `npm run compat:report -- --strict`, which exits with an error when an entry was removed or changed or a saved format
+refuses more, and only reports other additions. It was switched on with the `v1.0.0` release commit, when the surface was frozen
 ([1.0 freeze](../../docs/releasing.md#10-freeze)). Plain `npm run compat:report` reports without failing.
