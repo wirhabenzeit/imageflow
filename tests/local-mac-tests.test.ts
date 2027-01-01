@@ -26,7 +26,7 @@ const git = (files: string[], untracked: string[] = []) => (...args: string[]) =
 
 test('a change needs the Swift tests if it touches them, against the merge base with its branch', () => {
   const needed = (files: string[]) => neededSuites({ git: git(files), base: 'origin/main', head: 'HEAD' }).swift;
-  assert.deepEqual([['mac/Sources/Book/BookSession.swift'], ['src/main.tsx', 'mac/Sources/Book/BookSession.swift'], ['src/main.tsx'], ['docs/decisions/0001-x.md', '.github/workflows/ci.yml']].map(needed), [true, true, false, false]);
+  assert.deepEqual([['mac/Sources/Book/BookSession.swift'], ['src/render.tsx', 'mac/Sources/Book/BookSession.swift'], ['src/render.tsx'], ['docs/decisions/0001-x.md', '.github/workflows/ci.yml']].map(needed), [true, true, false, false]);
   assert.equal(needed([]), false, 'no change at all');
   // Without a commit to look at, files that git does not know yet count.
   assert.equal(neededSuites({ git: git([], ['mac/Sources/New.swift']), base: 'b' }).swift, true);

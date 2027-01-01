@@ -6,7 +6,7 @@ import Synchronization
 
 /// Where the pages of the app are. Nothing listens at these addresses and nothing resolves them: the browser asks the app for them.
 public struct PageOrigins: Equatable, Sendable {
-    /// Of the pages that draw a book. src/main.tsx starts the render app on the host name `render`.
+    /// Of the pages that draw a book (`BuiltPage.render`).
     public let render: String
     /// Of the page around them. Another origin, so that the code of a template reaches nothing of it.
     public let editor: String
@@ -65,7 +65,7 @@ public final class BookPageServer: Sendable {
     }
     private let state = Mutex(State())
 
-    /// `app`: the folder of the built editor app. `files`: nil where the app could not set up its libraries.
+    /// `app`: the folder of the built pages. `files`: nil where the app could not set up its libraries.
     /// `patience`: how long a page waits for a book that is still being made: the editor shows a change before that.
     public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero, origins: PageOrigins = .current, apart: PageOrigins? = nil) {
         (self.app, self.files, self.store, self.patience, self.origins, self.apart) = (app, files, store, patience, origins, apart ?? origins)
@@ -156,7 +156,7 @@ public final class BookPageServer: Sendable {
     }
 
     private func page(_ book: PageBook, editor: String) -> PageAnswer {
-        PageAnswer.document(in: app, policy: PageAnswer.policy(book.network, editor: editor), ["cache-control": "no-store"]) ?? .nothing(404)
+        PageAnswer.document(.render, in: app, policy: PageAnswer.policy(book.network, editor: editor), ["cache-control": "no-store"]) ?? .nothing(404)
     }
     func asset(_ name: String) -> PageAnswer { PageAnswer.asset(name, in: app) ?? .nothing(404) }
     /// `owner`: the hash of a template, or the id of a book whose template has none.
@@ -253,7 +253,5 @@ public final class BookPageServer: Sendable {
         }
     }
 
-    /// A file that the page names by its type.
-    func file(_ name: String, _ type: String) -> PageAnswer { PageAnswer.file(app.appendingPathComponent(name), type) ?? .nothing(404) }
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }

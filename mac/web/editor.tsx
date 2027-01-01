@@ -1,7 +1,7 @@
 // The page of a book's window in the native app: the sheet that is being edited, and the editors that open on it. The app draws everything around it itself
 // (docs/development/native/pages-and-editor.md, "The live sheet"). mac/Sources/BookPages/EditorPage.swift serves it.
 import { createRoot } from 'react-dom/client';
-import { setAppOrigins } from '../../src/app-origins';
+import { setAppOrigins } from './app-origins';
 import { connectPage } from './page-base';
 import { createSheetHost } from './sheet/host';
 import { SheetEditor } from './sheet/SheetEditor';

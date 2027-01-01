@@ -70,7 +70,9 @@ async function write({ files, parts, adHoc }: Case) {
     await put(join(fake, 'signature' + target, 'details'), ['Identifier=' + signedAs, 'CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1', ...(adHoc ? ['Signature=adhoc', 'TeamIdentifier=not set']
       : ['Authority=Developer ID Application: Zoë Möller (' + team + ')', 'Timestamp=1 Jan 2027', 'TeamIdentifier=' + team]), ''].join('\n'));
   }
-  for (const name of ['index.html', 'sheet-editor.js', 'sheet-editor.css', 'presentation-bridge.js']) await put(join(app, 'Contents/Resources/editor', name), '');
+  const pages = Object.fromEntries(['editor', 'presentation', 'render'].map((name) => [name, { document: name + '.html', files: ['assets/' + name + '-1.js'] }]));
+  await put(join(app, 'Contents/Resources/editor/pages.json'), JSON.stringify({ pages }));
+  for (const { document, files } of Object.values(pages)) for (const name of [document, ...files]) await put(join(app, 'Contents/Resources/editor', name), '');
   await put(join(app, 'Contents/Resources/template-types/lib/lib.d.ts'), '');
   await symlink('../Resources/template-types/lib/lib.d.ts', join(app, 'Contents/Helpers/lib.d.ts'));
   process.env.FAKE = fake;

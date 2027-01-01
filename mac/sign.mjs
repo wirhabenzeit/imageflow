@@ -67,9 +67,16 @@ const known = [
   { path: /^Contents\/Frameworks\/Sparkle\.framework\/Versions\/B\/Updater\.app\//, why: 'quits the app for an update and opens the new one' },
 ];
 
+/** The pages of the app, and all that they load by the list of their build (mac/web/build.mjs). */
+export async function webFiles(app) {
+  const folder = 'Contents/Resources/editor/', { pages } = JSON.parse(await readFile(join(app, folder + 'pages.json'), 'utf8'));
+  return ['editor', 'presentation', 'render'].flatMap((name) => {
+    assert.ok(pages?.[name]?.files?.length, 'The app has no page “' + name + '”');
+    return [pages[name].document, ...pages[name].files].map((file) => folder + file);
+  });
+}
 const needed = ['Contents/MacOS/ImageFlow', ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`),
-  'Contents/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail', 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html',
-  ...['sheet-editor.js', 'sheet-editor.css', 'presentation-bridge.js'].map((name) => 'Contents/Resources/editor/' + name)];
+  'Contents/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail', 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/pages.json'];
 
 async function files(folder) {
   const found = [];
@@ -212,7 +219,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
   if (identity) assert.ok(main.normalize('NFC').includes('Authority=' + identity.normalize('NFC') + '\n'), 'The app must have the selected identity.');
   if (!isAdHoc) assert.ok(team && team !== 'not set', 'An app signed with a certificate must have a Team ID.');
   // Without one of these the app starts all the same, and cannot open a book, check it, or answer agents.
-  for (const part of needed) await access(join(app, part)).catch(() => { throw new Error('The app has no ' + part + '.'); });
+  for (const part of [...needed, ...await webFiles(app).catch((error) => { throw new Error('The app has no list of its pages: ' + error.message); })]) await access(join(app, part)).catch(() => { throw new Error('The app has no ' + part + '.'); });
   const report = [], profile = await embeddedProfile(app);
   const id = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout).CFBundleIdentifier;
   if (icloud !== undefined) assert.equal(!!profile, icloud, icloud ? 'The provisioning profile is missing.' : 'The app has a provisioning profile that it should not have.');

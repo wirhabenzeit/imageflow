@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { setAppOrigins } from '../src/app-origins';
+import { setAppOrigins } from '../mac/web/app-origins';
 import { editorOrigin, isRenderOrigin, renderOrigin, renderTarget, setOrigins } from '../src/origins';
 
 test('a page reaches the render frames of its host, and says so when it has none', () => {

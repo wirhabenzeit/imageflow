@@ -25,11 +25,19 @@ class OpenBookTestCase: XCTestCase {
         let book = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8), photos: Array(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8)))
         try Data(book.project).write(to: folder.appendingPathComponent("project.json"))
         try Data(book.photos).write(to: folder.appendingPathComponent("photos.json"))
-        try Data().write(to: editor.appendingPathComponent("index.html"))
+        try Self.writePages(to: editor)
         try Data("export default {};\n".utf8).write(to: template.appendingPathComponent("index.tsx"))
         for text in ["arrival", "notebook", "return"] { try Data("A text.\n".utf8).write(to: folder.appendingPathComponent("texts/" + text + ".md")) }
         let hash = try XCTUnwrap(TemplateSnapshot(folder: template).templateHash), bundle = TemplateBundle(files: ["template.js": Data("compiled elsewhere".utf8)], urls: [:], pictureScopes: [:], warnings: [])
         try bundle.encoded(templateHash: hash, compiler: "a Mac’s").write(to: builtIn.appendingPathComponent(hash + ".templatebundle"))
+    }
+    /// As mac/web/build.mjs leaves them, without anything in them.
+    static func writePages(to folder: URL) throws {
+        let pages = BuiltPage.allCases.map(\.rawValue)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        for page in pages { for file in [page + ".html", "assets/\(page)-1.js"] { try Data().write(to: folder.appendingPathComponent(file)) } }
+        let list = ["pages": Dictionary(uniqueKeysWithValues: pages.map { ($0, ["document": $0 + ".html", "files": ["assets/\($0)-1.js"]] as [String: Any]) })]
+        try JSONSerialization.data(withJSONObject: list).write(to: folder.appendingPathComponent("pages.json"))
     }
     override func tearDown() async throws {
         for host in hosts { host.end() }

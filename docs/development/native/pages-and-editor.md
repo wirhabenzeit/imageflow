@@ -4,7 +4,7 @@ The browsers that draw the sheets, the live sheet, and the channel between the p
 
 ## The live sheet
 
-The sheet that is edited is a page of its own, `https://editor/`: `web/sheet-editor.tsx` with the modules of `web/sheet/`. It draws that one sheet and the editors that open on it. The app draws everything around it: the other sheets as previews,
+The sheet that is edited is a page of its own, `https://editor/`: `web/editor.tsx` with the modules of `web/sheet/`. It draws that one sheet and the editors that open on it. The app draws everything around it: the other sheets as previews,
 the panels, the edit bar, the guides and the outline of what is edited. It lays the page out at the size of the sheet.
 
 - **The sheet** is drawn by `src/LiveSheetFrame.tsx`, and so are the editors of a crop, a text, a caption, an element and a document (`src/CropEditor.tsx`,
@@ -16,9 +16,23 @@ the panels, the edit bar, the guides and the outline of what is edited. It lays 
 - **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
 - **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it, and a release build does not have it: `bundle.sh` gives `web/build.mjs` `--release` for one.
 
-`web/build.mjs` builds all pages: the live sheet, and the renderer (`src/main.tsx`), which draws the sheets in their frames, the previews and the print, reads the declarations of a template, and is the page of the [presentation](documents-and-window.md#the-presentation).
+## The built pages
+
+The app has three pages. Each starts in a document of its own in `web`, and none finds out from its address what it is:
+
+| Document | Starts | Served at |
+|---|---|---|
+| `editor.html` | `editor.tsx`: the live sheet | `https://editor/` (`EditorPage`) |
+| `presentation.html` | `presentation.tsx`: the [presentation](documents-and-window.md#the-presentation), with its way to the app | `https://editor/presentation` (`EditorPage`) |
+| `render.html` | `render.ts`: `src/render.tsx`, which draws the sheets in their frames, the previews and the print, and reads the declarations of a template. The only page that runs a template | `https://render/render/…` (`BookPageServer`, `DeclarationsPage`) |
+
+`web/build.mjs` builds them together with Vite (`web/vite.config.ts`), so that what several load is built once, and writes `pages.json` beside them: for each page its document and every file it loads, sooner or later, with its lazy imports, styles and fonts.
+The build fails if a page or a file is missing, if a document or a style names a file that its page does not have, and if there is a file that no page loads. `mac/sign.mjs` looks for every file of the list in the app that it checks, and the app itself says what
+it lacks when it first runs a template (`BuiltPage.problem`).
+
 Every build of the app runs it, into the scratch folder of its own target and configuration, and gets exactly what is there. So a development build, a release build and `npm run build` can run at the same time. It compares the sources and its
-output by their hashes, and builds nothing while both are as they were, for example after a change of Swift alone. `dist`, which `npm run build` leaves, is in no app: it only shows that the renderer can be built.
+output by their hashes, and builds nothing while both are as they were, for example after a change of Swift alone. `.build/pages`, which `npm run build` leaves, is in no app: it only shows that the pages can be built. A pull request that changes `src/` alone
+is tested by the Linux job, which builds them too (`tests/app-pages.test.ts`); one that changes `mac/web` needs the Swift tests as well (`scripts/ci-changes.mjs`). The [web viewer](https://github.com/wirhabenzeit/imageflow/blob/main/viewer/README.md) has a build, a page that draws sheets and a policy of its own.
 
 ## The channel between the page and the app
 

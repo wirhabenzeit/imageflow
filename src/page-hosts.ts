@@ -1,7 +1,7 @@
 // What a page has of the app it is in. A page can call nothing of the app but what its host type has; what goes over the message channel is in page-protocol.ts.
 import type { ProjectSummary, Result } from './book-summary';
 
-/** What the page that presents a book has of the app, as `window.imageflow` (mac/web/presentation-bridge.ts), which src/main.tsx alone reads. The web viewer draws the same presentation without it. */
+/** What the page that presents a book has of the app (mac/web/presentation.tsx). The web viewer draws the same presentation without it. */
 export type PresentationHost = {
   presentationState(): Promise<Result<{ summary: ProjectSummary; start: string }>>;
   /** The book is another one now: whole, for the presentation to show. */

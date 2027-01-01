@@ -20,13 +20,13 @@ public struct PageAnswer: Sendable {
         return PageAnswer(.file(file), type ?? self.type(of: file.lastPathComponent), more, status: 200)
     }
 
-    // MARK: The built app
+    // MARK: The built pages
 
-    /// The document of the built app (src/main.tsx), under the security policy of the page.
-    static func document(in app: URL, policy: String, _ more: [String: String] = [:]) -> PageAnswer? {
-        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", more.merging(["content-security-policy": policy]) { $1 })
+    /// The document of one of the built pages, under the security policy that it is served with.
+    static func document(_ page: BuiltPage, in app: URL, policy: String, _ more: [String: String] = [:]) -> PageAnswer? {
+        file(app.appendingPathComponent(page.document), "text/html; charset=utf-8", more.merging(["content-security-policy": policy]) { $1 })
     }
-    /// A file of the built app's `assets`, by its name there: never a path.
+    /// A file of the built pages' `assets`, by its name there: never a path.
     static func asset(_ name: String, in app: URL) -> PageAnswer? {
         func isPlain(_ byte: UInt8) -> Bool { (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 95 || byte == 45 }
         guard let first = name.utf8.first, isPlain(first), name.utf8.allSatisfy({ isPlain($0) || $0 == 46 }) else { return nil }

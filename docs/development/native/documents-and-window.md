@@ -319,8 +319,8 @@ Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in 
 ### The presentation
 
 View → Presentation (⇧W) shows the book on the whole screen, from the selected sheet on; Present from Beginning (⌥⇧W) starts at the first. `BookPresentation` has a window without a frame over the screen
-of the book's window, and in it a page of its own, `https://editor/presentation`: Electron's (`src/PresentationWindow.tsx`), so keys, clicks, the overview and the zoom are the same. `web/presentation-bridge.ts`
-gives that page the book to read, and nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
+of the book's window, and in it a page of its own, `https://editor/presentation` (`web/presentation.tsx`), with the keys, clicks, overview and zoom of `src/Presentation.tsx`, which the web viewer shows too. It
+reads the book, and has nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
 Its surface fills the window (`IFSurfaceFillsWindow`): the page is as wide as the screen, not 1200 points as in the editor.
 
 It is not a full-screen window of macOS, which would take a Space of its own. While it has the keys, the menu bar and the Dock hide, the zoom commands are its own and the item is End Presentation. The window and

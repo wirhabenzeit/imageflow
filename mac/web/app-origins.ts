@@ -1,5 +1,5 @@
-import { setOrigins } from './origins';
-import type { Origins } from './origins';
+import { setOrigins } from '../../src/origins';
+import type { Origins } from '../../src/origins';
 
 // The native app answers its pages at addresses of their own (docs/development/native/pages-and-editor.md, "Pages of an open book"): `PageOrigins.https`, or `PageOrigins.app` in WebKit,
 // which gives an app no `https` to answer. There a render page is in a `sandbox` (`WebSchemes`), so its origin is no page's.

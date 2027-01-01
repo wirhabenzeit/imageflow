@@ -74,7 +74,7 @@ final class BookPagesTests: XCTestCase {
 
         let app = folder.appendingPathComponent("app")
         try FileManager.default.createDirectory(at: app.appendingPathComponent("assets"), withIntermediateDirectories: true)
-        try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("index.html"))
+        try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("render.html"))
         try Data("1".utf8).write(to: app.appendingPathComponent("assets/index-1.js"))
         let server = BookPageServer(app: app, files: PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions"))), store: PageStore(limit: 100, largest: 60, most: 4), origins: origins)
         let book = try PageBook(content, id: given.string("id")!, scope: given.string("scope")!, files: OwnFiles(), origins: server.origins)
@@ -273,7 +273,7 @@ final class BookPagesTests: XCTestCase {
         // Mirrored first, then turned: red, on the left before, is at the bottom.
         let turned = try await file(keyed + "turned/90m/photo/ph-file"), thumb = try await file(own + "/thumb/ph-file"), print = try await file(keyed + "proof-photo/ph-file/300"), whole = try await file(own + "/proof-photo/ph-file/5000")
         XCTAssertEqual(try [size(turned), size(thumb), size(print), size(whole)], [[750, 1000], [240, 180], [300, 225], [1000, 750]])
-        for url in ["\(render)/", "\(render)/assets/..%2Findex.html", "\(render)/assets/none.js", "\(render)/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
+        for url in ["\(render)/", "\(render)/assets/..%2Frender.html", "\(render)/assets/none.js", "\(render)/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
                     own + "/turned/45/photo/ph-file", keyed.replacingOccurrences(of: key, with: String(repeating: "0", count: 64)) + "photo/ph-file", keyed + "photo/none"] {
             let answer = try await ask(url)
             XCTAssertEqual(answer.status, 404, url)

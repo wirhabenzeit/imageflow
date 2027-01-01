@@ -1,5 +1,5 @@
 // Where the pages are: the page that shows a book, and the frames that draw it. Template code runs in those, so they have an origin of their own (ADR 0006). Each entry point says what
-// its host serves them at (`setOrigins`) before it draws anything: src/main.tsx and mac/web/sheet-editor.tsx for the app, viewer/main.ts and viewer/render-frame.ts for the web viewer.
+// its host serves them at (`setOrigins`) before it draws anything: the pages of mac/web for the app (mac/web/app-origins.ts), viewer/main.ts and viewer/render-frame.ts for the web viewer.
 export type Origins = {
   /** The page with the book's window, presentation or library, which every message of a render frame goes to. */
   editor: string;

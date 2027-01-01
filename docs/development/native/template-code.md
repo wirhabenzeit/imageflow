@@ -8,7 +8,7 @@ evaluates it: what runs it is a page in a renderer process in Chromium's sandbox
 holds that every process the app starts is its own or macOS's.
 
 A hidden page (`Sources/Editor/CEF/CEFHiddenPages.swift`, `HiddenPage.inc`) is a windowless browser in a request context of its own, held in memory, whose
-renderer can be ended alone. The app answers each of its requests from the built editor app and the one book, runs its own script in the page within a deadline and
+renderer can be ended alone. The app answers each of its requests from the built pages and the one book, runs its own script in the page within a deadline and
 size limit, and refuses navigation, popups, downloads, dialogs, permissions and printing (but for an export's page). `checks/sandbox.mjs` tries
 to get out of one.
 

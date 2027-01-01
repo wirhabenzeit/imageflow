@@ -6,7 +6,7 @@ import type { PresentationHost, TextHost } from '../src/page-hosts';
 export const uncallable = (presentation: PresentationHost, text: TextHost) => {
   // @ts-expect-error The page of a presentation changes nothing in the book.
   void presentation.saveProject('book', {});
-  // @ts-expect-error Only the page of a presentation has a host in its window, and src/main.tsx hands it on.
+  // @ts-expect-error No page has its host in its window, where other code could take it.
   void window.imageflow;
   // @ts-expect-error The View menu sends zoom commands only.
   presentation.onCommand((command: 'undo') => command);

@@ -8,7 +8,7 @@ final class AppResourceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let editor = app.appendingPathComponent(resources + "editor", isDirectory: true)
         try FileManager.default.createDirectory(at: editor, withIntermediateDirectories: true)
-        try Data("page".utf8).write(to: editor.appendingPathComponent("index.html"))
+        try Data("page".utf8).write(to: editor.appendingPathComponent("editor.html"))
         try Data("[]".utf8).write(to: app.appendingPathComponent(resources + "own-templates.json"))
         try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "test." + UUID().uuidString, "CFBundlePackageType": "APPL"], format: .xml, options: 0)
             .write(to: app.appendingPathComponent(info))
@@ -21,7 +21,7 @@ final class AppResourceTests: XCTestCase {
             XCTAssertEqual(editor.resolvingSymlinksInPath().path, app.appendingPathComponent(resources + "editor").resolvingSymlinksInPath().path)
             XCTAssertNil(editor.baseURL)
             XCTAssertTrue(editor.hasDirectoryPath)
-            XCTAssertEqual(try String(contentsOf: editor.appendingPathComponent("index.html"), encoding: .utf8), "page")
+            XCTAssertEqual(try String(contentsOf: editor.appendingPathComponent("editor.html"), encoding: .utf8), "page")
             XCTAssertEqual(try String(contentsOf: templates, encoding: .utf8), "[]")
         }
     }

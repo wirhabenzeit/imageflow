@@ -52,7 +52,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
     /// The bundle whose declarations the rules have, or are about to have, and the one that `onTemplate` was told of.
     private var given: URL?, told: URL?
 
-    /// `origins`: where the host's pages are. `editor`: the built editor app, which `build.sh` puts into the app.
+    /// `origins`: where the host's pages are. `editor`: the folder of the built pages, which `bundle.sh` puts into the app.
     public init(_ host: HiddenPageHost, origins: PageOrigins = .current, editor: URL = SwiftPages.editor) { (self.host, self.origins, self.editor) = (host, origins, editor) }
 
     // MARK: The book
@@ -177,10 +177,8 @@ public final class TemplatePages: TemplateDeclarationsSource {
 
     /// What the page of this template says it declares, in this format or its default one.
     private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ origins: PageOrigins, _ editor: URL, _ page: String) async throws -> Data {
-        guard FileManager.default.fileExists(atPath: editor.appendingPathComponent("index.html").path) else {
-            throw Failure(message: "ImageFlow is not built completely: it lacks the editor app. Run `npm run build` and then `bash mac/build.sh`.")
-        }
-        let served = await offMain { DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format, origin: origins.render) }
+        let (problem, served) = await offMain { (BuiltPage.problem(in: editor), DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format, origin: origins.render)) }
+        if let problem { throw Failure(message: problem) }
         guard let served else { throw Failure(message: "The compiled template cannot be read.") }
         // Its answer is read as it is: template code can have written it (`DefaultFormatDeclarations`).
         let script = try RenderAsksDeclarations().script(programMs: limitSeconds * 1000)
