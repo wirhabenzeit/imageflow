@@ -886,7 +886,6 @@ public final class SheetDocumentView: NSView {
 ///
 /// Unchecked, since its class in AppKit says nothing of the main thread, though AppKit asks an element there only. Every use of `canvas` checks that.
 @MainActor
-/// `@unchecked`: AppKit does not say of an `NSAccessibilityElement` that it is for the main thread, where it alone uses this. `read` holds it to that.
 final class SheetAccessibilityElement: NSAccessibilityElement, @unchecked Sendable {
     private weak var canvas: SheetDocumentView?
     let index: Int

@@ -401,6 +401,7 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/AppSupport` | `ImageFlowAppSupport`: `NavigationRule`, where the embedded browsers may navigate, and the window's rules without AppKit: `CheckOrder` (when a check is due), `DocumentCoordinator` (the sheets the editor shows), `InlineDrafts` (the page's unsaved texts) and `SheetNames`. |
 | `web` | The page of the [live sheet](#the-live-sheet) (`sheet-editor.tsx`, `sheet/`), what the presentation's page gets besides the built renderer (`presentation-bridge.ts`), what both have (`page-base.ts`: the page's end of the channel to the app), and `page-menus.ts`. `web/build.mjs` bundles them, and `bundle.sh` puts all into `Contents/Resources`. |
 | `checks` | What drives the built app: see [Checks](#checks). |
+| `Sources/Concurrency` | `ImageFlowConcurrency`: an answer that is waited for at most so long (`FirstAnswer`), work done one after the other (`OneByOne`), and a continuation that several callbacks may try (`Once`); see [Threads](#threads). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift (see [The book store](#the-book-store)). |
 | `Sources/Locations` | `ImageFlowLocations`: `FileBookmark`, the only caller of the bookmark and security-scope functions, and `SourceLocations`, the only code that knows where a linked file is (see [Where linked files are](#where-linked-files-are)). |
 | `Sources/LegacyImport` | `ImageFlowLegacyImport`: all that reads what the Electron app left on a Mac, and the record of what was imported of it (see [What the Electron app left](#what-the-electron-app-left)). The store asks it through `FormerApp`, and nothing else names that app's data. |
@@ -419,6 +420,18 @@ while anything happens, 4 times when nothing has for a quarter of a second, `Bri
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
 | `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](#agent-access)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue, document core and the open book (`swift test --package-path mac`). |
+
+## Threads
+
+What more than one thread uses is an actor, belongs to the main actor, or is in a `Mutex` that holds it, so that the compiler sees that nobody gets at it otherwise. `@unchecked Sendable` is for what the
+compiler cannot know: a type of the system that does not say what it is safe for, a bare pointer, or what belongs to a dispatch queue on which the system calls. A line above it says which of these it is. An
+`NSLock` guards only what is not memory, such as a file that is read and then written, or a folder in which a name is taken.
+
+`FirstAnswer` gives up waiting for a question after a time, or when whoever asks is cancelled, but the work it waited for may go on. What has to wait for the end of the work it cancels (`ClosedBooks`), to end a
+process (`ProgramRun`), or to tell the other side (`AgentLink`) does so itself. `OneByOne` runs each piece whatever became of the one before; the edits of a book have a queue of their own (`EditQueue`), which
+takes them from any thread.
+
+The blocks that the app hands to CEF say in their headers where they are called: `NS_SWIFT_UI_ACTOR` for the main thread, `NS_SWIFT_SENDABLE` for any other.
 
 ## Editing a book in place
 
