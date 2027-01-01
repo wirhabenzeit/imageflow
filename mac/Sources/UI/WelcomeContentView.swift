@@ -1,5 +1,8 @@
 import CoreGraphics
+import Foundation
+import ImageFlowConcurrency
 import ImageFlowLibrary
+import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import Observation
 import SwiftUI
@@ -21,14 +24,15 @@ public struct WelcomeBook: Identifiable, Equatable, Sendable {
     /// The first is what a double click does.
     public let actions: [Action]
 
-    /// `recents` with where each is now, as `RecentBooks.places` found them, nil while that is not known; `synced`: the rows of Synced Books. A book is one row, whichever lists have it.
-    public static func list(_ recents: [RecentBook], at places: [String: URL]?, _ synced: [SyncedBookRow], day: (Date) -> String = { $0.formatted(.relative(presentation: .named)) }) -> [WelcomeBook] {
-        func plain(_ folder: URL) -> String { folder.resolvingSymlinksInPath().standardizedFileURL.path }
+    /// `recents` with where each is now, as `RecentBooks.places` found them, nil while that is not known; `resolved`: what `resolved(_:at:)` said of them, without which a folder
+    /// counts as it is written; `synced`: the rows of Synced Books. A book is one row, whichever lists have it.
+    public static func list(_ recents: [RecentBook], at places: [String: URL]?, resolved: [String: URL] = [:], _ synced: [SyncedBookRow], day: (Date) -> String = { $0.formatted(.relative(presentation: .named)) }) -> [WelcomeBook] {
         var left = synced
         let known = recents.map { recent -> WelcomeBook in
             let folder = places.map { $0[recent.id] } ?? recent.folder
             // By its place first: a copy the Finder made has the same ID.
-            let at = left.firstIndex { row in row.folder.map { own in plain(own) == plain(folder ?? recent.folder) } ?? false }
+            let own = (resolved[recent.id] ?? folder ?? recent.folder).path
+            let at = left.firstIndex { $0.resolved?.path == own || resolved[recent.id] == nil && $0.folder?.path == own }
                 ?? left.firstIndex { $0.folder == nil && $0.bookID != nil && $0.bookID == recent.bookID && folder == nil }
             let row = at.map { left.remove(at: $0) }, isMissing = folder == nil, opened = "Opened " + day(recent.openedAt)
             var actions: [Action] = isMissing ? [.locate] : [.open, .showInFinder, .rename]
@@ -42,6 +46,10 @@ public struct WelcomeBook: Identifiable, Equatable, Sendable {
             WelcomeBook(id: "synced:" + row.id, title: row.title, place: row.folder.map(Self.place) ?? row.place, detail: row.status, folder: row.folder, isMissing: false, isRemote: row.folder == nil, recentID: nil, syncedID: row.id,
                         bookID: row.bookID, actions: (row.folder == nil ? row.actions.compactMap(Action.init(download:)) : [.open, .showInFinder, .rename]) + [.manageSync])
         }
+    }
+    /// The one URL of the folder of each, however it is written: where it is now, or was. Not on the main thread, as `RecentBooks.places`.
+    public nonisolated static func resolved(_ recents: [RecentBook], at places: [String: URL]) async -> [String: URL] {
+        await offMain { Dictionary(recents.map { ($0.id, SyncScheduler.plain(places[$0.id] ?? $0.folder)) }) { first, _ in first } }
     }
     /// The two folders it is in.
     private static func place(_ folder: URL) -> String { folder.deletingLastPathComponent().pathComponents.suffix(2).filter { $0 != "/" }.joined(separator: " › ") }

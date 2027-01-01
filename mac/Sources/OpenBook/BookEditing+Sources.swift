@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
@@ -27,9 +28,12 @@ extension BookEditing {
     public func importFile(_ path: String, mode: ImportMode) async throws -> String {
         let (words, files, _, _) = try await take([path], mode: mode, dragged: [])
         if let new = files.first(where: { $0.kind == .file }) { return new.id }
-        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
-        let places = await session.sourceLocations
-        guard let known = sources.files.first(where: { ($0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } ?? places.path(of: "file:" + $0.id)) == real }) else { throw SourceFailure(errorDescription: words) }
+        let (sources, book) = try await queue.sources(), places = await session.sourceLocations
+        let known = await offMain {
+            let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            return sources.files.first { ($0.path.map { book.url(of: $0).resolvingSymlinksInPath().path } ?? places.path(of: "file:" + $0.id)) == real }
+        }
+        guard let known else { throw SourceFailure(errorDescription: words) }
         return known.id
     }
     private func take(_ paths: [String], mode: ImportMode, dragged: [DraggedPhoto], onto place: PlacementDestination? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
@@ -91,7 +95,7 @@ extension BookEditing {
     public func locate(in path: String) async throws -> String {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settleForSources()
-        try await session.approve([], lookingIn: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+        try await session.approve([], lookingIn: await offMain { URL(fileURLWithPath: path).resolvingSymlinksInPath().path })
         let (found, ambiguous) = await pictures.originals(in: path, of: try await queue.sources().book)
         if !found.isEmpty { try await relocate(found) }
         return (found.count == 1 ? "1 asset located." : "\(found.count) assets located.") + (ambiguous.isEmpty ? "" : " Multiple matches need Locate… for: " + ambiguous.joined(separator: ", "))

@@ -12,6 +12,8 @@ public struct SyncedBookRow: Identifiable, Equatable, Sendable {
     /// The `bookId` where it is known, else the folder.
     public let id: String
     public let bookID: String?, folder: URL?
+    /// The same folder by the one URL it has however it is written (`SyncScheduler.plain`).
+    public let resolved: URL?
     public let title: String, place: String, status: String
     public let needsUser: Bool, isBusy: Bool
     /// The switch; nil for a book that is not on this Mac.
@@ -25,13 +27,15 @@ public struct SyncedBookRow: Identifiable, Equatable, Sendable {
 /// A book of this Mac, as the app knows it.
 public struct LocalSyncedBook: Sendable {
     public let folder: URL, bookID: String?, title: String
+    /// `folder` as `SyncScheduler.plain` has it: found once, as it takes the disk.
+    public let resolved: URL
     /// nil for a book whose sync has said nothing since the app was launched.
     public let status: BookSyncStatus?
     /// By its record; what `status` says goes before.
     public let syncs: Bool
     public let isThere: Bool
-    public init(folder: URL, bookID: String?, title: String, status: BookSyncStatus?, syncs: Bool, isThere: Bool = true) {
-        (self.folder, self.bookID, self.title, self.status, self.syncs, self.isThere) = (folder, bookID?.lowercased(), title, status, syncs, isThere)
+    public init(folder: URL, resolved: URL? = nil, bookID: String?, title: String, status: BookSyncStatus?, syncs: Bool, isThere: Bool = true) {
+        (self.folder, self.resolved, self.bookID, self.title, self.status, self.syncs, self.isThere) = (folder, resolved ?? folder, bookID?.lowercased(), title, status, syncs, isThere)
     }
 }
 
@@ -63,7 +67,7 @@ public enum BookList {
             actions += [.open, .showInFinder]
         }
         if case .synced? = listing?.book.state, book.isThere { actions.append(.delete) }
-        return SyncedBookRow(id: book.bookID ?? book.folder.path, bookID: book.bookID, folder: book.folder, title: book.title.isEmpty ? book.folder.deletingPathExtension().lastPathComponent : book.title,
+        return SyncedBookRow(id: book.bookID ?? book.folder.path, bookID: book.bookID, folder: book.folder, resolved: book.resolved, title: book.title.isEmpty ? book.folder.deletingPathExtension().lastPathComponent : book.title,
                              place: book.isThere ? "On this Mac" : "Not found on this Mac", status: status, needsUser: needsUser, isBusy: book.status?.isSyncing == true || book.status?.sending != nil,
                              isOn: book.isThere ? isOn : nil, actions: actions, listing: listing)
     }
@@ -75,7 +79,7 @@ public enum BookList {
             (whereItIs, actions) = ("Downloading to this Mac", [.cancelDownload])
             status = download.map { $0.total > 0 ? "Downloading \($0.done) of \($0.total)" : "Downloading…" } ?? "Downloading…"
         }
-        return SyncedBookRow(id: id, bookID: id, folder: nil, title: listing.title.isEmpty ? "Untitled" : listing.title, place: whereItIs, status: status, needsUser: false, isBusy: download != nil,
+        return SyncedBookRow(id: id, bookID: id, folder: nil, resolved: nil, title: listing.title.isEmpty ? "Untitled" : listing.title, place: whereItIs, status: status, needsUser: false, isBusy: download != nil,
                              isOn: nil, actions: actions, listing: listing)
     }
 

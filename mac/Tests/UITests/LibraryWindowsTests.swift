@@ -12,7 +12,8 @@ final class LibraryWindowsTests: XCTestCase {
         RecentBook(id: id, folder: URL(fileURLWithPath: path, isDirectory: true), title: id.capitalized, openedAt: .distantPast, bookID: bookID)
     }
     private func synced(_ id: String, _ path: String? = nil, _ actions: [SyncedBookRow.Action] = [.download, .delete], status: String = "Up to date", needsUser: Bool = false, isBusy: Bool = false) -> SyncedBookRow {
-        SyncedBookRow(id: id, bookID: id, folder: path.map { URL(fileURLWithPath: $0, isDirectory: true) }, title: id.capitalized, place: "Only in “Dropbox”", status: status, needsUser: needsUser, isBusy: isBusy,
+        let folder = path.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return SyncedBookRow(id: id, bookID: id, folder: folder, resolved: folder, title: id.capitalized, place: "Only in “Dropbox”", status: status, needsUser: needsUser, isBusy: isBusy,
                       isOn: nil, actions: actions, listing: nil)
     }
 
@@ -32,6 +33,18 @@ final class LibraryWindowsTests: XCTestCase {
         XCTAssertEqual(books[0].place, "b › x")
         // While nobody has looked yet, no book is said to be missing.
         XCTAssertEqual(WelcomeBook.list(recents, at: nil, []).map(\.isMissing), [false, false, false, false])
+    }
+
+    /// One list may have a book by a link to its folder, and the other by the folder.
+    func testABookIsOneRowWhicheverWayItsFolderIsWritten() async throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("welcome-" + UUID().uuidString, isDirectory: true), real = work.appendingPathComponent("real/Trip.imageflow", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let link = work.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: work.appendingPathComponent("real"))
+        let trip = recent("trip", link.appendingPathComponent("Trip.imageflow").path), places = ["trip": trip.folder], resolved = await WelcomeBook.resolved([trip], at: places)
+        let row = synced("trip", try XCTUnwrap(resolved["trip"]).path, [.stop])
+        XCTAssertEqual(WelcomeBook.list([trip], at: places, resolved: resolved, [row]).map(\.id), ["recent:trip"])
     }
 
     func testRenamingInTheWelcomeWindow() {

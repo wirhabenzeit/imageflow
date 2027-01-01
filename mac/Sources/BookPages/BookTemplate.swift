@@ -120,7 +120,7 @@ public actor BookTemplate {
             let outcome = answer.outcome
             if run?.id == begun.id { run?.outcome = outcome }
             // Compiled a while ago, and the cache emptied since.
-            if case .bundle(let file) = outcome, !FileManager.default.fileExists(atPath: file.path) { continue }
+            if case .bundle(let file) = outcome, await !offMain({ FileManager.default.fileExists(atPath: file.path) }) { continue }
             return answer
         }
         return Answer(.failure(.stopped))
@@ -153,7 +153,8 @@ public actor BookTemplate {
     }
     private func count(_ isReused: Bool) { if isReused { reused += 1 } else { compiled += 1 } }
 
-    /// Whether what it came to still holds. The cache may have been emptied, and a compiler that failed may work now.
+    /// Whether what it came to still holds. The cache may have been emptied, and a compiler that failed may work now. Asks the disk here: it is this app's own folder, and during an `await` in `look` another
+    /// compile would be begun.
     private func isGood(_ run: Run) -> Bool {
         switch run.outcome {
         case nil: return !run.task.isCancelled
@@ -316,11 +317,10 @@ public actor BookTemplate {
     /// A program that saves a file may have it away for a moment.
     private static func snapshot(_ folder: URL) async throws -> TemplateSnapshot {
         for _ in 0..<3 {
-            if let template = try? TemplateSnapshot(folder: folder) { return template }
+            if let template = try? await offMain({ try TemplateSnapshot(folder: folder) }) { return template }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         // Without its folder it lacks its `index.tsx`, as the compiler says.
-        guard FileManager.default.fileExists(atPath: folder.path) else { return TemplateSnapshot(files: [:]) }
-        return try TemplateSnapshot(folder: folder)
+        return try await offMain { FileManager.default.fileExists(atPath: folder.path) ? try TemplateSnapshot(folder: folder) : TemplateSnapshot(files: [:]) }
     }
 }

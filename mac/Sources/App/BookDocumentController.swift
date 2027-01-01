@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowAppSupport
+import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowOpenBook
 import ImageFlowSyncSchedule
@@ -20,7 +21,9 @@ final class BookDocumentController: NSDocumentController {
     /// Books whose title is being changed without a window.
     private var retitling: [URL: Task<Void, Never>] = [:]
     /// Whether something that was asked for is still to open.
-    var isOpening: Bool { !waiting.isEmpty || !opens.folders.isEmpty }
+    var isOpening: Bool { !waiting.isEmpty || !opens.folders.isEmpty || lookingFor > 0 }
+    /// How many books that were open are being looked for (`reopen`).
+    private var lookingFor = 0
     private let opens = RunningOpens<BookDocument>()
     /// Requests from before the app was ready, or while it was quitting.
     private var waiting: [(url: URL, display: Bool, present: Bool, asks: Bool, completion: Completion)] = []
@@ -133,7 +136,7 @@ final class BookDocumentController: NSDocumentController {
             _ = await session.close(within: setup.patience)
             await setup.sync.scheduler.failedToOpen(opening, CancellationError())
             if let problem { throw problem }
-            setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: false)
+            await setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: false)
         }
         retitling[folder] = Task { _ = await work.result }
         defer { retitling[folder] = nil }
@@ -233,29 +236,34 @@ final class BookDocumentController: NSDocumentController {
             return completionHandler(nil, CocoaError(.userCancelled))
         }
         guard controller.restoresBooks else { return completionHandler(nil, CocoaError(.userCancelled)) }
-        guard let url = state.resolvedBook() else {
-            Logs.app("A book that was open is not there any more, and is not opened again")
-            return completionHandler(nil, CocoaError(.fileNoSuchFile))
-        }
-        controller.reopen(url, display: true, present: false) { document, _, error in
+        controller.reopen(present: false, { state.resolvedBook() }) { document, _, error in
             guard let book = (document as? BookDocument)?.book else { return completionHandler(nil, error ?? CocoaError(.userCancelled)) }
             book.restore(state)
             completionHandler(book.bookWindow, nil)
         }
     }
     override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool, completionHandler: @escaping Completion) {
-        reopen(url ?? contents, display: display, present: display, completionHandler)
+        let folder = url ?? contents
+        reopen(display: display, present: display, { BookWindowState.existingFolder(folder) }, completionHandler)
     }
     /// Nobody has asked for this book just now: one that is gone, in the Trash or does not open is left out, without a word but in the log.
-    private func reopen(_ url: URL, display: Bool = true, present: Bool = true, _ completionHandler: @escaping Completion) {
+    /// `find` says where it is, and is not called on the main thread: a folder can be on a disk that does not answer.
+    private func reopen(display: Bool = true, present: Bool, _ find: @escaping @Sendable () -> URL?, _ completionHandler: @escaping Completion) {
         guard restoresBooks else { return completionHandler(nil, false, CocoaError(.userCancelled)) }
-        guard let resolved = BookWindowState.existingFolder(url) else {
-            Logs.app("A book that was open is not there any more, and is not opened again")
-            return completionHandler(nil, false, CocoaError(.fileNoSuchFile))
-        }
-        open(resolved, display: display, present: present, asks: false) { document, wasOpen, error in
-            if let error { Logs.failed("A book that was open could not be opened again", error) }
-            completionHandler(document, wasOpen, error)
+        lookingFor += 1
+        Task {
+            let found = await offMain(find)
+            onRunLoop {
+                self.lookingFor -= 1
+                guard let found else {
+                    Logs.app("A book that was open is not there any more, and is not opened again")
+                    return completionHandler(nil, false, CocoaError(.fileNoSuchFile))
+                }
+                self.open(found, display: display, present: present, asks: false) { document, wasOpen, error in
+                    if let error { Logs.failed("A book that was open could not be opened again", error) }
+                    completionHandler(document, wasOpen, error)
+                }
+            }
         }
     }
 
