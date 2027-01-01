@@ -243,6 +243,8 @@ final class CanvasAndZoomAppTests: AppTestCase {
             try bar.choose("Book", title)
             try await wait(for: what) { isSo() }
         }
+        // The window hears of the sheets and of what Undo offers by two ways, in either order.
+        func offersUndo(of label: String) async throws { try await wait(for: "Undo of “\(label)”") { book.editing.undoLabel == label } }
         func undo() async throws {
             try bar.choose(bar.undo())
             try await wait(for: "one Undo takes it back") { book.ids == before }
@@ -255,7 +257,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         let can = try XCTUnwrap(model.groupActions?([a, b]))
         XCTAssertEqual([can.up, can.down, can.delete, can.duplicate], [false, true, true, true], "Nothing goes before the opening page")
         try await choose("Move Down", "both moved down, still selected") { Array(book.ids[2..<5]) == [c, a, b] && sheets.selectedIDs == [a, b] }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads moved")
+        try await offersUndo(of: "2 spreads moved")
         try await undo()
 
         // With sheets between them the rows move one past another, and the sheet on show goes along.
@@ -275,9 +277,9 @@ final class CanvasAndZoomAppTests: AppTestCase {
         sheets.click(2, .only)
         sheets.click(3, .extends)
         try await choose("Duplicate 2 Spreads", "the copies are selected") { book.ids.count == before.count + 2 && sheets.selectedIDs.count == 2 && Set(sheets.selectedIDs).isDisjoint(with: before) }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads duplicated")
+        try await offersUndo(of: "2 spreads duplicated")
         try await choose("Delete 2 Spreads", "the copies are gone") { book.ids == before && sheets.selectedIDs.count == 1 }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads deleted")
+        try await offersUndo(of: "2 spreads deleted")
     }
 
     // MARK: Zoom

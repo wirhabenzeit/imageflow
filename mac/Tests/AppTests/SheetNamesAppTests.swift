@@ -14,6 +14,8 @@ final class SheetNamesAppTests: AppTestCase {
         XCTAssertTrue(labels.allSatisfy { !$0.name.isEmpty })
         XCTAssertEqual(name("coast", book), "The coast", "By its heading, and not by its layout")
         XCTAssertEqual(name("weather", book), "Changing weather")
+        // They follow the list one turn of the main queue later.
+        try await wait(for: "the captions with the names") { caption("coast", book)?.hasSuffix("The coast") == true }
         let captions = book.canvas.document.captions
         XCTAssertEqual(captions.count, ids.count)
         for (at, id) in ids.enumerated() where id != ".cover" {

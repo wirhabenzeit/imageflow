@@ -172,7 +172,8 @@ final class SyncAppTests: AppTestCase {
             let before = try versions(second)
             try await edit(second, "title", "Meanwhile")
             try await wait(for: "the other book is sent by itself", within: 40) { try versions(second) > before && label(second) == "In sync" }
-            XCTAssertEqual(label(document), "Converted on another Mac")
+            // It is looked at, too, and the bar says so as long as that takes.
+            try await shows(document, "Converted on another Mac")
             XCTAssertNil(window.attachedSheet)
             XCTAssertNil(second.book?.bookWindow.attachedSheet)
             try await close(second)
