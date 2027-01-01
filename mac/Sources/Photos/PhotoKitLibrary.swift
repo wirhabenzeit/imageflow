@@ -1,7 +1,5 @@
 #if canImport(AppKit)
 import AppKit
-import ImageFlowConcurrency
-import Synchronization
 #elseif canImport(UIKit)
 import UIKit
 #endif
@@ -9,9 +7,11 @@ import CoreImage
 import CoreLocation
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 import ImageIO
 import Photos
+import Synchronization
 import UniformTypeIdentifiers
 
 // The Photos library on this Mac or iPad through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,

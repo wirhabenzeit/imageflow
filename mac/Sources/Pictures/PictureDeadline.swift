@@ -8,7 +8,7 @@ struct PictureTimeout: LocalizedError { var errorDescription: String? { "It did 
 /// It is cancelled then, but not waited for: what hangs in a system framework need not hear a cancel.
 func withPictureDeadline<Value: Sendable>(_ time: Duration, _ body: @escaping @Sendable (_ alive: @escaping @Sendable () -> Void) async throws -> Value) async throws -> Value {
     let call = FirstAnswer<Value>(), last = Mutex(ContinuousClock.now)
-    let work = Task {
+    let work = Task { @Sendable in
         do { call.end(.success(try await body { last.withLock { $0 = .now } })) } catch { call.end(.failure(error)) }
     }
     let timer = Task {
