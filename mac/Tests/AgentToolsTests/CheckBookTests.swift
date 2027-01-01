@@ -245,6 +245,14 @@ final class CheckBookTests: AgentToolsTestCase {
         try files.createSymbolicLink(at: book.folder.appendingPathComponent("inbox/linked/map.tsx"), withDestinationURL: book.folder.appendingPathComponent("project.json"))
         try files.createSymbolicLink(at: book.folder.appendingPathComponent("inbox/out"), withDestinationURL: book.folder.appendingPathComponent("template"))
         try put(Dictionary(uniqueKeysWithValues: (0..<513).map { ("inbox/many/\($0).ts", "") }), in: book)
+        try put(["inbox/case/Index.tsx": "x", "inbox/kind/index.tsx/a.ts": "x", "inbox/packages/vendor/manifest.json": "{}",
+                 "inbox/packages2/Vendor/x.js": "", "inbox/hidden/big.ts": String(repeating: "x", count: 9 << 20)], in: book)
+        XCTAssertEqual(chflags(book.folder.appendingPathComponent("inbox/hidden/big.ts").path, UInt32(UF_HIDDEN)), 0)
+        for (folder, words) in [("case", "only in upper and lower case"), ("kind", "is a folder"), ("packages", "rebuild_dependencies"), ("packages2", "rebuild_dependencies"), ("hidden", "8 MiB")] {
+            let refusal = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/\#(folder)"}}"#).refusal
+            XCTAssertEqual(refusal?.code, "INVALID_TEMPLATE_DRAFT", folder)
+            XCTAssertEqual(refusal?.message.contains(words), true, refusal?.message ?? folder)
+        }
         for (folder, code, words) in [("nowhere", "INVALID_TEMPLATE_DRAFT", "no folder"), ("file", "INVALID_TEMPLATE_DRAFT", "no folder"), ("empty", "INVALID_TEMPLATE_DRAFT", "no template files"),
                                       ("nested", "INVALID_TEMPLATE_DRAFT", "inbox/nested/index.tsx instead of inbox/nested/template/index.tsx"), ("linked", "INVALID_TEMPLATE_DRAFT", "symbolic link"),
                                       ("many", "INVALID_TEMPLATE_DRAFT", "more than 512"), ("out", "PATH_NOT_ALLOWED", "outside")] {
@@ -253,6 +261,21 @@ final class CheckBookTests: AgentToolsTestCase {
             XCTAssertEqual(refusal?.message.contains(words), true, refusal?.message ?? folder)
         }
         XCTAssertEqual(page.drawn.count, 0)
+    }
+
+    func testAFindingOfFixturesThatWasLeftOutForTheLimitIsListedTheNextTime() throws {
+        var reported = ReportedFindings()
+        let asked = CheckBookArguments.Fixtures(layouts: ["panorama"])
+        func check(_ numbers: Range<Int>) throws -> (listed: [Value], isTruncated: Value?) {
+            let report = AgentMap([("diagnostics", AgentValue(.list(numbers.map { .record(Record(["severity": .text("warning"), "message": .text(ExactString("\($0)"))])) })))])
+            let record = try XCTUnwrap(AgentValue(encoding: reported.fixtures(report, of: asked, for: "one", listsAll: false)).value.record)
+            return (record.list("diagnostics"), record["diagnosticsTruncated"])
+        }
+        let first = try check(0..<101)
+        XCTAssertEqual([first.listed.count, first.isTruncated == .bool(true) ? 1 : 0], [100, 1])
+        let second = try check(0..<101)
+        XCTAssertEqual(second.listed.compactMap { $0.record?.string("message") }, ["100"])
+        XCTAssertEqual(try check(0..<101).listed.count, 0)
     }
 
     func testADraftListsOnlyWhatIsNotAsTheAgentKnowsIt() async throws {

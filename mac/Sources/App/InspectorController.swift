@@ -372,6 +372,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// One step: a value that was only entered goes to the page of the control with it.
     private func applyToBothPages(_ field: InspectorModel.Field, _ facing: ParameterAddress, _ value: Value, isEntered: Bool) {
+        // Before the entry is taken out of its field: it stays there if the book takes none.
+        guard book.acceptsEdits, sections.parameters.basis?.book != nil else { return book.refuse(Self.notTaken) }
         if isEntered { sections.parameters.revert(field.target.editPath) }
         change((isEntered ? [field.target, facing] : [facing]).map { .setParameter($0, to: value) }, label: field.label + " updated on both pages")
     }

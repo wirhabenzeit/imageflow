@@ -102,6 +102,9 @@ final class BookTemplateTests: XCTestCase {
         guard case .bundle(own) = await template.current() else { return XCTFail("changed") }
         guard case .bundle(let more) = await template.outcome(with: ["new.ts": Data()]) else { return XCTFail("not compiled") }
         XCTAssertNotEqual(more, own)
+        // Whatever the case of its name, it is the one that is compiled.
+        for _ in 0..<20 { _ = await template.outcome(with: ["Index.tsx": Data(UUID().uuidString.utf8)]) }
+        XCTAssertFalse(compiler.asked.dropFirst(4).contains("one"))
         let count = compiler.asked.count
         try Data("two".utf8).write(to: index)
         await session.checkOutside()

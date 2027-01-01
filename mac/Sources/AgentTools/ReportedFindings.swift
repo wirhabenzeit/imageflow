@@ -38,10 +38,12 @@ struct ReportedFindings {
             let notice = "Compared with this connection's last check of the same fixtures: findings that are still there are counted, not listed; include: [\"occurrences\"] lists every finding."
             fields.set("diagnosticsUnchanged", .record(Self.unchanged(old.compactMap { $0.record?.string("severity") }, resolved: resolved, notice)))
         }
-        fields.set("diagnostics", .list(Array(listed.prefix(FixtureLimits.diagnostics))))
+        let given = Array(listed.prefix(FixtureLimits.diagnostics)), givenKeys = Set(given.map { AgentValue($0).text })
+        fields.set("diagnostics", .list(given))
         fields.set("diagnosticsTruncated", .bool(listed.count > FixtureLimits.diagnostics))
         ofFixtures.removeAll { $0.session == session && $0.asked == name }
-        ofFixtures.append((session, name, Set(keys)))
+        // One that was left out for the limit is still news.
+        ofFixtures.append((session, name, Set(keys).intersection(givenKeys.union(known ?? []))))
         if ofFixtures.count > Self.maximumSessions { ofFixtures.removeFirst() }
         return AgentMap(fields.entries.map { ($0.key.text, AgentValue($0.value)) })
     }

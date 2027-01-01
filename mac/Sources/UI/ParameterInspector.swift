@@ -71,9 +71,9 @@ public final class ParameterInspector {
         return isEnabled && fields.contains { $0.value != $0.parameter.defaultValue } ? fields : []
     }
 
-    /// The other page of the sheet gets what this setting shows.
+    /// The other page of the sheet gets what this setting shows. An entry that the template does not allow goes to neither page and stays to be corrected.
     public func applyToBothPages(_ setting: SettingState) {
-        guard isEnabled, setting.differsFromFacing, let facing = setting.field.facing else { return }
+        guard isEnabled, setting.differsFromFacing, let facing = setting.field.facing, !setting.refusesEntry() else { return }
         let entered = setting.uncommitted
         onApplyToBothPages?(setting.field, facing.target, entered ?? setting.current, entered != nil)
     }

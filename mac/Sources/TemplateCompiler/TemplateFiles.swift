@@ -47,14 +47,23 @@ public struct TemplateSnapshot: TemplateFiles {
         self.links = links
     }
 
+    /// What a folder may hold at most, of the files that are read.
+    public struct Limit: Sendable {
+        let files: Int, bytes: Int
+        public init(files: Int, bytes: Int) { (self.files, self.bytes) = (files, bytes) }
+    }
+    /// The folder holds more than its limit. The file that would exceed it is not read.
+    public struct TooLarge: Error {}
+
     /// Reads a `template/` folder. What is left out is noted and not read.
-    public init(folder: URL) throws {
+    public init(folder: URL, limit: Limit? = nil) throws {
         self.init(files: [:])
         guard let root = Self.realPath(folder.path) else { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder.path]) }
-        try read(root: root, folder: "")
+        var size = 0
+        try read(root: root, folder: "", limit, &size)
     }
 
-    private mutating func read(root: String, folder: String) throws {
+    private mutating func read(root: String, folder: String, _ limit: Limit?, _ size: inout Int) throws {
         for (name, type) in try Self.entries(root + "/" + folder) {
             let path = folder + name, full = root + "/" + path
             var kind = Int32(type)
@@ -69,8 +78,15 @@ public struct TemplateSnapshot: TemplateFiles {
                 continue
             }
             switch kind {
-            case DT_DIR: try read(root: root, folder: path + "/")
-            case DT_REG: files[path] = try Data(contentsOf: URL(fileURLWithPath: full))
+            case DT_DIR: try read(root: root, folder: path + "/", limit, &size)
+            case DT_REG:
+                if let limit {
+                    var info = stat()
+                    guard lstat(full, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                    size += Int(info.st_size)
+                    if files.count >= limit.files || size > limit.bytes { throw TooLarge() }
+                }
+                files[path] = try Data(contentsOf: URL(fileURLWithPath: full))
             case DT_LNK:
                 // One that leads nowhere is as good as absent.
                 guard let target = Self.realPath(full) else { continue }

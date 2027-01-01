@@ -306,7 +306,10 @@ public actor BookTemplate {
 
     private static func snapshot(_ folder: URL, with files: [String: Data]) async throws -> TemplateSnapshot {
         var template = try await snapshot(folder)
-        for (path, contents) in files { (template.files[path], template.links[path]) = (contents, nil) }
+        // An import finds a file whatever the case of its name, so one that differs only in that would compete with the one that stands in for it.
+        let names = Set(files.keys.map { $0.lowercased() })
+        template.files = template.files.filter { !names.contains($0.key.lowercased()) }.merging(files) { $1 }
+        template.links = template.links.filter { !names.contains($0.key.lowercased()) }
         return template
     }
     /// A program that saves a file may have it away for a moment.
