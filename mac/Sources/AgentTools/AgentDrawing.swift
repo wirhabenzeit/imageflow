@@ -57,8 +57,9 @@ public struct AgentTypes: Sendable {
         AgentTypes([AgentDiagnostic(code: code, stage: .template, severity: .error, message: message)], total: 1, files: [])
     }
     /// The files of the template the check looks at (`readSources` of desktop/typecheck-worker.ts). JSON is left out: it is only looked at where it is imported.
-    public static func sources(of book: BookSnapshot?) -> [String] {
-        (book?.resources.keys.map { $0 } ?? []).filter { path in
+    /// `files`: others in it or beside them, by their path in the template.
+    public static func sources(of book: BookSnapshot?, with files: some Sequence<String> = []) -> [String] {
+        Set(book?.resources.keys.map { $0 } ?? []).union(files.map { "template/" + $0 }).filter { path in
             guard path.hasPrefix("template/"), !path.hasPrefix("template/vendor/"), !["template/types/imageflow.d.ts", "template/types/jsx-runtime.d.ts", "template/types/files.d.ts"].contains(path),
                   !path.split(separator: "/").contains(where: { ["node_modules", ".git", ".imageflow-sdk"].contains($0) }) else { return false }
             return ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].contains((path as NSString).pathExtension)

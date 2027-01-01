@@ -18,10 +18,15 @@ protocol BookWrite: Codable, Equatable, Sendable {
     var conversion: ConversionAnswer? { get }
     /// What to do to `book`, which is the one the request was made for. Throws an `AgentFailure`; then nothing was changed.
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<Answer>
+    /// The request with every spread it names by the start of its ID named in full. Throws an `AgentFailure` for a start that several share.
+    func completed(in book: BookSnapshot) throws -> Self
     /// The answer again, from what the history of saves has of it.
     func replay(_ save: SavedCheckpoints.Checkpoint, in book: BookSnapshot) -> Answer
 }
-extension BookWrite { static var formerTool: String? { nil } }
+extension BookWrite {
+    static var formerTool: String? { nil }
+    func completed(in book: BookSnapshot) throws -> Self { self }
+}
 
 /// What the answers of these tools have in common.
 protocol WriteAnswer: AgentResult {
@@ -32,8 +37,11 @@ protocol WriteAnswer: AgentResult {
     var replayed: Bool { get set }
     static func of(_ state: AgentState, _ committed: AgentCommitted) -> Self
     mutating func tell(_ history: AgentHistory)
+    /// Leaves out what only repeats that the whole book is affected.
+    mutating func shorten(for book: BookSnapshot)
 }
 extension WriteAnswer {
+    mutating func shorten(for book: BookSnapshot) {}
     mutating func tell(_ name: String, _ value: AgentValue) { more = AgentMap(more.entries.map { ($0.key.text, $0.value) } + [(name, value)]) }
 }
 
@@ -93,6 +101,11 @@ extension ApplyBookChangesArguments: BookWrite {
     static var formerTool: String? { "apply_project_changes" }
     var footprint: EditFootprint { EditFootprint(operations.map(\.value)) }
 
+    func completed(in book: BookSnapshot) throws -> Self {
+        var request = self
+        request.operations = try SpreadIDs(of: book).completing(operations)
+        return request
+    }
     func facts(_ book: BookSnapshot, _ window: any AgentWindow) async -> RulesContext {
         operations.contains { $0.value.record?["op"]?.text == "replace_source" } ? await window.originals(of: book) : RulesContext()
     }
@@ -112,6 +125,10 @@ extension ApplyBookChangesArguments: BookWrite {
 extension ApplyBookChangesResult: WriteAnswer {
     static func of(_ state: AgentState, _ committed: AgentCommitted) -> Self { Self(state: state, revision: nil, committed: committed) }
     mutating func tell(_ history: AgentHistory) { self.history = history }
+    mutating func shorten(for book: BookSnapshot) {
+        guard let count = SpreadIDs(of: book).count(ifAllIn: affectedSpreads) else { return }
+        (affectedSpreads, affectedSpreadCount) = (nil, count)
+    }
 
     init(_ report: EditReport, isDryRun: Bool) {
         self.init(state: .ready, revision: nil, committed: .bool(!isDryRun), dryRun: isDryRun, changes: report.messages, affectedSpreads: report.affectedSpreads,

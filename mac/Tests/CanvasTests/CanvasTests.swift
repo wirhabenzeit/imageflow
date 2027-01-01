@@ -480,6 +480,65 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertEqual(view.state.book.values["bleed"], .bool(true), "the state still carries the book's values for the sidebar's Book settings")
     }
 
+    func testASettingIsAppliedToBothPagesWithWhatWasTyped() throws {
+        let view = ParameterInspector(), left = ParameterAddress(sheet: "coast", page: .left, key: "heading"), right = ParameterAddress(sheet: "coast", page: .right, key: "heading")
+        func item(facing: Value?) -> InspectorModel.Item {
+            .field(.init(target: left, parameter: Parameter(.string(maxLength: nil, isMarkdown: false), label: "Heading"), label: "Heading", value: .text("Hello"), facing: facing.map { .init(target: right, value: $0) }))
+        }
+        var applied: [(ParameterAddress, Value, Bool)] = []
+        view.onApplyToBothPages = { applied.append(($1, $2, $3)) }
+        view.apply(form([item(facing: .text("Hello"))]))
+        let heading = try XCTUnwrap(view.settings.state(forKey: "heading"))
+        XCTAssertFalse(heading.differsFromFacing)
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.count, 0, "they are the same")
+        view.apply(form([item(facing: .text("Other"))]))
+        XCTAssertTrue(heading.differsFromFacing)
+        XCTAssertTrue(view.settings.state(forKey: "heading") === heading, "the controls stay when the other page changes")
+        view.applyToBothPages(heading)
+        heading.text = "Typed"
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.map(\.0), [right, right])
+        XCTAssertEqual(applied.map(\.1), [.text("Hello"), .text("Typed")])
+        XCTAssertEqual(applied.map(\.2), [false, true])
+        view.apply(form([item(facing: nil)]))
+        XCTAssertFalse(heading.differsFromFacing)
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied.count, 2)
+    }
+
+    func testAnEntryThatIsNotAllowedIsAppliedToNeitherPageAndStays() throws {
+        let view = ParameterInspector()
+        func item(_ key: ExactString, _ kind: Parameter.Kind, _ value: Value, facing: Value) -> InspectorModel.Item {
+            .field(.init(target: ParameterAddress(sheet: "coast", page: .left, key: key), parameter: Parameter(kind, label: key.text), label: key.text, value: value,
+                         facing: .init(target: ParameterAddress(sheet: "coast", page: .right, key: key), value: facing)))
+        }
+        var applied: [Value] = []
+        view.onApplyToBothPages = { _, _, value, _ in applied.append(value) }
+        view.apply(form([item("heading", .string(maxLength: 5, isMarkdown: false), .text("Hello"), facing: .text("Other")), item("columns", number, .number(2), facing: .number(3))]))
+        let heading = try XCTUnwrap(view.settings.state(forKey: "heading")), columns = try XCTUnwrap(view.settings.state(forKey: "columns"))
+        // While it is typed, and once the field has refused it.
+        heading.text = "Too long"
+        for _ in 0..<2 {
+            view.applyToBothPages(heading)
+            XCTAssertEqual(applied, [])
+            XCTAssertEqual(heading.text, "Too long")
+            XCTAssertTrue(heading.hasProblem)
+            heading.submit()
+        }
+        heading.text = "Short"
+        view.applyToBothPages(heading)
+        XCTAssertEqual(applied, [.text("Short")])
+        columns.text = "many"
+        view.applyToBothPages(columns)
+        XCTAssertEqual([applied.count, columns.hasProblem ? 1 : 0], [1, 1])
+        XCTAssertEqual(columns.text, "many")
+        // Left like that, the field shows the number of the book again.
+        columns.submit()
+        XCTAssertEqual(columns.text, "2")
+        XCTAssertFalse(columns.hasProblem)
+    }
+
     func testCommittingAControlReportsKeyValueAndScope() throws {
         let view = ParameterInspector()
         var reported: [(String, Value, String)] = []

@@ -138,8 +138,8 @@ extension BookCheck {
         let tested = Record(["layouts": .list(matrix.layouts.map(Value.text)), "formats": .list(matrix.formats.map(Value.text)), "cases": .list(matrix.cases.map { .string($0.rawValue) })]).with(matrix.values.record)
         let coverage = Record(["planned": .count(cells.count), "rendered": .count(cells.count - failed - notIsolated), "failed": .count(failed), "notIsolated": .count(notIsolated), "skipped": .list(skipped)])
         let fixtures = Record(["cover": cover.map { .record(Record(["interiorPages": $0])) }, "synthetic": .bool(true), "committed": .bool(false), "revision": .null, "matrix": .record(tested),
-                               "coverage": .record(coverage), "cells": .list(cells), "diagnostics": .list(Array(findings.prefix(FixtureLimits.diagnostics))),
-                               "diagnosticsTruncated": .bool(findings.count > FixtureLimits.diagnostics), "notEvaluated": .list(notEvaluated.map(Value.string))])
+                               "coverage": .record(coverage), "cells": .list(cells), // `ReportedFindings` cuts them, once it has left out those the agent knows.
+                               "diagnostics": .list(findings), "diagnosticsTruncated": .bool(false), "notEvaluated": .list(notEvaluated.map(Value.string))])
         let checked: Value = .text(cells.isEmpty ? "not-run" : notIsolated > 0 ? "failed" : "completed")
         return report.with(["image": image ?? report["image"], "checks": .record(report.record("checks").with(["fixtures": checked])), "fixtures": .record(fixtures)])
     }

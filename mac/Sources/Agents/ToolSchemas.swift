@@ -127,11 +127,12 @@ extension AgentSchema {
     // What the picture of a page shows and what is measured on it, as the page reads them too (src/preview.ts, src/inspection.ts).
     private static let owner = identifier.checked(.maxUnits(256))
     private static let padding = number.within(0...20).standard(.number(2)).says("Margin around the box or element, in millimetres.").shared
-    private static let previewSpread = spreadReference.says("Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.").shared
+    private static let previewSpread = spreadReference.says("Spread ID or its unique start (6+ characters), or a $ref of the draft.").shared
     private static let facingPage = pageSide.optional.says("Facing page of a split sheet.")
     private static let previewTarget = union([
         "spread": object(["spread": previewSpread, "side": oneOf("left", "right", "page").optional
-            .says("One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread.")]).says("A spread or one of its pages."),
+            .says("One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread."),
+            "page": pageSide.optional.says("The same as side: left or right.")]).rule(.sideOrPage, "Name the page with page or side, not both.").says("A spread or one of its pages."),
         "page": object(["page": integer.checked(.above(0)).says("Page number as printed in the book.")]).says("The spread that holds this page. Requires expectedRevision."),
         "cover": object(["cover": onlyTrue, "box": owner.optional.says("Cover box ID."), "element": owner.optional.says("Cover element ID."), "paddingMm": padding.optional])
             .rule(.boxOrElement, "Choose either a cover box or a cover element.").says("The exterior cover. Name a box or element for a close-up."),
@@ -145,7 +146,7 @@ extension AgentSchema {
             .says("A labelled contact sheet of several spreads."),
     ])
     /// What is said of a target that is none of them.
-    static let previewTargets = "Use {spread} for a spread, {spread, side} for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family's picker."
+    static let previewTargets = "Use {spread} for a spread, {spread, page: \"left\"} or \"right\" for one page, {page} with a positive page number and expectedRevision, {cover: true} for a cover, {spread, box} or {cover: true, box} for a close-up (also accepts element), {spreads: [...]} for a contact sheet, or {spread, picker: true} for a layout family's picker."
     private static let preview = object([
         "target": previewTarget.says("Spread, page, cover, close-up, picker or contact sheet."),
         "bounds": previewBounds.standard(.text("trim")).says("Crop to the trimmed page, or include the bleed."),
@@ -155,7 +156,7 @@ extension AgentSchema {
         "labels": boolean.standard(.bool(false)).says("Outline every box and element and label it with its ID."),
     ]).rule(.contactSheetEdge, "Contact sheets require maxEdge of at least 128 pixels.")
     private static let inspection = object([
-        "spread": spreadReference.optional.says("Spread to measure: ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft."),
+        "spread": spreadReference.optional.says("Spread to measure: ID or its unique start (6+ characters), or a $ref of the draft."),
         "cover": onlyTrue.optional.says("Measure the cover. Omit spread and page."),
         "page": pageSide.optional.says("Restrict measurements to one facing page of a split sheet."),
         "box": owner.optional.says("Measure just this box."), "element": owner.optional.says("Measure just this element."),
@@ -203,7 +204,10 @@ extension AgentSchema {
         "preview": preview.optional.says("Render artwork of a page, spread, cover, box, element, contact sheet or layout-family picker."),
         "inspect": inspection.optional.says("Measure boxes and elements of one cover or spread. Photo boxes include print: original pixels and effective ppi, measured or estimated."),
         "typescript": boolean.optional.says("Check template types against the installed runtime."),
-        "draft": object(["operations": commandBatch]).optional.says("Render unsaved commands. Preview and inspect can address inserted spreads by $ref."),
+        "draft": object([
+            "operations": commandBatch.optional.says("Preview and inspect can address inserted spreads by $ref."),
+            "template": path(in: "inbox").optional.says("Folder of changed and new template/ files, such as inbox/draft."),
+        ]).rule(.someDraft, "Give operations, template or both.").optional.says("Render unsaved commands or template files."),
         "fixtures": fixtures.optional.says("Render layouts with synthetic content per format and report coverage."),
     ]).rule(.checkBook)
 

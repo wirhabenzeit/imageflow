@@ -5,6 +5,7 @@ import ImageFlowAgents
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
+@testable import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 import XCTest
@@ -159,6 +160,146 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertNotNil(wrong)
     }
 
+    // MARK: A draft of the template
+
+    private func put(_ files: [String: String], in book: Open) throws {
+        for (path, text) in files {
+            let file = book.folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+    }
+    /// The declarations of the book with one more layout, `poster`, which is like `panorama`.
+    private static func withPoster() throws -> DefaultFormatDeclarations {
+        let template = try XCTUnwrap(Value(JSONParser.parse(Data(AgentCalls().template.utf8))).record), panorama = try XCTUnwrap(template.record("spreads")["panorama"])
+        return try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template.setting(["spreads", "poster"], panorama)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+    }
+
+    func testADraftOfTheTemplateIsDrawnAndJudgesTheOperations() async throws {
+        let page = Self.page(), book = try await open(page), before = try (book.file("project.json"), book.file("template/index.tsx")), declared = try Self.withPoster()
+        try put(["inbox/draft/index.tsx": "new", "inbox/draft/maps/poster.tsx": "poster", "inbox/draft/.DS_Store": "x"], in: book)
+        book.window.drafted = { _ in .declared(declared) }
+        let revision = await book.revision, insert = #""operations":[{"op":"insert_spread","definition":"poster","ref":"new"}]"#
+        let without = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{\#(insert)}}"#).refusal
+        XCTAssertEqual(without?.code, "LAYOUT_NOT_FOUND")
+        let result = try await check(book, #"{"expectedRevision":"\#(revision)","typescript":true,"draft":{"template":"inbox/draft",\#(insert)},"preview":{"target":{"spread":"$new"}}}"#).get()
+        XCTAssertEqual(result.draft?.applied, true)
+        XCTAssertEqual(result.draft?.template?.replaced, ["index.tsx"])
+        XCTAssertEqual(result.draft?.template?.added, ["maps/poster.tsx"])
+        XCTAssertEqual(page.drawn.last?.project.array("spreads")?.items.contains { $0.object?.string("definition") == "poster" }, true)
+        XCTAssertEqual(book.window.templates, [TestWindow.draftedBundle])
+        let files = ["index.tsx": Data("new".utf8), "maps/poster.tsx": Data("poster".utf8)]
+        XCTAssertEqual(book.window.draftedFiles, [files])
+        XCTAssertEqual(book.window.typed, [files])
+        // By itself, and nothing of it stays.
+        let alone = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/draft"},"preview":{"target":{"spread":"coast"}}}"#).get()
+        XCTAssertEqual(alone.draft?.applied, true)
+        XCTAssertNil(alone.draft?.changes)
+        XCTAssertEqual(try AgentValue(encoding: alone).value.record?["image"]?.record?["draft"], .bool(true))
+        _ = try await check(book).get()
+        XCTAssertEqual(book.window.templates.last, .some(nil))
+        let now = await book.revision
+        XCTAssertEqual(now, revision)
+        XCTAssertEqual(try book.file("project.json"), before.0)
+        XCTAssertEqual(try book.file("template/index.tsx"), before.1)
+    }
+
+    func testFixturesAreDrawnWithADraftOfTheTemplate() async throws {
+        let page = Self.page(), book = try await open(page), declared = try Self.withPoster()
+        try put(["inbox/draft/index.tsx": "new"], in: book)
+        book.window.drafted = { _ in .declared(declared) }
+        // What the book's own template gave is no answer for this one.
+        _ = try await check(book).get()
+        let revision = await book.revision
+        let result = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/draft"},"fixtures":{"layouts":["panorama"],"cases":["empty"]}}"#).get()
+        XCTAssertEqual(result.checks.fixtures.rawValue, "completed")
+        XCTAssertGreaterThan(book.window.templates.count, 2)
+        XCTAssertTrue(book.window.templates.dropFirst().allSatisfy { $0 == TestWindow.draftedBundle })
+    }
+
+    func testWhatIsWrongWithADraftOfTheTemplateIsFoundInItsFilesAndItMayMendTheBook() async throws {
+        let page = Self.page(), book = try await open(page), declared = try Self.withPoster()
+        try put(["inbox/draft/map.tsx": "}"], in: book)
+        let fault = { @Sendable (path: String) in AgentTemplate.fault(TemplateFault(isCompileError: true, [AgentDiagnostic(code: "template-compile-error", stage: .template, severity: .error, message: "Unexpected", location: .init(path: path))])) }
+        let revision = await book.revision, arguments = #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/draft"}}"#
+        for (path, place) in [("template/map.tsx", "inbox/draft/map.tsx"), ("template/index.tsx", "template/index.tsx")] {
+            book.window.drafted = { _ in fault(path) }
+            let result = try await check(book, arguments).get()
+            XCTAssertEqual(result.state, .error)
+            XCTAssertEqual(result.checks.bundle, .failed)
+            XCTAssertEqual(result.draft?.applied, false)
+            XCTAssertEqual(result.diagnostics.map(\.location?.path), [place])
+        }
+        XCTAssertEqual(page.drawn.count, 0)
+        // The book's own template does not compile, and that of the draft does.
+        book.window.fault = TemplateFault(isCompileError: true, [AgentDiagnostic(code: "template-compile-error", stage: .template, severity: .error, message: "Broken")])
+        book.window.drafted = { _ in .declared(declared) }
+        let mended = try await check(book, arguments).get()
+        XCTAssertEqual(mended.state, .ready)
+        XCTAssertEqual(page.drawn.count, 1)
+    }
+
+    func testAFolderThatIsNoDraftOfATemplateIsRefused() async throws {
+        let page = Self.page(), book = try await open(page), revision = await book.revision, files = FileManager.default
+        try put(["inbox/nested/template/index.tsx": "x", "inbox/file": "x", "inbox/empty/.DS_Store": "x", "inbox/linked/index.tsx": "x"], in: book)
+        try files.createSymbolicLink(at: book.folder.appendingPathComponent("inbox/linked/map.tsx"), withDestinationURL: book.folder.appendingPathComponent("project.json"))
+        try files.createSymbolicLink(at: book.folder.appendingPathComponent("inbox/out"), withDestinationURL: book.folder.appendingPathComponent("template"))
+        try put(Dictionary(uniqueKeysWithValues: (0..<513).map { ("inbox/many/\($0).ts", "") }), in: book)
+        try put(["inbox/case/Index.tsx": "x", "inbox/kind/index.tsx/a.ts": "x", "inbox/packages/vendor/manifest.json": "{}",
+                 "inbox/packages2/Vendor/x.js": "", "inbox/hidden/big.ts": String(repeating: "x", count: 9 << 20)], in: book)
+        XCTAssertEqual(chflags(book.folder.appendingPathComponent("inbox/hidden/big.ts").path, UInt32(UF_HIDDEN)), 0)
+        for (folder, words) in [("case", "only in upper and lower case"), ("kind", "is a folder"), ("packages", "rebuild_dependencies"), ("packages2", "rebuild_dependencies"), ("hidden", "8 MiB")] {
+            let refusal = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/\#(folder)"}}"#).refusal
+            XCTAssertEqual(refusal?.code, "INVALID_TEMPLATE_DRAFT", folder)
+            XCTAssertEqual(refusal?.message.contains(words), true, refusal?.message ?? folder)
+        }
+        for (folder, code, words) in [("nowhere", "INVALID_TEMPLATE_DRAFT", "no folder"), ("file", "INVALID_TEMPLATE_DRAFT", "no folder"), ("empty", "INVALID_TEMPLATE_DRAFT", "no template files"),
+                                      ("nested", "INVALID_TEMPLATE_DRAFT", "inbox/nested/index.tsx instead of inbox/nested/template/index.tsx"), ("linked", "INVALID_TEMPLATE_DRAFT", "symbolic link"),
+                                      ("many", "INVALID_TEMPLATE_DRAFT", "more than 512"), ("out", "PATH_NOT_ALLOWED", "outside")] {
+            let refusal = try await check(book, #"{"expectedRevision":"\#(revision)","draft":{"template":"inbox/\#(folder)"}}"#).refusal
+            XCTAssertEqual(refusal?.code, code, folder)
+            XCTAssertEqual(refusal?.message.contains(words), true, refusal?.message ?? folder)
+        }
+        XCTAssertEqual(page.drawn.count, 0)
+    }
+
+    func testAFindingOfFixturesThatWasLeftOutForTheLimitIsListedTheNextTime() throws {
+        var reported = ReportedFindings()
+        let asked = CheckBookArguments.Fixtures(layouts: ["panorama"])
+        func check(_ numbers: Range<Int>) throws -> (listed: [Value], isTruncated: Value?) {
+            let report = AgentMap([("diagnostics", AgentValue(.list(numbers.map { .record(Record(["severity": .text("warning"), "message": .text(ExactString("\($0)"))])) })))])
+            let record = try XCTUnwrap(AgentValue(encoding: reported.fixtures(report, of: asked, for: "one", listsAll: false)).value.record)
+            return (record.list("diagnostics"), record["diagnosticsTruncated"])
+        }
+        let first = try check(0..<101)
+        XCTAssertEqual([first.listed.count, first.isTruncated == .bool(true) ? 1 : 0], [100, 1])
+        let second = try check(0..<101)
+        XCTAssertEqual(second.listed.compactMap { $0.record?.string("message") }, ["100"])
+        XCTAssertEqual(try check(0..<101).listed.count, 0)
+    }
+
+    func testADraftListsOnlyWhatIsNotAsTheAgentKnowsIt() async throws {
+        let added = #"{"message":"Too long.","code":"text-overflow","spread":"coast","box":"body","where":"Pages 6–7"}"#
+        let page = TestPage { drawn in
+            // The pages of a spread behind a new one are others, which makes no new finding of an old one.
+            let isDraft = (drawn.project.array("spreads")?.items.count ?? 0) > 17, moved = Self.empty.replacingOccurrences(of: "4–5", with: "6–7")
+            return try Self.page(warnings: { isDraft ? moved + "," + added : Self.empty }).answer(to: drawn)
+        }
+        let book = try await open(page), count = SpreadIDs(of: await book.book).all.count, revision = await book.revision
+        XCTAssertEqual(count, 17)
+        let draft = #"{"expectedRevision":"\#(revision)","draft":{"operations":[{"op":"duplicate_spread","spread":"coast"}]}"#
+        let first = try await check(book, draft + "}").get()
+        XCTAssertEqual(Set(first.diagnostics.map(\.code)), ["photo-box-empty", "text-overflow"], "it was told of nothing yet")
+        _ = try await check(book).get()
+        for _ in 0..<2 {
+            let next = try await check(book, draft + "}").get()
+            XCTAssertEqual(next.diagnostics.map(\.code), ["text-overflow"])
+            XCTAssertEqual(next.more["diagnosticsUnchanged"]?.value.record?["warnings"], .number(1))
+        }
+        let all = try await check(book, draft + #","include":["occurrences"]}"#).get()
+        XCTAssertEqual(all.diagnostics.count, 2)
+    }
+
     /// The pages read a linked source by `path` and `linked: true`. In a book of format 8 it has only a name, and one without a path keeps the whole book from being drawn.
     func testEveryCheckTellsThePagesOfLinkedSourcesAsTheyReadThem() async throws {
         let calls = try AgentCalls(), folder = try makeBook(calls), file = folder.appendingPathComponent("project.json")
@@ -255,7 +396,12 @@ final class CheckBookTests: AgentToolsTestCase {
     }
 
     func testFixturesAreSyntheticBooksAndLeaveTheBookAlone() async throws {
-        let page = Self.page(), book = try await open(page), before = try book.file("project.json")
+        // Each synthetic spread has a finding.
+        let page = TestPage { drawn in
+            let ids = drawn.fixture == nil ? ["coast"] : drawn.project.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+            return try Self.page(warnings: { ids.map { Self.empty.replacingOccurrences(of: "coast", with: $0).replacingOccurrences(of: "photo-box-empty", with: "text-overflow") }.joined(separator: ",") }).answer(to: drawn)
+        }
+        let book = try await open(page), before = try book.file("project.json")
         let result = try await check(book, #"{"fixtures":{"layouts":["panorama"],"cases":["empty","typical"]}}"#).get()
         let fixtures = try XCTUnwrap(AgentValue(encoding: result).value.record?["fixtures"]?.record)
         XCTAssertEqual(fixtures["committed"], .bool(false))
@@ -266,6 +412,21 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertTrue(page.drawn.dropFirst().allSatisfy { $0.fixture != nil })
         XCTAssertGreaterThan(page.drawn.count, 1)
         XCTAssertEqual(try book.file("project.json"), before)
+        // The same fixtures again, such as after an edit of the template.
+        func findings(_ arguments: String) async throws -> (listed: Int, known: Value?) {
+            let report = try await check(book, arguments).get().fixtures
+            return (report?["diagnostics"]?.value.list?.count ?? -1, report?["diagnosticsUnchanged"]?.value.record?["warnings"])
+        }
+        let count = fixtures["diagnostics"]?.list?.count ?? 0
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertNil(fixtures["diagnosticsUnchanged"])
+        var again = try await findings(#"{"fixtures":{"layouts":["panorama"],"cases":["empty","typical"],"preview":{}}}"#)
+        XCTAssertEqual(again.listed, 0)
+        XCTAssertEqual(again.known, .number(Double(count)))
+        again = try await findings(#"{"include":["occurrences"],"fixtures":{"layouts":["panorama"],"cases":["empty","typical"]}}"#)
+        XCTAssertEqual(again.listed, count)
+        again = try await findings(#"{"fixtures":{"layouts":["panorama"],"cases":["empty"]}}"#)
+        XCTAssertNil(again.known, "others than before")
         let wrong = try await check(book, #"{"fixtures":{"layouts":["nowhere"]}}"#).refusal
         XCTAssertEqual(wrong?.code, "LAYOUT_NOT_FOUND")
     }

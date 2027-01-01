@@ -162,9 +162,24 @@ public actor BookTemplate {
         }
     }
 
-    private static func answer(of folder: URL, _ compiler: (any TemplateCompiler)?, _ precompiled: PrecompiledTemplateBundles, _ count: (Bool) async -> Void) async -> Answer? {
+    // MARK: With other files
+
+    /// What the template would be with these files in place of its own or beside them, by their path in it. The book keeps its own. What is compiled is kept like any other, so the book has
+    /// it at once when the files become its own.
+    public func outcome(with files: [String: Data]) async -> Outcome {
+        let folder = await session.current.snapshot.url(of: "template")
+        return await Self.answer(of: folder, with: files, compiler, precompiled) { [weak self] isReused in await self?.count(isReused) }?.outcome ?? .failure(.stopped)
+    }
+    /// The same for its types.
+    public func types(with files: [String: Data]) async -> Types {
+        guard let checker else { return .unavailable("It has no type checker.") }
+        let folder = await session.current.snapshot.url(of: "template")
+        return await Self.types(of: folder, with: files, checker, cache) { [weak self] isReused in await self?.countTypes(isReused) } ?? .failure(.stopped)
+    }
+
+    private static func answer(of folder: URL, with files: [String: Data] = [:], _ compiler: (any TemplateCompiler)?, _ precompiled: PrecompiledTemplateBundles, _ count: (Bool) async -> Void) async -> Answer? {
         do {
-            let template = try await snapshot(folder), hash = template.templateHash
+            let template = try await snapshot(folder, with: files), hash = template.templateHash
             if let hash, let file = precompiled.bundle(templateHash: hash) {
                 await count(true)
                 return Answer(.bundle(file))
@@ -223,9 +238,9 @@ public actor BookTemplate {
     }
     private func countTypes(_ isReused: Bool) { if isReused { typesReused += 1 } else { typesChecked += 1 } }
 
-    private static func types(of folder: URL, _ checker: any TemplateTypeChecker, _ cache: TemplateBundleCache, _ count: (Bool) async -> Void) async -> Types? {
+    private static func types(of folder: URL, with files: [String: Data] = [:], _ checker: any TemplateTypeChecker, _ cache: TemplateBundleCache, _ count: (Bool) async -> Void) async -> Types? {
         do {
-            let template = try await snapshot(folder), hash = template.templateHash, fingerprint = checker.fingerprint
+            let template = try await snapshot(folder, with: files), hash = template.templateHash, fingerprint = checker.fingerprint
             if let hash, let report = cache.types(templateHash: hash, checker: fingerprint) {
                 await count(true)
                 return .report(report)
@@ -289,6 +304,14 @@ public actor BookTemplate {
         return await Task.detached { sdk.state(of: template) }.value
     }
 
+    private static func snapshot(_ folder: URL, with files: [String: Data]) async throws -> TemplateSnapshot {
+        var template = try await snapshot(folder)
+        // An import finds a file whatever the case of its name, so one that differs only in that would compete with the one that stands in for it.
+        let names = Set(files.keys.map { $0.lowercased() })
+        template.files = template.files.filter { !names.contains($0.key.lowercased()) }.merging(files) { $1 }
+        template.links = template.links.filter { !names.contains($0.key.lowercased()) }
+        return template
+    }
     /// A program that saves a file may have it away for a moment.
     private static func snapshot(_ folder: URL) async throws -> TemplateSnapshot {
         for _ in 0..<3 {

@@ -40,7 +40,7 @@ export default defineTemplate({
 
 A page layout's `label` names its tile in the sidebar, which shows about 10 characters at a usual width; see [Layout families](layout-families.md) for naming short labels. `page()` sets `span: 'page'` and types the layout's parameters, boxes, elements, edit paths and document parameters like `spread()`. Page and spread layouts share the `spreads` record, so every layout ID must be unique. A page can declare the same parameters, controls, boxes, elements, anchors, credits, family and variant tags as a spread. Optional `sides: ['left']` or `sides: ['right']` restricts a facing page's placement; omit it to allow both sides.
 
-Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
+Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. In a `page()` layout `ctx.geometry.spread()` is also a type error. `ctx.geometry.page('right')` is not, since the same layout may be on the right: on the left page it throws. Leave the side out, and the area is that of the page being drawn. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
 
 `ctx.pageNumbers` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements directly, and can inspect the facing page's measured layout on a split sheet through `ctx.facing()`. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
 
@@ -104,13 +104,38 @@ type FacingPage = {
 - **Two-pass rendering and cycles.** ImageFlow renders spreads in a single pass when no page calls `ctx.facing()`. When one side of a split sheet calls `ctx.facing()`, ImageFlow measures the opposite page after fonts settle and re-renders only the requesting page with the measured `FacingPage` (deferring `<RenderedImage>` starts until pass 2 settles). Call `ctx.facing()` only when the current parameters actually need it (for example inside `if (ctx.params.photoHeight === 'facing')`), so pages using a fixed setting skip the second pass and do not form a cycle. If both sides of a sheet call `ctx.facing()`, both keep `undefined` and the Book check warns `facing-cycle`.
 - **Previews and invalidation.** Layout-picker previews measure the selected sheet's facing page when a candidate calls `ctx.facing()`, and any change to the facing page's layout, parameters or photos re-renders the sheet. Fixtures render a page opposite a blank page, so `ctx.facing()` returns `undefined` there and tests the fallback.
 
+## A page in the other colour theme
+
+A template that keeps its colours in CSS variables can turn a single page dark in a light book. The variables have to be set again on the page's own root, above everything that reads them, and so do the properties that were already computed further up, such as `color`. A component that chooses colours in JavaScript does not see the variables: give it the page's theme.
+
+```tsx
+// styles.css: .theme-light { --paper: #f5f1e8; --ink: #1f2b25; }  .theme-dark { --paper: #1b1c1a; --ink: #ece6da; }
+//             .sheet { background: var(--paper); color: var(--ink); }
+night: page({
+  label: 'Night', boxes: { body: box.markdown('Story') },
+  parameters: { theme: p.enum({ label: 'Colours', default: 'dark', options: { book: 'As the book', dark: 'Dark', light: 'Light' } }) },
+  elements: { map: element('Map', { parameters: mapParameters }) },
+  render: ctx => {
+    const theme = ctx.params.theme === 'book' ? ctx.document.theme : ctx.params.theme;
+    const safe = ctx.geometry.page('safe');
+    const map = { ...safe, height: safe.height / 2 };
+    return <Page className={'sheet theme-' + theme}>
+      <MapView values={ctx.elements.map.params} rect={map} theme={theme} Element={ctx.Element} />
+      <ctx.MarkdownBox id="body" rect={{ ...safe, y: safe.y + map.height + 6, height: safe.height - map.height - 6 }} />
+    </Page>;
+  },
+}),
+```
+
+The starter's `MapView` has such a `theme` prop, and its **Book** and **Lines** styles follow it. Check the page opposite a light one: a dark background should run to the bleed on its three outer sides and end at the fold.
+
 ## Choosing pages in the editor
 
 Click either half of a sheet to select that side. The Inspector shows **Left page** or **Right page** once a spread is split, with that page's settings and content. Left/right arrows move through pages; thumbnails, reorder, duplicate and delete still operate on whole sheets.
 
 The layout browser shows all designs in one grid: two double-page designs or four single-page designs fit across, with equal gaps. A patterned blank-page tile sits in the same grid. Choosing a page design splits a full spread: the selected side gets the chosen design, and the facing side restores its remembered page or starts blank. With a whole sheet selected, the target is the left page. Dragging a layout onto a half uses the drop position. Page designs keep the same positions when the selected side changes. Designs with a side restriction remain visible but disabled on the other side. A page preview shows one page; assistive descriptions explain content moves and replacements without hover tooltips.
 
-Choosing a spread layout merges the two pages into one layout. **Blank page** clears the selected full-sheet side's layout while keeping its stored content. **Book → Swap Pages** exchanges the complete page states; it is enabled only when each layout permits the opposite side. Each action is one Undo step. See [Switching layouts](switching-layouts.md) for content transfer rules.
+Choosing a spread layout merges the two pages into one layout. **Blank page** clears the selected full-sheet side's layout while keeping its stored content. **Book → Swap Pages** exchanges the complete page states; it is enabled only when each layout permits the opposite side. Each action is one Undo step. When both page layouts declare a setting with the same key and the same choices, the Inspector says under it where the facing page has another value, and its context menu has **Apply to Both Pages**; labels and defaults may differ. See [Switching layouts](switching-layouts.md) for content transfer rules.
 
 Opening and closing units in a `single-pages` format use ordinary page layouts that allow the required side, without creating a split sheet. A template with only page designs can start a facing book and add sheets: a full sheet begins with a design on an allowed side and a blank facing page. The platform blank-page choice is currently offered for full-sheet positions.
 

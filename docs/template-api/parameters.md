@@ -36,3 +36,17 @@ Once any photo box of a template, on a spread or the cover, declares `shows: 'ca
 Descriptions appear with the parameter's type, range, `step`, `unit` and options in `get_authoring_context` (under `template`) and in `inspect_book`'s parameter view. In the editor, a field shows its parameter's description only as its hover tooltip, so the settings stay uncluttered; write it for agents first. A `description` on a `controls` entry is shown under the field instead and replaces it there; control descriptions have the same limits. Descriptions never change defaults, allowed values or saved data. Put units in `unit`, not in the description.
 
 Scopes: `parameters` at template level (document), on a spread definition (spread instance), on a box or element (element instance). Values are stored in `project.json` at the matching scope. There is no inheritance between scopes.
+
+### One setting for many layouts
+
+A setting that many layouts share is a constant that each of them spreads into its `parameters`. There is no declaration that adds a parameter to every layout: each layout says what it has, and its `render` has to use it.
+
+```ts
+const photoEdge = p.enum({ label: 'Photo edge', default: 'bleed', options: { bleed: 'To the edge', margin: 'With a margin' } });
+const shared = { photoEdge };
+
+photo: page({ label: 'Photo', parameters: { ...shared }, /* … */ }),
+story: page({ label: 'Story', parameters: { ...shared, heading: p.string({ label: 'Heading', default: '' }) }, /* … */ }),
+```
+
+Keep the key and the choices the same everywhere: the value then stays when the user switches between these layouts, and **Apply to Both Pages** in the Inspector is offered on a sheet with two of them. Where the whole book should have one value, declare it once in the template's `parameters` instead and read `ctx.document`. For a book value with exceptions, give the layouts a choice such as `book`, and fall back to `ctx.document` for it.

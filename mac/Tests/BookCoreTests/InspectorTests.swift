@@ -10,6 +10,26 @@ final class InspectorTests: XCTestCase {
         for file in files { try replay(try Golden.named("inspector/" + file.dropLast(5))) }
     }
 
+    func testASettingKnowsTheSameOneOfTheFacingPage() throws {
+        func page(_ parameters: String) -> String { #"{"label":"Page","span":"page","boxes":{},"elements":{},"parameters":{\#(parameters)}}"# }
+        func choice(_ options: String, _ value: String) -> String { #"{"label":"Edge","type":"enum","options":[\#(options)],"default":"\#(value)"}"# }
+        let info = try XCTUnwrap(Golden.named("template/starter").content["info"]?.object).shallowCopy()
+        let layouts = #"{"one":\#(page(#""edge":\#(choice(#""bleed","safe""#, "bleed")),"size":\#(choice(#""s","l""#, "s")),"own":{"label":"Own","type":"boolean","default":false}"#)),"#
+            + #""two":\#(page(#""edge":\#(choice(#""bleed","safe""#, "safe")),"size":\#(choice(#""s","m","l""#, "s"))"#))}"#
+        info["spreads"] = try JSONParser.parse(Array(layouts.utf8))
+        (info["openingSpreads"], info["layoutFamilies"]) = (nil, nil)
+        let pages = #"{"id":"pair","definition":"one","split":true,"pages":{"left":{"definition":"one"},"right":{"definition":"two","params":{"edge":"safe"}}}}"#
+        let project = #"{"schemaVersion":2,"title":"T","template":{"id":"imageflow-starter","version":"1"},"spreads":[\#(pages),{"id":"half","definition":"one","split":true,"pages":{"left":{"definition":"one"}}}]}"#
+        let book = try LiveBook(project: Array(project.utf8), photos: Array("{}".utf8), template: Template(.object(info)))
+        func settings(_ sheet: ExactString, _ page: PageSide) -> [InspectorModel.Field] { book.inspector(of: InspectorSelection(sheet: sheet, page: page)).section("layout")?.items.fields ?? [] }
+        let left = settings("pair", .left), right = settings("pair", .right)
+        XCTAssertEqual(left.map(\.target.key.text), ["edge", "size", "own"])
+        // Another default is the same setting; other choices or none are not.
+        XCTAssertEqual(left.map { $0.facing }, [.init(target: ParameterAddress(sheet: "pair", page: .right, key: "edge"), value: .text("safe")), nil, nil])
+        XCTAssertEqual(right.first?.facing, .init(target: ParameterAddress(sheet: "pair", page: .left, key: "edge"), value: .text("bleed")))
+        XCTAssertEqual(settings("half", .left).compactMap(\.facing), [], "beside a blank page")
+    }
+
     private func replay(_ golden: Golden) throws {
         let info = try XCTUnwrap(golden.content.string("template").map { try Golden.named("template/" + $0).content["info"] } ?? golden.content["template"])
         let template = try Template(info), project = try XCTUnwrap(JSONParser.parse(Array(golden.text("project").utf8)).object), photos = Array(try golden.text("photos").utf8)

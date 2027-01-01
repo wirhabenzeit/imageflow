@@ -18,7 +18,9 @@ const mapAttribution = '© OpenFreeMap © OpenMapTiles © OpenStreetMap contribu
 export const elevationOrigin = 'https://tiles.mapterhorn.com';
 const elevationAttribution = '© Mapterhorn';
 // Decoded on the page rather than in a worker: a map is drawn once, off screen.
-const elevation = new mlcontour.DemSource({ url: elevationOrigin + '/{z}/{x}/{y}.webp', encoding: 'terrarium', maxzoom: 12, worker: false });
+// Its own limit of 10 s per tile is short for a slow connection or many maps at once, and one late tile fails the map; a
+// picture has 60 s in a check and 120 s in an export.
+const elevation = new mlcontour.DemSource({ url: elevationOrigin + '/{z}/{x}/{y}.webp', encoding: 'terrarium', maxzoom: 12, worker: false, timeoutMs: 45_000 });
 // Mapterhorn has no tile where it has no elevation data, such as the open sea, and answers 404 there. That is sea
 // level, not a failure: a contour tile is made from a tile and its eight neighbours, so one missing neighbour would
 // otherwise fail the contours of the land beside it, and the whole map with them.

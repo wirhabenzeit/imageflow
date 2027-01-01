@@ -37,7 +37,10 @@ public struct BookInspection: Sendable {
         record.set("kept", .list(template.map { Self.kept(on: copy, $0.layouts) } ?? []))
         guard let template else { return record }
         let sets = Self.photoSets(of: sheet, template.layouts)
-        if !sets.isEmpty { record.set("photoSets", .list(sets)) }
+        if !sets.isEmpty {
+            record.set("photoSets", .list(sets))
+            record = Self.withoutSets(record, isSplit: sheet.isSplit, sets)
+        }
         guard declarations else { return record }
         let layouts = template.asDeclared["spreads"]?.record
         func declared(_ state: Record?) -> Value? { state?["definition"]?.text.flatMap { layouts?[$0] } }
@@ -83,6 +86,26 @@ public struct BookInspection: Sendable {
                                        "min": box.min.map { .number(Double($0)) }, "max": box.max.map { .number(Double($0)) }, "items": .list(items)]))
             }
         }
+    }
+
+    /// The record without what `photoSets` lists: the items among its boxes, and their order in `sets`.
+    private static func withoutSets(_ record: Record, isSplit: Bool, _ sets: [Value]) -> Record {
+        func cleaned(_ state: Record, _ page: PageSide?) -> Record {
+            var state = state
+            let own = sets.compactMap(\.record).filter { $0["page"]?.text?.text == page?.rawValue }
+            let items = Set(own.flatMap { $0["items"]?.list ?? [] }.compactMap { $0.record?["box"]?.text }), ids = Set(own.compactMap { $0["set"]?.text })
+            if let boxes = state["boxes"]?.record { state.set("boxes", .record(Record(ordered: boxes.entries.filter { !items.contains($0.key) }))) }
+            if let all = state["sets"]?.record {
+                let left = Record(ordered: all.entries.filter { !ids.contains($0.key) })
+                if left.isEmpty { state = state.removing(["sets"]) } else { state.set("sets", .record(left)) }
+            }
+            return state
+        }
+        guard isSplit else { return cleaned(record, nil) }
+        var record = record, pages = record["pages"]?.record ?? Record()
+        for side in PageSide.allCases { if let state = pages[ExactString(side.rawValue)]?.record { pages.set(ExactString(side.rawValue), .record(cleaned(state, side))) } }
+        record.set("pages", .record(pages))
+        return record
     }
 
     // MARK: Cover

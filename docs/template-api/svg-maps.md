@@ -58,4 +58,57 @@ For the fonts helper's family/style arguments, see [Fonts and output](css-contra
 
 The helper draws backgrounds, fills, flat extrusions, lines and symbol text. It omits icons, fill patterns, raster imagery, hillshade, line offsets and blur. It uses MapLibre's internal feature/style data, so keep the tested dependency version pinned and verify before upgrading. It does not provide a general rotated or pitched camera. Tracks, markers, custom labels and insets belong in your layout as SVG overlays. The starter demonstrates label fonts, terrain contours and theme-aware palettes.
 
+## Shaded terrain
+
+The helper omits hillshade, since shading has no vector form. Draw it as a raster picture of its own below the vector map, and leave the vector map's background out. This needs a terrain source in `network`, here Mapterhorn's, which the starter uses for its contour lines.
+
+```tsx
+import { RenderedImage } from 'imageflow';
+import type { MapView } from 'maplibre-svg';
+
+// Pixels cannot follow CSS variables: the colours are fixed here, to match the page's theme.
+const reliefColours = {
+  light: { paper: '#f5f1e8', shadow: '#8d8674', highlight: '#ffffff' },
+  dark: { paper: '#1b1c1a', shadow: '#000000', highlight: '#5d5a50' },
+};
+
+export function Relief({ view, theme }: { view: MapView; theme: keyof typeof reliefColours }) {
+  const colours = reliefColours[theme];
+  return <RenderedImage label="Terrain" output="raster" inputs={{ view, colours }} style={{ position: 'absolute', inset: 0 }}
+    draw={async ({ width, height, pixelRatio, signal }) => {
+      const module = await import('maplibre-gl'), maplibre = module.default ?? module;
+      const holder = document.createElement('div');
+      holder.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:${height}px`;
+      document.body.append(holder);
+      const map = new maplibre.Map({
+        container: holder, center: [view.longitude, view.latitude], zoom: view.zoom, pixelRatio, maxCanvasSize: [16384, 16384],
+        interactive: false, attributionControl: false, fadeDuration: 0, canvasContextAttributes: { preserveDrawingBuffer: true },
+        style: {
+          version: 8,
+          sources: { terrain: { type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12 } },
+          layers: [
+            { id: 'paper', type: 'background', paint: { 'background-color': colours.paper } },
+            { id: 'relief', type: 'hillshade', source: 'terrain', paint: { 'hillshade-shadow-color': colours.shadow, 'hillshade-highlight-color': colours.highlight, 'hillshade-accent-color': colours.shadow, 'hillshade-exaggeration': .4 } },
+          ],
+        },
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          map.on('error', event => reject(event.error));
+          map.once('idle', () => resolve());
+        });
+        const picture = new OffscreenCanvas(map.getCanvas().width, map.getCanvas().height);
+        picture.getContext('2d')!.drawImage(map.getCanvas(), 0, 0);
+        return picture;
+      } finally {
+        map.remove();
+        holder.remove();
+      }
+    }} />;
+}
+```
+
+Place `<Relief>` before the vector picture in the same `<ctx.Element>` and give both the same `view`. In the vector picture, `layers: layer => layer.type !== 'background'` lets the terrain show through; fills such as woods and water cover it unless they are left out too or translucent. Use the same paper colour as the page, so the picture has no visible edge, and pass the theme of the page rather than that of the book where a page has its own ([Page layouts](page-layouts.md#a-page-in-the-other-colour-theme)). This terrain source answers 404 where it has no data, such as on the open sea, which fails the picture: the starter's `map-styles.ts` shows how to treat that as sea level. Credit it in the layout's `credits`. In an export, the picture is drawn at the format's resolution.
+
 Run `check_book` with `typescript: true`, then inspect page previews and export a PDF to check vector paths, labels, attribution and bundled fonts. MCP Book check does not run PDF print preflight. See [Rendered images](rendered-images.md) for host SVG handling, font limitations, caching and failures.

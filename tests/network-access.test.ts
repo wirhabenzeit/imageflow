@@ -17,7 +17,7 @@ test('a failed picture mentions permission only while it can be the cause', () =
   const allowed = pictureFailureSuggestion(failed, { declared, allowed: declared, online: true });
   assert.doesNotMatch(allowed, /allowed|permission/, 'every site allowed: an HTTP 503 is the site\'s, not a permission');
   assert.match(allowed, /try again later/);
-  assert.match(pictureFailureSuggestion(slow, { declared, allowed: declared }), /internet connection/);
+  assert.match(pictureFailureSuggestion(slow, { declared, allowed: declared }), /temporary.*internet connection/);
   assert.match(pictureFailureSuggestion(failed, { declared, allowed: declared, online: false }), /offline/);
   assert.doesNotMatch(pictureFailureSuggestion(failed, {}), /allowed|permission/, 'a template without network sites');
 });

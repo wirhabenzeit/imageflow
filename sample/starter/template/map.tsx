@@ -11,6 +11,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { drawMapSvg, projector } from 'maplibre-svg';
 import type { MapView as View } from 'maplibre-svg';
+import { isTimeout } from './map-errors';
 import { describeMapError, mapColor, mapOrigin, mapStyle, mapStyles, mapThemeColors, prepareMapLibre } from './map-styles';
 import type { ColourTheme, MapStyle } from './map-styles';
 
@@ -149,7 +150,10 @@ async function drawMap(style: MapStyle, view: View, signal: AbortSignal, avoid: 
       text: (label, stack) => fonts.settable(label, labelRole(stack).font) });
   } catch (error) {
     if ((error as { name?: string })?.name === 'AbortError') throw error;
-    throw new Error(describeMapError(error));
+    // Named, so ImageFlow draws the map once more and reports that it timed out.
+    const failure = new Error(describeMapError(error));
+    if (isTimeout(String((error as { message?: unknown })?.message))) failure.name = 'TimeoutError';
+    throw failure;
   }
 }
 

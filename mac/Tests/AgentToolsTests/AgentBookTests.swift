@@ -47,6 +47,48 @@ final class AgentBookTests: AgentToolsTestCase {
         XCTAssertEqual(now, number, file: file, line: line)
     }
 
+    func testASpreadMayBeNamedByTheStartOfItsID() async throws {
+        let ids = SpreadIDs(all: ["3f0c9a71-one", "3f0c9a72-two", "coast"])
+        func completed(_ operations: String) throws -> Value {
+            .list(try ids.completing(XCTUnwrap(JSONParser.parse(Data(operations.utf8)).array).items.map { AgentValue(Value($0)) }).map(\.value))
+        }
+        func read(_ text: String) throws -> Value { Value(try JSONParser.parse(Data(text.utf8))) }
+        for (given, wanted) in [
+            (#"[{"op":"remove_spread","spread":"3f0c9a71"}]"#, #"[{"op":"remove_spread","spread":"3f0c9a71-one"}]"#),
+            (#"[{"op":"move_spread","spread":"coast","after":"3f0c9a72"}]"#, #"[{"op":"move_spread","spread":"coast","after":"3f0c9a72-two"}]"#),
+            (#"[{"op":"swap_content","from":{"spread":"3f0c9a71","box":"a"},"to":{"spread":"3f0c9a72","box":"b"}}]"#,
+             #"[{"op":"swap_content","from":{"spread":"3f0c9a71-one","box":"a"},"to":{"spread":"3f0c9a72-two","box":"b"}}]"#),
+        ] { XCTAssertEqual(try completed(given), try read(wanted)) }
+        // Too short, of no spread, of the batch itself, or not a spread: as it was given.
+        for same in [#"[{"op":"remove_spread","spread":"coas"}]"#, #"[{"op":"remove_spread","spread":"nowhere"}]"#, #"[{"op":"clear_page","spread":"$3f0c9a71","page":"left"}]"#,
+                     #"[{"op":"move_list_item","scope":"document","key":"list","id":"a","after":"3f0c9a71"}]"#] { XCTAssertEqual(try completed(same), try read(same)) }
+        XCTAssertThrowsError(try completed(#"[{"op":"set_title","title":"A"},{"op":"remove_spread","spread":"3f0c9a"}]"#)) { error in
+            XCTAssertEqual((error as? AgentFailure)?.code, "SPREAD_NOT_FOUND")
+            XCTAssertEqual((error as? AgentFailure)?.details["operationIndex"]?.value, .number(1))
+        }
+    }
+
+    func testAChangeByAShortIDMindsTheEditorOfItsSpread() async throws {
+        let book = try await open(), copy = #"[{"op":"duplicate_spread","spread":"coast","ref":"copy"}]"#
+        let copied = try await book.apply(book.request("copy", copy)).get()
+        let long = try XCTUnwrap(copied.references?["copy"])
+        let remove = #"[{"op":"switch_layout","spread":"\#(long.prefix(8))","definition":"nowhere"}]"#
+        book.window.say(.editing(OpenEditor(label: "text editor", spread: long)))
+        guard case .failure(let held) = try await book.apply(book.request("held", remove)) else { return XCTFail("the editor is open") }
+        XCTAssertEqual((held as? AgentFailure)?.code, "EDIT_IN_PROGRESS")
+        book.window.say(.free)
+        guard case .failure(let wrong) = try await book.apply(book.request("wrong", remove, dryRun: true)) else { return XCTFail("no such layout") }
+        XCTAssertEqual((wrong as? AgentFailure)?.code, "LAYOUT_NOT_FOUND")
+    }
+
+    func testAChangeOfEverySpreadIsCountedNotListed() {
+        let ids = SpreadIDs(all: (0..<20).map { ExactString("spread-\($0)") }), few = SpreadIDs(all: ["a", "b"])
+        XCTAssertEqual(ids.count(ifAllIn: ids.all.map(\.text)), 20)
+        XCTAssertEqual(ids.count(ifAllIn: ids.all.map(\.text) + ["a-removed-one"]), 21)
+        XCTAssertNil(ids.count(ifAllIn: Array(ids.all.map(\.text).dropLast())))
+        XCTAssertNil(few.count(ifAllIn: ["a", "b"]), "short enough to list")
+    }
+
     func testWhereTheUserIsTypingNothingIsChanged() async throws {
         let open = try await open(), number = await open.session.current.number
         let editor = OpenEditor(label: "text editor", spread: "coast", page: "left", field: "caption"), clear = #"[{"op":"clear_box","spread":"coast","box":"hero"}]"#

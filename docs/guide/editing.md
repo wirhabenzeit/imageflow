@@ -64,4 +64,6 @@ External changes reload automatically unless you have pending edits; then the ed
 
 Book settings are in the sidebar. Spread or page, box and element settings are in the Inspector. Click an item on the page, or select it under **On this spread** / **On this page**, to open its controls. Templates can provide a popover, an on-page editor (such as the Photobook map) or direct text editing.
 
+When the two pages of a spread have a layout each and both have the same setting, a line under the setting says where the other page differs. Right-click the setting and choose **Apply to Both Pages** to give both the value you see; Undo takes it back in one step.
+
 Typed settings apply on Enter or when you leave the field. Escape closes the controls; when you typed something that is not applied yet, it first asks whether to **Keep Editing** or **Discard Changes**, in a popover, in a photo’s caption and in text typed on the page alike. Choices apply immediately. Changes can be undone.

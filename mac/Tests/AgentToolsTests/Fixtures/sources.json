@@ -2071,25 +2071,7 @@
     "changes": [
      "Updated book title"
     ],
-    "affectedSpreads": [
-     "title",
-     "contents",
-     "coast",
-     "arriving",
-     "headlands",
-     "settlements",
-     "still",
-     "turning",
-     "details",
-     "notebook",
-     "weather",
-     "water",
-     "cottage",
-     "road",
-     "frames",
-     "last-notes",
-     "closing"
-    ],
+    "affectedSpreadCount":17,
     "references": {},
     "reflow": false,
     "committed": true,
@@ -3058,25 +3040,7 @@
     "changes": [
      "Updated book title"
     ],
-    "affectedSpreads": [
-     "title",
-     "contents",
-     "coast",
-     "arriving",
-     "headlands",
-     "settlements",
-     "still",
-     "turning",
-     "details",
-     "notebook",
-     "weather",
-     "water",
-     "cottage",
-     "road",
-     "frames",
-     "last-notes",
-     "closing"
-    ],
+    "affectedSpreadCount":17,
     "references": {},
     "reflow": false,
     "committed": true,

@@ -24,7 +24,8 @@ export type RenderTarget = {
 // image/svg+xml Blob).
 export type RenderedPicture = Blob | HTMLCanvasElement | OffscreenCanvas | SVGSVGElement | string;
 export type RenderedImageProps = {
-  // Draws the picture for the target. Throw (or reject) to report a failure; the message is shown to the user.
+  // Draws the picture for the target. Throw (or reject) to report a failure; the message is shown to the user. One that
+  // timed out (an error named `TimeoutError`, or whose message says so) is drawn once more first.
   draw: (target: RenderTarget) => Promise<RenderedPicture>;
   // What `draw` makes. 'vector': SVG, drawn once for every view and resolution (its target's pixelRatio is 1), and an
   // error if it returns pixels. 'raster': pixels by intent, such as satellite imagery. Undeclared, either is accepted,
@@ -298,6 +299,25 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message
   : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : String(error);
 
 /**
+ * Whether `draw` failed because something it waited for took too long, such as a map tile. `TimeoutError` is the name
+ * the web platform gives it (`AbortSignal.timeout`); libraries often say it only in their message (maplibre-contour:
+ * "timed out").
+ */
+export const isTimeout = (error: unknown) => (error as { name?: unknown } | null | undefined)?.name === 'TimeoutError' ||
+  /\btimed[ -]?out\b|\btimeout\b/i.test(messageOf(error));
+
+/**
+ * Draws, and once more if that timed out: a server that was slow for a moment has often answered by then. Both share the
+ * time a picture has, so the second attempt never makes a check or an export wait longer than one slow picture would.
+ */
+export async function drawWithRetry<T>(draw: () => T | Promise<T>, signal: AbortSignal): Promise<T> {
+  try { return await draw(); } catch (error) {
+    if (signal.aborted || !isTimeout(error)) throw error;
+    return await draw();
+  }
+}
+
+/**
  * The size of a picture's box in whole CSS pixels. The native app zooms its WebKit page of a sheet, and WebKit rounds `offsetWidth` in zoomed pixels: a box of 1212 pixels is then one
  * of 1213, and the picture that the preview of the sheet has drawn does not fit. The computed size is not rounded. Only that WebKit has this address.
  */
@@ -380,7 +400,6 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       return canvas.convertToBlob({ type: blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', quality: .92 });
     };
     const fail = (message: string, timedOut: boolean) => {
-      if (controller.signal.aborted && !timedOut) return;
       // On screen the last picture drawn here stays under the message, such as the map before a slow redraw; a check
       // or an export shows none, so a stale picture is never taken for the requested one.
       if (mode !== 'preview') {
@@ -532,7 +551,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
         let stop = () => {};
         const timeout = new Promise<never>((_, reject) => {
           const expire = () => { controller.abort(); reject(Object.assign(new Error(label + ' did not finish rendering within ' +
-            Math.round(timeoutMs / 1000) + ' s.'), { timedOut: true })); };
+            Math.round(timeoutMs / 1000) + ' s.'), { expired: true })); };
           // In the editor and the presentation, only time the window draws counts (frameTimer).
           stop = previewCache && mode === 'preview' && !settings.wallClock ? frameTimer(expire, timeoutMs) : (() => {
             const timer = setTimeout(expire, timeoutMs);
@@ -541,7 +560,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
         });
         const started = import.meta.env.IMAGEFLOW_PROFILE ? performance.now() : 0;
         // A draw that returns its canvas directly, not a promise of it, works too (and one that throws fails the picture).
-        try { return await Promise.race([Promise.resolve().then(() => draw({ width, height, pixelRatio, mode, signal: controller.signal })).then(toBlob), timeout]); }
+        try { return await Promise.race([drawWithRetry(async () => toBlob(await draw({ width, height, pixelRatio, mode, signal: controller.signal })), controller.signal), timeout]); }
         finally {
           stop();
           // Profiling builds time every picture actually drawn, that is, every miss of the preview cache.
@@ -573,8 +592,11 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       node.removeAttribute('title');
       arrangeFailures(node.parentElement);
     })().catch((error) => {
-      const timedOut = !!(error as { timedOut?: boolean })?.timedOut;
-      fail(timedOut ? messageOf(error) : label + ' could not be rendered: ' + messageOf(error), timedOut);
+      // The picture's own time ran out, which also aborted the signal. Any other failure after an abort is of a drawing
+      // that was replaced or removed, and is not reported.
+      const expired = !!(error as { expired?: boolean })?.expired;
+      if (controller.signal.aborted && !expired) return;
+      fail(expired ? messageOf(error) : label + ' could not be rendered: ' + messageOf(error), expired || isTimeout(error));
     }).finally(restored);
     pending.add(task);
     pendingNodes.set(task, node);

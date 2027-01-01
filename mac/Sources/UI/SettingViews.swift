@@ -85,11 +85,27 @@ public extension View {
 /// A setting: its control, what is said about it, and what is wrong with what was entered.
 public struct SettingRow: View {
     public let state: SettingState
+    /// Of a page or a spread; none around the other settings.
+    @Environment(ParameterInspector.self) private var inspector: ParameterInspector?
     public init(state: SettingState) { self.state = state }
 
     public var body: some View {
+        if let inspector {
+            // It stands for that of the section here, so it has what is in there.
+            row.contextMenu {
+                if state.field.facing != nil {
+                    Button("Apply to Both Pages") { inspector.applyToBothPages(state) }.disabled(!inspector.isEnabled || !state.differsFromFacing)
+                    Divider()
+                }
+                ResetSettingsButton(model: inspector)
+            }
+        } else { row }
+    }
+
+    private var row: some View {
         VStack(alignment: .leading, spacing: 4) {
             SettingControl(state: state, isInRow: false)
+            if state.differsFromFacing, let other = state.field.facing?.target.page { FacingMark(page: other) }
             if let description = state.field.description, !description.isEmpty { SettingCaption(description) }
             if state.hasProblem {
                 Text("Enter a value within the field’s limits.").font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -98,6 +114,16 @@ public struct SettingRow: View {
         .disabled(!state.isEnabled)
         // What the parameter says of itself is written for agents too. Without a description for the control it is there on demand.
         .help(state.field.description == nil ? state.field.parameter.description ?? "" : "")
+    }
+}
+
+/// Below a setting that the other page of the sheet has with another value.
+private struct FacingMark: View {
+    let page: PageSide
+    var body: some View {
+        Label(page == .left ? "Different on the left page" : "Different on the right page", systemImage: "rectangle.split.2x1")
+            .font(.caption).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+            .help("To give both pages this value, right-click the setting and choose Apply to Both Pages.")
     }
 }
 

@@ -23,7 +23,7 @@ export function pictureFailureSuggestion(failure: { timedOut: boolean }, network
   const pending = pendingNetwork(network.declared, network.allowed);
   if (pending.length) return networkPendingSuggestion(pending);
   if (network.online === false) return 'This computer is offline. Connect to the internet, then check or export again.';
-  if (failure.timedOut) return 'Check the internet connection, then check or export again.';
+  if (failure.timedOut) return 'This may be temporary: check or export again. If it fails again, check the internet connection.';
   if (network.declared?.length && !network.allowed) {
     return 'Check that the template’s network sites are allowed for this book and reachable, then check or export again.';
   }

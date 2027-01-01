@@ -52,6 +52,9 @@ public final class SwiftPages {
     public var synced: (() async -> PageContent.Synced?)?
     private let own = OwnFiles()
     private var compiled: (file: URL, template: PageTemplate)?
+    /// Of the last check with another template, while that goes on: it draws several books with it.
+    private var drafted: URL?
+    private weak var draftedTemplate: PageTemplate?
     /// The revisions the book has had since pages were made last, for whose pages an editor may ask.
     private var passed: [(number: Int, revision: String)] = []
     private var made: (number: Int, changes: Int, book: PageBook)?
@@ -113,8 +116,10 @@ public final class SwiftPages {
     }
 
     /// All that the pages of the book are made from.
-    func content() async throws -> PageContent {
-        let template = try await compiledTemplate(), follower = await queue.current()
+    func content(template other: PageTemplate? = nil) async throws -> PageContent {
+        let template: PageTemplate
+        if let other { template = other } else { template = try await compiledTemplate() }
+        let follower = await queue.current()
         let pictures = await pictures?.forPages() ?? [:], linked = await self.pictures?.linked() ?? [:]
         // Of the same book or a later one: an edit in between has everything made again.
         let sheets = try await queue.sheets().list.rows.map(\.id.text)
@@ -126,8 +131,11 @@ public final class SwiftPages {
     }
     /// The book as it is now, for one Book check. `end` it when that is done.
     /// `other`: this book instead, with the pictures and the template of the open one. `fixture` marks a synthetic one, which has photos of its own.
-    public func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil) async throws -> (book: PageBook, end: () -> Void) {
-        var content = try await content()
+    /// `template`: the file of a compiled one to draw it with. It may reach no other sites than that of the book.
+    public func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil, template: URL? = nil) async throws -> (book: PageBook, end: () -> Void) {
+        var drawnWith: PageTemplate?
+        if let template { drawnWith = try await drafted(template) }
+        var content = try await content(template: drawnWith)
         content.isForCheck = true
         if let other { content.book = other }
         if let fixture {
@@ -216,11 +224,21 @@ public final class SwiftPages {
 
     /// The book is drawn with the template in this bundle.
     func isMade(_ book: PageBook, with file: URL) -> Bool { compiled?.file == file && compiled?.template === book.template }
+    private func drafted(_ file: URL) async throws -> PageTemplate {
+        if drafted == file, let draftedTemplate { return draftedTemplate }
+        let read = try await Self.template(file)
+        (drafted, draftedTemplate) = (file, read)
+        return read
+    }
+    private static func template(_ file: URL) async throws -> PageTemplate {
+        guard let read = await Task.detached(priority: .userInitiated, operation: { PageTemplate(file: file) }).value else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
+        return read
+    }
     private func compiledTemplate() async throws -> PageTemplate {
         switch await template.current() {
         case .bundle(let file):
             if let compiled, compiled.file == file { return compiled.template }
-            guard let read = await Task.detached(priority: .userInitiated, operation: { PageTemplate(file: file) }).value else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
+            let read = try await Self.template(file)
             compiled = (file, read)
             LaunchClock.note("template read")
             return read

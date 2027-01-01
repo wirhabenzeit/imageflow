@@ -32,7 +32,7 @@ import { coverLayoutsFor, resolveCover } from './cover';
 import type { CoverResolution, ResolvedCover } from './cover';
 import { animateReorder, reorderOffsets } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
-import type { PrintSide, ResolvedFormat } from './format';
+import type { PrintSide, ResolvedFormat, UnitPages } from './format';
 import { coverInstance, coverSheet, frameView, scopeSpread, scopeState, sheetIn } from './project';
 import { boxDeclaration, expandedBoxes, setCountFindings } from './photo-sets';
 import { sheetTemplate } from './cover-sheet';
@@ -61,7 +61,7 @@ import { declaredName, declaredNode, declaredNodes, findDeclared, notDrawnMessag
 import { captionKey, captionParameter, textEditorOwner } from './inline-text';
 import { inlineTextFrame } from './inline-text-frame';
 import { readEdit } from './editing';
-import { artworkTarget, parsePreviewRequest, PreviewError } from './preview';
+import { artworkTarget, parsePreviewRequest, PreviewError, shortSpreadId } from './preview';
 import { countResolution, newResolution, renderedPrint } from './photo-resolution';
 import { placementIn } from './spread';
 import type { Dimensions } from './spread';
@@ -1597,8 +1597,13 @@ function paintSentinel(sentinel: Sentinel, top: number) {
   document.body.append(strip);
 }
 
+/** What a contact sheet says below a spread: its pages, its layout, and the start of its ID, which names it to every tool. */
+function contactSheetLabel(spreads: SpreadState[], index: number, page: UnitPages, layouts: Record<string, { label: string }>) {
+  return pageLabel(page) + ' · ' + (sheetLayoutLabel(layouts, spreads[index]) ?? spreads[index].definition) + ' · ' + shortSpreadId(spreads.map(({ id }) => id), index);
+}
+
 function renderArtwork(root: HTMLElement, sheets: HTMLElement[], spreads: SpreadState[], sequence: ReturnType<typeof pageSequence>,
-  format: ResolvedFormat, artwork: ReturnType<typeof parsePreviewRequest>, fixture?: FixtureMarking) {
+  format: ResolvedFormat, artwork: ReturnType<typeof parsePreviewRequest>, layouts: Record<string, { label: string }>, fixture?: FixtureMarking) {
   if ('cover' in artwork.target) throw new PreviewError('invalid-preview-request', 'Use the cover renderer for an exterior cover preview.');
   if ('picker' in artwork.target) throw new PreviewError('invalid-preview-request', 'Use the picker renderer for a layout family\'s picker.');
   const { bounds, maxEdge, guides, labels } = artwork;
@@ -1634,7 +1639,7 @@ function renderArtwork(root: HTMLElement, sheets: HTMLElement[], spreads: Spread
       const { x, y, width, height, label: labelRect } = grid.cells[i], crop = crops[i];
       const image = croppedSheet(sheets[index], crop, { width, height });
       Object.assign(image.style, { position: 'absolute', left: x + 'px', top: y + 'px' });
-      const label = fixture ? 'FIXTURE · ' + (fixture.labels[spread] ?? spread) : spread + ' · ' + pageLabel(page);
+      const label = fixture ? 'FIXTURE · ' + (fixture.labels[spread] ?? spread) : contactSheetLabel(spreads, index, page, layouts);
       const caption = document.createElement('div');
       caption.textContent = label;
       Object.assign(caption.style, { position: 'absolute', left: labelRect.x + 'px', top: labelRect.y + 'px',
@@ -4094,7 +4099,7 @@ export async function startRender(root: HTMLElement) {
       if (sentinel) paintSentinel(sentinel, metadata.height);
       window.imageflowPreview = { state: 'ready', metadata };
     } else if (artwork) {
-      const { frame, metadata } = renderArtwork(root, sheets, spreads, sequence, format, artwork, book.fixture);
+      const { frame, metadata } = renderArtwork(root, sheets, spreads, sequence, format, artwork, template.spreads, book.fixture);
       const sentinel = parseSentinel(query.get('sentinel'));
       frame.dataset.previewArtwork = query.get('sentinel') ?? '';
       if (sentinel) paintSentinel(sentinel, metadata.height);

@@ -30,8 +30,10 @@ public protocol AgentWindow: Sendable {
     func pictures() async -> [String: AgentPicture]
     /// What these files would be in the book, each as a source of this kind (`FileImport`). nil when the book is closed.
     func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport?
-    /// What is wrong with the types of the template as it is now.
-    func types() async -> AgentTypes
+    /// What the template would declare with these files in place of its own or beside them, by their path in it, and where it is compiled then, for `drawing`. The book keeps its own.
+    func template(with files: [String: Data]) async -> (template: AgentTemplate, bundle: URL?)
+    /// What is wrong with the types of the template as it is now, or as it would be with these files.
+    func types(with files: [String: Data]) async -> AgentTypes
     /// Whether the declarations that editors read in the template are this app's. nil when that cannot be said.
     func sdk() async -> AuthoringSDK.State?
     /// Makes the saved bundle of the template's packages anew. Whoever asks while that is under way gets the result of that one.
@@ -39,8 +41,8 @@ public protocol AgentWindow: Sendable {
     /// Another number whenever the pages show something else besides the two files of the book: pictures, linked files, the template. nil where no book can be drawn.
     func looks() async -> Int?
     /// This book as its pages show it, in the state of the open book or in another. `fixture`: what marks it as a synthetic one, as JSON; it has the two photos of those.
-    /// Throws a `CheckDrawingFailure`.
-    func drawing(of book: BookSnapshot, fixture: Data?) async throws -> any DrawnBook
+    /// `template`: the compiled one to draw it with; nil for the book's own. Throws a `CheckDrawingFailure`.
+    func drawing(of book: BookSnapshot, fixture: Data?, template: URL?) async throws -> any DrawnBook
 }
 
 /// An open book for the agents: what they change and look up of it. One for as long as the book is open, since it remembers their requests.
@@ -255,6 +257,7 @@ public actor AgentBook {
     private func complete<Answer: WriteAnswer>(_ answer: Answer, _ book: BookSnapshot, _ history: BookHistoryState?) -> Answer {
         var answer = answer
         answer.revision = revision(of: book)
+        answer.shorten(for: book)
         answer.tell("project", AgentValue(.text(ExactString(handle))))
         if let history { answer.tell(AgentHistory(undo: history.undo, redo: history.redo)) }
         return answer
@@ -264,9 +267,9 @@ public actor AgentBook {
     private enum Obstacle: Error { case busy(String) }
 
     private func commit<Request: BookWrite>(_ request: Request, _ record: RequestRecord, _ wish: Wish) async throws -> Request.Answer {
-        let footprint = request.footprint, window = self.window
+        let window = self.window
         /// Waited for outside the queue: what the window is busy with may be an edit of its own that waits there.
-        @Sendable func ask() async throws {
+        @Sendable func ask(_ footprint: EditFootprint) async throws {
             switch await window.state() {
             case .free: return
             case .busy(let what): throw Obstacle.busy(what)
@@ -282,16 +285,16 @@ public actor AgentBook {
             if let problem = now.durability.problem {
                 throw AgentFailure("AUTHORING_FAILED", "The book cannot be saved now, so no changes were made. " + [problem.localizedDescription, problem.recoverySuggestion].compactMap { $0 }.joined(separator: " "))
             }
-            let judged = Judged()
+            let judged = Judged(), completed = try request.completed(in: now.snapshot), footprint = completed.footprint
             do {
-                try await ask()
+                try await ask(footprint)
                 if let question = try await session.bookToConvert(), !question.isAccepted {
                     try await convert(question, request)
                     // The book as it is now.
                     continue
                 }
                 let edit: PreparedEdit<Request.Answer>
-                switch try await request.prepare(now.snapshot, WritePlace(session: session, window: window)) {
+                switch try await completed.prepare(now.snapshot, WritePlace(session: session, window: window)) {
                 case .done(let answer, isKept: false): return complete(answer, now.snapshot, nil)
                 case .done(let answer, isKept: true): return unchanged(answer, now.snapshot, now.history, request, record)
                 case .edit(let prepared): edit = prepared
@@ -299,7 +302,7 @@ public actor AgentBook {
                 let terms = EditTerms(origin: { report in
                     judged.report = report
                     // The user may have opened an editor while the edit waited for its turn.
-                    do { try await ask() } catch {
+                    do { try await ask(footprint) } catch {
                         judged.obstacle = error
                         throw error
                     }
@@ -411,7 +414,8 @@ public actor AgentBook {
         while true {
             try wish.check()
             do {
-                let (report, book) = try await queue.plan(request.edit) { [window] in await request.facts($0, window) }
+                let completed = try request.completed(in: await session.current.snapshot)
+                let (report, book) = try await queue.plan(completed.edit) { [window] in await completed.facts($0, window) }
                 try wish.check()
                 var result = complete(ApplyBookChangesResult(report, isDryRun: true), book, nil)
                 if try await session.bookToConvert() != nil { result.tell("wouldConvert", AgentValue(.bool(true))) }

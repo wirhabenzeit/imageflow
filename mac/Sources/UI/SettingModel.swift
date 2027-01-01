@@ -149,6 +149,9 @@ public final class SettingState {
         list?.show(next.value)
     }
 
+    /// Whether the other page of the sheet has this setting with another value than is shown here.
+    public var differsFromFacing: Bool { field.facing.map { $0.value != uncommitted ?? current } ?? false }
+
     /// The user has begun to change the value and it is not committed.
     public var isChanging: Bool { entry != nil && !isRejected || list?.isChanging == true }
 
@@ -162,6 +165,23 @@ public final class SettingState {
         case .picked(let value): return value == current ? nil : value
         case nil: return nil
         }
+    }
+
+    /// Whether the template does not allow what is entered, or it is no value at all. The user is told at the field, which keeps it.
+    public func refusesEntry() -> Bool {
+        let isRefused: Bool
+        if let list { isRefused = list.refusesEntry() || list.uncommitted.map { !field.parameter.allows($0) } ?? false } else {
+            switch entry {
+            case .typed(let text) where isNumber: isRefused = NumberText.parse(text) == nil
+            case .typed(let text): isRefused = !field.parameter.allows(.text(ExactString(text)))
+            case .picked(let value): isRefused = !field.parameter.allows(value)
+            case .held, nil: isRefused = false
+            }
+        }
+        guard isRefused else { return false }
+        hasProblem = true
+        if case .typed = entry, !isNumber { isRejected = true }
+        return true
     }
 
     /// Commits at once what `uncommitted` holds back.
@@ -222,7 +242,7 @@ public final class SettingState {
         guard let entry else { return }
         switch entry {
         case .typed(let text) where isNumber:
-            self.entry = nil
+            (self.entry, hasProblem) = (nil, false)
             if let number = NumberText.parse(text) { commitIfChanged(normalized(number)) }
         case .typed(let text):
             guard text != currentText else { return forget() }
@@ -447,6 +467,8 @@ public final class SettingList {
         guard let openID else { return nil }
         return fields.lazy.compactMap { field in field.state.uncommitted.flatMap { self.with(openID, field.key, $0) } }.first.map(Value.list)
     }
+    /// Each field that is refused says so.
+    fileprivate func refusesEntry() -> Bool { fields.map { $0.state.refusesEntry() }.contains(true) }
     fileprivate func commitPending() { for field in fields { field.state.commitPending() } }
     fileprivate func discard() {
         sent = []
