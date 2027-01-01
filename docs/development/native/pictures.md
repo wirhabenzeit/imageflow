@@ -46,7 +46,8 @@ The facts are kept by whoever implements `PictureFactStore`. A picture in `redra
 digest it had: ask `PictureRenditions` for it again.
 
 Nothing waits for ever: a picture from Photos is given up after 60 s without progress and asked for with the next look; a
-place's time zone has 15 s, in the background, and arrives as a change; a connection without a request is closed after
+place's time zone has 15 s, in the background, and arrives as a change (`PlaceZones.shared` asks Apple's geocoder once for a place, for Lightroom's
+pictures and those of Apple Photos alike, and gives the question up when nobody waits for it any more); a connection without a request is closed after
 10 s; and a listener that fails starts again with a new port and token.
 
 ### Import from Lightroom and Photos
@@ -117,7 +118,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 - **What is made of it** is what Electron makes: the SHA-256 of its bytes as digest, the preview under that digest in the shared store, and its fact (size, date, camera, rating …), without `revisions`.
 - **Nothing is read twice.** `pictures.json` in the book's [state folder](book-store.md#state-of-this-mac) holds the stamp each file had and its digest. A file with the same stamp, whose fact and preview are there, is not opened.
   A lost `pictures.json` costs reading the files again, no more.
-- **Watching** is by folder, with FSEvents. A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
+- **Watching** is by folder, with FSEvents (`FolderChanges`). A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
 - **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts. `take(mirror:)` puts copies there that other Macs sent (see [the sync engine](sync.md#what-is-written-in-which-order)).
 - A linked text or parameter file that changed is an event of its own (`linked`). Only the sheets that show it, or a changed photo, are drawn again.
 
