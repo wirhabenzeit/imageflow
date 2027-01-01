@@ -9,6 +9,7 @@ import ImageFlowPictures
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
+import Synchronization
 
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
@@ -35,12 +36,11 @@ func onRunLoop(_ body: @escaping @MainActor () -> Void) {
 
 /// What AppKit tried and was refused, by name: a check looks here.
 enum AppKitRefusals {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var names: [String] = []
-    static var all: [String] { lock.withLock { names } }
+    private static let names = Mutex<[String]>([])
+    static var all: [String] { names.withLock { $0 } }
     @discardableResult
     static func note(_ name: String = #function) -> CocoaError {
-        lock.withLock { names.append(name) }
+        names.withLock { $0.append(name) }
         return CocoaError(.featureUnsupported)
     }
 }

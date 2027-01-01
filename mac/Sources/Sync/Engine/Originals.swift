@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import Synchronization
 
 /// What came of `SyncEngine.fetchOriginals`. The photos are given by ID.
 public struct FetchedOriginals: Sendable {
@@ -344,21 +345,23 @@ extension SyncEngine {
         guard commits.allSatisfy({ searched.contains($0.stateDigest) }) else { return nil }
         return try SyncRemote.isWhole(commits, try await remote.objects(bookID, in: .snapshots), bookID) ? false : nil
     }
-    private final class Placed: @unchecked Sendable {
-        private let lock = NSLock()
-        private var held: [String: PlacedOriginal] = [:]
-        var all: [String: PlacedOriginal] { lock.withLock { held } }
-        private var known: [String: String] = [:]
+    private final class Placed: Sendable {
+        private struct State {
+            var held: [String: PlacedOriginal] = [:]
+            var known: [String: String] = [:]
+            var mine: Set<String> = []
+        }
+        private let state = Mutex(State())
+        var all: [String: PlacedOriginal] { state.withLock { $0.held } }
         /// Of those that have the version it was about, its digest.
-        var digests: [String: String] { lock.withLock { known } }
-        private var mine: Set<String> = []
+        var digests: [String: String] { state.withLock { $0.known } }
         /// Files of the user that are recorded as synced.
-        var own: Set<String> { lock.withLock { mine } }
+        var own: Set<String> { state.withLock { $0.mine } }
         func add(_ photo: String, _ placed: PlacedOriginal, _ digest: String, isOwn: Bool = false) {
-            lock.withLock {
-                held[photo] = placed
-                if isOwn { mine.insert(photo) }
-                if placed != .keptOther { known[photo] = digest }
+            state.withLock { state in
+                state.held[photo] = placed
+                if isOwn { state.mine.insert(photo) }
+                if placed != .keptOther { state.known[photo] = digest }
             }
         }
     }

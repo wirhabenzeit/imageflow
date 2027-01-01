@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowSync
+import Synchronization
 
 /// Where books sync to, as the app found it. The app says so again whenever it is something else: another account, signed out, back again.
 public enum SyncStorage: Sendable {
@@ -99,14 +100,14 @@ public actor SyncScheduler {
         (self.storage, self.locations, self.mac, self.timing, self.clock) = (storage, locations, mac, timing, clock)
         openClosed = open
         if case .none(let reason) = storage { overview.unavailable = reason }
-        let (changes, change) = AsyncStream<(URL, ClosedBookSyncs.State?)>.makeStream(), scheduler = Weak()
+        let (changes, change) = AsyncStream<(URL, ClosedBookSyncs.State?)>.makeStream(), scheduler = Mutex(Weak())
         closedBooks = ClosedBookSyncs(changed: { change.yield(($0, $1)) }) { folder in
-            guard let engine = await scheduler.value?.engineMaker else { throw CancellationError() }
+            guard let engine = await scheduler.withLock({ $0.value })?.engineMaker else { throw CancellationError() }
             let make = try engine.get(), book = try await open(folder)
             return ClosedBookSyncs.Opened(session: book.session, engine: make(book, true))
         }
         let heard = signals.signals()
-        scheduler.value = self
+        scheduler.withLock { [weak self] in $0.value = self }
         Task { [weak self] in
             await self?.listen([
                 Task { [weak self] in for await signal in heard { await self?.receive(signal) } },
@@ -114,11 +115,7 @@ public actor SyncScheduler {
             ])
         }
     }
-    private final class Weak: @unchecked Sendable {
-        private let lock = NSLock()
-        private weak var held: SyncScheduler?
-        var value: SyncScheduler? { get { lock.withLock { held } } set { lock.withLock { held = newValue } } }
-    }
+    private struct Weak { weak var value: SyncScheduler? }
     private func listen(_ tasks: [Task<Void, Never>]) { listening += tasks }
     deinit { for task in listening { task.cancel() } }
 
@@ -233,7 +230,7 @@ public actor SyncScheduler {
             book.cutOff()
             return false
         }
-        let sent = Shared<BookRevision?>(nil), last = Task {
+        let sent = Mutex<BookRevision?>(nil), last = Task {
             await before?.value
             await run?.value
             for one in asked { await one.value }
@@ -246,11 +243,11 @@ public actor SyncScheduler {
                 guard (try? await engine.hasEdits()) == false else { return }
             }
             _ = await engine.moveOriginals()
-            if await engine.hasSentOriginals { sent.set(revision) }
+            if await engine.hasSentOriginals { sent.withLock { [revision] in $0 = revision } }
         }
         let isInTime = await clock.within(timing.closing) { await last.value }
         if !isInTime { last.cancel() }
-        book.sent = sent.value
+        book.sent = sent.withLock { $0 }
         book.cutOff()
         let ending = book.before
         book.before = Task { await ending?.value; await last.value }
@@ -743,14 +740,6 @@ public actor SyncScheduler {
         tell()
     }
     private func tell() { for listener in overviewListeners.values { listener.yield(overview) } }
-}
-
-final class Shared<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var held: Value
-    init(_ value: Value) { held = value }
-    var value: Value { lock.withLock { held } }
-    func set(_ value: Value) { lock.withLock { held = value } }
 }
 
 extension SyncClock {

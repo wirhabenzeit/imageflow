@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowPictures
+import Synchronization
 
 /// Everything the pages of a book are drawn from, at one moment.
 public struct PageContent: Sendable {
@@ -208,15 +209,14 @@ public final class PageBook: Sendable {
 }
 
 /// The parameter files in the folders of books, which the session keeps no contents of: read when they are others.
-public final class OwnFiles: @unchecked Sendable {
-    private let lock = NSLock()
-    private var known: [URL: (stamp: FileStamp, contents: Data)] = [:]
+public final class OwnFiles: Sendable {
+    private let known = Mutex<[URL: (stamp: FileStamp, contents: Data)]>([:])
     public init() {}
     func contents(of file: URL, _ stamp: FileStamp) -> Data? {
-        let before: (stamp: FileStamp, contents: Data)? = lock.withLock { known[file] }
+        let before: (stamp: FileStamp, contents: Data)? = known.withLock { $0[file] }
         if let before, before.stamp == stamp { return before.contents }
         guard let contents = try? Data(contentsOf: file) else { return nil }
-        lock.withLock { known[file] = (stamp, contents) }
+        known.withLock { $0[file] = (stamp, contents) }
         return contents
     }
 }

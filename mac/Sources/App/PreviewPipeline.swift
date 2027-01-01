@@ -764,7 +764,7 @@ final class StateChanges {
 /// Serializes all preview file writes and immediate cache hard-links for one window on a dedicated off-main FIFO
 /// queue. Callers enqueue synchronously from the main actor before suspending, so write order on disk matches
 /// main-actor state order and cache hard-links always capture the exact file written by that job.
-final class PreviewFileWriter: @unchecked Sendable {
+final class PreviewFileWriter: Sendable {
     struct CacheLink: Sendable {
         let cache: PreviewCache
         let index: Int
@@ -772,7 +772,7 @@ final class PreviewFileWriter: @unchecked Sendable {
         let identity: PreviewCache.Identity
     }
 
-    private struct Job: @unchecked Sendable {
+    private struct Job: Sendable {
         let png: Data
         let places: SheetPlaces?
         let file: URL

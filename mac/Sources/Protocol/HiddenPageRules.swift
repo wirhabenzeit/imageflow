@@ -1,6 +1,7 @@
 // The decisions about hidden pages that need no browser: what one may load, how long a job on one may take and how
 // its result is read. The browser itself is the CEF build's (Editor/CEF/CEFHiddenPages.swift).
 import Foundation
+import Synchronization
 
 /// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it: the pattern
 /// desktop/network-gate.ts reads, and matched as the page's security policy matches it.
@@ -68,38 +69,40 @@ public struct HiddenPageOrigin: Equatable, Sendable {
 
 /// The sites that the template of one open book may reach now. Every page of the book asks here for each request: its editor, and a hidden page,
 /// which reaches those of them that it was made with. Safe on any thread.
-public final class ReachableSites: @unchecked Sendable {
-    private let lock = NSLock()
-    private var names: Set<String> = [], origins: [HiddenPageOrigin] = []
-    private var followers: [() -> Bool] = []
+public final class ReachableSites: Sendable {
+    private struct State {
+        var names: Set<String> = [], origins: [HiddenPageOrigin] = []
+    }
+    private let state = Mutex(State())
+    /// Only the main thread sets the sites and follows them.
+    @MainActor private var followers: [@MainActor () -> Bool] = []
 
     public init() {}
 
-    public func set(_ sites: [String]) {
+    @MainActor public func set(_ sites: [String]) {
         let origins = sites.compactMap(HiddenPageOrigin.init)
-        lock.withLock { (names, self.origins) = (Set(sites), origins) }
-        // Only the main thread sets the sites and follows them.
+        state.withLock { ($0.names, $0.origins) = (Set(sites), origins) }
         followers.removeAll { !$0() }
     }
     /// Calls `change` on the main thread after every `set`, until it answers false.
-    public func follow(_ change: @escaping () -> Bool) { followers.append(change) }
+    @MainActor public func follow(_ change: @escaping @MainActor () -> Bool) { followers.append(change) }
     /// The way out for what no request handler sees: only to what the app serves (`served`: any address of each origin) and to these sites.
     public func proxy(served: [String], route: (HiddenPageOrigin) -> String? = { _ in nil }) -> HiddenPageProxy {
-        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        let known: [HiddenPageOrigin] = state.withLock { $0.origins }
         return HiddenPageProxy(known, served: served.compactMap { URLComponents(string: $0).flatMap(EditorRequestRule.origin) }, route: route)
     }
-    public var all: [HiddenPageOrigin] { lock.withLock { origins } }
+    public var all: [HiddenPageOrigin] { state.withLock { $0.origins } }
     /// Those of a list that may be reached.
     public func among(_ sites: [String]) -> [String] {
-        let known: Set<String> = lock.withLock { names }
+        let known: Set<String> = state.withLock { $0.names }
         return sites.filter { known.contains($0) }
     }
     public func among(_ sites: [HiddenPageOrigin]) -> [HiddenPageOrigin] {
-        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        let known: [HiddenPageOrigin] = state.withLock { $0.origins }
         return sites.filter(known.contains)
     }
     public func allow(_ url: URLComponents) -> Bool {
-        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        let known: [HiddenPageOrigin] = state.withLock { $0.origins }
         return known.contains { $0.allows(url) }
     }
 }
@@ -180,7 +183,7 @@ public enum HiddenPageProxy: Equatable, Sendable {
 
 /// What a hidden page may do: load its own document once, ask for what lies on that document's origin, and reach the
 /// network origins it was given. Everything else is refused, whatever the page's own security policy says.
-public final class HiddenPageRule: @unchecked Sendable {
+public final class HiddenPageRule: Sendable {
     /// The most requests of its own origin a page may make when its opener names no number. The app answers each,
     /// so a page that asks without end must run out.
     static let maxRequests = 5000
@@ -206,9 +209,9 @@ public final class HiddenPageRule: @unchecked Sendable {
     /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do
     /// (desktop/preview-picture-cache.ts). No other page sends anything.
     private let storesPictures: Bool
-    /// The document the app sends the page to, and whether it has gone there. Only the main thread reads or writes them.
-    private var destination: String
-    private var navigated = false
+    /// The document the app sends the page to, and whether it has gone there.
+    @MainActor private var destination: String
+    @MainActor private var navigated = false
 
     /// The app's own schemes, which its pages have where the browser gives it no `https` to answer: WebKit's, on an iPad (`PageOrigins` in BookPages).
     #if os(macOS)
@@ -273,7 +276,7 @@ public final class HiddenPageRule: @unchecked Sendable {
     }
 
     /// Lets the app send the page to another document of its own origin. False for any other address.
-    public func expect(_ url: String) -> Bool {
+    @MainActor public func expect(_ url: String) -> Bool {
         guard let origin = Self.pageOrigin(url, appSchemes), origin == (scheme, host) else { return false }
         destination = url
         navigated = false
@@ -282,7 +285,7 @@ public final class HiddenPageRule: @unchecked Sendable {
 
     /// The document the app sent the page to, once: it cannot go anywhere else, nor load itself again, and has no
     /// frames.
-    public func mayNavigate(_ url: String, isMainFrame: Bool) -> Bool {
+    @MainActor public func mayNavigate(_ url: String, isMainFrame: Bool) -> Bool {
         guard isMainFrame, !navigated, url == destination else { return false }
         navigated = true
         return true

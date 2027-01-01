@@ -6,6 +6,7 @@ import ImageFlowBookRules
 import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
+import Synchronization
 
 /// Who calls.
 public struct AgentCaller: Sendable {
@@ -429,17 +430,15 @@ public actor AgentBook {
 }
 
 /// Whether the caller still wants the change.
-private final class Wish: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isOver = false
-    func end() { lock.withLock { isOver = true } }
-    func check() throws { if lock.withLock({ isOver }) { throw CancellationError() } }
+private final class Wish: Sendable {
+    private let isOver = Mutex(false)
+    func end() { isOver.withLock { $0 = true } }
+    func check() throws { if isOver.withLock({ $0 }) { throw CancellationError() } }
 }
 
 /// What came of an edit on its way through the queue.
-private final class Judged: @unchecked Sendable {
-    private let lock = NSLock()
-    private var known: (report: EditReport, obstacle: Error?) = (EditReport(), nil)
-    var report: EditReport { get { lock.withLock { known.report } } set { lock.withLock { known.report = newValue } } }
-    var obstacle: Error? { get { lock.withLock { known.obstacle } } set { lock.withLock { known.obstacle = newValue } } }
+private final class Judged: Sendable {
+    private let known = Mutex<(report: EditReport, obstacle: Error?)>((EditReport(), nil))
+    var report: EditReport { get { known.withLock { $0.report } } set { known.withLock { $0.report = newValue } } }
+    var obstacle: Error? { get { known.withLock { $0.obstacle } } set { known.withLock { $0.obstacle = newValue } } }
 }

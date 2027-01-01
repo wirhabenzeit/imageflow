@@ -1,7 +1,7 @@
 import Foundation
 
 /// A log on this Mac, with a line for each thing that happened. It holds nothing of what is in a book, and is never sent anywhere. The Electron app writes the same files (desktop/app-log.ts, desktop/sync-log.ts).
-public final class LogFile: @unchecked Sendable {
+public final class LogFile: Sendable {
     public let file: URL
     private let former: URL, maximumBytes: Int
     private let queue = DispatchQueue(label: "ImageFlow log")

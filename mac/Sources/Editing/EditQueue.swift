@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
+import Synchronization
 
 /// The one way to edit an open book: whoever wants a change, page or panel, asks here.
 ///
@@ -13,38 +14,45 @@ import ImageFlowBookRules
 ///
 /// **Closing** is the session's (`BookSession.close`, `prepareToClose`, `closeAll`), which first waits for the edits submitted before. One submitted later
 /// waits for what becomes of the book: it is carried out if the book stays open, and else refused as `EditRefusal.closed`.
-public final class EditQueue: @unchecked Sendable {
+public final class EditQueue: Sendable {
     let session: BookSession
     let rules: SwiftBookRules
 
-    private let lock = NSLock()
-    /// All below only with `lock`.
-    /// The newest edit, until it has its answer: a finished one would keep the books in its answer for as long as nobody edits.
-    private var last: (id: OperationID, task: Task<EditOutcome, Never>)?
+    private struct State {
+        /// The newest edit, until it has its answer: a finished one would keep the books in its answer for as long as nobody edits.
+        var last: (id: OperationID, task: Task<EditOutcome, Never>)?
+        var answers: [OperationID: (request: EditRequest, task: Task<EditOutcome, Never>)] = [:]
+        /// Those that have their answer, in order.
+        var answered: [OperationID] = []
+        /// Requests whose answers, with the bytes in them, were given up.
+        var forgotten: Set<OperationID> = []
+        /// Requests that were asked about and had not come (`answer(to:)`).
+        var missed: Set<OperationID> = []
+        /// The last books that edits met or left, the newest last (`StaleRule.applyBeside`). The session's history keeps their files anyway.
+        var books: [BookSnapshot] = []
+        var asksConversion: (@Sendable () async throws -> Bool)?
+
+        func refusal(of id: OperationID) -> EditRefusal? {
+            if forgotten.contains(id) { return EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.") }
+            return missed.contains(id) ? EditRefusal(EditRefusal.notMade, "One of your changes did not reach the book and was not made. Make it again if you still want it.") : nil
+        }
+    }
+    private let state = Mutex(State())
     /// Whether an edit is kept for the next one to wait for.
-    var keepsLast: Bool { lock.withLock { last != nil } }
-    private var answers: [OperationID: (request: EditRequest, task: Task<EditOutcome, Never>)] = [:]
-    /// Those that have their answer, in order.
-    private var answered: [OperationID] = []
-    /// Requests whose answers, with the bytes in them, were given up.
-    private var forgotten: Set<OperationID> = []
-    /// Requests that were asked about and had not come (`answer(to:)`).
-    private var missed: Set<OperationID> = []
+    var keepsLast: Bool { state.withLock { $0.last != nil } }
     private let maximumAnswers: Int
-    /// The last books that edits met or left, the newest last (`StaleRule.applyBeside`). The session's history keeps their files anyway.
-    private var books: [BookSnapshot] = []
-    func known(_ revision: BookRevision) -> BookSnapshot? { lock.withLock { books.last { $0.revision == revision } } }
+    func known(_ revision: BookRevision) -> BookSnapshot? { state.withLock { state in state.books.last { $0.revision == revision } } }
     /// Whether the first of these books is an older one than the second. False if one of them is not among those that can be compared.
     public func isKnown(_ revision: BookRevision, before later: BookRevision) -> Bool {
-        lock.withLock {
-            guard let first = books.firstIndex(where: { $0.revision == revision }), let second = books.firstIndex(where: { $0.revision == later }) else { return false }
+        state.withLock { state in
+            guard let first = state.books.firstIndex(where: { $0.revision == revision }), let second = state.books.firstIndex(where: { $0.revision == later }) else { return false }
             return first < second
         }
     }
     private func remember(_ commit: BookCommit) {
-        lock.withLock {
-            for book in [commit.before, commit.snapshot] where !books.contains(where: { $0.revision == book.revision }) { books.append(book) }
-            if books.count > 16 { books.removeFirst(books.count - 16) }
+        state.withLock { state in
+            for book in [commit.before, commit.snapshot] where !state.books.contains(where: { $0.revision == book.revision }) { state.books.append(book) }
+            if state.books.count > 16 { state.books.removeFirst(state.books.count - 16) }
         }
     }
 
@@ -63,22 +71,22 @@ public final class EditQueue: @unchecked Sendable {
     /// `terms`: for a sender who may change their mind until the edit is made. Not looked at for a request that was sent before.
     @discardableResult
     public func submit(_ request: EditRequest, terms: EditTerms = EditTerms()) -> EditAnswer {
-        lock.withLock {
+        state.withLock { state in
             let id = request.operationID
-            if let known = answers[id] {
+            if let known = state.answers[id] {
                 guard known.request == request else {
                     return EditAnswer(EditRefusal(EditRefusal.reused, EditRefusal.general, detail: "The operation id \(id.text) belongs to an earlier, different edit."))
                 }
                 return EditAnswer(known.task)
             }
-            if let refusal = refusal(of: id) { return EditAnswer(refusal) }
-            let task = Task { [before = last?.task] in
+            if let refusal = state.refusal(of: id) { return EditAnswer(refusal) }
+            let task = Task { [before = state.last?.task] in
                 _ = await before?.value
                 let outcome = await self.carryOut(request, terms)
                 self.finish(id)
                 return outcome
             }
-            (answers[id], last) = ((request, task), (id, task))
+            (state.answers[id], state.last) = ((request, task), (id, task))
             return EditAnswer(task)
         }
     }
@@ -86,16 +94,11 @@ public final class EditQueue: @unchecked Sendable {
     /// The answer to a request that was sent before, for a sender who had none and has gone on since. One that never came is refused, also if it
     /// comes later: over what the sender did meanwhile it could take that back.
     public func answer(to id: OperationID) -> EditAnswer {
-        lock.withLock {
-            if let known = answers[id] { return EditAnswer(known.task) }
-            if !forgotten.contains(id) { missed.insert(id) }
-            return EditAnswer(refusal(of: id)!)
+        state.withLock { state in
+            if let known = state.answers[id] { return EditAnswer(known.task) }
+            if !state.forgotten.contains(id) { state.missed.insert(id) }
+            return EditAnswer(state.refusal(of: id)!)
         }
-    }
-    /// Only with `lock`.
-    private func refusal(of id: OperationID) -> EditRefusal? {
-        if forgotten.contains(id) { return EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.") }
-        return missed.contains(id) ? EditRefusal(EditRefusal.notMade, "One of your changes did not reach the book and was not made. Make it again if you still want it.") : nil
     }
 
     /// `submit`, and waits for the answer. An edit that a book of formats 1 to 7 refuses, as nobody has said yet whether it may be converted, asks that (`onConversion`), and is carried out after all
@@ -104,32 +107,31 @@ public final class EditQueue: @unchecked Sendable {
     /// It runs where its sender does, so that edits a sender makes one after the other take their places in that order: from threads of their own a value could win over the one that was set after it.
     public func request(_ request: EditRequest, terms: EditTerms = EditTerms(), asks: Bool = true, isolation: isolated (any Actor)? = #isolation) async -> EditOutcome {
         let outcome = await submit(request, terms: terms).value
-        guard asks, case .refused(let refusal) = outcome, refusal.code == EditRefusal.conversionRequired, let ask = lock.withLock({ asksConversion }) else { return outcome }
+        guard asks, case .refused(let refusal) = outcome, refusal.code == EditRefusal.conversionRequired, let ask = state.withLock({ $0.asksConversion }) else { return outcome }
         do { guard try await ask() else { return outcome } } catch { return .refused(EditRefusal(error)) }
-        lock.withLock {
+        state.withLock { state in
             // It has changed nothing so far, and gets another answer.
-            guard answered.contains(request.operationID) else { return }
-            answered.removeAll { $0 == request.operationID }
-            answers[request.operationID] = nil
+            guard state.answered.contains(request.operationID) else { return }
+            state.answered.removeAll { $0 == request.operationID }
+            state.answers[request.operationID] = nil
         }
         return await submit(request, terms: terms).value
     }
-    private var asksConversion: (@Sendable () async throws -> Bool)?
     /// Asks the user whether the book may be converted, and has it done. Returns whether it can be edited now; throws why it cannot, if that is another reason than that nobody has answered.
-    public func onConversion(_ ask: @escaping @Sendable () async throws -> Bool) { lock.withLock { asksConversion = ask } }
+    public func onConversion(_ ask: @escaping @Sendable () async throws -> Bool) { state.withLock { $0.asksConversion = ask } }
 
     /// Whether an edit that was submitted has no answer yet.
-    private var isWorking: Bool { lock.withLock { answers.count > answered.count } }
+    private var isWorking: Bool { state.withLock { $0.answers.count > $0.answered.count } }
 
     private func finish(_ id: OperationID) {
-        lock.withLock {
+        state.withLock { state in
             // Not if another edit came since. No two edits have the same id.
-            if last?.id == id { last = nil }
-            answered.append(id)
-            guard answered.count > maximumAnswers else { return }
-            let oldest = answered.removeFirst()
-            answers[oldest] = nil
-            forgotten.insert(oldest)
+            if state.last?.id == id { state.last = nil }
+            state.answered.append(id)
+            guard state.answered.count > maximumAnswers else { return }
+            let oldest = state.answered.removeFirst()
+            state.answers[oldest] = nil
+            state.forgotten.insert(oldest)
         }
     }
 
@@ -243,7 +245,7 @@ public final class EditQueue: @unchecked Sendable {
     }
 
     private func editsSubmitted() async {
-        let before: Task<EditOutcome, Never>? = lock.withLock { last?.task }
+        let before: Task<EditOutcome, Never>? = state.withLock { $0.last?.task }
         _ = await before?.value
     }
 

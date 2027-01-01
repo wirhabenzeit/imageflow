@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowTemplateCompiler
+import Synchronization
 
 /// The compiled template of an open book: compiled when the book opens and whenever a file of `template/` changes, unless the cache has it, or a bundle that was compiled elsewhere
 /// (`PrecompiledTemplateBundles`). The session knows nothing of it, and this knows no compiler but the protocol. An iPad has none: there is only what was compiled elsewhere then.
@@ -261,27 +262,25 @@ public actor BookTemplate {
             var build = try await packages.build(for: session.current.snapshot.url(of: "template"))
             // The book may have been moved meanwhile, or closed: then nothing is written.
             guard await session.takesEdits() else { throw BookError.closed }
-            let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template), unwritten = Unwritten()
+            let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template), unwritten = Mutex<[String]>([])
             do {
                 try await session.replaceResources { book in
                     try staged.install(in: book.appendingPathComponent("template"))
                     // After the bundle, whose types it may name. The bundle is in place by now, whatever becomes of these.
-                    unwritten.sentences = sdk?.write(into: book) ?? []
+                    let sentences = sdk?.write(into: book) ?? []
+                    unwritten.withLock { $0 = sentences }
                 }
             } catch {
                 staged.discard(in: template)
                 throw error
             }
-            build.unwritten = unwritten.sentences
+            build.unwritten = unwritten.withLock { $0 }
             return build
         }
         rebuild = task
         defer { rebuild = nil }
         return try await task.value
     }
-
-    /// Set by the write, and read after it.
-    private final class Unwritten: @unchecked Sendable { var sentences: [String] = [] }
 
     /// Whether the declarations that editors read in the template are this app's (`AuthoringSDK`). nil when that cannot be said.
     public func sdkState() async -> AuthoringSDK.State? {

@@ -1,20 +1,27 @@
 import Darwin
 import Foundation
+import Synchronization
 
 /// One end of a connected socket: JSON objects, each on a line of its own. Lines are read on a thread of the channel, and written in turn on a queue.
 /// It lives until the socket is closed: by `close`, or once the other end sends no more, or takes nothing for `stall`.
-final class LineChannel: @unchecked Sendable {
+final class LineChannel: Sendable {
     /// The longest line taken, with its end. Only `line` may change it once the channel has started.
-    var longestLine: Int
+    var longestLine: Int {
+        get { longest.load(ordering: .relaxed) }
+        set { longest.store(newValue, ordering: .relaxed) }
+    }
+    private let longest: Atomic<Int>
     private let longestReply: Int
     private let socket: Int32
     private let writes = DispatchQueue(label: "ch.wirhabenzeit.imageflow.agents.write")
-    private let lock = NSLock()
-    /// Guarded by `lock`.
-    private var isOpen = true, isEnding = false, waiting = 0
+    private struct State {
+        var isOpen = true, isEnding = false, waiting = 0
+    }
+    private let state = Mutex(State())
 
     init(_ socket: Int32, longestLine: Int, longestReply: Int, stall: TimeInterval) {
-        (self.socket, self.longestLine, self.longestReply) = (socket, longestLine, longestReply)
+        (self.socket, self.longestReply) = (socket, longestReply)
+        longest = Atomic(longestLine)
         UnixSocket.limitWrites(socket, stall)
     }
 
@@ -26,7 +33,7 @@ final class LineChannel: @unchecked Sendable {
             // The other end may still be there: it can end its own half and never take what is written to it.
             self.end()
             self.writes.async {
-                self.lock.withLock { self.isOpen = false }
+                self.state.withLock { $0.isOpen = false }
                 Darwin.close(self.socket)
                 closed()
             }
@@ -62,16 +69,16 @@ final class LineChannel: @unchecked Sendable {
 
     /// Writes a line. Throws for one that is too long, also together with what the other end has not taken yet; nothing is written then.
     func send(_ bytes: [UInt8]) throws {
-        let isTaken: Bool = try lock.withLock {
-            guard isOpen, !isEnding else { return false }
-            guard waiting + bytes.count + 1 <= longestReply else { throw LinkError.tooLarge }
-            waiting += bytes.count + 1
+        let isTaken: Bool = try state.withLock { state in
+            guard state.isOpen, !state.isEnding else { return false }
+            guard state.waiting + bytes.count + 1 <= longestReply else { throw LinkError.tooLarge }
+            state.waiting += bytes.count + 1
             return true
         }
         guard isTaken else { return }
         writes.async {
             self.write(bytes + [UInt8(ascii: "\n")])
-            self.lock.withLock { self.waiting -= bytes.count + 1 }
+            self.state.withLock { $0.waiting -= bytes.count + 1 }
         }
     }
     private func write(_ bytes: [UInt8]) {
@@ -86,7 +93,7 @@ final class LineChannel: @unchecked Sendable {
 
     /// Writes what was sent, and then closes. The other end has a moment to read it.
     func end() {
-        lock.withLock { isEnding = true }
+        state.withLock { $0.isEnding = true }
         writes.async { self.shutDown(SHUT_WR) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [weak self] in self?.close() }
     }
@@ -96,5 +103,5 @@ final class LineChannel: @unchecked Sendable {
         shutDown(SHUT_WR)
     }
     /// Ends a read or a write that waits. The number of a socket that was closed may be another file's by now.
-    private func shutDown(_ how: Int32) { lock.withLock { if isOpen { shutdown(socket, how) } } }
+    private func shutDown(_ how: Int32) { state.withLock { state in if state.isOpen { shutdown(socket, how) } } }
 }

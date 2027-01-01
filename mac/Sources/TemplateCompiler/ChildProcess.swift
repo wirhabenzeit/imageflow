@@ -1,17 +1,17 @@
 #if os(macOS)
 import Foundation
+import Synchronization
 
 /// A helper of the app as a child process with its two pipes and an empty environment. `end` may be called from any thread, the rest from one.
-final class ChildProcess: @unchecked Sendable {
+final class ChildProcess: Sendable {
     enum Ending { case done, timedOut, cancelled, outOfMemory }
-    private let lock = NSLock()
+    private struct State { var isStarted = false, first: Ending? }
+    private let state = Mutex(State())
     private let process = Process(), input = Pipe(), output = Pipe()
-    private var isStarted = false
-    private var first: Ending?
 
     var pid: pid_t { process.processIdentifier }
     /// Why it was ended from here, if it was.
-    var ending: Ending? { lock.withLock { first } }
+    var ending: Ending? { state.withLock { $0.first } }
 
     func start(_ executable: URL, _ arguments: [String]) throws {
         process.executableURL = executable
@@ -23,26 +23,26 @@ final class ChildProcess: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         // Writing to a child that is gone is an error of the write, not the end of this process.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try lock.withLock {
-            guard first == nil else { throw TemplateCompilerFailure.stopped }
+        try state.withLock { state in
+            guard state.first == nil else { throw TemplateCompilerFailure.stopped }
             do { try process.run() } catch { throw TemplateCompilerFailure.unavailable(error.localizedDescription) }
-            isStarted = true
+            state.isStarted = true
         }
     }
 
     /// Kills it, which ends any wait for it with an end of file. The first reason stays.
     func end(_ reason: Ending) {
-        lock.withLock {
-            if first == nil { first = reason }
+        state.withLock { state in
+            if state.first == nil { state.first = reason }
             // Not `terminate`, which a child that hangs may not notice.
-            if isStarted, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if state.isStarted, process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
     }
 
     /// In bytes, as the Activity Monitor counts it; 0 when it is not running.
     var memory: UInt64 {
-        lock.withLock {
-            guard isStarted, process.isRunning else { return 0 }
+        state.withLock { state in
+            guard state.isStarted, process.isRunning else { return 0 }
             var usage = rusage_info_v4()
             let failed = withUnsafeMutablePointer(to: &usage) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(process.processIdentifier, RUSAGE_INFO_V4, $0) } }
             return failed == 0 ? usage.ri_phys_footprint : 0

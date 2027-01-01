@@ -4,6 +4,7 @@ import ImageFlowAgents
 import ImageFlowBookCore
 import ImageFlowLibrary
 import ImageFlowTemplateCompiler
+import Synchronization
 
 /// The tools for the template library (desktop/library-tools.ts): agents list it, read what is in it, and save the template of an open book into it. They answer with results where the Templates
 /// window asks the user, and never allow a template its sites. What a call names is looked up among what the library has: no argument becomes a path.
@@ -138,10 +139,9 @@ public struct LibraryTools: Sendable {
         }
     }
     /// What was last asked: the library asks again if it has another version by then.
-    private final class Decision: @unchecked Sendable {
-        private let lock = NSLock()
-        private var asked: (TemplateImport, Conflict?)?
-        var last: (template: TemplateImport, conflict: Conflict?)? { get { lock.withLock { asked } } set { lock.withLock { asked = newValue } } }
+    private final class Decision: Sendable {
+        private let asked = Mutex<(TemplateImport, Conflict?)?>(nil)
+        var last: (template: TemplateImport, conflict: Conflict?)? { get { asked.withLock { $0 } } set { asked.withLock { $0 = newValue } } }
     }
 
     /// As an import of the template by the user: checked, put in place in one step, and what it replaces goes to the Trash.
