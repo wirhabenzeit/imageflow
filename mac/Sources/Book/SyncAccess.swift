@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 
 // What a sync engine asks of an open book, beside `BookSession.takeIn`: the book as it is saved, the record of its sync on this Mac, and what is needed to go on
 // with a pull whose staged files are lost. The engine is `SyncEngine` of `ImageFlowSync`.

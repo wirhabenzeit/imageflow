@@ -71,11 +71,13 @@ for (const scale of [1, 2]) {
   console.log(output.slice(root.length));
 }
 
+// The catalogue is built here and committed, for the macOS version of `mac/Config/Base.xcconfig`, and not by Xcode from an `.xcassets` folder: only Xcode 26 and later can compile an Icon
+// Composer icon, and a build with an older one would silently have no icon. It also keeps the file in the app equal to the one in the repository, so a signed build can be compared with it.
 if (process.platform === 'darwin') {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-icon-'));
   try {
     await promisify(execFile)('xcrun', ['actool', join(brand, 'ImageFlow.icon'), '--compile', work,
-      '--app-icon', 'ImageFlow', '--platform', 'macosx', '--target-device', 'mac', '--minimum-deployment-target', '12.0',
+      '--app-icon', 'ImageFlow', '--platform', 'macosx', '--target-device', 'mac', '--minimum-deployment-target', '15.0',
       '--output-partial-info-plist', join(work, 'partial.plist'), '--output-format', 'human-readable-text', '--notices', '--warnings', '--errors']);
     await rename(join(work, 'Assets.car'), join(root, 'resources', 'Assets.car'));
     console.log('resources/Assets.car');

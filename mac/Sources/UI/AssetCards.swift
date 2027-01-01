@@ -312,7 +312,7 @@ private struct AssetCardGround: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(Color.accentColor.opacity(isSelected ? 0.1 : 0), in: AssetTileRing.shape)
-            .background(AssetTileColor.control, in: AssetTileRing.shape)
+            .background(Color.controlGround, in: AssetTileRing.shape)
             .overlay { AssetTileRing(isSelected: isSelected) }
     }
 }

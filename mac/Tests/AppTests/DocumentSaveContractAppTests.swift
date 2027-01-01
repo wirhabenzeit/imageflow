@@ -75,7 +75,7 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
     // MARK: Moving
 
     func testAnEditThatCannotBeSavedGoesWithTheFolderThatAnotherProgramMoves() async throws {
-        let place = try starterBook("Alpha"), inode = try number(of: place), (document, _) = try await open(place), session = document.session!
+        let place = try starterBook("Alpha"), inode = try number(of: place), (document, _) = try await open(place), session = document.session
         let moved = folder.appendingPathComponent("Moved.imageflow")
         try lock(place)
         try await append("pending while it moved", document)
@@ -197,7 +197,7 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
     // MARK: Closing and quitting
 
     func testCancellingACloseKeepsTheSessionItsEditsAndItsUndo() async throws {
-        let folder = try starterBook(), inode = try number(of: folder), (document, book) = try await open(folder), window = book.bookWindow, session = document.session!
+        let folder = try starterBook(), inode = try number(of: folder), (document, book) = try await open(folder), window = book.bookWindow, session = document.session
         try lock(folder)
         try await append("first", document)
         try await append("second", document)
@@ -226,7 +226,7 @@ final class DocumentSaveContractAppTests: DocumentAppTestCase {
 
     /// AppKit can close a document without asking. Its session then goes on without a window until its edits are safe.
     func testEditsOutliveADocumentThatIsClosedUnasked() async throws {
-        let folder = try starterBook(), (document, _) = try await open(folder), session = document.session!
+        let folder = try starterBook(), (document, _) = try await open(folder), session = document.session
         try lock(folder)
         try await append("without a window", document)
         try await failing(document)

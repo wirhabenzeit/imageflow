@@ -11,13 +11,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { macBuildOptions } from '../scripts/mac-build-options.mjs';
-import { run, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
-import { createMacDmg } from '../scripts/mac-dmg.mjs';
-import { nativeMacArtifactPaths } from '../scripts/mac-paths.mjs';
-import { createMacZip, notarizeMacRelease } from '../scripts/mac-release-artifacts.mjs';
+import { createMacZip, nativeMacArtifactPaths, notarizeMacRelease } from './artifacts.mjs';
+import { createMacDmg } from './dmg.mjs';
 import { notarize } from './notarize.mjs';
 import { printReport, releaseApp, verifyApp } from './sign.mjs';
+import { macBuildOptions, run, verifyMacVersion } from './signing.mjs';
 import { publicKeyOf, takePrivateKey, updatePrivateKey } from './update-key.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Run Mac releases on a Mac.');

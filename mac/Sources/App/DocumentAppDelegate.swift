@@ -73,6 +73,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
         sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures) { [unowned self] in templates }
         sync.start()
+        // The status bars of the windows read it.
+        agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
         controller.listsInSystem = BookDocumentController.isOfUser(launch, isCheck: BookJobs.automated, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
         controller.onShow = { [weak self] in self?.welcome.close() }
@@ -87,8 +89,6 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 self.welcomeIfEmpty()
             }
         }
-        agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
-        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { for book in document.books { book.chrome.agents = AgentsAtWork.shown } } }
         agents.start()
         updates.start()
         #if !IMAGEFLOW_RELEASE

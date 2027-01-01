@@ -47,11 +47,14 @@ public struct FileBookmark: Equatable, Sendable {
     func open(_ scope: SecurityScope) -> FileAccess? { resolve(scope).map { FileAccess($0, scope) } }
 }
 
-/// Holds the access to a file outside the book until it is let go of.
+/// Holds the access to a file outside the book, or to the folder of a book, until it is let go of.
 public final class FileAccess: Sendable {
     public let url: URL
     public let isStale: Bool
     private let scope: SecurityScope?
+    /// Of a file or folder that the system has just handed to the app: what the user picked, or opened from Files or iCloud Drive. It has to be that very URL. One that is made of its path has no scope.
+    public convenience init(_ url: URL) { self.init(url, .ofProcess) }
+    convenience init(_ url: URL, _ scope: SecurityScope) { self.init(FileBookmark.Resolved(url: url, isStale: false), scope) }
     init(_ found: FileBookmark.Resolved, _ scope: SecurityScope) {
         (url, isStale) = (found.url, found.isStale)
         self.scope = scope.isNeeded && scope.start(found.url) ? scope : nil

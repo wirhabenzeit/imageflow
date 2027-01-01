@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowPictures
@@ -114,14 +115,14 @@ extension SwiftPages {
             problem = String(decoding: try await said(by: view, Self.problem(sentinel, Int(width), Int(height))), as: UTF8.self)
             guard problem.isEmpty else { continue }
             let png = try await view.capture(area, scale: 1, timeout: .seconds(30)), isJPEG = page.isJPEG
-            let image = try await Task.detached(priority: .userInitiated) { () throws -> Data? in
+            let image = try await offMain { () throws -> Data? in
                 guard let source = CGImageSourceCreateWithData(png as CFData, nil), let all = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
                 let scale = Double(all.width) / area.width
                 func place(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral }
                 guard sentinel.isIn(all, at: place(CGRect(x: 0, y: height, width: PreviewSentinel.cell * Double(PreviewSentinel.cells), height: PreviewSentinel.height))),
                       let artwork = all.cropping(to: place(CGRect(x: 0, y: 0, width: width, height: height))) else { return nil }
                 return isJPEG ? try FullColorJPEG.encode(PreviewImage.resized(artwork, pixelWidth: Int(width)), quality: 90) : try PreviewImage.png(artwork, pixelWidth: Int(width))
-            }.value
+            }
             if let image { return (image, nil) }
             problem = "the captured frame was painted before the artwork"
         }

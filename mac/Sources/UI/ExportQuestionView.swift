@@ -1,8 +1,7 @@
-import Observation
 import SwiftUI
 
 /// The question before a PDF with problems is saved.
-@MainActor @Observable
+@MainActor
 public final class ExportQuestionState {
     public static let exportButton = "Export Anyway"
     public static let cancelButton = "Cancel"
@@ -11,7 +10,7 @@ public final class ExportQuestionState {
     /// One problem per line: unavailable originals summed up by their cause, then the other errors.
     public let problems: String
     public let consequence: String
-    @ObservationIgnored public var onAnswer: ((Bool) -> Void)?
+    public var onAnswer: ((Bool) -> Void)?
 
     /// `isPreviewsOnly`: nothing is wrong but originals that are not here, so the PDF is one of the previews, and says so on its pages.
     public init(problems: String, isPreviewsOnly: Bool) {

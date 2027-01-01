@@ -117,7 +117,7 @@ public struct TemplatesContentView: View {
                 }
             }
         } primaryAction: { ids in if let id = ids.first { state.perform(.newBook, on: id) } }
-        .deletesSelection { perform(.remove) }
+        .onDeleteKey { perform(.remove) }
         .accessibilityLabel("Templates")
     }
     private func row(_ template: LibraryTemplate) -> some View {
@@ -200,16 +200,5 @@ private struct TemplateDetail: View {
             Text(title).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
             Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-extension View {
-    /// The Delete key, on a Mac.
-    @ViewBuilder fileprivate func deletesSelection(_ delete: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        onDeleteCommand(perform: delete)
-        #else
-        self
-        #endif
     }
 }

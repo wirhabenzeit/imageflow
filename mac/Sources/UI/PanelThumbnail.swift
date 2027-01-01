@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowConcurrency
 import ImageIO
 import SwiftUI
 
@@ -27,21 +28,14 @@ public enum ThumbnailLoader {
         let stamp = Stamp(changed: attributes?[.modificationDate] as? Date, size: (attributes?[.size] as? NSNumber)?.int64Value)
         let key = key(path, maxPixelSize)
         if let hit = cache.object(forKey: key), hit.stamp == stamp { return hit.image }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        cache.setObject(Entry(image, stamp), forKey: key, cost: max(1, image.bytesPerRow * image.height))
+        guard let image = CGImage.downsampled(URL(fileURLWithPath: path), maxPixelSize: maxPixelSize) else { return nil }
+        cache.setObject(Entry(image, stamp), forKey: key, cost: max(1, image.decodedBytes))
         return image
     }
 
     /// `load` off the main thread.
     public static func loadAsync(contentsOfFile path: String, maxPixelSize: Int) async -> CGImage? {
-        await Task.detached(priority: .userInitiated) { load(contentsOfFile: path, maxPixelSize: maxPixelSize) }.value
+        await offMain { load(contentsOfFile: path, maxPixelSize: maxPixelSize) }
     }
 
     /// What was read of the file last, without a look at the disk: something to show until `loadAsync` has answered.

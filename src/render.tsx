@@ -3232,7 +3232,7 @@ export async function startRender(root: HTMLElement) {
       // Not in the live editor, where it would take time from whoever works there.
       configureRenderedImages({ layoutCopies: window.parent === window });
       window.imageflowSheetPictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
-      // Allows hidden preview renderers (CEFPreviewRenderer.sheet) to switch spreads in-place without
+      // Allows hidden preview renderers (HiddenPagePreviewRenderer.sheet) to switch spreads in-place without
       // reloading HTML, React, fonts, or the template bundle on every sheet of a book.
       (window as unknown as { imageflowRunSheetPreview?: (search: string) => Promise<boolean> }).imageflowRunSheetPreview = async (search: string) => {
         const next = new URLSearchParams(search).get('spread') ?? '';

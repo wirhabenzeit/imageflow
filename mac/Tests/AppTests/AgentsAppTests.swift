@@ -50,7 +50,7 @@ final class AgentsAppTests: AppTestCase {
         let settings = try settingsWindow()
         settings.select(.agents)
         link = try agent()
-        XCTAssertEqual(settings.state.agentsStatus, "Off")
+        XCTAssertEqual(settings.state.agents.status, "Off")
         XCTAssertFalse(exists(connection))
         await assertRefused("CONNECTION_UNAVAILABLE", "list_books")
 
@@ -66,7 +66,7 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(book["writable"] as? Bool, true)
         XCTAssertEqual((book["revision"] as? String)?.wholeMatch(of: #/[0-9a-f]{64}/#) != nil, true)
         XCTAssertEqual((book["history"] as? [String: Any])?.count, 0)
-        try await wait(for: "Settings names the agent") { settings.state.agentsStatus.contains("Check agent") }
+        try await wait(for: "Settings names the agent") { settings.state.agents.status.contains("Check agent") }
 
         settings.setAgents(false)
         XCTAssertFalse(agents.isOn)
@@ -91,7 +91,7 @@ final class AgentsAppTests: AppTestCase {
         await user.whileAsked { settings.setAgents(false) }
         XCTAssertEqual(user.alerts.count, 1)
         XCTAssertEqual(user.alerts.first?.hasPrefix("Agent access is off, but"), true, "\(user.alerts)")
-        XCTAssertEqual([agents.isOn, settings.state.agentsEnabled, exists(connection)], [false, false, false])
+        XCTAssertEqual([agents.isOn, settings.state.agents.isOn, exists(connection)], [false, false, false])
         await assertRefused("CONNECTION_UNAVAILABLE", "list_books")
 
         try FileManager.default.removeItem(at: file)

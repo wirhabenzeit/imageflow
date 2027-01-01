@@ -7,11 +7,11 @@ import { pathToFileURL } from 'node:url';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { developmentDocuments, developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, expectedEntitlements, signatureKind, signatureLine, verifyDocuments, verifyIdentity, verifyUpdateKeys } = await load('mac/sign.mjs');
+const { developmentDocuments, developmentOptions, entitlementsFor: entitlementsWith, expectedEntitlements, signatureKind, signatureLine, verifyDocuments, verifyIdentity, verifyUpdateKeys } = await load('mac/sign.mjs');
 const { identity } = await load('mac/identity.mjs');
 const { releasePublicKey, throwawayKey } = await load('mac/update-key.mjs');
-const { macBuildOptions } = await load('scripts/mac-build-options.mjs');
-const { withMacCredentials } = await load('scripts/mac-credentials.mjs');
+const { macBuildOptions, provisioningProfileProblem } = await load('mac/signing.mjs');
+const { withMacCredentials } = await load('mac/credentials.mjs');
 
 const [team, bundleId] = ['TEAM123456', 'ch.wirhabenzeit.imageflow'], development = 'Apple Development: Zoë Möller (PERSON1234)', release = 'Developer ID Application: Zoë Möller (TEAM123456)';
 const environment = 'com.apple.developer.icloud-container-environment', push = 'com.apple.developer.aps-environment', library = 'com.apple.security.cs.disable-library-validation';
@@ -141,9 +141,9 @@ test('a development build needs a Mac Development profile that grants what it cl
   const granted = { 'com.apple.application-identifier': id, 'com.apple.developer.icloud-container-identifiers': [container], 'com.apple.developer.icloud-services': '*', [environment]: ['Production', 'Development'], [push]: 'development' };
   const profile = { TeamIdentifier: [team], ProvisionsAllDevices: false, ExpirationDate: '2027-11-18T05:46:53Z', DeveloperCertificates: [certificate], Entitlements: granted };
   const check = (changes: object = {}, claims: object = {}, signer = certificate) =>
-    developmentProfileProblem({ ...profile, ...changes }, { ...entitlements, ...claims }, { team, bundleId, certificate: signer, now: new Date('2027-01-01T00:00:00Z') });
+    provisioningProfileProblem({ ...profile, ...changes }, { ...entitlements, ...claims }, { development: true, team, bundleId, certificate: signer, now: new Date('2027-01-01T00:00:00Z') });
   assert.equal(check(), undefined);
-  assert.match(developmentProfileProblem(undefined, entitlements, { team, bundleId, certificate }), /no provisioning profile/);
+  assert.match(provisioningProfileProblem(undefined, entitlements, { development: true, team, bundleId, certificate }), /no provisioning profile/);
   assert.match(check({ ProvisionsAllDevices: true }), /Developer ID profile/);
   assert.match(check({ Entitlements: { ...granted, 'com.apple.application-identifier': id + '.native' } }), /profile is for/);
   assert.match(check({}, { 'com.apple.application-identifier': id + '.native' }), /signed as/);

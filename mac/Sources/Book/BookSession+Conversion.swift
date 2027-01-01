@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowLocations
 
 /// What the user said to saving a book of ImageFlow 1.1 in the newest format. It is about the book, on this Mac: it holds also when older manifests come back into the folder later.

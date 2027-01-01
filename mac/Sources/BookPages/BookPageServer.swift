@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowPictures
 import Synchronization
 
@@ -64,6 +65,8 @@ public final class BookPageServer: Sendable {
         var books: [PageBook] = []
         /// The ids of books that were passed over, with that of the one made instead.
         var passed: [String: String] = [:]
+        /// How many have been added, and who waits for the next.
+        var added = 0, waiting: [FirstAnswer<Void>] = []
     }
     private let state = Mutex(State())
 
@@ -76,7 +79,7 @@ public final class BookPageServer: Sendable {
     /// From now on there are pages of this book. Called before anybody is told of its id.
     /// `passed`: the ids of older ones that came so quickly after one another that nobody made them. Their pages show this one.
     public func add(_ book: PageBook, alsoFor older: [String] = []) {
-        state.withLock { state in
+        let waiting = state.withLock { state in
             state.books.append(book)
             for id in older where id != book.id { state.passed[id] = book.id }
             // Those for one page stay until it is done.
@@ -86,7 +89,11 @@ public final class BookPageServer: Sendable {
                 state.books.removeAll { $0.id == old }
                 state.passed = state.passed.filter { $0.value != old }
             }
+            state.added += 1
+            defer { state.waiting = [] }
+            return state.waiting
         }
+        for one in waiting { one.end(.success(())) }
     }
     /// An export or a check is done.
     public func remove(_ id: String) { state.withLock { state in state.books.removeAll { $0.id == id } } }
@@ -111,9 +118,22 @@ public final class BookPageServer: Sendable {
     func waiting(for find: () -> PageBook?) async -> PageBook? {
         let end = ContinuousClock.now + patience
         while true {
+            // Before it looks: one that is added from then on is not missed.
+            let added = state.withLock { $0.added }
             if let book = find() { return book }
-            guard .now < end, (try? await Task.sleep(for: .milliseconds(20))) != nil else { return nil }
+            guard .now < end, await isAnother(after: added, by: end) else { return nil }
         }
+    }
+    /// Whether there are more books than `added`, now or by `end`. False also where whoever asks has given up.
+    private func isAnother(after added: Int, by end: ContinuousClock.Instant) async -> Bool {
+        let next = FirstAnswer<Void>()
+        let isHere = state.withLock { state in
+            if state.added == added { state.waiting.append(next) }
+            return state.added != added
+        }
+        if isHere { return true }
+        defer { state.withLock { state in state.waiting.removeAll { $0 === next } } }
+        return (try? await FirstAnswer.answer(by: end) { try await next.answer() }) != nil
     }
 
     // MARK: Answers

@@ -39,6 +39,7 @@ public enum EditBarCommand: Equatable, Sendable {
 /// and schema-driven element/popover settings with automatic overflow into a `More` / `Settings` popover.
 @MainActor @Observable
 public final class EditBarController {
+    /// A setting that stands in the row while there is room for it, and behind `More` otherwise. It is the same one at both places, so what is being entered outlasts a change of width.
     public struct InlineField: Identifiable {
         public let id: String
         public let state: SettingState
@@ -48,14 +49,16 @@ public final class EditBarController {
     private struct SettingsPlan: Equatable {
         let owner: String
         let kinds: [String]
-        let fields: [SettingsModel.Plan]
-        let more: [SettingsModel.Plan]
+        let row: [SettingsModel.Plan]
+        let rest: [SettingsModel.Plan]
     }
 
     public private(set) var snapshot: EditBarState = .none
     public private(set) var labels: [EditBarDescription.Label] = []
     public private(set) var menus: [EditBarDescription.Menu] = []
-    public private(set) var inRowFields: [InlineField] = []
+    /// The settings that may stand in the row, the last of which are the first to go behind `More` (`EditBarContentView.settingsControls`).
+    public private(set) var rowFields: [InlineField] = []
+    /// The settings that are always behind `More`.
     public private(set) var moreSettings: SettingsModel?
     public private(set) var actionButtons: [EditBarDescription.Button] = []
 
@@ -66,9 +69,7 @@ public final class EditBarController {
     /// Controls presentation of the `More` / `Settings` popover.
     public var isMorePresented = false {
         didSet {
-            if oldValue && !isMorePresented {
-                moreSettings?.commitPending()
-            }
+            if oldValue && !isMorePresented { commitPending() }
         }
     }
 
@@ -102,27 +103,19 @@ public final class EditBarController {
     }
 
     /// Maximum bar width supplied by the host (typically canvas width minus horizontal margin).
-    public var availableWidth: CGFloat = 0 {
-        didSet {
-            if availableWidth != oldValue, snapshot.bar != nil {
-                applySettings(snapshot.bar)
-            }
-        }
-    }
+    /// 0: as wide as it likes.
+    public var availableWidth: CGFloat = 0
 
     @ObservationIgnored public var onCommand: ((EditBarCommand) -> Void)?
     @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
     @ObservationIgnored public var files: () -> [InspectorForm.File] = { [] }
-    @ObservationIgnored public var onLayoutChange: (() -> Void)?
 
     @ObservationIgnored private var activeBar: EditBarDescription?
     @ObservationIgnored private var currentPlan: SettingsPlan?
-    @ObservationIgnored private var measuredKey: (SettingsPlan, CGFloat)?
 
     public init() {}
 
     public var isVisible: Bool { snapshot.kind != .none }
-    public var moreButtonTitle: String { inRowFields.isEmpty ? "Settings" : "More" }
 
     public var minLogZoom: Double { log(max(snapshot.minZoom, 0.01)) }
     public var maxLogZoom: Double { max(log(max(snapshot.maxZoom, 0.01)), minLogZoom + 0.001) }
@@ -150,7 +143,6 @@ public final class EditBarController {
         case .element, .popover:
             applySettings(next.bar)
         }
-        onLayoutChange?()
     }
 
     // MARK: - Actions
@@ -207,135 +199,35 @@ public final class EditBarController {
     }
 
     public func commitPending() {
-        for one in inRowFields { one.settings.commitPending() }
+        for one in rowFields { one.settings.commitPending() }
         moreSettings?.commitPending()
     }
 
-    // MARK: - Test & inspection hooks
-
-    public var titles: [String] {
-        menus.map(\.label)
-            + inRowFields.map(\.state.field.label)
-            + (moreSettings != nil ? [moreButtonTitle] : [])
-            + actionButtons.map(\.label)
-    }
-
+    /// All settings of the bar, in the row or behind `More`.
     public var states: [SettingState] {
-        inRowFields.map(\.state) + (moreSettings?.states ?? [])
+        rowFields.map(\.state) + (moreSettings?.states ?? [])
     }
 
-    @discardableResult
-    public func openMore() -> Bool {
-        guard moreSettings != nil else { return false }
-        isMorePresented.toggle()
-        return isMorePresented
-    }
-
-    // MARK: - Schema-driven settings layout
+    // MARK: - Schema-driven settings
 
     private func applySettings(_ next: EditBarDescription?) {
         guard let next else {
             isMorePresented = false
             activeBar = nil
             currentPlan = nil
-            measuredKey = nil
             clearSettings()
             return
         }
         if next.owner != activeBar?.owner { isMorePresented = false }
 
-        let all = SettingsPlan(owner: next.owner, kinds: next.items.compactMap(Self.kindKey),
-                               fields: next.items.flatMap(\.settings).map(SettingsModel.Plan.init), more: [])
-        let budget = max(0, availableWidth - 104) // Done button + separator + outer padding
-        let alreadyMeasured = measuredKey.map { $0 == (all, availableWidth) } ?? false
-        measuredKey = (all, availableWidth)
-
-        let rowCandidates = next.items.filter { $0.row != nil }
-        let nonRowSettings = next.items.filter { $0.row == nil && !$0.settings.isEmpty }
-        let inside = alreadyMeasured
-            ? min(inRowFields.count, rowCandidates.count)
-            : Self.fittingRowFieldCount(for: next, rowBudget: budget)
-
-        let rowItems = Array(rowCandidates.prefix(inside))
-        let moreItems = Array(rowCandidates.dropFirst(inside)) + nonRowSettings
+        let row = next.items.compactMap(\.row), rest = next.items.filter { $0.row == nil }.flatMap(\.settings)
         let wanted = SettingsPlan(owner: next.owner, kinds: next.items.compactMap(Self.kindKey),
-                                  fields: rowItems.flatMap(\.settings).map(SettingsModel.Plan.init),
-                                  more: moreItems.flatMap(\.settings).map(SettingsModel.Plan.init))
+                                  row: row.map { SettingsModel.Plan(.field($0.field)) }, rest: rest.map(SettingsModel.Plan.init))
+        // What is not committed goes to the bar that it was entered in.
+        if wanted != currentPlan { commitPending() }
         activeBar = next
-        if wanted != currentPlan {
-            rebuildSettings(next, rowFields: rowItems.compactMap(\.row), moreItems: moreItems.flatMap(\.settings), plan: wanted)
-        }
-        updateSettings(next)
-    }
-
-    /// If SwiftUI's real measured bar width exceeds `availableWidth`, drops one inline field from the end
-    /// into `More` until the actual rendered bar fits.
-    public func shrinkRowIfOverflowing(measuredWidth: CGFloat) {
-        guard availableWidth > 0, measuredWidth > availableWidth + 0.5,
-              let bar = activeBar, !inRowFields.isEmpty else { return }
-        let nextInside = inRowFields.count - 1
-        let rowCandidates = bar.items.filter { $0.row != nil }
-        let nonRowSettings = bar.items.filter { $0.row == nil && !$0.settings.isEmpty }
-        let rowItems = Array(rowCandidates.prefix(nextInside))
-        let moreItems = Array(rowCandidates.dropFirst(nextInside)) + nonRowSettings
-        let wanted = SettingsPlan(owner: bar.owner, kinds: bar.items.compactMap(Self.kindKey),
-                                  fields: rowItems.flatMap(\.settings).map(SettingsModel.Plan.init),
-                                  more: moreItems.flatMap(\.settings).map(SettingsModel.Plan.init))
-        if wanted != currentPlan {
-            rebuildSettings(bar, rowFields: rowItems.compactMap(\.row), moreItems: moreItems.flatMap(\.settings), plan: wanted)
-            updateSettings(bar)
-            onLayoutChange?()
-        }
-    }
-
-    /// Computes how many inline-eligible fields fit inside `rowBudget` points, dropping fields from the end
-    /// into the `More` popover when space is tight.
-    public static func fittingRowFieldCount(for bar: EditBarDescription, rowBudget: CGFloat) -> Int {
-        let rowCandidates = bar.items.filter { $0.row != nil }
-        guard !rowCandidates.isEmpty else { return 0 }
-        guard rowBudget > 0 else { return rowCandidates.count }
-
-        let hasFixedMore = bar.items.contains { $0.row == nil && !$0.settings.isEmpty }
-        let spacing: CGFloat = 12
-        var fixedWidths: [CGFloat] = []
-        for item in bar.items {
-            switch item {
-            case .label(let label):
-                fixedWidths.append(min(220, CGFloat(label.text.count) * 7.2 + 8))
-            case .menu(let menu):
-                fixedWidths.append(min(220, CGFloat(menu.label.count) * 7.2 + 44))
-            case .button(let button) where button.id != "done":
-                fixedWidths.append(CGFloat(button.label.count) * 7.2 + 28)
-            default:
-                break
-            }
-        }
-        let fieldWidths: [CGFloat] = rowCandidates.compactMap(\.row).map(Self.estimatedWidth(of:))
-        for inside in stride(from: rowCandidates.count, through: 0, by: -1) {
-            let needsMore = hasFixedMore || inside < rowCandidates.count
-            var widths = fixedWidths
-            widths.append(contentsOf: fieldWidths.prefix(inside))
-            if needsMore { widths.append(inside == 0 ? 86 : 72) }
-            let total = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * spacing
-            if total <= rowBudget || inside == 0 { return inside }
-        }
-        return 0
-    }
-
-    private static func estimatedWidth(of field: EditBarDescription.Field) -> CGFloat {
-        let labelWidth = CGFloat(field.field.label.count) * 7.0
-        switch field.field.parameter.kind {
-        case .boolean: return labelWidth + 42
-        case .number: return labelWidth + 82
-        case .color: return labelWidth + 52
-        case .options(let options):
-            let widest = options.map(\.count).max() ?? 6
-            return labelWidth + CGFloat(widest) * 7.0 + 44
-        case .string: return labelWidth + 124
-        case .date: return labelWidth + 108
-        case .file: return labelWidth + 126
-        case .list: return labelWidth + 120
-        }
+        if wanted != currentPlan { rebuildSettings(row: row, rest: rest, plan: wanted) }
+        updateSettings(next, rest: rest)
     }
 
     private static func kindKey(_ item: EditBarDescription.Item) -> String? {
@@ -350,30 +242,26 @@ public final class EditBarController {
     private func clearSettings() {
         labels = []
         menus = []
-        inRowFields = []
+        rowFields = []
         moreSettings = nil
         actionButtons = []
     }
 
-    private func rebuildSettings(_ next: EditBarDescription, rowFields: [EditBarDescription.Field],
-                                 moreItems: [InspectorModel.Item], plan: SettingsPlan) {
-        commitPending()
-        let wasOpen = isMorePresented
+    private func rebuildSettings(row: [EditBarDescription.Field], rest: [InspectorModel.Item], plan: SettingsPlan) {
         clearSettings()
         currentPlan = plan
-
-        for field in rowFields {
+        rowFields = row.compactMap { field in
             let model = SettingsModel([.field(field.field)])
-            guard let state = model.states.first else { continue }
+            guard let state = model.states.first else { return nil }
             wire(model)
-            inRowFields.append(InlineField(id: field.id, state: state, settings: model))
+            return InlineField(id: field.id, state: state, settings: model)
         }
-        if !moreItems.isEmpty {
-            let model = SettingsModel(moreItems)
+        if !rest.isEmpty {
+            let model = SettingsModel(rest)
             wire(model)
             moreSettings = model
         }
-        if wasOpen && moreSettings == nil { isMorePresented = false }
+        if states.isEmpty { isMorePresented = false }
     }
 
     private func wire(_ model: SettingsModel) {
@@ -391,7 +279,7 @@ public final class EditBarController {
         onCommand?(.item(id: field.id, revision: bar.revision, value: value))
     }
 
-    private func updateSettings(_ next: EditBarDescription) {
+    private func updateSettings(_ next: EditBarDescription, rest: [InspectorModel.Item]) {
         var nextLabels: [EditBarDescription.Label] = []
         var nextMenus: [EditBarDescription.Menu] = []
         var nextButtons: [EditBarDescription.Button] = []
@@ -412,18 +300,12 @@ public final class EditBarController {
 
         let allFields = next.items.flatMap(\.fields)
         let currentFiles = files()
-        for inline in inRowFields {
+        for inline in rowFields {
             if let field = allFields.first(where: { $0.id == inline.id }) {
                 inline.state.show(field.field, files: currentFiles, enabled: field.isEnabled, basis: nil)
             }
         }
-        if let more = moreSettings {
-            let insideIDs = Set(inRowFields.map(\.id))
-            let items = next.items.filter { $0.row.map { !insideIDs.contains($0.id) } ?? !$0.settings.isEmpty }
-            let ordered = items.filter { $0.row != nil } + items.filter { $0.row == nil }
-            more.show(.init(items: ordered.flatMap(\.settings)), files: currentFiles,
-                      enabled: ordered.flatMap(\.fields).contains(where: \.isEnabled), basis: nil)
-        }
+        moreSettings?.show(.init(items: rest), files: currentFiles, enabled: next.items.filter { $0.row == nil }.flatMap(\.fields).contains(where: \.isEnabled), basis: nil)
     }
 }
 
@@ -444,6 +326,10 @@ public struct EditBarContentView: View {
     }
 
     public var body: some View {
+        WidthLimit(width: controller.availableWidth > 0 ? controller.availableWidth : .infinity) { bar }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var bar: some View {
         HStack(spacing: 8) {
             switch controller.snapshot.kind {
             case .none:
@@ -474,9 +360,6 @@ public struct EditBarContentView: View {
         .frame(height: Self.barHeight)
         .compactTextSize()
         .modifier(EditBarGround())
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            controller.shrinkRowIfOverflowing(measuredWidth: width)
-        }
         .help(controller.snapshot.bar?.hint ?? "")
     }
 
@@ -486,11 +369,7 @@ public struct EditBarContentView: View {
     private var cropControls: some View {
         let state = controller.snapshot
 
-        Text(state.label)
-            .font(.callout.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: 180, alignment: .leading)
+        WidthLimit(width: 180) { Text(state.label).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail) }
             .padding(.trailing, 4)
 
         Slider(
@@ -574,11 +453,7 @@ public struct EditBarContentView: View {
     private var textControls: some View {
         let state = controller.snapshot
 
-        Text(state.label)
-            .font(.callout.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: 180, alignment: .leading)
+        WidthLimit(width: 180) { Text(state.label).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail) }
             .padding(.trailing, 4)
 
         ForEach(state.buttons) { button in
@@ -590,16 +465,29 @@ public struct EditBarContentView: View {
 
     // MARK: - Element / Popover settings mode
 
-    @ViewBuilder
+    /// The row with as many of its settings as there is room for, and the others behind `More`.
     private var settingsControls: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach((0...controller.rowFields.count).reversed(), id: \.self) { settingsRow(inRow: $0) }
+        }
+        .overControlPlaces { count, places in
+            if let place = places["More"] {
+                PopoverPlace().popover(isPresented: $controller.isMorePresented, arrowEdge: .bottom) { moreSettings(behind: count) }.placed(at: place)
+            }
+        }
+        .padding(.trailing, 4)
+    }
+
+    private func settingsRow(inRow count: Int) -> some View {
         HStack(spacing: 12) {
             ForEach(controller.labels) { item in
-                Text(item.text)
-                    .font(.callout.weight(item.tone == .title ? .semibold : .regular))
-                    .foregroundStyle(labelColor(for: item.tone))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 220, alignment: .leading)
+                WidthLimit(width: 220) {
+                    Text(item.text)
+                        .font(.callout.weight(item.tone == .title ? .semibold : .regular))
+                        .foregroundStyle(labelColor(for: item.tone))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                     .help(item.hint ?? "")
             }
 
@@ -622,7 +510,7 @@ public struct EditBarContentView: View {
                 .accessibilityLabel(menu.label)
             }
 
-            ForEach(controller.inRowFields) { inline in
+            ForEach(controller.rowFields.prefix(count)) { inline in
                 SettingControl(state: inline.state, isInRow: true)
                     .controlSize(.small)
                     .font(.callout)
@@ -630,27 +518,7 @@ public struct EditBarContentView: View {
                     .disabled(!inline.state.isEnabled)
             }
 
-            if let more = controller.moreSettings {
-                Button {
-                    controller.isMorePresented.toggle()
-                } label: {
-                    Label(controller.moreButtonTitle, systemImage: "slider.horizontal.3")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .help(controller.inRowFields.isEmpty ? "" : "More settings")
-                .popover(isPresented: $controller.isMorePresented, arrowEdge: .bottom) {
-                    ScrollView(.vertical) {
-                        SettingsView(settings: more).padding(16)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 440)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 280)
-                    .dynamicTypeSize(typeSize)
-                }
-            }
+            if count < controller.rowFields.count || controller.moreSettings != nil { moreButton(inRow: count) }
 
             ForEach(controller.actionButtons) { button in
                 Button(button.label) {
@@ -663,7 +531,35 @@ public struct EditBarContentView: View {
                 .help(button.hint ?? "")
             }
         }
-        .padding(.trailing, 4)
+    }
+
+    private func moreButton(inRow count: Int) -> some View {
+        let isAlone = count == 0
+        return Button {
+            controller.isMorePresented.toggle()
+        } label: {
+            Label(isAlone ? "Settings" : "More", systemImage: "slider.horizontal.3")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .help(isAlone ? "" : "More settings")
+        .controlPlace("More", row: count)
+    }
+
+    private func moreSettings(behind count: Int) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(controller.rowFields.dropFirst(count)) { SettingsView(settings: $0.settings) }
+                if let more = controller.moreSettings { SettingsView(settings: more) }
+            }
+            .padding(16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 280)
+        .dynamicTypeSize(typeSize)
     }
 
     private func labelColor(for tone: EditBarDescription.Label.Tone?) -> Color {
@@ -675,6 +571,23 @@ public struct EditBarContentView: View {
     }
 }
 
+/// What is in it at its own width, and no wider than this: then it is offered this width, and shows what fits. A frame with a `maxWidth` would take all the room there is.
+private struct WidthLimit: SwiftUI.Layout {
+    let width: CGFloat
+
+    private func offer(_ proposal: ProposedViewSize, to view: LayoutSubview) -> ProposedViewSize {
+        let limit = min(proposal.width ?? .infinity, width), own = ProposedViewSize(width: nil, height: proposal.height)
+        return view.sizeThatFits(own).width <= limit ? own : ProposedViewSize(width: limit, height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first.map { $0.sizeThatFits(offer(proposal, to: $0)) } ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if let view = subviews.first { view.place(at: bounds.origin, proposal: offer(proposal, to: view)) }
+    }
+}
+
 /// What the bar floats on: Liquid Glass, which has an edge of its own, and before macOS 26 and iPadOS 26 a material with a hairline.
 private struct EditBarGround: ViewModifier {
     func body(content: Content) -> some View {
@@ -682,16 +595,8 @@ private struct EditBarGround: ViewModifier {
         if #available(macOS 26, iOS 26, *) {
             content.glassEffect(.regular, in: shape)
         } else {
-            content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(line, lineWidth: 1) }
+            content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(Color.hairline, lineWidth: 1) }
         }
-    }
-
-    private var line: Color {
-        #if os(macOS)
-        Color(nsColor: .separatorColor)
-        #else
-        Color(uiColor: .separator)
-        #endif
     }
 }
 

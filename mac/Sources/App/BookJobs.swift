@@ -3,6 +3,7 @@ import ImageFlowAppSupport
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
@@ -234,7 +235,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             try Task.checkCancellation()
             phase = .saving
             progress = JobProgress(text: "Saving PDF…")
-            try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
+            try await offMain { try PrintedBook.save(pdf, at: place) }
             await saved(found)
             lastOutcome = "saved:" + place.path
             finish(notice + ExportReport.exportFound(found, isProof: kind == .proof))

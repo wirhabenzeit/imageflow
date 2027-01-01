@@ -16,7 +16,7 @@ const { releaseBranch, requireVersionOfBranch } = await load('scripts/release-br
 const { publishRelease } = await load('scripts/release-publish.mjs');
 const { generateUpdateFeeds } = await load('scripts/generate-update-feeds.mjs');
 const { appcastAsset, channels } = await load('mac/appcast.mjs');
-const { buildNumber } = await load('scripts/mac-identity.mjs');
+const { buildNumber } = await load('mac/identity.mjs');
 const { checkPrivateKey, throwawayKey } = await load('mac/update-key.mjs');
 
 test('versions below 1.2 are the Electron app, and 1.2 with its prereleases and all later ones the native app', () => {
@@ -195,8 +195,8 @@ test('what the release jobs run before or without `npm ci` needs no package', as
   try {
     for (const path of ['scripts', 'src', 'package.json']) await cp(path, join(folder, path), { recursive: true });
     await mkdir(join(folder, 'mac'));
-    for (const file of ['update-key', 'appcast', 'sign-update']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
-    const files = [...['branch', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'scripts/version-changed.mjs', 'scripts/rerun-unacquired.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs'];
+    for (const file of ['update-key', 'appcast', 'sign-update', 'signing', 'credentials', 'artifacts', 'dmg']) await cp(`mac/${file}.mjs`, join(folder, `mac/${file}.mjs`));
+    const files = [...['branch', 'metadata', 'secrets', 'draft', 'publish', 'app'].map((name) => `scripts/release-${name}.mjs`), 'scripts/released-templates.mjs', 'scripts/version-changed.mjs', 'scripts/rerun-unacquired.mjs', 'mac/update-key.mjs', 'mac/sign-update.mjs', 'mac/signing.mjs', 'mac/credentials.mjs', 'mac/artifacts.mjs'];
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', files.map((file) => `await import(${JSON.stringify(pathToFileURL(join(folder, file)).href)});`).join('\n')], { cwd: folder, encoding: 'utf8', timeout: 20000 });
     assert.equal(result.status, 0, result.stderr);
   } finally { await rm(folder, { recursive: true, force: true }); }

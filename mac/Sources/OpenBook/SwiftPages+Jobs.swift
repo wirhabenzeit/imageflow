@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBookCheck
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 
 /// The Book check and the print of a book that the app edits, each in a hidden page of its own that draws the whole book.
@@ -103,7 +104,7 @@ extension SwiftPages {
             return plan
         }
         let fonts = copy.fontNames
-        return (finished, try await Task.detached(priority: .userInitiated) { try PrintedBook.finish(printed, plan, fontNames: fonts, to: finished) }.value)
+        return (finished, try await offMain { try PrintedBook.finish(printed, plan, fontNames: fonts, to: finished) })
     }
 
     // MARK: Proof
@@ -151,7 +152,7 @@ extension SwiftPages {
             (omitted.cover, omitted.where) = (true, "Cover")
             return (sheets, .init(warnings: warnings + [omitted], errors: errors))
         }
-        try await Task.detached(priority: .userInitiated) { try PrintedBook.bind(cover: first, before: sheets, to: bound) }.value
+        try await offMain { try PrintedBook.bind(cover: first, before: sheets, to: bound) }
         return (bound, .init(warnings: (outside.warnings ?? []) + warnings, errors: (outside.errors ?? []) + errors))
     }
 }

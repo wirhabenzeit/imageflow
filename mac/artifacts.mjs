@@ -3,8 +3,15 @@ import { X509Certificate } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createMacDmg } from './mac-dmg.mjs';
-import { run, verifyMacVersion, verifyNotarization } from './verify-mac-signing.mjs';
+import { releaseAssets } from '../scripts/release-app.mjs';
+import { createMacDmg } from './dmg.mjs';
+import { run, verifyMacVersion, verifyNotarization } from './signing.mjs';
+
+/** What mac/release.mjs writes: names that no released Electron app finds in its feed. `update`: what the feed says of the ZIP. */
+export const nativeMacArtifactPaths = (root, version) => {
+  const [zip, update, dmg, symbols] = releaseAssets(version, 'native').map((name) => join(root, 'out', name));
+  return { zip, update, dmg, symbols };
+};
 
 export async function prepareMacRelease({ root, notarization, paths }) {
   // Clear stale release names before an attempt to notarize can fail.

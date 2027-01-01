@@ -107,7 +107,7 @@ public final class SwiftPages {
         let changes = changes, content = try await content()
         if let made, made.number == content.number, made.changes == changes, content.template === compiled?.template { return made.book }
         let id = made?.number == content.number ? UUID().uuidString.lowercased() : content.book.revision.id, scope = scope, own = own, origins = server.origins
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: id, scope: scope, files: own, origins: origins) }.value
+        let book = try await offMain { try PageBook(content, id: id, scope: scope, files: own, origins: origins) }
         let number = content.number
         server.add(book, alsoFor: passed.filter { $0.number <= number }.map(\.revision))
         passed.removeAll { $0.number <= number }
@@ -143,7 +143,7 @@ public final class SwiftPages {
             content.pictures = try await SyntheticPhotos.all(in: synthetic)
         }
         let scope = scope, own = own, all = content, origins = server.apart
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
+        let book = try await offMain { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }
         server.add(book)
         return (book, { [server] in server.remove(book.id) })
     }
@@ -189,7 +189,7 @@ public final class SwiftPages {
     }
     private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
         let scope = scope, own = own, origins = server.apart
-        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }.value
+        let book = try await offMain { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }
         server.add(book)
         return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)
     }
@@ -231,7 +231,7 @@ public final class SwiftPages {
         return read
     }
     private static func template(_ file: URL) async throws -> PageTemplate {
-        guard let read = await Task.detached(priority: .userInitiated, operation: { PageTemplate(file: file) }).value else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
+        guard let read = await offMain({ PageTemplate(file: file) }) else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
         return read
     }
     private func compiledTemplate() async throws -> PageTemplate {

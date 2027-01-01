@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import ImageFlowConcurrency
 import ImageFlowUI
 import SwiftUI
 
@@ -141,7 +142,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         fileWatch = LinkedFileWatcher(folder: folder) { [weak self] in Task { @MainActor in self?.look() } }
         Task { [weak self] in
             // Not on the main thread, which would wait for a server that does not answer. A folder that cannot be asked may be on a volume that is away.
-            let isLocal = await Task.detached { (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? false }.value
+            let isLocal = await offMain { (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? false }
             guard let self, !isLocal, !isDone, fileWatch?.folder == folder, slowLook == nil else { return }
             slowLook = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         }

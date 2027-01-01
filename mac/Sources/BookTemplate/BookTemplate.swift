@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 import Synchronization
 
@@ -301,7 +302,7 @@ public actor BookTemplate {
     public func sdkState() async -> AuthoringSDK.State? {
         guard let sdk, !isEnded else { return nil }
         let template = await session.current.snapshot.url(of: "template")
-        return await Task.detached { sdk.state(of: template) }.value
+        return await offMain { sdk.state(of: template) }
     }
 
     private static func snapshot(_ folder: URL, with files: [String: Data]) async throws -> TemplateSnapshot {

@@ -63,8 +63,8 @@ enum LightroomEvent: Equatable, Sendable {
     case sent(LightroomSent)
 }
 
-/// Unchecked, since a serial queue guards it, on which the system calls it as well: all but the constants and the plugin is for `queue` alone.
-final class LightroomListener: @unchecked Sendable {
+/// The actor runs on a queue of its own, on which the system calls it as well, and which its connections share. What others may read at any time is copied to `shownPlugin`.
+actor LightroomListener {
     struct Options: Sendable {
         /// The file the plugin reads: `~/Library/Application Support/ImageFlow/lightroom-bridge.json` in the app.
         var file: URL
@@ -90,8 +90,8 @@ final class LightroomListener: @unchecked Sendable {
     private struct Poll { let id: UUID; let connection: LightroomConnectionHandler }
 
     private let options: Options
-    // All state below belongs to `queue`; what others may read at any time is copied to `shownPlugin`.
-    private let queue = DispatchQueue(label: "imageflow.lightroom")
+    private let queue = DispatchSerialQueue(label: "imageflow.lightroom")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
     // Listeners are called here, in order, so that they may ask the listener again.
     private let events = DispatchQueue(label: "imageflow.lightroom.events")
     private var listener: NWListener?
@@ -103,7 +103,7 @@ final class LightroomListener: @unchecked Sendable {
     private var current: LightroomPlugin? { didSet { let now = current; shownPlugin.withLock { $0 = now } } }
     private var poll: Poll?
     private var deadline = Date.distantPast
-    private var timer: DispatchSourceTimer?
+    private var timer: Task<Void, Never>?
     private var waiting: [Job] = []
     private var taken: [String: Job] = [:]
     private var tracked: [UUID: Set<String>] = [:]
@@ -115,27 +115,32 @@ final class LightroomListener: @unchecked Sendable {
     init(_ options: Options) { self.options = options }
     deinit { listener?.cancel(); timer?.cancel() }
 
+    /// At once, for those who cannot wait as a task does.
+    private nonisolated func now<Answer: Sendable>(_ work: (isolated LightroomListener) -> Answer) -> Answer { queue.sync { assumeIsolated(work) } }
+    /// In the order in which it is called, which tasks do not keep.
+    private nonisolated func later(_ work: @escaping @Sendable (isolated LightroomListener) -> Void) { queue.async { self.assumeIsolated(work) } }
+
     /// The connected plugin, or nil.
-    var plugin: LightroomPlugin? { shownPlugin.withLock { $0 } }
+    nonisolated var plugin: LightroomPlugin? { shownPlugin.withLock { $0 } }
     /// The photos the plugin is asked to watch.
-    var watchedPhotos: [String] { queue.sync { watched } }
+    nonisolated var watchedPhotos: [String] { now { $0.watched } }
     /// Whether a poll is held now.
-    var isHolding: Bool { queue.sync { poll != nil } }
+    nonisolated var isHolding: Bool { now { $0.poll != nil } }
 
     // MARK: Start and stop
 
     func start() async throws {
-        queue.sync { isWanted = true }
+        isWanted = true
         try await listen()
     }
 
     /// What the state handler calls when a listener that ran fails, as after a change of the network stack: nobody reaches
     /// it any more, so the plugin gets another port and token. Internal for the tests.
-    func failed(_ failed: NWListener? = nil) {
-        queue.async { [self] in
-            guard let own = listener, failed == nil || failed === own else { return }
-            shut(.offline("The connection to Lightroom Classic failed."))
-            restart()
+    nonisolated func failed(_ failed: NWListener? = nil) {
+        later { this in
+            guard let own = this.listener, failed == nil || failed === own else { return }
+            this.shut(.offline("The connection to Lightroom Classic failed."))
+            this.restart()
         }
     }
 
@@ -143,12 +148,14 @@ final class LightroomListener: @unchecked Sendable {
         guard isWanted else { return }
         let wait = min(60, options.restart * pow(2, Double(min(restarts, 10))))
         restarts += 1
-        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self, isWanted, listener == nil else { return }
-            Task {
-                do { try await self.listen() } catch { self.queue.async { self.restart() } }
-            }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            await self?.listenAgain()
         }
+    }
+    private func listenAgain() async {
+        guard isWanted, listener == nil else { return }
+        do { try await listen() } catch { restart() }
     }
 
     private func listen() async throws {
@@ -168,49 +175,37 @@ final class LightroomListener: @unchecked Sendable {
                 default: break
                 }
             }
-            listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+            listener.newConnectionHandler = { [weak self] connection in self?.assumeIsolated { $0.accept(connection) } }
             listener.start(queue: queue)
         }
         var random = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { listener.cancel(); throw LightroomError.failed("No random token could be made.") }
         let token = Data(random).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let accepted: Bool = queue.sync {
-            guard self.listener == nil, isWanted else { return false }
-            self.listener = listener; self.port = port; self.token = token
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + options.tick, repeating: options.tick)
-            timer.setEventHandler { [weak self] in self?.checkAlive() }
-            timer.resume()
-            self.timer = timer
-            return true
+        guard self.listener == nil, isWanted else { listener.cancel(); return }
+        self.listener = listener; self.port = port; self.token = token
+        timer = Task { [weak self, tick = options.tick] in
+            while (try? await Task.sleep(for: .seconds(tick))) != nil { await self?.checkAlive() }
         }
-        guard accepted else { listener.cancel(); return }
-        do { try Self.write(["port": .number(Double(port)), "token": .string(token), "pid": .number(Double(getpid())), "version": .string(options.version)], to: options.file) }
-        catch { queue.sync { shut(.offline("ImageFlow is closing.")) }; throw error }
-        queue.sync {
-            // Stopped or failed while the file was written.
-            if self.token != token { removeFile(token) }
+        do {
+            try await offMain { [options] in
+                try Self.write(["port": .number(Double(port)), "token": .string(token), "pid": .number(Double(getpid())), "version": .string(options.version)], to: options.file)
+            }
+        } catch {
+            shut(.offline("ImageFlow is closing."))
+            throw error
         }
+        // Stopped or failed while the file was written.
+        if self.token != token { removeFile(token) }
     }
 
     /// Ends the connection and removes the file, unless another run of ImageFlow has written its own.
-    func stop() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                isWanted = false
-                shut(.offline("ImageFlow is closing."))
-                continuation.resume()
-            }
-        }
+    func stop() {
+        isWanted = false
+        shut(.offline("ImageFlow is closing."))
     }
 
     /// The same for an app that is ending, which waits for nothing: done when this returns.
-    func stopNow() {
-        queue.sync {
-            isWanted = false
-            shut(.offline("ImageFlow is closing."))
-        }
-    }
+    nonisolated func stopNow() { now { $0.stop() } }
 
     private func shut(_ error: LightroomError) {
         timer?.cancel(); timer = nil
@@ -245,13 +240,10 @@ final class LightroomListener: @unchecked Sendable {
 
     // MARK: What the app asks
 
-    func subscribe(_ report: @escaping @Sendable (LightroomEvent) -> Void) -> PictureWatch {
+    nonisolated func subscribe(_ report: @escaping @Sendable (LightroomEvent) -> Void) -> PictureWatch {
         let id = UUID()
-        queue.sync { subscribers[id] = report }
-        return PictureWatch { [weak self] in
-            guard let self else { return }
-            queue.async { self.subscribers[id] = nil }
-        }
+        now { $0.subscribers[id] = report }
+        return PictureWatch { [weak self] in self?.later { $0.subscribers[id] = nil } }
     }
     private func emit(_ event: LightroomEvent) {
         let subscribers = Array(subscribers.values)
@@ -259,19 +251,18 @@ final class LightroomListener: @unchecked Sendable {
     }
 
     /// The photos one owner wants watched, replacing its earlier ones; the plugin polls the union of all owners'.
-    func track(_ uuids: [String], for owner: UUID) {
-        queue.async { [self] in
-            if uuids.isEmpty { tracked[owner] = nil } else { tracked[owner] = Set(uuids.filter(PictureLocator.isLightroomIdentifier)) }
-            let next = tracked.values.reduce(into: Set<String>()) { $0.formUnion($1) }.sorted()
-            guard next != watched else { return }
-            watched = next
-            // Only the latest list counts: one not taken yet is replaced.
-            waiting.removeAll { $0.type == "watch" }
-            if current != nil {
-                // Its timeout is the session's: nobody waits for the answer.
-                waiting.append(Job(id: UUID().uuidString.lowercased(), type: "watch", payload: ["uuids": .array(next.map(PictureJSON.string))], done: { _ in }))
-                deliverJobs()
-            }
+    nonisolated func track(_ uuids: [String], for owner: UUID) { later { $0.watch(uuids, for: owner) } }
+    private func watch(_ uuids: [String], for owner: UUID) {
+        if uuids.isEmpty { tracked[owner] = nil } else { tracked[owner] = Set(uuids.filter(PictureLocator.isLightroomIdentifier)) }
+        let next = tracked.values.reduce(into: Set<String>()) { $0.formUnion($1) }.sorted()
+        guard next != watched else { return }
+        watched = next
+        // Only the latest list counts: one not taken yet is replaced.
+        waiting.removeAll { $0.type == "watch" }
+        if current != nil {
+            // Its timeout is the session's: nobody waits for the answer.
+            waiting.append(Job(id: UUID().uuidString.lowercased(), type: "watch", payload: ["uuids": .array(next.map(PictureJSON.string))], done: { _ in }))
+            deliverJobs()
         }
     }
 
@@ -279,18 +270,16 @@ final class LightroomListener: @unchecked Sendable {
     func request(_ type: String, _ payload: [String: PictureJSON] = [:], timeout: TimeInterval = 60) async throws -> PictureJSON {
         let id = UUID().uuidString.lowercased()
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PictureJSON, Error>) in
-                queue.async { [self] in
-                    guard current != nil else { return continuation.resume(throwing: LightroomError.notConnected) }
-                    // Every way a job ends takes it out of the lists first, so it ends once.
-                    waiting.append(Job(id: id, type: type, payload: payload, done: { continuation.resume(with: $0) }))
-                    queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.end(id, .failure(LightroomError.timedOut)) }
-                    deliverJobs()
-                }
-                // Cancelled before the job was there: the handler found nothing to end.
-                if Task.isCancelled { queue.async { self.end(id, .failure(CancellationError())) } }
+            // One cancelled later finds the job there: `end` runs on the actor, after this.
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PictureJSON, Error>) in
+                guard current != nil else { return continuation.resume(throwing: LightroomError.notConnected) }
+                // Every way a job ends takes it out of the lists first, so it ends once.
+                waiting.append(Job(id: id, type: type, payload: payload, done: { continuation.resume(with: $0) }))
+                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.assumeIsolated { $0.end(id, .failure(LightroomError.timedOut)) } }
+                deliverJobs()
             }
-        } onCancel: { queue.async { self.end(id, .failure(CancellationError())) } }
+        } onCancel: { Task { await end(id, .failure(CancellationError())) } }
     }
 
     private func end(_ id: String, _ result: Result<PictureJSON, Error>) {
@@ -341,21 +330,18 @@ final class LightroomListener: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         guard listener != nil, connections.count < 64 else { return connection.cancel() }
-        let handler = LightroomConnectionHandler(connection, queue: queue, maximumBody: options.maximumBody)
+        let handler = LightroomConnectionHandler(connection, queue: queue, maximumBody: options.maximumBody, listener: self)
         connections[ObjectIdentifier(handler)] = handler
-        handler.refuses = { [weak self] head in if let self { return self.refusal(of: head) } else { return (503, "Closing.") } }
-        handler.received = { [weak self, weak handler] head, body in if let self, let handler { self.handle(head, body, handler) } }
-        handler.closed = { [weak self, weak handler] in
-            guard let self, let handler else { return }
-            connections[ObjectIdentifier(handler)] = nil
-            // The poll broke off: Lightroom quit, or it is about to poll again.
-            if poll?.connection === handler { poll = nil; deadline = options.now().addingTimeInterval(options.closeGrace) }
-        }
         handler.start()
+    }
+    fileprivate func closed(_ handler: LightroomConnectionHandler) {
+        connections[ObjectIdentifier(handler)] = nil
+        // The poll broke off: Lightroom quit, or it is about to poll again.
+        if poll?.connection === handler { poll = nil; deadline = options.now().addingTimeInterval(options.closeGrace) }
     }
 
     /// Decided from the head alone, before a body is read.
-    private func refusal(of head: HTTPHead) -> (Int, String)? {
+    fileprivate func refusal(of head: HTTPHead) -> (Int, String)? {
         guard head.headers["host"] == "127.0.0.1:\(port)" else { return (421, "Wrong host.") }
         guard !token.isEmpty, let sent = head.headers["authorization"], sent.hasPrefix("Bearer "),
               // Digests compare in the same time whatever was sent.
@@ -363,7 +349,7 @@ final class LightroomListener: @unchecked Sendable {
         return nil
     }
 
-    private func handle(_ head: HTTPHead, _ data: Data, _ connection: LightroomConnectionHandler) {
+    fileprivate func handle(_ head: HTTPHead, _ data: Data, _ connection: LightroomConnectionHandler) {
         func answer(_ status: Int, _ fields: [String: PictureJSON] = [:]) { connection.answer(status, .object(fields)) }
         func refuse(_ status: Int, _ error: String) { answer(status, ["error": .string(error)]) }
         var body: [String: PictureJSON] = [:]
@@ -441,12 +427,13 @@ final class LightroomListener: @unchecked Sendable {
         let id = UUID()
         poll = Poll(id: id, connection: connection)
         deadline = .distantFuture
-        queue.asyncAfter(deadline: .now() + options.hold) { [weak self] in
-            guard let self, poll?.id == id else { return }
-            deadline = options.now().addingTimeInterval(options.grace)
-            answerPoll()
-        }
+        queue.asyncAfter(deadline: .now() + options.hold) { [weak self] in self?.assumeIsolated { $0.letGo(id) } }
         deliverJobs()
+    }
+    private func letGo(_ held: UUID) {
+        guard poll?.id == held else { return }
+        deadline = options.now().addingTimeInterval(options.grace)
+        answerPoll()
     }
 }
 
@@ -470,8 +457,8 @@ struct HTTPHead {
 }
 
 /// One HTTP/1.1 connection of the plugin's, on the listener's queue: requests in turn, each answered before the next is read.
-/// Unchecked, since a serial queue guards it: the listener calls it on `queue`, and so does the connection.
-final class LightroomConnectionHandler: @unchecked Sendable {
+/// An actor on the queue of its listener, as the connection is: the two call each other there without a hop.
+actor LightroomConnectionHandler {
     private enum Step {
         case head
         case body(HTTPHead, length: Int, refused: (Int, String)?)
@@ -482,12 +469,10 @@ final class LightroomConnectionHandler: @unchecked Sendable {
         case ended
     }
 
-    var refuses: ((HTTPHead) -> (Int, String)?)?
-    var received: ((HTTPHead, Data) -> Void)?
-    var closed: (() -> Void)?
-
+    private weak var listener: LightroomListener?
     private let connection: NWConnection
-    private let queue: DispatchQueue
+    private let queue: DispatchSerialQueue
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
     private let maximumBody: Int
     private var buffer = Data()
     private var step = Step.head
@@ -495,14 +480,20 @@ final class LightroomConnectionHandler: @unchecked Sendable {
     // When the request being read began, or else when waiting for one did; nil while a request is handled.
     private var since: Date? = Date()
 
-    init(_ connection: NWConnection, queue: DispatchQueue, maximumBody: Int) {
-        self.connection = connection; self.queue = queue; self.maximumBody = maximumBody
+    init(_ connection: NWConnection, queue: DispatchSerialQueue, maximumBody: Int, listener: LightroomListener) {
+        self.connection = connection; self.queue = queue; self.maximumBody = maximumBody; self.listener = listener
     }
 
-    func start() {
+    // For the listener, which is on the same queue.
+    nonisolated func start() { assumeIsolated { $0.open() } }
+    nonisolated func answer(_ status: Int, _ body: PictureJSON) { assumeIsolated { $0.send(status, body) } }
+    nonisolated func checkStalled(idle: TimeInterval, limit: TimeInterval) { assumeIsolated { $0.closeIfStalled(idle, limit) } }
+    nonisolated func finish() { assumeIsolated { $0.closeOnceSent() } }
+
+    private func open() {
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .failed, .cancelled: self?.close()
+            case .failed, .cancelled: self?.assumeIsolated { $0.close() }
             default: break
             }
         }
@@ -513,16 +504,19 @@ final class LightroomConnectionHandler: @unchecked Sendable {
     // Reading goes on while a poll is held, which is how its breaking off is seen.
     private func read() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, ended, error in
-            guard let self, !isClosed else { return }
-            if let data, !data.isEmpty {
-                if case .head = step, buffer.isEmpty { since = Date() }
-                buffer.append(data)
-                // Far beyond any request, as only a client that sends without waiting for answers gets to.
-                guard buffer.count <= maximumBody + 128 * 1024 else { return close() }
-                advance()
-            }
-            if ended || error != nil { close() } else { read() }
+            self?.assumeIsolated { $0.take(data, isLast: ended || error != nil) }
         }
+    }
+    private func take(_ data: Data?, isLast: Bool) {
+        guard !isClosed else { return }
+        if let data, !data.isEmpty {
+            if case .head = step, buffer.isEmpty { since = Date() }
+            buffer.append(data)
+            // Far beyond any request, as only a client that sends without waiting for answers gets to.
+            guard buffer.count <= maximumBody + 128 * 1024 else { return close() }
+            advance()
+        }
+        if isLast { close() } else { read() }
     }
 
     private func advance() {
@@ -537,7 +531,7 @@ final class LightroomConnectionHandler: @unchecked Sendable {
                 let text = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
                 buffer = Data(buffer[end.upperBound...])
                 guard let head = HTTPHead(text) else { return reject(400, "Not a request.") }
-                let refused = refuses?(head)
+                let refused = refusal(of: head)
                 // Nobody's megabytes are read. A small body is, so that the client gets to its answer.
                 if let refused, head.headers["transfer-encoding"] != nil || (head.headers["content-length"].flatMap { Int($0) } ?? 0) > 64 * 1024 { return reject(refused.0, refused.1) }
                 if let coding = head.headers["transfer-encoding"] {
@@ -569,19 +563,23 @@ final class LightroomConnectionHandler: @unchecked Sendable {
         }
     }
 
+    private func refusal(of head: HTTPHead) -> (Int, String)? {
+        guard let listener else { return (503, "Closing.") }
+        return listener.assumeIsolated { $0.refusal(of: head) }
+    }
     private func hand(_ head: HTTPHead, _ body: Data, _ refused: (Int, String)?) {
         since = nil
         step = .answering(close: head.headers["connection"]?.lowercased() == "close")
-        if let refused { answer(refused.0, .object(["error": .string(refused.1)])) } else { received?(head, body) }
+        if let refused { send(refused.0, .object(["error": .string(refused.1)])) } else { listener?.assumeIsolated { $0.handle(head, body, self) } }
     }
 
     /// Answers something that cannot be read on, and closes.
     private func reject(_ status: Int, _ error: String) {
         step = .answering(close: true)
-        answer(status, .object(["error": .string(error)]))
+        send(status, .object(["error": .string(error)]))
     }
 
-    func answer(_ status: Int, _ body: PictureJSON) {
+    private func send(_ status: Int, _ body: PictureJSON) {
         guard !isClosed, case .answering(let close) = step else { return }
         let data = (try? body.data()) ?? Data("{}".utf8)
         let reasons = [100: "Continue", 200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found", 409: "Conflict", 413: "Payload Too Large", 421: "Misdirected Request", 431: "Request Header Fields Too Large", 503: "Service Unavailable"]
@@ -590,28 +588,28 @@ final class LightroomConnectionHandler: @unchecked Sendable {
         since = Date()
         connection.send(content: Data(head.utf8) + data, completion: .contentProcessed { [weak self] _ in if close { self?.finish() } })
         // What the client sent after this request, once this call is done.
-        if !close, !buffer.isEmpty { queue.async { [weak self] in self?.advance() } }
+        if !close, !buffer.isEmpty { queue.async { [weak self] in self?.assumeIsolated { $0.advance() } } }
     }
 
     /// A head has `idle` to come, the first one from when the connection opened and others from the last answer; a body `limit`.
-    func checkStalled(idle: TimeInterval, limit: TimeInterval) {
+    private func closeIfStalled(_ idle: TimeInterval, _ limit: TimeInterval) {
         guard let since else { return }
         let time = Date().timeIntervalSince(since)
         if case .head = step { if time > idle { close() } } else if time > limit { close() }
     }
 
     /// Closes once what was sent has gone out.
-    func finish() {
+    private func closeOnceSent() {
         guard !isClosed else { return }
         isClosed = true
         connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [connection] _ in connection.cancel() })
-        closed?()
+        listener?.assumeIsolated { $0.closed(self) }
     }
     private func close() {
         guard !isClosed else { return }
         isClosed = true
         connection.cancel()
-        closed?()
+        listener?.assumeIsolated { $0.closed(self) }
     }
 }
 #endif

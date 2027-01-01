@@ -39,7 +39,7 @@ export function validateProvisioningProfile(env = process.env) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   validateReleaseSecrets();
   // The profile is checked here once the workflow step passes it (an unset secret arrives as an empty value), so its
-  // absence stops the release before the build; `mac-credentials.mjs sign` requires it in any case.
+  // absence stops the release before the build; `mac/credentials.mjs sign` requires it in any case.
   const profile = 'APPLE_PROVISIONING_PROFILE_BASE64' in process.env && validateProvisioningProfile();
   console.log('Required release secrets are present and the API private key is valid.' + (profile ? ' The provisioning profile is present.' : ''));
 }

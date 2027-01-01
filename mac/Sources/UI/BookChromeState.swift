@@ -2,6 +2,23 @@ import Foundation
 import ImageFlowSyncSetup
 import Observation
 
+/// Who has what the bars show of a book's work. The bars read it as they are drawn, so they follow what of it can be observed, and nothing is copied for them.
+@MainActor
+public protocol BookChromeSource: AnyObject {
+    /// Whether quiet background work is running (renders, layout tiles, queued edits).
+    var isBusy: Bool { get }
+    /// Active foreground task progress (export or photo preview loading).
+    var activeTask: BookChromeState.TaskProgress? { get }
+    var isExporting: Bool { get }
+    var canExportContent: Bool { get }
+    /// Book check badge; nil when no check has run or is running.
+    var checkBadge: BookChromeState.CheckBadge? { get }
+    /// Sync status wording and optional transfer progress; nil when the book does not sync.
+    var syncWords: SyncWords? { get }
+    /// While agents may use the open books: the names of those that are connected. nil: they may not.
+    var agents: [String]? { get }
+}
+
 /// Observable state of a book window's shared chrome: toolbar availability, zoom readout, panel modes,
 /// status line, background task progress, book-check badge and sync status.
 ///
@@ -59,21 +76,20 @@ public final class BookChromeState {
     /// The user has said that this book of ImageFlow 1.1 is not to be converted, so it cannot be edited (`ConversionQuestionState`).
     public var isClosedToEditing = false
     public static let closedToEditing = "Not Editable. Convert Book…"
-    /// Whether quiet background work is running (renders, layout tiles, queued edits).
-    public var isBusy = false
-    /// Active foreground task progress (export or photo preview loading).
-    public var activeTask: TaskProgress?
     /// Quiet notice at the trailing edge ("Editing the book in place", "Temporary copy…").
     /// For who develops the app: whether the book is a copy. Empty in a release build.
     public var editNotice = ""
     /// Selected spread's position ("Spread 3 of 17"), or empty when no spreads exist.
     public var spreadPosition = ""
-    /// Book check badge; nil when no check has run or is running.
-    public var checkBadge: CheckBadge?
-    /// Sync status wording and optional transfer progress; nil when the book does not sync.
-    public var syncWords: SyncWords?
-    /// While agents may use the open books: the names of those that are connected. nil: they may not.
-    public var agents: [String]?
+
+    public weak var source: (any BookChromeSource)?
+    public var isBusy: Bool { source?.isBusy ?? false }
+    public var activeTask: TaskProgress? { source?.activeTask }
+    public var isExporting: Bool { source?.isExporting ?? false }
+    public var canExportContent: Bool { source?.canExportContent ?? false }
+    public var checkBadge: CheckBadge? { source?.checkBadge }
+    public var syncWords: SyncWords? { source?.syncWords }
+    public var agents: [String]? { source?.agents }
 
     // MARK: - Workspace & toolbar chrome state
 
@@ -92,8 +108,6 @@ public final class BookChromeState {
     public var zoomApproximate = false
     public var canZoomOut = true
     public var canZoomIn = true
-    public var isExporting = false
-    public var canExportContent = false
     public var canPresent = false
 
     // MARK: - Actions

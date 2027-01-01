@@ -1,0 +1,13 @@
+// The target ImageFlowAppTests, in all configurations: the tests that run in the app itself (Tests/AppTests), which Xcode starts for them.
+
+PRODUCT_NAME = ImageFlowAppTests
+PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native.tests
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/ImageFlow.app/Contents/MacOS/ImageFlow
+BUNDLE_LOADER = $(TEST_HOST)
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE =
+LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks @loader_path/../Frameworks
+
+// Nothing of the app's: it has what these tests use loaded already.
+SWIFT_OBJC_BRIDGING_HEADER =
+OTHER_LDFLAGS =

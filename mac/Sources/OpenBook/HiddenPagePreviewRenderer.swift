@@ -1,19 +1,23 @@
-import AppKit
-import ImageFlowOpenBook
+import CoreGraphics
+import Foundation
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 import ImageIO
 
 /// The page reported that the sheet cannot render; anything else (a document still loading) is retried.
 private struct RenderFailure: Error { let message: String }
 
-/// Previews, pictured in a hidden page of their own (HiddenPage.inc) that loads one render after another: template code
+/// Previews, pictured in a hidden page of their own (`HiddenView`) that loads one render after another: template code
 /// runs there without the editor's cookie or storage, and is answered by `PreviewSource` alone. The image is the app's and stays in its memory.
+/// Which browser the page is of is up to the source.
 @MainActor
-final class CEFPreviewRenderer: PreviewRenderer {
-    private let pages: HiddenPageHost
+public final class HiddenPagePreviewRenderer: PreviewRenderer {
     private let source: PreviewSource
-    /// Its backing scale is the page's, so a preview's text and hairlines are drawn for the display it is shown on.
-    private let window: NSWindow
+    private var pages: HiddenPageHost { source.pages }
+    /// Pixels for a point of the display that the previews are shown on, now. It is the page's scale, so a preview's text and hairlines are drawn for that display.
+    private let scale: @MainActor () -> Double
+    /// The same for parts of a sheet, which a check can have drawn for another display.
+    private let detailScale: @MainActor () -> Double
     /// The page in use, with what it was opened with: another origin list or display needs another page.
     private var page: (id: String, view: HiddenView, network: [String], scale: Double, batches: Int)?
     /// The sheet the page shows, by the address it was asked for with, the one it has there, and where it is once all of it is drawn.
@@ -21,11 +25,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// Set by close(); checked by sheet() so a closed renderer stops retrying instead of spinning.
     private var closed = false
 
-    var beforePictured: (@MainActor () async -> Void)?
+    public var beforePictured: (@MainActor () async -> Void)?
 
-    // Serializes concurrent calls; the page is reused.
-    private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// One sheet or batch after the other: they have one page.
+    private let turns = Turns()
 
     /// How long one sheet or batch may take.
     private static let budget: TimeInterval = 60
@@ -35,14 +38,12 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// How long beyond a script's own limit the app waits for the page to answer before it gives the page up.
     private static let grace = 5000
 
-    init(pages: HiddenPageHost, source: PreviewSource, window: NSWindow) {
-        self.pages = pages
-        self.source = source
-        self.window = window
+    public init(source: PreviewSource, scale: @escaping @MainActor () -> Double, detailScale: (@MainActor () -> Double)? = nil) {
+        (self.source, self.scale, self.detailScale) = (source, scale, detailScale ?? scale)
     }
 
-    func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview {
-        let scale = Double(window.backingScaleFactor)
+    public func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview {
+        let scale = scale()
         // Only the visible viewport is pictured, so the viewport must be at least this many points wide for a
         // full-resolution sheet.
         return try await sheet(url: url, side: CGFloat(pixelWidth) / scale, scale: scale, waitForPictures: waitForPictures) { view, rect in
@@ -54,23 +55,18 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// The picture of the part has to fit into the viewport, not the whole sheet at this size.
     private static func detailSide(_ width: CGFloat, scale: Double) -> CGFloat { max(600, (width / scale).rounded(.up)) }
 
-    func prepareDetail(url: String, width: CGFloat) async throws {
-        let scale = Double(detailScale)
+    public func prepareDetail(url: String, width: CGFloat) async throws {
+        let scale = detailScale()
         _ = try await sheet(url: url, side: Self.detailSide(width, scale: scale), scale: scale, waitForPictures: false) { _, _ in Data() }
     }
 
-    #if IMAGEFLOW_RELEASE
-    private var detailScale: CGFloat { window.backingScaleFactor }
-    #else
-    private var detailScale: CGFloat { EditorPresentation.backingScale ?? window.backingScaleFactor }
-    #endif
     /// Set when no frame came that shows the part asked for: parts are captured from then on, which takes longer.
-    var onlyCaptures = false
+    public var onlyCaptures = false
     /// The page may be showing a part of itself, with its marks.
     private var showsPart = false
 
-    func detail(url: String, part: CGRect, pixelWidth: CGFloat) async throws -> (image: CGImage, part: CGRect)? {
-        let scale = Double(detailScale)
+    public func detail(url: String, part: CGRect, pixelWidth: CGFloat) async throws -> (image: CGImage, part: CGRect)? {
+        let scale = detailScale()
         var painted: (image: CGImage, part: CGRect)?
         let preview = try await sheet(url: url, side: Self.detailSide(part.width * pixelWidth, scale: scale), scale: scale, waitForPictures: true, picturesStep: 200) { view, rect in
             if !self.onlyCaptures, let page = PagePart(part, of: rect, pixelWidth: pixelWidth, deviceScale: scale) {
@@ -99,21 +95,22 @@ final class CEFPreviewRenderer: PreviewRenderer {
         }
         guard preview.pictures == .drawn else { return nil }
         if let painted { return painted }
-        let image = try await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithData(preview.png as CFData, nil),
+        let png = preview.png
+        let image = try await offMain {
+            guard let source = CGImageSourceCreateWithData(png as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
                 throw EditorError("The snapshot was not a PNG image.")
             }
             return image
-        }.value
+        }
         return (image, part)
     }
 
     /// Opens the sheet in a viewport at least `side` points wide, waits until it is drawn, and has `take` picture it where it is there. One that the page
     /// shows already is not laid out again. `picturesStep`: after so many milliseconds of waiting for its pictures it hears that it was cancelled.
     private func sheet(url: String, side minSide: CGFloat, scale: Double, waitForPictures: Bool, picturesStep: Int = 30000, take: (HiddenView, CGRect) async throws -> Data) async throws -> SheetPreview {
-        await acquire()
-        defer { release() }
+        try await turns.wait()
+        defer { turns.end() }
         try requireOpen()
 
         let begun = ProcessInfo.processInfo.systemUptime
@@ -223,12 +220,12 @@ final class CEFPreviewRenderer: PreviewRenderer {
     ///
     /// The user goes from sheet to sheet faster than a page loads. So a cancelled batch ends its step first, which is short, instead of closing the
     /// page; only one that waits for pictures is told to stop.
-    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
-        await acquire()
-        defer { release() }
+    public func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
+        try await turns.wait()
+        defer { turns.end() }
         try requireOpen()
 
-        let scale = Double(window.backingScaleFactor), begun = ProcessInfo.processInfo.systemUptime
+        let scale = scale(), begun = ProcessInfo.processInfo.systemUptime
         var times: [String] = []
         func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
         let side = PreviewBatch.viewportWidth(tilePixelWidth: tilePixelWidth, backingScale: scale)
@@ -390,8 +387,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
         }
     }
 
-    func close() async {
-        // Without the mutex: an in-flight sheet() hears from the closed page at once and stops, so close() never
+    public func close() async {
+        // Without a turn: an in-flight sheet() hears from the closed page at once and stops, so close() never
         // waits for a render that should be abandoned anyway.
         closed = true
         discard()
@@ -457,30 +454,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// Off the main thread when a resize is actually needed; a PNG already at `pixelWidth` returns at once from its 24-byte header.
     private static func resized(_ png: Data, pixelWidth: Int) async throws -> Data {
         if let size = PreviewImage.pngDimensions(png), Int(size.width) == pixelWidth { return png }
-        return try await Task.detached(priority: .userInitiated) {
-            try PreviewImage.png(png, pixelWidth: pixelWidth)
-        }.value
-    }
-
-    // MARK: - Async mutex
-
-    private func acquire() async {
-        if !busy {
-            busy = true
-            return
-        }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            waiters.append(continuation)
-        }
-    }
-
-    private func release() {
-        if waiters.isEmpty {
-            busy = false
-        } else {
-            let next = waiters.removeFirst()
-            next.resume()
-        }
+        return try await offMain { try PreviewImage.png(png, pixelWidth: pixelWidth) }
     }
 
     /// Waits until the page shows `url`'s sheet with fonts and images decoded, and up to `picturesMs` for the pictures its

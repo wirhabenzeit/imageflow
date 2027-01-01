@@ -8,8 +8,10 @@ import ImageFlowPageChannel
 final class CEFEngine: EditorEngine {
     let name = "CEF"
 
+    /// Before `NSApplication.shared` is first used.
+    func prepare() { IFPrepareApplication() }
     func start() throws {
-        IFPrepareApplication()
+        prepare()
         if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
@@ -98,11 +100,6 @@ final class CEFEngine: EditorEngine {
         await withCheckedContinuation { ready in IFSurfaceHoldWhole(view) { ready.resume() } }
         defer { IFSurfaceReleaseWhole(view) }
         return try await capture(view, .zero, scale: 1)
-    }
-
-    /// Previews render in hidden pages of their own (CEFPreviewRenderer.swift): they need no session of the editor's.
-    func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer {
-        CEFPreviewRenderer(pages: source.pages, source: source, window: window)
     }
 
     func stop() { IFStopCEF() }

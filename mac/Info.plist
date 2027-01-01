@@ -48,6 +48,6 @@
 	     update that says so. It goes together with that module; tests/handover-pin.test.ts holds them together. -->
 	<key>ImageFlowLegacyImport</key>
 	<true/>
-	<!-- Which documents the app has is not said here: a development build and a release differ in it, and mac/identity.mjs writes it from scripts/mac-identity.mjs. -->
+	<!-- Which documents the app has is not said here: a development build and a release differ in it, and mac/identity.mjs writes it itself. -->
 </dict>
 </plist>

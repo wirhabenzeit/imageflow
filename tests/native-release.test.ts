@@ -6,9 +6,9 @@ import { nativeAppAssets } from '../src/update-feed';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { identityHash } = await load('scripts/mac-signing-identity.mjs');
+const { identityHash } = await load('mac/signing.mjs');
 const { notarize } = await load('mac/notarize.mjs');
-const { nativeMacArtifactPaths } = await load('scripts/mac-paths.mjs');
+const { nativeMacArtifactPaths } = await load('mac/artifacts.mjs');
 
 const [a, b, c] = ['A', 'B', 'C'].map((letter) => letter.repeat(40));
 const name = 'Developer ID Application: Zoë Möller (TEAM123456)';

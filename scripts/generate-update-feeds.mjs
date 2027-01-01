@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appOfTag, compareVersions } from './release-app.mjs';
-import { buildNumber } from './mac-identity.mjs';
+import { buildNumber } from '../mac/identity.mjs';
 import { firstNativeRelease, pinnedReleases } from './handover-pin.mjs';
 import { appcastAsset, channelOf, channels, verifiedAppcast } from '../mac/appcast.mjs';
 import { releasePublicKey } from '../mac/update-key.mjs';

@@ -211,7 +211,7 @@ final class CommandRulesAppTests: AppTestCase {
                 .map { book.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
         }
         var located: [String] = []
-        strip.onLocate = { located.append($1) }
+        strip.onCommand = { if $0 == .locate { located += $1.map(\.source) } }
         strip.model.setTab(.photo)
         strip.select(ids: ["hiker"])
 

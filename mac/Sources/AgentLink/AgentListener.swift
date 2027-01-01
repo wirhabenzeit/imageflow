@@ -15,36 +15,33 @@ public struct AgentClient: Equatable, Sendable {
 /// Who can reach it: the socket is in a folder only this user can enter, the process at the other end has to be this user's, and it has to know the token, which is
 /// new each time and only in the connection file.
 ///
-/// `@unchecked`, also of the two types in it: all that changes belongs to `queue`, on which the system calls the socket's source, and what is asked from elsewhere goes there first.
-public final class AgentListener: @unchecked Sendable {
+/// The actor runs on a queue of its own, on which the system calls the socket's source. The threads of the connections, and whoever stops it, wait for their turn on that queue.
+public actor AgentListener {
     /// Does a call. A `LinkError` it throws is the answer as it is; results with `error` count as failed calls.
     public typealias Answer = @Sendable (AgentCall, AgentClient) async throws -> AgentValue
 
-    private final class Attached: @unchecked Sendable {
-        let channel: LineChannel
-        let session = UUID().uuidString.lowercased()
+    private struct Attached: Sendable {
+        let id = UUID(), channel: LineChannel
         /// nil until it has shown the token.
         var client: AgentClient?
         /// The version of ImageFlow the helper is from. It says so with its first call; one from an early beta never does.
         var version: String?
+        /// Those that have not been answered.
         var calls: [String: Running] = [:]
         init(_ channel: LineChannel) { self.channel = channel }
     }
-    /// A call that has not been answered.
-    private final class Running: @unchecked Sendable {
-        var task: Task<Void, Never>?
-        var limit: DispatchWorkItem?
-    }
+    /// `number`: of two calls that had the same id, one after the other, each has its own.
+    private struct Running: Sendable { let number: Int, task: Task<Void, Never> }
 
     private let path: String, file: ConnectionFile, folder: SocketFolder, lock: ListenerLock?
     private let contract: AgentContract, version: String?, limits: AgentLimits
     private let onClients: @Sendable ([AgentClient]) -> Void
     private let answer: Answer
     private let listening: DispatchSourceRead
-    /// Guards everything below.
-    private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.agents")
+    private let queue: DispatchSerialQueue
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
     private var attached: [Attached] = []
-    private var running = 0
+    private var running = 0, begun = 0
     private var isStopped = false
 
     /// Listens from now on. `path`: where the connection file goes. Fails with CONNECTION_ALREADY_ENABLED while another app listens by that file; what an app that crashed
@@ -73,65 +70,70 @@ public final class AgentListener: @unchecked Sendable {
         file = ConnectionFile(socket: folder.socket, token: ConnectionFile.newToken())
         do { socket = try UnixSocket.listen(at: folder.socket) } catch { folder.remove(); lock?.release(); throw error }
         do { try file.write(to: path) } catch { Darwin.close(socket); folder.remove(); lock?.release(); throw error }
-        listening = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
-        listening.setCancelHandler { Darwin.close(socket) }
-        listening.setEventHandler { [weak self] in
+        queue = DispatchSerialQueue(label: "ch.wirhabenzeit.imageflow.agents")
+        let source = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
+        listening = source
+        source.setCancelHandler { Darwin.close(socket) }
+        source.setEventHandler { [weak self] in
             while let accepted = UnixSocket.accept(socket) {
                 guard let self else { Darwin.close(accepted); continue }
-                self.attach(accepted)
+                self.assumeIsolated { $0.attach(accepted) }
             }
         }
-        listening.resume()
+        source.activate()
     }
-    // Not by `stop`: the last one to hold it may be a block of the queue.
-    deinit { end() }
+    deinit { if !isStopped { Self.close(listening, file, path, folder, lock, attached, onClients) } }
 
     /// Closes every connection, ends the calls and removes the connection file, before it returns.
-    public func stop() { queue.sync { end() } }
+    public nonisolated func stop() { now { $0.end() } }
     private func end() {
         guard !isStopped else { return }
         isStopped = true
+        Self.close(listening, file, path, folder, lock, attached, onClients)
+        attached = []
+    }
+    private static func close(_ listening: any DispatchSourceRead, _ file: ConnectionFile, _ path: String, _ folder: SocketFolder, _ lock: ListenerLock?, _ attached: [Attached],
+                              _ onClients: ([AgentClient]) -> Void) {
         listening.cancel()
         file.remove(from: path)
         folder.remove()
         lock?.release()
         for one in attached { one.channel.close(); giveUp(one) }
-        let hadClients = attached.contains { $0.client != nil }
-        attached = []
-        if hadClients { onClients([]) }
+        if attached.contains(where: { $0.client != nil }) { onClients([]) }
     }
+
+    /// For those who cannot wait as a task does.
+    private nonisolated func now<Answer: Sendable>(_ work: (isolated AgentListener) -> Answer) -> Answer { queue.sync { assumeIsolated(work) } }
 
     // MARK: - Connections
 
     private func attach(_ socket: Int32) {
         guard !isStopped, attached.count < limits.clients else { Darwin.close(socket); return }
-        let channel = LineChannel(socket, longestLine: limits.greetingBytes, longestReply: limits.responseBytes, stall: limits.stall), one = Attached(channel)
+        let channel = LineChannel(socket, longestLine: limits.greetingBytes, longestReply: limits.responseBytes, stall: limits.stall), one = Attached(channel), id = one.id
         attached.append(one)
-        queue.asyncAfter(deadline: .now() + limits.handshake) { [weak one] in if let one, one.client == nil { one.channel.close() } }
+        queue.asyncAfter(deadline: .now() + limits.handshake) { [weak self] in self?.assumeIsolated { $0.expectClient(id) } }
         channel.start(line: { [weak self] line in
             // Read here, where a long one holds up nobody else.
             let request = Result { try LinkRequest(line) }
-            guard let self else { return false }
-            return self.queue.sync { self.take(request, from: one) }
+            return self?.now { $0.take(request, from: id) } ?? false
         }, broken: { [weak self] in
-            guard let self else { return }
-            self.queue.sync { self.refuse(one, .tooLarge) }
+            self?.now { $0.refuse(id, .tooLarge) }
         }, closed: { [weak self] in
             guard let self else { return }
-            self.queue.async { self.detach(one) }
+            Task { await self.detach(id) }
         })
     }
-    private func detach(_ one: Attached) {
-        guard let index = attached.firstIndex(where: { $0 === one }) else { return }
-        attached.remove(at: index)
-        giveUp(one)
+    private func place(of id: UUID) -> Int? { attached.firstIndex { $0.id == id } }
+    private func expectClient(_ id: UUID) { if let at = place(of: id), attached[at].client == nil { attached[at].channel.close() } }
+    private func detach(_ id: UUID) {
+        guard let at = place(of: id) else { return }
+        let one = attached.remove(at: at)
+        Self.giveUp(one)
         if one.client != nil { onClients(attached.compactMap(\.client)) }
     }
-    private func giveUp(_ one: Attached) {
-        for call in one.calls.values { call.limit?.cancel(); call.task?.cancel() }
-        one.calls = [:]
-    }
+    private static func giveUp(_ one: Attached) { for call in one.calls.values { call.task.cancel() } }
     /// Says why, and closes the connection.
+    private func refuse(_ id: UUID, _ problem: LinkError) { if let at = place(of: id) { refuse(attached[at], problem) } }
     private func refuse(_ one: Attached, _ problem: LinkError) {
         try? one.channel.send(LinkText.failure(nil, problem))
         one.channel.end()
@@ -140,24 +142,26 @@ public final class AgentListener: @unchecked Sendable {
     // MARK: - Messages
 
     /// Says whether to go on reading.
-    private func take(_ request: Result<LinkRequest, any Error>, from one: Attached) -> Bool {
-        guard !isStopped else { return false }
-        guard one.client != nil else { return greet(request, one) }
+    private func take(_ request: Result<LinkRequest, any Error>, from client: UUID) -> Bool {
+        guard !isStopped, let at = place(of: client) else { return false }
+        let one = attached[at]
+        guard one.client != nil else { return greet(request, at) }
         switch request {
         case .failure(let problem): refuse(one, problem as? LinkError ?? LinkRequest.invalid); return false
         case .success(.hello): refuse(one, LinkRequest.invalid); return false
-        case .success(.cancel(let id)): finish(id, of: one, with: .cancelled)
+        case .success(.cancel(let id)): finish(id, of: client, with: .cancelled)
         case .success(.refused(let id, let problem)): if isFree(id, one) { fail(id, of: one, problem) }
-        case .success(.call(let id, let name, let arguments)): if isFree(id, one) { call(id, name, arguments, one) }
+        case .success(.call(let id, let name, let arguments)): if isFree(id, one) { call(id, name, arguments, at) }
         }
         return true
     }
-    private func greet(_ request: Result<LinkRequest, any Error>, _ one: Attached) -> Bool {
+    private func greet(_ request: Result<LinkRequest, any Error>, _ at: Int) -> Bool {
+        let one = attached[at]
         guard case .success(.hello(let token, let name)) = request, Self.isSame(token, file.token) else {
             refuse(one, LinkError("CONNECTION_UNAUTHORIZED", "This ImageFlow connection is no longer authorized. In ImageFlow, turn agent access off and on again."))
             return false
         }
-        one.client = AgentClient(name: name, session: one.session)
+        attached[at].client = AgentClient(name: name, session: one.id.uuidString.lowercased())
         one.channel.longestLine = limits.requestBytes
         try? one.channel.send(LinkText.ready)
         onClients(attached.compactMap(\.client))
@@ -178,9 +182,10 @@ public final class AgentListener: @unchecked Sendable {
     }
     private func fail(_ id: String, of one: Attached, _ problem: LinkError) { try? one.channel.send(LinkText.failure(id, problem)) }
 
-    private func call(_ id: String, _ name: String, _ arguments: JSON?, _ one: Attached) {
+    private func call(_ id: String, _ name: String, _ arguments: JSON?, _ at: Int) {
+        let one = attached[at]
         if name == ServedTools.catalogCall {
-            one.version = arguments?.object?.string("bridge").map { String($0.prefix(60)) }
+            attached[at].version = arguments?.object?.string("bridge").map { String($0.prefix(60)) }
             let resolvesNames = arguments?.object?["formerNames"]?.bool == true
             do { try one.channel.send(LinkText.result(id, ServedTools.catalog(contract, withFormerNames: !resolvesNames))) } catch { fail(id, of: one, .tooLarge) }
             return
@@ -195,26 +200,23 @@ public final class AgentListener: @unchecked Sendable {
         guard running < limits.runningCalls else {
             return fail(id, of: one, LinkError("AUTHORING_QUEUE_FULL", "ImageFlow’s agent work queue is full. Wait for an earlier request to finish, then retry."))
         }
-        let client = one.client!, entry = Running(), notice = Self.startsConversation(call) ? notice(for: one) : nil
-        one.calls[id] = entry
+        let client = one.client!, from = one.id, number = begun, notice = Self.startsConversation(call) ? notice(for: one) : nil
+        begun += 1
         running += 1
-        let limit = DispatchWorkItem { [weak self, weak one, weak entry] in
-            if let self, let one, let entry, one.calls[id] === entry { self.finish(id, of: one, with: .timedOut) }
-        }
-        entry.limit = limit
-        queue.asyncAfter(deadline: .now() + limits.call, execute: limit)
-        entry.task = Task { [weak self, answer] in
+        attached[at].calls[id] = Running(number: number, task: Task { [weak self, answer] in
             let reply = await Self.reply(to: id, notice) { try await answer(call, client) }
-            guard let self else { return }
-            self.queue.async {
-                self.running -= 1
-                // Not one that was given up meanwhile, whose number may be in use again.
-                guard one.calls[id] === entry else { return }
-                one.calls[id] = nil
-                entry.limit?.cancel()
-                do { try one.channel.send(reply) } catch { self.fail(id, of: one, .tooLarge) }
-            }
-        }
+            await self?.answered(id, number, of: from, with: reply)
+        })
+        queue.asyncAfter(deadline: .now() + limits.call) { [weak self] in self?.assumeIsolated { $0.timeIsUp(id, number, of: from) } }
+    }
+    /// The call, unless it was given up meanwhile: its id may be in use again.
+    private func isRunning(_ id: String, _ number: Int, of client: UUID) -> Bool { place(of: client).map { attached[$0].calls[id]?.number == number } ?? false }
+    private func timeIsUp(_ id: String, _ number: Int, of client: UUID) { if isRunning(id, number, of: client) { finish(id, of: client, with: .timedOut) } }
+    private func answered(_ id: String, _ number: Int, of client: UUID, with reply: [UInt8]) {
+        running -= 1
+        guard isRunning(id, number, of: client), let at = place(of: client) else { return }
+        attached[at].calls[id] = nil
+        do { try attached[at].channel.send(reply) } catch { fail(id, of: attached[at], .tooLarge) }
     }
     private static func reply(to id: String, _ notice: String?, _ answer: () async throws -> AgentValue) async -> [UInt8] {
         do {
@@ -230,11 +232,10 @@ public final class AgentListener: @unchecked Sendable {
             return LinkText.failure(id, LinkError("APP_CALL_FAILED", error.localizedDescription))
         }
     }
-    private func finish(_ id: String, of one: Attached, with problem: LinkError) {
-        guard let entry = one.calls.removeValue(forKey: id) else { return }
-        entry.limit?.cancel()
-        entry.task?.cancel()
-        fail(id, of: one, problem)
+    private func finish(_ id: String, of client: UUID, with problem: LinkError) {
+        guard let at = place(of: client), let call = attached[at].calls.removeValue(forKey: id) else { return }
+        call.task.cancel()
+        fail(id, of: attached[at], problem)
     }
 
     // MARK: - Helpers of another version

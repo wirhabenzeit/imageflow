@@ -42,8 +42,6 @@ public final class AssetStripModel {
 
     /// `before`: the sections until now, which the selection of the view is still about.
     @ObservationIgnored public var onChange: ((_ change: Change, _ before: [Section]) -> Void)?
-    /// Before `onChange`; the header fits its controls into its width.
-    @ObservationIgnored var willTell: (() -> Void)?
     /// The key in the user defaults of the book whose View settings are loaded.
     @ObservationIgnored private var viewDefaultsKey: String?
     /// The assets of each tab in the order of its tiles, whatever the search and the filter hide. A search only filters them; they are made again once `state` or
@@ -156,10 +154,7 @@ public final class AssetStripModel {
         list()
         tell(change, before)
     }
-    private func tell(_ change: Change, _ before: [Section]) {
-        willTell?()
-        onChange?(change, before)
-    }
+    private func tell(_ change: Change, _ before: [Section]) { onChange?(change, before) }
 
     private func list() {
         // The last file removed while its tab was open takes the tab with it.

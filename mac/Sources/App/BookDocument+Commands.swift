@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowLibrary
 import ImageFlowPictures
@@ -44,7 +45,7 @@ extension BookDocument {
     /// What the book is called: by its title, or by its file if it has none.
     var shownTitle: String { BookTitle.shown(title, file: fileStem) }
     var fileStem: String { fileURL?.deletingPathExtension().lastPathComponent ?? "" }
-    func retitle(_ title: String) { editing.begin { [editing] in await editing!.retitle(title) } }
+    func retitle(_ title: String) { editing.begin { [editing] in await editing.retitle(title) } }
 
     // MARK: Revert
 
@@ -141,14 +142,14 @@ extension BookDocument {
 
     private func makeDuplicate(_ window: NSWindow) async throws -> URL? {
         let shown = await session.current.snapshot
-        let links = try await Task.detached { try CopiedManifests.elsewhere(project: shown.project, photos: shown.photos) }.value
+        let links = try await offMain { try CopiedManifests.elsewhere(project: shown.project, photos: shown.photos) }
         let options = DuplicateOptions(hasLinks: !links.isEmpty, syncsToCloud: sync?.app.setting == .iCloud && sync?.syncs == true)
         guard let place = await placeForDuplicate(options, window) else { return nil }
         guard !FileManager.default.fileExists(atPath: place.path) else { throw FreePlace.Taken(name: place.lastPathComponent) }
         let title = place.deletingPathExtension().lastPathComponent, includesAll = options.includesFiles && !links.isEmpty
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-duplicate-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let state = WorkState("Duplicating “\(shownTitle)”…"), session = session!, pictures = editing.pictures
+        let state = WorkState("Duplicating “\(shownTitle)”…"), session = session, pictures = editing.pictures
         let work = Task { () -> URL in
             var originals: [DuplicatedBook.Original]?
             if includesAll {

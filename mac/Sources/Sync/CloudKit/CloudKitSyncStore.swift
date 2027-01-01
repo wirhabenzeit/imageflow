@@ -1,6 +1,7 @@
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowSync
-import os
+import Synchronization
 
 /// The store over the user's private iCloud database: `CloudKitStore` of desktop/sync-store-cloudkit.ts, with the same zones, names and fields, as the
 /// books in it that nobody has converted are still those of ImageFlow 1.1 (docs/decisions/0020-sync-format-3.md).
@@ -41,7 +42,7 @@ public final class CloudKitSyncStore: SyncStore {
     let database: any CloudKitDatabase
     private let options: Options, indexZone: String
     /// The zones that this store made or found to be there.
-    private let knownZones = OSAllocatedUnfairLock(initialState: Set<String>())
+    private let knownZones = Mutex(Set<String>())
 
     public init(_ database: any CloudKitDatabase, options: Options = Options()) { (self.database, self.options, indexZone) = (database, options, options.namespace + "index") }
 
@@ -84,13 +85,13 @@ public final class CloudKitSyncStore: SyncStore {
             let digest = try await staged.digest()
             if let sha256, digest != sha256 { throw SyncStoreError(.digestMismatch, "An object does not have the SHA-256 it was stored with: \(key)") }
             try Task.checkCancellation()
-            let size = staged.size, reported = OSAllocatedUnfairLock(initialState: 0)
+            let size = staged.size, reported = Mutex(0)
             let record = CloudKitNewRecord(name: place.name, value: staged.value, size: size, sha256: digest)
             let report: (@Sendable (Double) -> Void)? = progress.map { progress in
                 { @Sendable fraction in
                     let done = Int(max(0, min(1, fraction)) * Double(size))
                     // Called under the lock, so the numbers never go back, also when a second attempt begins again.
-                    reported.withLockUnchecked { last in if done > last, done < size { last = done; progress(done, size) } }
+                    reported.withLock { last in if done > last, done < size { last = done; progress(done, size) } }
                 }
             }
             let put = try await self.create([record], in: place.zone, atomically: false, progress: report)

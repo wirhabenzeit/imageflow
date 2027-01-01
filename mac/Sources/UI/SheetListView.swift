@@ -120,11 +120,11 @@ private struct SheetTile: View {
                 .overlay(alignment: .topTrailing) { if model.isCompact, let mark { MarkDot(level: mark).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.padding(3) } }
                 .frame(width: art.width, height: art.height)
                 .shadow(color: .black.opacity(0.33), radius: 1.5, y: 0.5)
-            if !model.isCompact { words.frame(height: 15).padding(.horizontal, Metrics.inset) }
+            if !model.isCompact { words.frame(minHeight: 15).padding(.horizontal, Metrics.inset) }
         }
         .padding(.top, Metrics.above)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background { if isSelected { highlight.padding(.horizontal, Metrics.highlight) } }
+        .background { if isSelected { RoundedRectangle(cornerRadius: 5).fill(Color.selectionGround(isEmphasized: isEmphasized)).padding(.horizontal, Metrics.highlight) } }
         // A rail has no words.
         .help(model.isCompact ? sheet.spoken : "")
         .accessibilityElement(children: .ignore)
@@ -143,13 +143,6 @@ private struct SheetTile: View {
             Spacer(minLength: 0)
         }
         .font(.subheadline).lineLimit(1)
-    }
-    private var highlight: some View {
-        #if os(macOS)
-        RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: isEmphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor))
-        #else
-        RoundedRectangle(cornerRadius: 5).fill(.tint)
-        #endif
     }
 }
 

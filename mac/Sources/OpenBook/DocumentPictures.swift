@@ -64,7 +64,7 @@ public final class DocumentPictures {
                     if !haveAnswered {
                         haveAnswered = true
                         // Its previews are known to be in use now.
-                        Task.detached(priority: .background) { libraries.prune() }
+                        Task(priority: .background) { await offMain(priority: .background) { libraries.prune() } }
                     }
                 }
             },
@@ -114,7 +114,7 @@ public final class DocumentPictures {
             self?.told(changed)
         }.value
     }
-    public static func facts(in folder: URL) async -> Data? { await Task.detached { try? Data(contentsOf: folder.appendingPathComponent(factsFile)) }.value }
+    public static func facts(in folder: URL) async -> Data? { await offMain { try? Data(contentsOf: folder.appendingPathComponent(factsFile)) } }
 
     /// For the engine that syncs the book. `cover`: as `AppPictures` has it.
     public func forSync(cover: @escaping @Sendable () async -> Data?) -> AppPictures { AppPictures(own, cover: cover) }

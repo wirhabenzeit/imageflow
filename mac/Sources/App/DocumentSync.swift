@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowSync
 import ImageFlowSyncConnection
@@ -40,7 +41,7 @@ final class DocumentSync {
 
     /// `opening`: what `AppSync.opening` gave.
     static func begin(_ app: AppSync, _ document: BookDocument, _ opening: SyncScheduler.Opening) async -> DocumentSync {
-        let session = document.session!, pictures = document.editing.pictures.map { pictures in
+        let session = document.session, pictures = document.editing.pictures.map { pictures in
             pictures.forSync { [weak document] in await document?.book?.syncCover() }
         }
         let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures, templates: AppSync.compiledTemplates()))
@@ -464,7 +465,7 @@ extension BookWindowController {
     }
     private func cover(_ file: URL) async -> Data? {
         let isSpread = workspace.sheets?.ids.first == ".cover" || (workspace.sheets?.rows.first?.pages).map { !$0.contains("–") } ?? false
-        return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
+        return await offMain(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }
     }
     private var coverPreview: URL? {
         guard !previews.hasChangesToDraw, let first = workspace.sheets?.ids.first, !workspace.preview(of: first).isDirty, canvas.document.sheets.first?.isReadable == true else { return nil }

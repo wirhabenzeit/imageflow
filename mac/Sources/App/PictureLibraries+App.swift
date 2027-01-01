@@ -1,6 +1,8 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowConcurrency
+import ImageFlowOpenBook
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
 
@@ -33,7 +35,7 @@ extension PictureLibraries {
             let volume = { (url: URL) in try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject }
             if !files.fileExists(atPath: new.path), let one = volume(old), one == volume(caches), (try? files.moveItem(at: old, to: new)) != nil { continue }
             // Some gigabytes, at worst: not while the app starts.
-            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: old) }
+            Task(priority: .utility) { await offMain(priority: .utility) { try? FileManager.default.removeItem(at: old) } }
         }
     }
 }

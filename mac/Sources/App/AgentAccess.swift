@@ -7,9 +7,10 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
+import Observation
 
 /// Whether agents may use the open books, and what they get. While it is on, the app listens for its helper (Contents/Helpers/imageflow-mcp), which agents start.
-@MainActor
+@MainActor @Observable
 final class AgentAccess {
     /// Of this app: `agentAccess` in preferences.json.
     private let settings: NativeSettings
@@ -22,9 +23,6 @@ final class AgentAccess {
     private(set) var clients: [AgentClient] = []
     /// Why it is on and yet no agent can connect.
     private(set) var problem: String?
-    private var listeners: [() -> Void] = []
-    func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
-    private func changed() { for body in listeners { body() } }
 
     init(_ userData: URL, _ controller: BookDocumentController, templates: @escaping () -> AppTemplates) {
         settings = NativeSettings.ofApp(userData)
@@ -37,19 +35,16 @@ final class AgentAccess {
     func start() {
         isOn = settings.agentAccess
         if isOn { listen() }
-        changed()
     }
     /// Turning it on while it cannot listen tries again. Throws when the choice cannot be kept: then it is not turned on, but off it is, whatever happens.
     func set(_ on: Bool) throws {
         guard !on else {
             try settings.set(agentAccess: true)
             isOn = true
-            listen()
-            return changed()
+            return listen()
         }
         stop()
         isOn = false
-        changed()
         do { try settings.set(agentAccess: false) } catch {
             throw EditorError("Agent access is off, but ImageFlow could not save that. It may be on again the next time ImageFlow opens. " + error.localizedDescription)
         }
@@ -77,7 +72,6 @@ final class AgentAccess {
         // It may have been turned off since.
         guard listener != nil else { return }
         self.clients = clients
-        changed()
     }
 
     // MARK: Tools

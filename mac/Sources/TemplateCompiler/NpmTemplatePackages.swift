@@ -2,7 +2,8 @@
 import CryptoKit
 import Foundation
 import ImageFlowBookCore
-import os
+import ImageFlowConcurrency
+import Synchronization
 
 /// Rebuilds a template's saved packages with the user's npm (`NpmInstaller`), the app's esbuild and its TypeScript: `rebuildTemplateDependencies` of the Electron
 /// app (desktop/dependency-install.ts and desktop/dependencies.ts), file for file. No code of a package runs.
@@ -54,7 +55,7 @@ public struct NpmTemplatePackages: TemplatePackages {
         var template = template
         // The bundle of before says nothing here, also when it is broken.
         template.files["vendor/manifest.json"] = nil
-        let build = try EsbuildBuild(template), found = OSAllocatedUnfairLock(initialState: Set<String>())
+        let build = try EsbuildBuild(template), found = Mutex(Set<String>())
         let response = try await compiler.build(build.request) { request in
             let path = request["path"].string
             switch request["command"].string {
@@ -66,7 +67,7 @@ public struct NpmTemplatePackages: TemplatePackages {
             }
         }
         try EsbuildBuild.check(response)
-        return found.withLock(\.self).sorted(by: utf16Precedes)
+        return found.withLock { $0 }.sorted(by: utf16Precedes)
     }
 
     /// Fails clearly when a linked `file:` package names a file that does not exist, such as a `dist/` that was never built: no script runs that would build it.
@@ -136,7 +137,7 @@ public struct NpmTemplatePackages: TemplatePackages {
             licenseNames[name] = .string(declared)
         }
 
-        let declared = try await inBackground { [types] in try types.collect(imports.filter { !$0.hasSuffix(".css") }, base: base) }
+        let declared = try await offMain { [types] in try types.collect(imports.filter { !$0.hasSuffix(".css") }, base: base) }
         vendor.merge(declared.files) { $1 }
         // The template may have changed while npm was at work.
         let lockfile = installation.lockfile ?? (try? Data(contentsOf: template.appendingPathComponent("package-lock.json")))

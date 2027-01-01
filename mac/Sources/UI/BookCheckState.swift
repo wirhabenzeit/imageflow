@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import ImageFlowPageChannel
 import Observation
@@ -24,8 +23,6 @@ public final class BookCheckState {
     public var selectedSheet: String?
     /// Locate Folder… can be offered: the book can change.
     public var canLocate = false
-    /// The pictures of the photos the list shows, as they are read.
-    public var thumbnails: [String: CGImage] = [:]
 
     /// The finding whose box is outlined in the book.
     @ObservationIgnored private var outlined: String?
@@ -34,8 +31,8 @@ public final class BookCheckState {
     @ObservationIgnored public var onClear: () -> Void = {}
     @ObservationIgnored public var onCopy: (String) -> Void = { _ in }
     @ObservationIgnored public var onLocateFolder: () -> Void = {}
-    /// A row shows the photo of this ID: `thumbnails` wants it.
-    @ObservationIgnored public var onNeedsThumbnail: (String) -> Void = { _ in }
+    /// The file with the small picture of the photo of this ID, once there is one.
+    @ObservationIgnored public var thumbnailPath: (String) -> String? = { _ in nil }
 
     public init() {}
 

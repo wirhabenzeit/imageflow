@@ -20,7 +20,7 @@ final class SheetDetailDrawer {
     }
 
     private let workspace: BookWorkspace, document: SheetDocumentView
-    private let makeRenderer: () async throws -> PreviewRenderer
+    private let makeRenderer: () -> PreviewRenderer
     /// Has the live editor, whose sheet is sharp by itself.
     weak var pipeline: PreviewPipeline?
     private var editor: EditorBridge? { pipeline?.editor }
@@ -43,7 +43,7 @@ final class SheetDetailDrawer {
     private var failed: Set<String> = []
     private var hasEnded = false
 
-    init(workspace: BookWorkspace, document: SheetDocumentView, makeRenderer: @escaping () async throws -> PreviewRenderer) {
+    init(workspace: BookWorkspace, document: SheetDocumentView, makeRenderer: @escaping () -> PreviewRenderer) {
         (self.workspace, self.document, self.makeRenderer) = (workspace, document, makeRenderer)
     }
 
@@ -180,7 +180,7 @@ final class SheetDetailDrawer {
     private func page(for url: String, besides shown: [SheetDetailNeed]) async throws -> Page {
         if let page = pages.first(where: { $0.url == url }) { return page }
         if pages.count < Self.maxPages {
-            let page = Page(try await makeRenderer())
+            let page = Page(makeRenderer())
             guard !Task.isCancelled, !hasEnded else {
                 await page.renderer.close()
                 throw CancellationError()

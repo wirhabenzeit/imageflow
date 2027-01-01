@@ -93,6 +93,7 @@
 		1F100000000000000000008B /* ImageFlow Helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "ImageFlow Helper"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000008C /* CEFHelper.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelper.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000091 /* ImageFlowThumbnail.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ImageFlowThumbnail.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F10000000000000000000AA /* AppTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppTests.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000092 /* ThumbnailExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ThumbnailExtension.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -153,6 +154,11 @@
 		1F10000000000000000000A8 /* PhotosFake */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = PhotosFake;
+			sourceTree = "<group>";
+		};
+		1F10000000000000000000A9 /* UIChecks */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UIChecks;
 			sourceTree = "<group>";
 		};
 		1F1000000000000000000078 /* AppTests */ = {
@@ -238,6 +244,7 @@
 				1F1000000000000000000001 /* App */,
 				1F1000000000000000000004 /* Editor */,
 				1F10000000000000000000A8 /* PhotosFake */,
+				1F10000000000000000000A9 /* UIChecks */,
 				1F1000000000000000000093 /* ThumbnailExtension */,
 			);
 			name = "App sources";
@@ -247,6 +254,7 @@
 		1F1000000000000000000060 /* Config */ = {
 			isa = PBXGroup;
 			children = (
+				1F10000000000000000000AA /* AppTests.xcconfig */,
 				1F1000000000000000000061 /* Base.xcconfig */,
 				1F100000000000000000008C /* CEFHelper.xcconfig */,
 				1F1000000000000000000062 /* Debug.xcconfig */,
@@ -280,6 +288,7 @@
 				1F1000000000000000000001 /* App */,
 				1F1000000000000000000004 /* Editor */,
 				1F10000000000000000000A8 /* PhotosFake */,
+				1F10000000000000000000A9 /* UIChecks */,
 			);
 			name = ImageFlow;
 			packageProductDependencies = (
@@ -544,55 +553,22 @@
 		};
 		1F1000000000000000000070 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F10000000000000000000AA /* AppTests.xcconfig */;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"@executable_path/../Frameworks",
-					"@loader_path/../Frameworks",
-				);
-				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native.tests;
-				PRODUCT_NAME = ImageFlowAppTests;
-				SWIFT_OBJC_BRIDGING_HEADER = "";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ImageFlow.app/Contents/MacOS/ImageFlow";
 			};
 			name = Debug;
 		};
 		1F1000000000000000000071 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F10000000000000000000AA /* AppTests.xcconfig */;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"@executable_path/../Frameworks",
-					"@loader_path/../Frameworks",
-				);
-				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native.tests;
-				PRODUCT_NAME = ImageFlowAppTests;
-				SWIFT_OBJC_BRIDGING_HEADER = "";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ImageFlow.app/Contents/MacOS/ImageFlow";
 			};
 			name = Release;
 		};
 		1F1000000000000000000072 /* Profile */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F10000000000000000000AA /* AppTests.xcconfig */;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"@executable_path/../Frameworks",
-					"@loader_path/../Frameworks",
-				);
-				OTHER_LDFLAGS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native.tests;
-				PRODUCT_NAME = ImageFlowAppTests;
-				SWIFT_OBJC_BRIDGING_HEADER = "";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ImageFlow.app/Contents/MacOS/ImageFlow";
 			};
 			name = Profile;
 		};

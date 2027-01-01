@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowLocations
 
 /// A book that was opened on this Mac.
@@ -129,11 +130,11 @@ public final class RecentBooks {
 
     /// Where each of them is; one that is nowhere is left out. Not on the main thread: a folder can be on a disk that does not answer.
     public nonisolated static func places(of books: [RecentBook]) async -> [String: URL] {
-        await Task.detached(priority: .userInitiated) {
+        await offMain {
             var places: [String: URL] = [:]
             for book in books { places[book.id] = place(of: book) }
             return places
-        }.value
+        }
     }
     private nonisolated static func place(of book: RecentBook) -> URL? {
         func isBook(_ folder: URL) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.json").path) }

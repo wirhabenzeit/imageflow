@@ -1,10 +1,12 @@
 import Foundation
+import Synchronization
 
 /// The sites the user allowed every book made from one version of a library template (ADR 0006): `template-trust.json`, as desktop/template-trust.ts has it. Any change to the files of the template
 /// gives it another hash, so a changed one asks again.
 public final class LibraryTrust: Sendable {
     public let file: URL
-    private let lock = NSLock()
+    /// Held from reading the file until it is written, by whoever changes it. Who only reads it needs no turn: the file is always replaced whole.
+    private let writing = Mutex(())
     public init(file: URL) { self.file = file }
 
     private func read() -> [String: [String: Any]] {
@@ -12,7 +14,7 @@ public final class LibraryTrust: Sendable {
         return (store["templates"] as? [String: Any] ?? [:]).compactMapValues { $0 as? [String: Any] }.filter { $0.key.count == 64 && $0.value["origins"] is [String] }
     }
     private func update(_ change: (inout [String: [String: Any]]) -> Void) throws {
-        try lock.withLock {
+        try writing.withLock { _ in
             var templates = read()
             change(&templates)
             let data = try JSONSerialization.data(withJSONObject: ["schema": 1, "templates": templates] as [String: Any], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -22,7 +24,7 @@ public final class LibraryTrust: Sendable {
     }
 
     /// What the user allowed the template with this hash.
-    public func allowed(_ hash: String) -> [String] { lock.withLock { read()[hash]?["origins"] as? [String] ?? [] } }
+    public func allowed(_ hash: String) -> [String] { read()[hash]?["origins"] as? [String] ?? [] }
     /// Whether it may reach all of these. True for a template that declares none.
     public func allows(_ sites: [String], hash: String) -> Bool { sites.isEmpty || Set(sites).isSubset(of: allowed(hash)) }
     /// The sites that a book made from this template may reach without the user being asked again: all that it declares, or nil where they are to be asked. An imported one is not trusted for having

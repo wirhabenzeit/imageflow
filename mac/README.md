@@ -89,11 +89,11 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
 - **Debug** is for Run and Test in Xcode. **Profile** is an optimized development build: that of `mac/build.sh`, and of Product → Profile.
 - **Release** is the app as users get it, with the ID of the Electron app that it replaces: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build.
 - **`IMAGEFLOW_RELEASE`** leaves out what is only for checks. `Config/Release.xcconfig` sets it, so every build in the Release configuration has it, whether `mac/build.sh --release` or Xcode makes it. It reaches the targets of the project and no module of `Package.swift`; none that the app uses asks for it.
-  The fake Photos library is left out like this too: the app compiles `Sources/PhotosFake` into itself behind that flag, and the module of it (`ImageFlowPhotosFake`) is for the package's tests and in no product.
+  The fake Photos library is left out like this too: the app compiles `Sources/PhotosFake` into itself behind that flag, and the module of it (`ImageFlowPhotosFake`) is for the package's tests and in no product. So is `Sources/UIChecks` (`ImageFlowUIChecks`), by which checks and tests read and press the views of `ImageFlowUI`.
 
 ## Release builds
 
-`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`#if !IMAGEFLOW_RELEASE` around whole files such as `DocumentTestControl.swift`). It also checks the key for updates and strips the program, which a build in Xcode does not.
+`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`#if !IMAGEFLOW_RELEASE` around whole files such as `DocumentTestControl.swift`). It also checks the key for updates and takes the debug information out of the app, its helpers and the Quick Look extension (`mac/bundle.sh strip`), which a build in Xcode does not; it is kept beside the app.
 `mac/sign.mjs` signs the app, `mac/release.mjs` packages it, and `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens that app's books and settings. What only checks may do asks `CheckMode`, not the environment, so
 that a release build cannot be told to do it.
 

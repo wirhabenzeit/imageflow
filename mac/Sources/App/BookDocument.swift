@@ -57,15 +57,14 @@ enum AppKitRefusals {
 final class BookDocument: NSDocument {
     static let type = "ch.wirhabenzeit.imageflow.book"
 
-    /// Set before the document is given to AppKit, and never changed.
-    nonisolated(unsafe) private(set) var session: BookSession!
-    private var setup: DocumentSetup!
+    nonisolated let session: BookSession
+    private let setup: DocumentSetup
     /// What agents call the book by. A book that is opened again gets another one.
     let agentHandle = UUID().uuidString.lowercased()
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
     private static let agentReference = AgentReference(skills: resources.appendingPathComponent("skills"), agents: resources.appendingPathComponent("agents"))
     private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self), Self.agentReference)
-    private(set) var editing: BookEditing!
+    let editing: BookEditing
     private(set) var sync: DocumentSync?
     /// The same for agents; nil until the book has that.
     var agentSync: AgentSync? {
@@ -101,11 +100,15 @@ final class BookDocument: NSDocument {
     var history: DocumentHistory?
     private var following: [Task<Void, Never>] = []
 
+    private init(_ session: BookSession, _ editing: BookEditing, _ setup: DocumentSetup) {
+        (self.session, self.editing, self.setup, history) = (session, editing, setup, editing)
+        super.init()
+    }
+
     /// The document of an open session, which syncs from here on if the book does. `opening`: as `AppSync.opening` gave it.
     static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup, _ opening: SyncScheduler.Opening) async -> BookDocument {
         let facts = await DocumentPictures.facts(in: session.current.snapshot.folder)
-        let document = BookDocument(), editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts)
-        (document.session, document.setup, document.editing, document.history) = (session, setup, editing, editing)
+        let document = BookDocument(session, BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts), setup)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
         await session.setPresenter(BookPresenter(document))
         let current = await session.current
@@ -121,7 +124,7 @@ final class BookDocument: NSDocument {
     }
 
     private func follow() {
-        let session = session!
+        let session = session
         following = [
             Task { [weak self] in
                 for await _ in session.durability {
@@ -269,7 +272,7 @@ final class BookDocument: NSDocument {
     /// Answers nil once the disk has every edit made before (docs/development/document-save-contract.md). With `super` AppKit writes a new folder in the place of the book, and the session loses it.
     override func save(to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
         guard operation == .saveOperation || operation == .autosaveInPlaceOperation, url == fileURL else { return completionHandler(AppKitRefusals.note()) }
-        let session = session!, limit = setup.patience
+        let session = session, limit = setup.patience
         performAsynchronousFileAccess { done in
             Task { @MainActor in
                 // What was typed last is to be saved too.
@@ -300,12 +303,10 @@ final class BookDocument: NSDocument {
     /// `NSDocument` does not implement it: `super` raises. Nor does it say that this one too is called on another thread: without `nonisolated` it would belong to the main actor, and stop the app there.
     nonisolated override func presentedSubitemDidChange(at url: URL) { look() }
     private nonisolated func look() {
-        guard let session else { return }
         Task { await session.checkOutside() }
     }
     /// A program is about to read or write the folder and gets what is shown. AppKit would find no edits to save. An error refuses that program: only where the disk lacks an edit.
     override func savePresentedItemChanges(completionHandler: @escaping @Sendable (Error?) -> Void) {
-        guard let session else { return completionHandler(nil) }
         Task {
             do { _ = try await session.save(within: 5); completionHandler(nil) } catch BookError.closed, BookError.readOnly {
                 // There is nothing to save. The system asks a document until it is gone, which is after its session, and while quitting long after.
@@ -325,7 +326,7 @@ final class BookDocument: NSDocument {
     // MARK: - Rename and Move To
 
     override func move(to url: URL, completionHandler: ((Error?) -> Void)? = nil) {
-        let session = session!
+        let session = session
         super.move(to: url) { error in
             if let error { completionHandler?(error); return }
             Task {
@@ -339,7 +340,6 @@ final class BookDocument: NSDocument {
     }
     override func presentedItemDidMove(to url: URL) {
         super.presentedItemDidMove(to: url)
-        guard let session else { return }
         // Where it cannot follow, the book is `missing`, and says so.
         Task { try? await session.moved(to: url) }
     }
@@ -496,7 +496,7 @@ final class BookDocument: NSDocument {
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
         // It would cover what the user may be asked.
         for book in books { book.bookPresentation?.end() }
-        let (session, limit) = (session!, setup.patience)
+        let (session, limit) = (session, setup.patience)
         let task = Task {
             if let book = books.first(where: { $0.jobs.exporting }), await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
             // Before the session refuses edits: the page may have one to make.
@@ -545,7 +545,7 @@ final class BookDocument: NSDocument {
         editing.end()
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
         // opened or the app quits.
-        let (session, sync) = (session!, sync)
+        let (session, sync) = (session, sync)
         Task {
             await session.close(within: 1)
             await sync?.closed()

@@ -29,7 +29,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         model.onRevealUnused = { [weak book] path in
             Task {
                 guard let folder = await book?.editing.session.current.snapshot.folder else { return }
-                Self.reveal([folder.appendingPathComponent(path).path], book)
+                book?.assetOperations.reveal([folder.appendingPathComponent(path).path])
             }
         }
     }
@@ -112,37 +112,11 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         guard let bin = CheckMode.environment["IMAGEFLOW_TEST_TRASH"] else { throw CocoaError(.featureUnsupported) }
         try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: bin).appendingPathComponent(file.lastPathComponent))
     }
-    private static func reveal(_ paths: [String], _ book: BookWindowController?) {
-        if BookJobs.automated { book?.filesOpened.append("reveal " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: " ")) } else {
-            NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
-        }
-    }
-
-    private func run(_ command: ManageAssetsModel.Command, _ items: [AssetItem]) {
-        let ids = items.map(\.source)
+    private func run(_ command: AssetCommand, _ items: [AssetItem]) {
         isRunning = true
         defer { isRunning = false }
-        switch command {
-        // The view does that.
-        case .quickLook: break
-        case .edit: if let first = ids.first { book.editText(first) }
-        case .open: if let text = items.first.flatMap({ book.assets?[$0.id] }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
-        case .reveal: Self.reveal(items.compactMap(\.path), book)
-        case .rename: if let item = items.first { book.renameAsset(kind: item.kind, id: item.source, currentName: item.fileName) }
-        case .copy: book.copyIntoBook(items.map(\.id.text))
-        case .remove: book.removeAssets(items)
-        case .showInLightroom: book.showInLightroom(photoIDs: ids)
-        case .refresh: book.refreshFromLightroom(ids)
-        case .showInPhotos: book.showInPhotos(ids)
-        case .launchLightroom: book.launchLightroomClassic()
-        case .allowPhotos: book.allowPhotosAccess()
-        case .locate: if let item = items.first { book.locateAsset(kind: item.kind, id: item.source) }
-        case .locateFolder: book.locateMissingAssets()
-        case .importFiles: book.runImportPanel()
-        case .goTo(let sheet):
-            book.goToSheet(sheet)
-            book.bookWindow.makeKeyAndOrderFront(nil)
-        }
+        book.assetOperations.run(command, items)
+        if case .goTo = command { book.bookWindow.makeKeyAndOrderFront(nil) }
     }
 }
 

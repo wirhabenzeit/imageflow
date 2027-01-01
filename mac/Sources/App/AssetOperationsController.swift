@@ -367,6 +367,41 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         changeSources { try await $0.locate(in: folder) }
     }
 
+    // MARK: - The commands of the lists
+
+    /// Runs a command of the asset strip or of Manage Assets for these assets, which the rules have let through (`AssetCommandRules`).
+    func run(_ command: AssetCommand, _ items: [AssetItem]) {
+        let ids = items.map(\.source)
+        switch command {
+        // Each list has its own.
+        case .quickLook: break
+        case .edit: if let first = ids.first { book.editText(first) }
+        case .placeOnCurrentSpread: if let first = items.first { book.placeAssets(kind: first.kind, ids: ids) }
+        case .goTo(let sheet): book.goToSheet(sheet)
+        case .rename: if let item = items.first { renameAsset(kind: item.kind, id: item.source, currentName: item.fileName) }
+        case .copyIntoBook: copyIntoBook(items.map(\.id.text))
+        case .reveal: reveal(items.compactMap(\.shownPath))
+        case .openInApp: if let text = items.first.flatMap({ book.assets?[$0.id] }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
+        case .showInLightroom: showInLightroom(photoIDs: ids)
+        case .refreshLightroom: refreshFromLightroom(ids)
+        case .showInPhotos: showInPhotos(ids)
+        case .launchLightroom: launchLightroomClassic()
+        case .allowPhotos: allowPhotosAccess()
+        case .retry: retrySources()
+        case .locate: if let item = items.first { locateAsset(kind: item.kind, id: item.source) }
+        case .locateFolder: locateMissingAssets()
+        case .remove: removeAssets(items)
+        case .newText: createText()
+        case .importFiles: runImportPanel()
+        case .manage: book.manageAssets()
+        }
+    }
+    func reveal(_ paths: [String]) {
+        if BookJobs.automated { book.filesOpened.append("reveal " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: " ")) } else {
+            NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
+        }
+    }
+
     // MARK: - Remove, rename, new text
 
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then an edit removes the entries

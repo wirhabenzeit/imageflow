@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import ImageFlowConcurrency
 
 /// Compiles with the native esbuild binary, as a child process per compile that ends with it. The child gets every file
 /// from here over its stdin: it is told of a folder that does not exist, starts with an empty environment and writes nothing.
@@ -46,7 +47,7 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
 
     /// One build. The request may name folders that exist: esbuild then reads those.
     func build(_ request: EsbuildValue, answer: @escaping @Sendable (EsbuildValue) -> EsbuildValue? = { _ in nil }) async throws -> EsbuildValue {
-        try await inBackground { try ask(request, in: ChildProcess(), answer: answer) }
+        try await offMain { try ask(request, in: ChildProcess(), answer: answer) }
     }
 
     private func ask(_ request: EsbuildValue, in child: ChildProcess, answer: (EsbuildValue) -> EsbuildValue?) throws -> EsbuildValue {

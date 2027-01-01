@@ -1,5 +1,5 @@
 import Foundation
-import os
+import Synchronization
 
 /// What the user has chosen in this app: `preferences.json` in ImageFlow's folder.
 /// Builds before 1.2.0-beta.1 called the file `native-settings.json`: one of those is taken over under the new name.
@@ -33,7 +33,7 @@ public struct NativeSettings: Sendable {
     public func update(_ change: (inout [String: Any]) -> Void) throws {
         var problem: String?
         defer { if let problem { onProblem(problem) } }
-        try shared.writing.withLockUnchecked { try write(change, &problem) }
+        try shared.writing.withLock { _ in try write(change, &problem) }
     }
     private func write(_ change: (inout [String: Any]) -> Void, _ problem: inout String?) throws {
         let files = FileManager.default
@@ -129,7 +129,7 @@ private final class SettingsFile: Sendable {
             (modified, changed) = ([info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec], [info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec])
         }
     }
-    private static let all = OSAllocatedUnfairLock<[String: SettingsFile]>(initialState: [:])
+    private static let all = Mutex<[String: SettingsFile]>([:])
     static func at(_ file: URL) -> SettingsFile {
         let file = file.standardizedFileURL
         return all.withLock { all in
@@ -142,21 +142,22 @@ private final class SettingsFile: Sendable {
 
     private let file: URL
     /// Held from reading the file until it is written. Not the one of the cache, so a change can read settings.
-    let writing = OSAllocatedUnfairLock()
-    private let cache = OSAllocatedUnfairLock<(stamp: Stamp, values: [String: Any])?>(uncheckedState: nil)
+    let writing = Mutex(())
+    private let cache = Mutex<Known?>(nil)
+    /// `@unchecked`: nobody can change what `JSONSerialization` makes without being asked for mutable objects.
+    private struct Known: @unchecked Sendable { let stamp: Stamp, values: [String: Any] }
     private init(_ file: URL) { self.file = file }
 
+    /// The disk is not asked while the cache is held: of two that read a new file at once, both read it.
     func read() -> [String: Any] {
-        cache.withLockUnchecked { cache in
-            guard let stamp = Stamp(file.path) else { cache = nil; return [:] }
-            if let cache, cache.stamp == stamp { return cache.values }
-            cache = nil
-            guard let data = try? Data(contentsOf: file) else { return [:] }
-            let values = NativeSettings.object(data) ?? [:]
-            // Not if it was written meanwhile: this may be a part of it.
-            if Stamp(file.path) == stamp { cache = (stamp, values) }
-            return values
-        }
+        guard let stamp = Stamp(file.path) else { return [:] }
+        if let known = cache.withLock({ $0 }), known.stamp == stamp { return known.values }
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        let values = NativeSettings.object(data) ?? [:]
+        // Not if it was written meanwhile: this may be a part of it.
+        let new = Known(stamp: stamp, values: values)
+        if Stamp(file.path) == stamp { cache.withLock { $0 = new } }
+        return values
     }
 }
 

@@ -13,7 +13,7 @@ size limit, and refuses navigation, popups, downloads, dialogs, permissions and 
 to get out of one.
 
 Each sheet preview and each batch of the layout picker's tiles is
-a render in a hidden page too (`Sources/Editor/CEF/CEFPreviewRenderer.swift`), with the network rule of
+a render in a hidden page too (`Sources/OpenBook/HiddenPagePreviewRenderer.swift`), with the network rule of
 the check and export. Two pages draw sheets side by side, each navigated from one to the next, and a third draws the tiles.
 Their requests are answered off the main thread (`PreviewSource.answer`). The pictures are sRGB,
 whatever the display's colour profile. A sheet is ready before the pictures its

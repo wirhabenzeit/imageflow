@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowLocations
 import Synchronization
 
@@ -147,7 +148,7 @@ extension OpenBookPictures {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let kind = FileSource.Kind(rawValue: parts[0]) else { throw SourceProblem("This source is no longer registered.") }
         let search = SourceSearch(folder: place.folder.path, locations: place.locations, store: store)
-        return try await Self.offMain { try search.check(kind, parts[1], at: path, accept: accept.isEmpty ? search.locations.accept(key) : accept) }
+        return try await offMain { try search.check(kind, parts[1], at: path, accept: accept.isEmpty ? search.locations.accept(key) : accept) }
     }
 
     /// Every original of the book that is not there and that is in the folder at `path`; and the names of those with several matches. `mirrored` are the digests of the
@@ -158,13 +159,13 @@ extension OpenBookPictures {
         let digests = Dictionary(uniqueKeysWithValues: all.map { source in
             (source.key, Set([source.kind == .photo ? known(source.id) : mirrored[source.key]].compactMap { $0 }))
         })
-        let answer = try? await Self.offMain {
+        let answer = await offMain {
             search.look(for: all.filter { source in
                 if case .failure = source.find(in: search.folder, search.locations) { return true }
                 return source.kind == .photo && reports[source.id].map { ![.available, .pending].contains($0.state) } == true
             }, in: path, digests: digests)
         }
-        return (answer?.found ?? [], (answer?.ambiguous ?? []).map { FileName.readable($0.name) })
+        return (answer.found, answer.ambiguous.map { FileName.readable($0.name) })
     }
 
     /// Linked originals of the book that are missing here or were never allowed, in the folders that the user chose for it with Locate Folder…; and those of the folders that are too large and should be
@@ -175,7 +176,7 @@ extension OpenBookPictures {
         let linked = FileSource.all(project: project, photos: photos, place.locations).filter(\.isLinked)
         guard !linked.isEmpty else { return ([], []) }
         let known = Dictionary(linked.filter { $0.kind == .photo }.compactMap { source in self.known(source.id).map { (source.key, Set([$0])) } }, uniquingKeysWith: { first, _ in first }), chosen = chosen
-        let answer = try? await Self.offMain { () -> (found: [FoundOriginal], tooLarge: [String]) in
+        let answer = await offMain { () -> (found: [FoundOriginal], tooLarge: [String]) in
             let missing = linked.filter { source in
                 if case .failure(let problem) = source.find(in: search.folder, search.locations) { return [.missing, .unapproved].contains(problem.state) && !source.isOnAbsentVolume() }
                 return false
@@ -194,11 +195,7 @@ extension OpenBookPictures {
             if !answer.tooLarge.isEmpty { chosen.forget() }
             return answer
         }
-        return answer ?? ([], [])
-    }
-
-    private static func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try body() }) } }
+        return answer
     }
 }
 

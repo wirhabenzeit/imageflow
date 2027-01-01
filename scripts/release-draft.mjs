@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { run } from './verify-mac-signing.mjs';
+import { run } from '../mac/signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
 import { appOfTag, compareVersions, releaseAssets } from './release-app.mjs';
 

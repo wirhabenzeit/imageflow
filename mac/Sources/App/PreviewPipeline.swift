@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import ImageFlowAppSupport
 import ImageFlowBookPages
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
@@ -77,7 +78,7 @@ final class PreviewPipeline {
     init(host: any PreviewHost, workspace: BookWorkspace, engine: EditorEngine, editing: BookEditing, bookWindow: NSWindow, canvas: CanvasScrollView, directory: URL) {
         (self.host, self.workspace, self.engine, self.editing) = (host, workspace, engine, editing)
         (self.bookWindow, self.canvas, self.directory) = (bookWindow, canvas, directory)
-        details = SheetDetailDrawer(workspace: workspace, document: canvas.document) { try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }
+        details = SheetDetailDrawer(workspace: workspace, document: canvas.document) { engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }
         previewCache = PreviewCache(engine: engine.name)
         details.pipeline = self
     }
@@ -199,10 +200,12 @@ final class PreviewPipeline {
     func storeInCache(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String) {
         let cache = previewCache
         guard let drawn = book(of: previewURL) else { return }
-        Task.detached(priority: .utility) {
-            let identity = cache.identity(of: drawn)
-            guard let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
-            cache.store(canonical, places: places, index: index, spread: RenderURL.spread(previewURL), identity: identity)
+        Task(priority: .utility) {
+            await offMain(priority: .utility) {
+                let identity = cache.identity(of: drawn)
+                guard let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
+                cache.store(canonical, places: places, index: index, spread: RenderURL.spread(previewURL), identity: identity)
+            }
         }
     }
 
@@ -256,9 +259,8 @@ final class PreviewPipeline {
         }
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil, changes: changes)
         let cache = previewCache, drawn = book(of: urls[first])
-        let identity = Task.detached(priority: refreshing == nil ? .userInitiated : .utility) { () -> PreviewCache.Identity? in
-            drawn.map(cache.identity)
-        }
+        let urgency: TaskPriority = refreshing == nil ? .userInitiated : .utility
+        let identity = Task(priority: urgency) { await offMain(priority: urgency) { drawn.map(cache.identity) } }
         if let refreshing {
             pass.completed = Set(urls.indices).subtracting(refreshing)
         } else {
@@ -279,10 +281,10 @@ final class PreviewPipeline {
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine, bookWindow] in
-            try await engine.makePreviewRenderer(window: bookWindow, source: source)
+        let newRenderer: @MainActor @Sendable () -> PreviewRenderer = { [engine, bookWindow] in
+            engine.makePreviewRenderer(window: bookWindow, source: source)
         }
-        let renderer = try await newRenderer()
+        let renderer = newRenderer()
         do {
             if canvas.document.sheets.isEmpty { try await drawFirst(first, pass, renderer) }
             // Leaving the group on an error cancels the others and waits for their pages to close.
@@ -335,8 +337,8 @@ final class PreviewPipeline {
     }
 
     /// Draws sheets on `page`, or on one of its own, which is closed at the end.
-    private func drawSheets(_ pass: PreviewPass, on page: PreviewRenderer?, or newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer) async throws {
-        let page = if let page { page } else { try await newRenderer() }
+    private func drawSheets(_ pass: PreviewPass, on page: PreviewRenderer?, or newRenderer: @MainActor @Sendable () -> PreviewRenderer) async throws {
+        let page = if let page { page } else { newRenderer() }
         do { try await drawSheets(pass, page) } catch {
             await page.close()
             throw error
@@ -387,7 +389,7 @@ final class PreviewPipeline {
 
     /// The sheets that were still drawing their pictures, once these are done. They begin when every visible sheet has a
     /// preview, so they hold up none of those, and run beside the sheets out of view: visible ones first here too.
-    private func drawPictures(_ pass: PreviewPass, _ newRenderer: () async throws -> PreviewRenderer) async throws {
+    private func drawPictures(_ pass: PreviewPass, _ newRenderer: @MainActor () -> PreviewRenderer) async throws {
         var renderer: PreviewRenderer?
         do {
             while true {
@@ -408,7 +410,7 @@ final class PreviewPipeline {
                 guard isCurrent(index, pass) else { continue }
                 pass.picturing += 1
                 defer { pass.picturing -= 1 }
-                if renderer == nil { renderer = try await newRenderer() }
+                if renderer == nil { renderer = newRenderer() }
                 guard let page = renderer else { break }
                 // A picture can take a minute. A page that is closed answers at once, so one that waits for a sheet nobody
                 // looks at any more gives way to one that is looked at, and to the end of the pass.
@@ -495,7 +497,10 @@ final class PreviewPipeline {
         let cache = previewCache
         let held = cache.hold(states.indices.filter { shown[$0].isReadable && !states[$0].isDirty && !states[$0].lacksPictures }
             .map { ($0, RenderURL.spread(pass.urls[$0]), previewFile($0)) })
-        Task.detached(priority: .utility) { cache.keep(held, identity: await identity.value) }
+        Task(priority: .utility) {
+            let identity = await identity.value
+            await offMain(priority: .utility) { cache.keep(held, identity: identity) }
+        }
     }
 
     /// The sheets are those of a drawing of the book, which has them at these addresses.
@@ -519,7 +524,7 @@ final class PreviewPipeline {
             guard let width = sheets.info.sheetWidthMM, let height = sheets.info.sheetHeightMM, width > 0 else { return nil }
             return CGFloat(height / width)
         }
-        let (cached, current, outdated): ([Int: SheetItem], Set<Int>, Set<Int>) = await Task.detached(priority: .userInitiated) {
+        let (cached, current, outdated): ([Int: SheetItem], Set<Int>, Set<Int>) = await offMain {
             let expected = urls.indices.map { cache.url(index: $0, spread: RenderURL.spread(urls[$0]), identity: identity) }
             let valid = Set(urls.indices.filter { cache.isValid(expected[$0]) })
             let older = cache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, RenderURL.spread(urls[$0])) }, identity: identity)
@@ -538,7 +543,7 @@ final class PreviewPipeline {
             }
             let current = valid.intersection(found.keys), outdated = Set(found.keys).subtracting(current)
             return (found, current, outdated)
-        }.value
+        }
         guard !Task.isCancelled, !editor.coordinator.isClosing else { return [] }
         LaunchClock.note("cached previews")
         fputs("Preview cache: \(current.count) of \(urls.count) sheets cached, \(outdated.count) as they were before\n", stderr)
@@ -646,7 +651,7 @@ final class PreviewPipeline {
         if let renderer = layoutPreviewRenderer {
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
         }
-        let renderer = try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages)
+        let renderer = engine.makePreviewRenderer(window: bookWindow, source: editing.pages)
         if Task.isCancelled || editor.coordinator.isClosing {
             await renderer.close()
             throw CancellationError()

@@ -8,10 +8,10 @@ import SwiftUI
 extension PlatformCapabilities {
     /// For an iPad the other one may be a Mac.
     private var otherDevice: String { "other " + devicesName.dropLast() }
-    var otherSide: String { otherDevice.capitalized }
-    var keepThisEverywhere: String { "Keep \(capitalizedDeviceName) Everywhere" }
-    var useOtherEverywhere: String { "Use \(otherSide) Everywhere" }
-    var keepsBackup: String { "Also save a backup copy of \(deviceName)’s version" }
+    public var otherSide: String { otherDevice.capitalized }
+    public var keepThisEverywhere: String { "Keep \(capitalizedDeviceName) Everywhere" }
+    public var useOtherEverywhere: String { "Use \(otherSide) Everywhere" }
+    public var keepsBackup: String { "Also save a backup copy of \(deviceName)’s version" }
     var keepBothHelp: String { "Saves \(deviceName)’s version as a book of its own beside this one, and goes on with the \(otherDevice)’s version here." }
 }
 
@@ -24,7 +24,7 @@ public final class ConflictSheetState {
     /// How the places of the conflicts are called; nil while that is not known, and they have the names of the merge.
     public var names: ConflictNames?
 
-    @ObservationIgnored let platform: PlatformCapabilities
+    @ObservationIgnored public let platform: PlatformCapabilities
     @ObservationIgnored public var onFinish: ((ConflictAnswer?) -> Void)?
 
     public init(_ choices: ConflictChoices, isNew: Bool, platform: PlatformCapabilities = .current) {
@@ -46,8 +46,8 @@ public final class ConflictSheetState {
         }
     }
 
-    func location(of conflict: MergeConflict) -> String { names?.location(of: conflict) ?? conflict.location }
-    func summary(_ conflict: MergeConflict, _ side: MergeSide) -> String { names?.summary(conflict, side) ?? (side == .local ? conflict.localSummary : conflict.remoteSummary) }
+    public func location(of conflict: MergeConflict) -> String { names?.location(of: conflict) ?? conflict.location }
+    public func summary(_ conflict: MergeConflict, _ side: MergeSide) -> String { names?.summary(conflict, side) ?? (side == .local ? conflict.localSummary : conflict.remoteSummary) }
 
     public func choose(_ side: MergeSide, for conflictID: String) {
         choices.choose(side, for: conflictID)
@@ -60,68 +60,6 @@ public final class ConflictSheetState {
     public func merge() { onFinish?(.merge(choices)) }
     public func keepBoth() { onFinish?(.keepBoth(goingOnWith: selectedVersionID)) }
     public func cancel() { onFinish?(nil) }
-
-    // MARK: - Test hooks
-
-    public var texts: [String] {
-        var result = [words.title, words.origin, words.explanation]
-        if words.canMerge {
-            for conflict in choices.divergence.conflicts {
-                result.append(location(of: conflict))
-                if let badge = conflict.badge { result.append(badge) }
-            }
-        }
-        if !words.versions.isEmpty { result.append("Keep Both goes on with:") }
-        return result.filter { !$0.isEmpty }
-    }
-
-    public var buttonTitles: [String] {
-        var titles: [String] = []
-        if words.canMerge {
-            titles += [platform.keepThisEverywhere, platform.useOtherEverywhere]
-            for conflict in choices.divergence.conflicts {
-                titles.append(platform.capitalizedDeviceName + ": " + summary(conflict, .local))
-                titles.append(platform.otherSide + ": " + summary(conflict, .remote))
-            }
-            titles.append(platform.keepsBackup)
-            titles += ["Keep Both", "Cancel", "Merge & Sync"]
-        } else {
-            titles += ["Cancel", "Keep Both"]
-        }
-        return titles
-    }
-
-    public var chosenTitles: [String] {
-        var titles: [String] = []
-        if words.canMerge {
-            if choices.everywhere == .local { titles.append(platform.keepThisEverywhere) }
-            if choices.everywhere == .remote { titles.append(platform.useOtherEverywhere) }
-            for conflict in choices.divergence.conflicts {
-                if choices.sides[conflict.id] == .local { titles.append(platform.capitalizedDeviceName + ": " + summary(conflict, .local)) }
-                if choices.sides[conflict.id] == .remote { titles.append(platform.otherSide + ": " + summary(conflict, .remote)) }
-            }
-            if choices.keepsCopy { titles.append(platform.keepsBackup) }
-        }
-        return titles
-    }
-
-    @discardableResult
-    public func press(title: String) -> Bool {
-        switch title {
-        case platform.keepThisEverywhere: chooseEverywhere(.local); return true
-        case platform.useOtherEverywhere: chooseEverywhere(.remote); return true
-        case platform.keepsBackup: choices.keepsCopy.toggle(); return true
-        case "Merge & Sync" where words.canMerge: merge(); return true
-        case "Keep Both": keepBoth(); return true
-        case "Cancel": cancel(); return true
-        default:
-            for conflict in choices.divergence.conflicts {
-                if title == platform.capitalizedDeviceName + ": " + summary(conflict, .local) { choose(.local, for: conflict.id); return true }
-                if title == platform.otherSide + ": " + summary(conflict, .remote) { choose(.remote, for: conflict.id); return true }
-            }
-            return false
-        }
-    }
 }
 
 /// Cross-platform SwiftUI sheet for resolving sync conflicts.
@@ -255,7 +193,7 @@ public struct ConflictSheetContentView: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
-        .background(rowBackground, in: .rect(cornerRadius: 8))
+        .background(Color.controlGround.opacity(0.5), in: .rect(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator, lineWidth: 1) }
     }
 
@@ -277,7 +215,7 @@ public struct ConflictSheetContentView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(height: 44)
-            .background(isSelected ? Color.accentColor.opacity(0.14) : cardBackground, in: .rect(cornerRadius: 6))
+            .background(isSelected ? Color.accentColor.opacity(0.14) : Color.textGround, in: .rect(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: isSelected ? 2 : 1)
@@ -286,21 +224,5 @@ public struct ConflictSheetContentView: View {
         .buttonStyle(.plain)
         .help(value)
         .accessibilityLabel(whose + ": " + value)
-    }
-
-    private var rowBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .controlBackgroundColor).opacity(0.5)
-        #else
-        Color(uiColor: .secondarySystemBackground)
-        #endif
-    }
-
-    private var cardBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .textBackgroundColor)
-        #else
-        Color(uiColor: .systemBackground)
-        #endif
     }
 }

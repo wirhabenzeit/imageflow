@@ -5,7 +5,7 @@
 //                                       with an Apple Development certificate and iCloud's Development environment, for trying sync on the Macs that the provisioning
 //                                       profile lists (docs/development/icloud-sync-test.md). Never for users: mac/release.mjs refuses such an app. APP may be the
 //                                       development build (.build/mac/ImageFlow.app), which has an ID and a profile of its own and keeps its documents
-// The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE (scripts/mac-build-options.mjs).
+// The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE (mac/signing.mjs).
 // It has to be a Developer ID, or with --development an Apple Development one, which then needs the profile too: neither is taken for the other.
 // Without it the signature is ad hoc: for trying the hardened runtime on this Mac, never for users. No identity is looked for.
 import assert from 'node:assert/strict';
@@ -15,11 +15,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { macBuildOptions } from '../scripts/mac-build-options.mjs';
-import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
-import { bundleId } from '../scripts/mac-identity.mjs';
-import { findIdentity } from '../scripts/mac-signing-identity.mjs';
-import { developmentId, helperId, helperSuffixes, identity as identityOf, setKeys, thumbnailExtension, thumbnailExtensionId } from './identity.mjs';
+import { bundleId, developmentId, helperId, helperSuffixes, identity as identityOf, setKeys, thumbnailExtension, thumbnailExtensionId } from './identity.mjs';
+import { embeddedProfile, findIdentity, macBuildOptions, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from './signing.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -155,22 +152,6 @@ export function signatureKind(details, development = false) {
   return 'release';
 }
 
-/** Why the profile does not let a development build use what it claims, or undefined when it does: `provisioningProfileProblem` for the other kind of profile. */
-export function developmentProfileProblem(profile, entitlements, { team, bundleId, certificate, now = new Date() }) {
-  const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]), appId = team + '.' + bundleId, granted = profile?.Entitlements ?? {};
-  const grants = (key) => { const has = list(granted[key]); return has.includes('*') || list(entitlements[key]).every((one) => has.includes(one)); };
-  if (!profile) return 'The app claims iCloud but has no provisioning profile.';
-  if (profile.ProvisionsAllDevices) return 'The provisioning profile is a Developer ID profile. --development needs the Mac Development one.';
-  if (granted['com.apple.application-identifier'] !== appId) return 'The provisioning profile is for ' + granted['com.apple.application-identifier'] + ', not ' + appId + '.';
-  if (entitlements['com.apple.application-identifier'] !== appId) return 'The app is signed as ' + entitlements['com.apple.application-identifier'] + ', not ' + appId + '.';
-  if (!list(profile.TeamIdentifier).includes(team)) return 'The provisioning profile belongs to another team than the signature (' + team + ').';
-  if (!list(profile.DeveloperCertificates).includes(certificate)) return 'The provisioning profile does not have the Apple Development certificate that the app is signed with. Add it to the profile in the Apple Developer portal and download the profile again.';
-  if (!(new Date(profile.ExpirationDate).getTime() > now.getTime())) return 'The provisioning profile expired on ' + profile.ExpirationDate + '.';
-  if (entitlements['com.apple.developer.icloud-container-environment'] !== 'Development') return 'A development build uses the Development iCloud environment, never Production.';
-  const missing = ['com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-services', 'com.apple.developer.aps-environment'].filter((key) => !grants(key));
-  return missing.length ? 'The provisioning profile does not grant ' + missing.map((key) => key + ' = ' + list(entitlements[key]).join(', ')).join('; ') + '.' : undefined;
-}
-
 /**
  * Throws unless the app and all that is in it say to be one app: its helpers and its extension have IDs of its own, its version, and the ID that their signature names. One with a
  * Developer ID has to be ImageFlow, of its team, with all that a release says of itself. `parts`: `{ name, info, wanted, signedAs }` of each bundle.
@@ -255,7 +236,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
   verifyDocuments(info, development);
   assert.ok(info.NSPhotoLibraryUsageDescription?.trim(), 'The app must say why it reads the Photos library, or macOS ends it when it asks.');
   if (profile || development) {
-    const problem = (development ? developmentProfileProblem : provisioningProfileProblem)(profile, await entitlementsOf(app), { team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });
+    const problem = provisioningProfileProblem(profile, await entitlementsOf(app), { development, team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });
     assert.equal(problem, undefined, problem);
   }
   // A link that leaves the bundle leads elsewhere, or nowhere, on another Mac, and Gatekeeper refuses it.

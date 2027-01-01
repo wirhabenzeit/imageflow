@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Reads and writes the Markdown files that the text editor edits outside the book (desktop/markdown-file.ts).
 ///
@@ -37,7 +38,7 @@ public enum LinkedText {
     }
 
     /// Books, and texts of one, can have the same original.
-    private static let turn = NSLock()
+    private static let turn = Mutex(())
     private static let recordName = "linked-text-", suffix = ".json"
     private struct Record: Codable { var version = 1; let path: String, before: Data, after: Data }
 
@@ -51,8 +52,9 @@ public enum LinkedText {
     static func write(_ text: String, to path: String, expecting expected: String, state: StateFolder) throws {
         let (before, after) = (Data(expected.utf8), Data(text.utf8)), name = (path as NSString).lastPathComponent
         guard after.count <= maximum else { throw Problem.tooLarge }
-        turn.lock()
-        defer { turn.unlock() }
+        try turn.withLock { _ in try replace(before, with: after, at: path, name, state) }
+    }
+    private static func replace(_ before: Data, with after: Data, at path: String, _ name: String, _ state: StateFolder) throws {
         let file: Int32
         do { file = try BookFiles.opened(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK) } catch where BookFiles.isForbidden(error) { throw Problem.readOnly(name) }
         defer { close(file) }
@@ -127,26 +129,26 @@ public enum LinkedText {
     }
     /// Ends the writes that were cut short, once the book is open. A file that cannot be read now is tried again the next time. Blocks.
     static func recover(_ state: StateFolder) throws -> [Recovery] {
-        turn.lock()
-        defer { turn.unlock() }
-        return try BookFiles.names(in: state.path).filter { $0.hasPrefix(recordName) && $0.hasSuffix(suffix) }.sorted().compactMap { entry in
-            let record = state.path + "/" + entry
-            guard let bytes = try state.bytes(entry), let own = try? JSONDecoder().decode(Record.self, from: bytes), own.version == 1 else { return nil }
-            let name = (own.path as NSString).lastPathComponent
-            var answer: Recovery?
-            do {
-                let file = try BookFiles.opened(own.path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
-                defer { close(file) }
-                let now = try BookFiles.read(file, own.path, maximum: 2 * maximum)
-                if now != own.after {
-                    if isBetween(now, own.before, own.after) {
-                        try put(own.after, over: file, own.path, isTold: false)
-                        answer = .finished(name)
-                    } else { answer = .changed(name, copy: try keep(own.after, name, state)) }
-                }
-            } catch where BookFiles.isMissing(error) { answer = .changed(name, copy: try keep(own.after, name, state)) } catch { return nil }
-            BookFiles.remove(record)
-            return answer
+        try turn.withLock { _ in
+            try BookFiles.names(in: state.path).filter { $0.hasPrefix(recordName) && $0.hasSuffix(suffix) }.sorted().compactMap { entry in
+                let record = state.path + "/" + entry
+                guard let bytes = try state.bytes(entry), let own = try? JSONDecoder().decode(Record.self, from: bytes), own.version == 1 else { return nil }
+                let name = (own.path as NSString).lastPathComponent
+                var answer: Recovery?
+                do {
+                    let file = try BookFiles.opened(own.path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+                    defer { close(file) }
+                    let now = try BookFiles.read(file, own.path, maximum: 2 * maximum)
+                    if now != own.after {
+                        if isBetween(now, own.before, own.after) {
+                            try put(own.after, over: file, own.path, isTold: false)
+                            answer = .finished(name)
+                        } else { answer = .changed(name, copy: try keep(own.after, name, state)) }
+                    }
+                } catch where BookFiles.isMissing(error) { answer = .changed(name, copy: try keep(own.after, name, state)) } catch { return nil }
+                BookFiles.remove(record)
+                return answer
+            }
         }
     }
     /// What was typed is never thrown away.

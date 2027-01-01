@@ -27,15 +27,7 @@ public struct StatusBarContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: Self.barHeight)
-        .background(statusBackground)
-    }
-
-    private var statusBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-        #else
-        Color(uiColor: .secondarySystemBackground)
-        #endif
+        .background(Color.windowGround)
     }
 
     private var leading: some View {

@@ -9,9 +9,8 @@ import { pathToFileURL } from 'node:url';
 // this runs in CI, which has neither. mac/checks/release.mjs signs and verifies a real one.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { expectedEntitlements, releaseTeam, signApp, verifyApp } = await load('mac/sign.mjs');
-const { helperId, helperSuffixes, identity, thumbnailExtension, thumbnailExtensionId } = await load('mac/identity.mjs');
+const { bundleId, helperId, helperSuffixes, identity, thumbnailExtension, thumbnailExtensionId } = await load('mac/identity.mjs');
 const { releasePublicKey, throwawayKey } = await load('mac/update-key.mjs');
-const { bundleId } = await load('scripts/mac-identity.mjs');
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-verify-'))), tools = join(work, 'tools');
 after(() => rm(work, { recursive: true, force: true }));

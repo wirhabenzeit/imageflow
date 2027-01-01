@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import ImageIO
 import Synchronization
 
@@ -25,12 +26,12 @@ extension OpenBookPictures {
         let files = await originals().filter { reports[$0.key] != nil }
         let found = PrintOriginals(), kept = originalStore
         await forEachPicture(Array(files), atOnce: 4) { id, file in
-            await offMainThread { found.add(id, PictureSource(original: file).flatMap(PrintOriginal.init)) }
+            await offMain { found.add(id, PictureSource(original: file).flatMap(PrintOriginal.init)) }
         }
         let provided = library(reports.keys.filter { files[$0] == nil }), revisions = await revisions(of: provided)
         await forEachPicture(provided, atOnce: 4) { picture in
             guard let revision = revisions[picture.id] else { return }
-            await offMainThread { found.add(picture.id, kept.original(of: picture.locator, revision).flatMap(PrintOriginal.init)) }
+            await offMain { found.add(picture.id, kept.original(of: picture.locator, revision).flatMap(PrintOriginal.init)) }
         }
         var wanted = provided.filter { found.all[$0.id] == nil }
         let total = wanted.count
@@ -41,7 +42,7 @@ extension OpenBookPictures {
             await makeOriginals(of: wanted, staging: folder) { id, made in
                 if case .file(let file) = made, let locator = locators[id] {
                     guard file.before.printKey(in: locator.provider) == file.after.printKey(in: locator.provider) else { return changed.mark(id) }
-                    await offMainThread { found.add(id, kept.keep(file.file, of: locator, file.after).flatMap(PrintOriginal.init)) }
+                    await offMain { found.add(id, kept.keep(file.file, of: locator, file.after).flatMap(PrintOriginal.init)) }
                 }
                 found.mark(id)
                 progress(found.marked.count, total)
@@ -53,11 +54,6 @@ extension OpenBookPictures {
     }
     /// How often a picture is asked for that keeps changing.
     private static let attempts = 3
-}
-
-/// Reading, moving and flushing files blocks: away from the main thread and from Swift's own small pool of threads.
-private func offMainThread(_ body: @escaping @Sendable () -> Void) async {
-    await withCheckedContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) } }
 }
 
 private final class PrintOriginals: Sendable {

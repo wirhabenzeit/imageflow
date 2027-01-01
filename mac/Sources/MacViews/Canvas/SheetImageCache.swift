@@ -237,15 +237,7 @@ public final class SheetImageCache {
 
     /// Pure ImageIO work, safe to run from any queue: reads no cache state.
     private nonisolated static func decode(url: URL, maxPixelSize: Int, isExchanged: Bool) -> CGImage? {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        let image = CGImage.downsampled(url, maxPixelSize: maxPixelSize)
         return isExchanged ? image.flatMap(exchangingHalves) : image
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import Synchronization
 
 /// A version of a book that this Mac does not have, downloaded and checked, to become a book in a new folder.

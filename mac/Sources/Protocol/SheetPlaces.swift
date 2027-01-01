@@ -1,5 +1,5 @@
+import CoreGraphics
 import Foundation
-import ImageFlowPageChannel
 
 /// Where a drop on a sheet can land. It is kept with the picture of the sheet, as an attribute of the file, so it goes wherever the preview goes, by a link or a copy
 /// of the file, and is gone with it.

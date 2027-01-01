@@ -72,19 +72,14 @@ struct PhotoPicker: View {
 
 private struct PhotoCell: View {
     let choice: PhotoChoice, path: String?, isMarked: Bool
-    @State private var image: CGImage?
 
     var body: some View {
         VStack(spacing: 3) {
-            PanelThumbnail(image: image, symbol: choice.isEnabled ? "photo" : "exclamationmark.triangle", isWarning: !choice.isEnabled, size: CGSize(width: 84, height: 63))
+            FileThumbnail(path: path, symbol: choice.isEnabled ? "photo" : "exclamationmark.triangle", isWarning: !choice.isEnabled, size: CGSize(width: 84, height: 63))
                 .overlay { if isMarked { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 3) } }
             Text(choice.title).font(.caption).lineLimit(1).truncationMode(.tail).foregroundStyle(choice.isEnabled ? .primary : .secondary)
         }
         .frame(width: 84)
         .contentShape(.rect)
-        .task(id: path) {
-            guard let path else { return image = nil }
-            image = await Task.detached { ThumbnailLoader.load(contentsOfFile: path) }.value
-        }
     }
 }

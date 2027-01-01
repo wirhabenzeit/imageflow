@@ -21,11 +21,9 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// What is done in the window with a finding.
     var goToSheet: (Int) -> Void = { _ in }
     var page: () -> PageChannel? = { nil }
-    var thumbnailPath: (_ photo: String) -> String? = { _ in nil }
     private(set) var panel: BookCheckPanel?
     /// The page outlines a box.
     private var isOutlining = false
-    private var wanted: Set<String> = []
 
     init(workspace: BookWorkspace, jobs: BookJobs, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool) {
         (self.workspace, self.jobs, self.sheets, self.bookWindow) = (workspace, jobs, sheets, bookWindow)
@@ -37,7 +35,6 @@ final class BookCheckController: NSObject, NSWindowDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(words, forType: .string)
         }
-        state.onNeedsThumbnail = { [weak self] in self?.thumbnail($0) }
     }
 
     var isShown: Bool { panel?.isVisible ?? false }
@@ -129,16 +126,5 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         guard box != nil || isOutlining else { return }
         isOutlining = box != nil
         page()?.send(PageAsksShowFinding(spread: box == nil ? nil : item?.target, box: box, page: item?.page), mustGo: true) { _ in }
-    }
-
-    private func thumbnail(_ photo: String) {
-        guard state.thumbnails[photo] == nil, !wanted.contains(photo),
-              let path = thumbnailPath(photo) else { return }
-        wanted.insert(photo)
-        _ = AssetThumbnailCache.shared.request(path: path) { [weak self] image in
-            guard let self else { return }
-            self.wanted.remove(photo)
-            if let image { self.state.thumbnails[photo] = image }
-        }
     }
 }

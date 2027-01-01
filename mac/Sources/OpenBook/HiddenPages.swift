@@ -101,13 +101,17 @@ extension HiddenView {
 /// An editor engine that can host hidden pages.
 @MainActor
 public protocol HiddenPageProviding: Sendable {
+    /// For what decides about a book or leaves the app: its checks, its print and the drawings for agents. Their pages are at `PageOrigins.current`.
     func makeHiddenPages() -> HiddenPageHost
-    /// Where the previews of a book are drawn, if that is another engine than the one for its template, its checks and its print. Nil: there is one engine for all.
+    /// Where a template says what it declares. Its page is at `origins`.
+    func makeDeclarationPages() -> HiddenPageHost
+    /// Where the previews of a book are drawn, if that is another engine than the one for its checks and its print. Nil: there is one engine for all.
     func makePreviewPages() -> HiddenPageHost?
     /// Where the live page and the previews are.
     var origins: PageOrigins { get }
 }
 extension HiddenPageProviding {
+    public func makeDeclarationPages() -> HiddenPageHost { makeHiddenPages() }
     public func makePreviewPages() -> HiddenPageHost? { nil }
     public var origins: PageOrigins { .current }
 }
