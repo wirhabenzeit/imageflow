@@ -96,7 +96,7 @@ final class BookDraftsTests: XCTestCase {
         XCTAssertEqual(drafts.recoverable("title", current: "Before")?.text, "In the second", "the second window has left the field")
         // The first one saves: what is open elsewhere stays.
         drafts.typed(draft("In the second, again", session: "d"), in: other)
-        drafts.saved(EditedDraft(field: "title", session: "a"), text: "In the first")
+        drafts.onSave(EditedDraft(field: "title", session: "a"), text: "In the first")()
         await drafts.flush()
         XCTAssertEqual(disk.texts, ["Another field", "In the second, again"])
         // A second window that opens reads no old file over what is here.
@@ -105,10 +105,24 @@ final class BookDraftsTests: XCTestCase {
         XCTAssertEqual(drafts.recoverable("title", current: "In the first")?.text, "In the second, again")
     }
 
+    func testALateSaveKeepsAnotherWindowsNewerDraftAfterItsPageEnds() async {
+        let drafts = make()
+        drafts.typed(draft("First", session: "a"), in: one)
+        let finish = drafts.onSave(EditedDraft(field: "title", session: "a"), text: "First")
+        // The first save is waiting for the page to show it. The second page ends before that reply.
+        drafts.typed(draft("Second", session: "b"), in: other)
+        drafts.closed(in: other)
+        await drafts.flush()
+        finish()
+        await drafts.flush()
+        XCTAssertEqual(disk.texts, ["Second"])
+        XCTAssertEqual(make().recoverable("title", current: "First")?.text, "Second")
+    }
+
     func testWhatTheBookHasNeedsNoBackup() async {
         let drafts = make()
         drafts.typed(draft("Saved"), in: one)
-        drafts.saved(EditedDraft(field: "title", session: "s1"), text: "Saved")
+        drafts.onSave(EditedDraft(field: "title", session: "s1"), text: "Saved")()
         // The editor shows the text until the sheet is drawn with it.
         drafts.typed(draft("Saved"), in: one)
         drafts.closed(in: one)
@@ -116,7 +130,7 @@ final class BookDraftsTests: XCTestCase {
         // What was typed while the text before it was on its way is not in the book.
         drafts.typed(draft("Saved", session: "s2"), in: one)
         drafts.typed(draft("Saved, and more", session: "s2"), in: one)
-        drafts.saved(EditedDraft(field: "title", session: "s2"), text: "Saved")
+        drafts.onSave(EditedDraft(field: "title", session: "s2"), text: "Saved")()
         drafts.closed(in: one)
         XCTAssertEqual(drafts.recoverable("title", current: "Saved")?.text, "Saved, and more")
         // Typed back to what it was.

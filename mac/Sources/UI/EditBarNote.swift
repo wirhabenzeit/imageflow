@@ -80,7 +80,6 @@ struct EditBarNoteView: View {
         .padding(12)
         .modifier(EditBarGround())
         .accessibilityElement(children: .contain)
-        
         .onAppear { announce() }
         .onChange(of: note) { announce() }
     }

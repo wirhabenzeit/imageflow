@@ -73,11 +73,15 @@ public final class BookDrafts {
         saved[opening.session] = nil
         if !isWritten { write() }
     }
-    /// The book has this text of the field. Backups of earlier times are out of date then, but not what is open in another window, nor what was typed here since.
-    public func saved(_ draft: EditedDraft, text: String) {
-        if openings.values.contains(where: { $0.session == draft.session }) { saved[draft.session] = text }
-        let others = Set(openings.values.map(\.session)).subtracting([draft.session])
-        remove(draft.field) { $0.session == draft.session ? $0.text == text : !others.contains($0.session) }
+    /// Prepare before submitting an edit and call the result only after it succeeds. Only drafts already closed when the save began
+    /// are superseded. Another window can type and close its editor while this one waits for the book or the page.
+    public func onSave(_ draft: EditedDraft, text: String) -> @MainActor () -> Void {
+        let open = Set(openings.values.map(\.session))
+        let superseded = store.drafts[draft.field]?.filter { !open.contains($0.session) && $0.session != draft.session } ?? []
+        return { [self] in
+            if openings.values.contains(where: { $0.session == draft.session }) { saved[draft.session] = text }
+            remove(draft.field) { $0.session == draft.session ? $0.text == text : superseded.contains($0) }
+        }
     }
 
     /// The newest text typed into this field that is not in the book, for an editor that opened with `current`. Not one that is still open, in this window or another.

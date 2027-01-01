@@ -44,8 +44,9 @@ final class CaptionPopover: NSObject, NSPopoverDelegate {
         let (editing, observation) = (book.editing, book.observation!), drafts = editing.drafts
         let field = "caption:" + photo.id, session = UUID().uuidString
         let next = CaptionEditor(photo: photo.name, text: before, isPrinted: form.caption?.printed == true, elsewhere: CaptionEditor.elsewhere(others)) { text in
+            let saved = drafts.onSave(EditedDraft(field: field, session: session), text: text)
             let problem = await editing.save(TypedCaption(photo: photo.id, text: text, before: before, sheet: sheet, page: place.page, layout: layout, box: place.box.text), for: observation)
-            if problem == nil { drafts.saved(EditedDraft(field: field, session: session), text: text) }
+            if problem == nil { saved() }
             return problem
         }
         if let draft = drafts.recoverable(field, current: before) {

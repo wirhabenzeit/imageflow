@@ -351,18 +351,22 @@ public final class BookEditing {
     private func make(_ request: AppAsksRequestEdit) async -> PageEditAnswer {
         // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
         guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
+        let saved: (@MainActor () -> Void)?
+        if let draft = request.draft, case .setParameter(_, let value)? = request.operations.first, let text = value.text {
+            saved = drafts.onSave(draft, text: text.text)
+        } else { saved = nil }
         let outcome = await queue.request(EditRequest(basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations), label: request.label, ifStale: rule))
         let answer = await answer(outcome)
-        // The text of a field comes as its one value.
-        if answer.outcome != "refused", let draft = request.draft, case .setParameter(_, let value)? = request.operations.first, let text = value.text { drafts.saved(draft, text: text.text) }
+        if answer.outcome != "refused" { saved?() }
         return answer
     }
     /// A caption typed on the page (`saveCaption` of src/page-protocol.ts).
     private func make(_ request: AppAsksSaveCaption) async -> PageEditAnswer {
         let caption = TypedCaption(photo: request.photo, text: request.caption, before: request.before, sheet: request.spread, page: request.page.flatMap(PageSide.init), layout: request.layout, box: request.box)
         do {
+            let saved = request.draft.map { drafts.onSave($0, text: request.caption) }
             let answer = await answer(try await save(caption, label: request.label, staysWithPhoto: false))
-            if answer.outcome != "refused", let draft = request.draft { drafts.saved(draft, text: request.caption) }
+            if answer.outcome != "refused" { saved?() }
             return answer
         } catch { return refuse(EditRefusal.closed, error.localizedDescription) }
     }
