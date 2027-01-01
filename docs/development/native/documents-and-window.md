@@ -110,6 +110,8 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](document-core.md#the-edit-queue), tells the pages and the windows what each change of the book changed, and is the document's Undo history. [Several windows](#several-windows-of-one-book) may observe it. |
 | `SwiftPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
+| `BookChecks` | One per document: [when the book is checked](#the-automatic-book-check), the check that runs, and what the last one said. |
+| `BookExports` | One per document: the export or proof that runs, from the preparation to the saved PDF, and how far it is. |
 | `BookSettingEdits` | One per window: the edits of the book's parameters and format, one after another, refused if [somebody else](#edits-from-the-native-controls) has changed the same setting. |
 | `StripAssets` | The [asset strip](pictures.md#the-asset-strip), from the book and the pictures. |
 | `LocalDrawings` | Has the sheets and layout tiles drawn, and decides which are drawn again: those that draw something else of the book, its pictures, its texts or its template than before. |
@@ -127,9 +129,9 @@ not after a parameter that names no source, nor after a crop.
   and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused or cannot be entered, that step stops and says why; ⌘S then
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
-- **An export, and a check that the user asks for,** is of the book with all that is typed for it, in every window of the book and in those of its texts (`BookDocument.settleForJob()`), and takes the book as it is then. A text that cannot be saved,
+- **An export, and a check that the user asks for,** is of the book with all that is typed for it, in every window of the book and in those of its texts (`BookEditing.prepareForJob()`), and takes the book as it is then. The document has its windows and texts enter what they hold (`settleWindows`); if something was typed in one of them meanwhile, that is done again, three times at most, and then the job says that the book is still being edited. A text that cannot be saved,
   or has another version outside, ends the job before it has begun: it names the text, whose window has the choice, and writes over neither version. That choice has to be made even when what was typed is taken back. Linked texts are read again
-  first, as the system tells of a file only a moment after it was written; one that is there and cannot be read ends the job too, while one that is away is the book’s own copy, as ever. An edit during an export stops it, with the reason. A check that nobody asked for enters nothing ([The automatic Book check](#the-automatic-book-check)).
+  first, as the system tells of a file only a moment after it was written; one that is there and cannot be taken, as it cannot be read, is too large or macOS denies it, ends the job too, while for one that is away the book’s own copy is used, as ever. An edit during an export stops it, with the reason. A check that nobody asked for enters nothing ([The automatic Book check](#the-automatic-book-check)).
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as there is no command for them: one step of Undo, saved with the
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
@@ -207,8 +209,8 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 
 ### The bars of the window
 
-The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookJobs`, `EditorBridge`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
-it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there.
+The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `EditorBridge`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
+it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
 
 A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`.
 
@@ -225,9 +227,11 @@ A document can have more than one window (`BookDocument.makeWindow`; no command 
 
 - **Observers.** Whoever shows the book observes `BookEditing` (`BookObserver`), and its drawings, pictures and sites, for as long as it keeps the `ObservationToken` (`Sources/OpenBook/Observers.swift`). A window that closes cancels
   its own; `BookEditing.end` is only for the end of the document. macOS restores the first window alone.
+- **The jobs are the book's.** One Book check and one report for all windows, and one export at a time. A window asks for them, and is told how they ended, by its `BookJobs`, which has the save panels, questions and alerts. Every window shows how far they are and can cancel the export. What is
+  selected, and which problems a panel lists and where it is in them, is each window's own.
 - **Before an edit** every window enters what is open in it, one after another. The first that keeps something stops the edit.
 - **Whose edit it is** (`BookEditing.origin`): a refusal is told in the window that asked, and only that one goes to the sheet that its edit or its Undo is about. A refusal that belongs to no window is told in all.
-- **Closing** one of several windows enters what is typed there. The book is saved, or asked about, with the last one.
+- **Closing** one of several windows enters what is typed there. The book is saved, or asked about, with the last one. A check goes on without the window it was asked in; an export ends with it, as nobody would answer its questions, unless the PDF is being saved already.
 
 ### The layout picker and the Inspector
 
@@ -255,12 +259,13 @@ closed the bar also has the settings of the box and Caption….
 
 ### The automatic Book check
 
-It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page, as the book is about to be another one. It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
-makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` reads the book, its sheets, pictures and linked files, the template and its types, and reads all of it again if something of it became another meanwhile, so that a report is of one state; it runs a check in a hidden page and is cancelled like
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page of every window, as the book is about to be another one (`BookObserver.work`). It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
+makes useless and which need not run; `BookChecks` carries that out, once for all windows of the book. `SwiftPages.check()` reads the book, its sheets, pictures and linked files, the template and its types, and reads all of it again if something of it became another meanwhile, so that a report is of one state; it runs a check in a hidden page and is cancelled like
 an export, which closes the page.
 
 - **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is
-  never answered from an earlier one.
+  never answered from an earlier one. If a check of this very book runs when the user asks, in whichever window, they get that one's report; if one of another state runs by hand, theirs comes after it.
+- **If the template's trust is taken back** the check that runs ends. One that the user asked for is made again, without the sites.
 - **The cover is checked too**, in a page of its own (`?view=cover-check`), and its findings are added to the report (`PageReport`). A cover that could not be drawn is an error on it; the spreads are checked all the same.
 - **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`SwiftPages`): the contents of the
   book's documents, the stamps of its other files, and how often what is outside the book was read again (pictures and previews, linked files, the sites the template
