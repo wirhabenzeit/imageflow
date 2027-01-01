@@ -2,6 +2,7 @@ import CryptoKit
 import ImageFlowBookCore
 import XCTest
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 @testable import ImageFlowLegacyImport
 
 /// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
@@ -92,7 +93,7 @@ class BookTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        for session in sessions.value { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        for session in sessions.value { try? await FirstAnswer<Void>.answer(within: .seconds(5)) { await session.abandon() } }
         (sessions.value, said.value) = ([], [:])
         // What refuses to go is `TestFolder`'s.
         for folder in [work, local] { if let folder { try? FileManager.default.removeItem(at: folder) } }

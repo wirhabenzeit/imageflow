@@ -1,5 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 
 /// What the session says is safe is, what it cannot save it says, and what another program writes is not lost.
 final class BookSafetyTests: BookTestCase {
@@ -198,7 +199,7 @@ final class BookSafetyTests: BookTestCase {
         clock.advance(0.3)
         // The streams end with the session.
         let rest = try XCTUnwrap(events)
-        let said = try await RulesCall<[BookEvent]>.answer(within: 20) { await rest.rest() }
+        let said = try await FirstAnswer<[BookEvent]>.answer(within: .seconds(20)) { await rest.rest() }
         XCTAssertEqual(said, [])
         try await until("it is gone") { watched == nil }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")

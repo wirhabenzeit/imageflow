@@ -4,6 +4,7 @@ import Foundation
 import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 
 /// `import_sources` and `rename_source` beside the user, and what they leave in the book's folder. What they answer otherwise is in Fixtures/sources.json.
@@ -57,7 +58,7 @@ final class SourceWritesTests: AgentToolsTestCase {
     func testACancelledImportLeavesNoCopies() async throws {
         let open = try await open(), agent = open.agent
         try put(open, ["inbox/a.md": "A"])
-        let asked = RulesCall<Void>(), cancelled = RulesCall<Void>()
+        let asked = FirstAnswer<Void>(), cancelled = FirstAnswer<Void>()
         open.window.say(.free) { number in
             guard number == 2 else { return }
             asked.end(.success(()))

@@ -4,6 +4,7 @@ import Foundation
 import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 
 final class AgentBookTests: AgentToolsTestCase {
@@ -110,7 +111,7 @@ final class AgentBookTests: AgentToolsTestCase {
         // While it is before the queue, and right before the commit.
         for question in [1, 2] {
             let open = try await openAnew(question), number = await open.session.current.number, agent = open.agent
-            let asked = RulesCall<Void>(), cancelled = RulesCall<Void>()
+            let asked = FirstAnswer<Void>(), cancelled = FirstAnswer<Void>()
             open.window.say(.free) { now in
                 guard now == question else { return }
                 asked.end(.success(()))

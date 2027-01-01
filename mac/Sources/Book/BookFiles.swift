@@ -407,6 +407,8 @@ public func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) asy
 
 /// The file presenter that stands for the open book in the app: its `NSDocument`. The system does not ask it to save, or
 /// tell it of a change, for what the store itself does.
+///
+/// `@unchecked`: an `NSFilePresenter` is none that Swift knows to be safe. It is only handed to `NSFileCoordinator`, which reads it on any thread.
 public struct BookPresenter: @unchecked Sendable {
     fileprivate weak var presenter: (any NSFilePresenter)?
     public init(_ presenter: any NSFilePresenter) { self.presenter = presenter }
@@ -421,6 +423,8 @@ struct Coordinated: Sendable {
 
     /// Who waits for other programs now. A book that closes does not: `end` gives up each wait, and any that comes later. What
     /// already runs is not touched.
+    ///
+    /// `@unchecked`: an `NSFileCoordinator` is for one thread, except for `cancel`, the only thing that is called of these.
     final class Waits: @unchecked Sendable {
         private let lock = NSLock()
         private var waiting: [ObjectIdentifier: NSFileCoordinator] = [:]

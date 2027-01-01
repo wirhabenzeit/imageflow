@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// How an open book stands, for whoever keeps up with it (`BookSession.updates`): the latest state, and what led to it since the one
 /// heard before.
@@ -42,7 +43,7 @@ public final class BookUpdates: AsyncSequence, AsyncIteratorProtocol, Sendable {
     public func makeAsyncIterator() -> BookUpdates { self }
 }
 
-final class UpdateReport: @unchecked Sendable {
+final class UpdateReport: Sendable {
     /// So many changes are kept for a listener that is behind; beyond that it only learns that it missed some.
     static let mostSteps = 20
     private struct Listener {
@@ -50,75 +51,78 @@ final class UpdateReport: @unchecked Sendable {
         var isBehind = true
         var waiting: (call: UUID, answer: CheckedContinuation<BookUpdate?, Never>)?
     }
-    private let lock = NSLock()
-    private var listeners: [UUID: Listener] = [:]
-    private var latest: (number: Int, snapshot: BookSnapshot, history: BookHistoryState)
-    private var ended = false
-
-    init(_ snapshot: BookSnapshot, _ history: BookHistoryState) { latest = (1, snapshot, history) }
-
-    var number: Int { lock.withLock { latest.number } }
-    var waiting: Int { lock.withLock { listeners.values.filter { $0.waiting != nil }.count } }
-
-    func join(_ id: UUID) { lock.withLock { listeners[id] = Listener(isBehind: !ended) } }
-    func leave(_ id: UUID) { lock.withLock { listeners[id] = nil } }
-
-    /// Nobody is answered while `lock` is held: a task that is being cancelled holds a lock of its own while `giveUp` waits for this one, and an answer
-    /// to that task waits for the task's.
     private typealias Answer = (to: CheckedContinuation<BookUpdate?, Never>, update: BookUpdate?)
-    private func answering(_ body: () -> [Answer]) {
-        for answer in lock.withLock(body) { answer.to.resume(returning: answer.update) }
+    private struct State {
+        var listeners: [UUID: Listener] = [:]
+        var latest: (number: Int, snapshot: BookSnapshot, history: BookHistoryState)
+        var ended = false
+
+        /// Sends the listener that waits away with nil.
+        mutating func end(_ id: UUID) -> [Answer] {
+            guard let waiting = listeners[id]?.waiting else { return [] }
+            listeners[id]?.waiting = nil
+            return [(waiting.answer, nil)]
+        }
+        mutating func take(_ id: UUID) -> BookUpdate {
+            let steps = listeners[id]?.steps
+            listeners[id]?.steps = []
+            listeners[id]?.isBehind = false
+            return BookUpdate(number: latest.number, snapshot: latest.snapshot, history: latest.history, steps: steps)
+        }
+    }
+    private let state: Mutex<State>
+
+    init(_ snapshot: BookSnapshot, _ history: BookHistoryState) { state = Mutex(State(latest: (1, snapshot, history))) }
+
+    var number: Int { state.withLock { $0.latest.number } }
+    var waiting: Int { state.withLock { $0.listeners.values.filter { $0.waiting != nil }.count } }
+
+    func join(_ id: UUID) { state.withLock { $0.listeners[id] = Listener(isBehind: !$0.ended) } }
+    func leave(_ id: UUID) { state.withLock { $0.listeners[id] = nil } }
+
+    /// Nobody is answered while the state is locked: a task that is being cancelled holds a lock of its own while `giveUp` waits for this one, and an answer
+    /// to that task waits for the task's.
+    private func answering(_ body: (inout State) -> [Answer]) {
+        for answer in state.withLock({ body(&$0) }) { answer.to.resume(returning: answer.update) }
     }
 
     func wait(_ id: UUID, _ call: UUID, _ answer: CheckedContinuation<BookUpdate?, Never>) {
-        answering {
-            var answers = end(id)
+        answering { state in
+            var answers = state.end(id)
             // Whoever is cancelled later comes to `giveUp` after this.
-            if Task.isCancelled || listeners[id] == nil { answers.append((answer, nil)) } else if listeners[id]?.isBehind == true { answers.append((answer, take(id))) } else if ended {
+            if Task.isCancelled || state.listeners[id] == nil { answers.append((answer, nil)) } else if state.listeners[id]?.isBehind == true { answers.append((answer, state.take(id))) } else if state.ended {
                 answers.append((answer, nil))
-            } else { listeners[id]?.waiting = (call, answer) }
+            } else { state.listeners[id]?.waiting = (call, answer) }
             return answers
         }
     }
-    func giveUp(_ id: UUID, _ call: UUID) { answering { listeners[id]?.waiting?.call == call ? end(id) : [] } }
-    /// Sends the listener that waits away with nil.
-    private func end(_ id: UUID) -> [Answer] {
-        guard let waiting = listeners[id]?.waiting else { return [] }
-        listeners[id]?.waiting = nil
-        return [(waiting.answer, nil)]
-    }
-    private func take(_ id: UUID) -> BookUpdate {
-        let steps = listeners[id]?.steps
-        listeners[id]?.steps = []
-        listeners[id]?.isBehind = false
-        return BookUpdate(number: latest.number, snapshot: latest.snapshot, history: latest.history, steps: steps)
-    }
+    func giveUp(_ id: UUID, _ call: UUID) { answering { $0.listeners[id]?.waiting?.call == call ? $0.end(id) : [] } }
 
     /// `step` is nil when only the history changed.
     func tell(_ snapshot: BookSnapshot, _ history: BookHistoryState, _ step: BookUpdate.Step?) {
-        answering {
-            latest = (latest.number + 1, snapshot, history)
+        answering { state in
+            state.latest = (state.latest.number + 1, snapshot, history)
             var answers: [Answer] = []
-            for id in Array(listeners.keys) {
+            for id in Array(state.listeners.keys) {
                 if let step {
-                    listeners[id]?.steps?.append(step)
-                    if listeners[id]?.steps?.count ?? 0 > Self.mostSteps { listeners[id]?.steps = nil }
+                    state.listeners[id]?.steps?.append(step)
+                    if state.listeners[id]?.steps?.count ?? 0 > Self.mostSteps { state.listeners[id]?.steps = nil }
                 }
-                listeners[id]?.isBehind = true
-                guard let waiting = listeners[id]?.waiting else { continue }
-                listeners[id]?.waiting = nil
-                answers.append((waiting.answer, take(id)))
+                state.listeners[id]?.isBehind = true
+                guard let waiting = state.listeners[id]?.waiting else { continue }
+                state.listeners[id]?.waiting = nil
+                answers.append((waiting.answer, state.take(id)))
             }
             return answers
         }
     }
     /// The same state at another place, which is no change of the book.
-    func moved(_ snapshot: BookSnapshot) { lock.withLock { latest.snapshot = snapshot } }
+    func moved(_ snapshot: BookSnapshot) { state.withLock { $0.latest.snapshot = snapshot } }
 
     func end() {
-        answering {
-            ended = true
-            return Array(listeners.keys).flatMap { end($0) }
+        answering { state in
+            state.ended = true
+            return Array(state.listeners.keys).flatMap { state.end($0) }
         }
     }
 }

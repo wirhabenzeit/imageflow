@@ -1,5 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 
 /// What a save that was cut off left aside, sessions that nobody holds, and what the app needs of the store to close and to quit.
 final class BookRecoveryTests: BookTestCase {
@@ -311,7 +312,7 @@ final class BookRecoveryTests: BookTestCase {
         let quitting = Task { await BookSession.abandonAll(within: 9) }
         try await two.clock.sleeper(for: 9)
         two.clock.advance(9)
-        try await RulesCall<Void>.answer(within: 60) { await quitting.value }
+        try await FirstAnswer<Void>.answer(within: .seconds(60)) { await quitting.value }
         XCTAssertEqual(BookSession.live.count, 1, "its save still runs")
         gate.release()
         try await until("the save has ended") { BookSession.live.isEmpty }

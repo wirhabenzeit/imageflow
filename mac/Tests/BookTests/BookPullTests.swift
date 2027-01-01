@@ -1,6 +1,7 @@
 import XCTest
 import ImageFlowBookCore
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 
 /// A version as `SyncedSnapshot` has it, without the document core: its manifests are bytes, and its state revision counts all of it.
 struct TestVersion: SyncedBook {
@@ -99,7 +100,7 @@ class BookPullCase: BookTestCase {
     var stillClock: BookSaving { ManualClock().timed(.onRequest) }
 
     func take(_ session: BookSession, _ version: StagedVersion) async throws -> SyncTaken {
-        try await RulesCall<SyncTaken>.answer(within: 60) { try await session.takeIn(version) }
+        try await FirstAnswer<SyncTaken>.answer(within: .seconds(60)) { try await session.takeIn(version) }
     }
 
     func syncRecord(_ locations: BookLocations? = nil) throws -> [String: Any]? {

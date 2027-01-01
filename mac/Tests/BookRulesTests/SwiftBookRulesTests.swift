@@ -3,6 +3,7 @@ import Foundation
 @testable import ImageFlowBook
 import ImageFlowBookCore
 @testable import ImageFlowBookRules
+import ImageFlowConcurrency
 
 /// The document core as the rules of a book on disk: an edit, Undo and Redo, and what the store asks the rules for.
 final class SwiftBookRulesTests: XCTestCase {
@@ -127,7 +128,7 @@ final class SwiftBookRulesTests: XCTestCase {
     /// New spreads are named in the reply, for the page to select. They and another format go back and come again.
     /// The caller gives up while the rules are in the middle of a batch: they stop before the next operation, nothing of the batch is in the book, and whoever comes next has them.
     func testAnEditThatIsGivenUpEndsBetweenItsOperationsAndLeavesNothing() async throws {
-        let begun = RulesCall<Void>(), goOn = DispatchSemaphore(value: 0), drawn = Counter()
+        let begun = FirstAnswer<Void>(), goOn = DispatchSemaphore(value: 0), drawn = Counter()
         // Each new spread draws an id. The first is held there, and with it the actor.
         let rules = SwiftBookRules(template: try writeBook(), random: RandomBytes { count in
             if drawn.next() == 1 {

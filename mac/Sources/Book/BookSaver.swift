@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A document's bytes on disk before and after a save; nil where there is no file. Equal when the save only relies on it:
 /// if another program changes that file before an interrupted save is finished, it is not finished.
@@ -65,12 +66,11 @@ package struct BookSaver: Sendable {
         (self.folder, self.state, self.way, self.probe, self.found) = (folder, state, way, probe, found)
     }
 
-    package final class Found: @unchecked Sendable {
-        private let lock = NSLock()
-        private var notices: [BookNotice] = []
+    package final class Found: Sendable {
+        private let notices = Mutex<[BookNotice]>([])
         package init() {}
-        package var all: [BookNotice] { lock.withLock { notices } }
-        func add(_ notice: BookNotice) { lock.withLock { notices.append(notice) } }
+        package var all: [BookNotice] { notices.withLock { $0 } }
+        func add(_ notice: BookNotice) { notices.withLock { $0.append(notice) } }
     }
 
     private func at(_ name: String) -> String { folder + "/" + name }
@@ -475,14 +475,13 @@ package struct BookSaver: Sendable {
 
     /// Those of which not even a note could be written, and names under which something may still arrive, for as long as this process runs.
     /// Staging names are never the same, and none is forgotten: nobody knows when the other program writes.
-    private final class Unnoted: @unchecked Sendable {
-        private let lock = NSLock()
-        private var doubts: [String: Doubt] = [:]
+    private final class Unnoted: Sendable {
+        private let doubts = Mutex<[String: Doubt]>([:])
         subscript(_ slot: String) -> Doubt? {
-            get { lock.withLock { doubts[slot] } }
-            set { lock.withLock { doubts[slot] = newValue } }
+            get { doubts.withLock { $0[slot] } }
+            set { doubts.withLock { $0[slot] = newValue } }
         }
-        func forget() { lock.withLock { doubts = [:] } }
+        func forget() { doubts.withLock { $0 = [:] } }
     }
     private static let unnoted = Unnoted()
 
@@ -789,7 +788,7 @@ package struct BookSaver: Sendable {
 }
 
 /// A file that is kept open, so that it can still be read when it has lost its name.
-final class HeldFile: @unchecked Sendable {
+final class HeldFile: Sendable {
     private let file: Int32
     private let path: String
 

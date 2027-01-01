@@ -3,11 +3,12 @@ import Foundation
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
 @testable import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowEditing
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
 func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable () async -> Value) async throws -> Value {
-    do { return try await RulesCall<Value>.answer(within: 30) { await work() } } catch {
+    do { return try await FirstAnswer<Value>.answer(within: .seconds(30)) { await work() } } catch {
         XCTFail("\(what) did not end", file: file, line: line)
         throw error
     }
@@ -23,7 +24,7 @@ class EditingTestCase: XCTestCase {
     }
     /// One that a failed test left open is ended after it.
     override func tearDown() async throws {
-        for session in sessions { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        for session in sessions { try? await FirstAnswer<Void>.answer(within: .seconds(5)) { await session.abandon() } }
         sessions = []
         try FileManager.default.removeItem(at: work)
     }
@@ -168,20 +169,20 @@ struct TestRules: BookRules {
 
 /// Holds each edit until the test lets it go. Whatever waits here for ever, because the test or the queue is wrong, fails after a while and goes on.
 actor Gate {
-    private var begun: [String] = [], held: [RulesCall<Void>] = [], waiting: [RulesCall<Void>] = []
+    private var begun: [String] = [], held: [FirstAnswer<Void>] = [], waiting: [FirstAnswer<Void>] = []
 
     func pass(_ name: String) async {
         begun.append(name)
         for waiter in waiting { waiter.end(.success(())) }
         waiting = []
-        let call = RulesCall<Void>()
+        let call = FirstAnswer<Void>()
         held.append(call)
         await wait(call, "nobody let \(name) go")
     }
     /// The edits that have begun, once there are `count`.
     func begun(_ count: Int) async -> [String] {
         while begun.count < count || held.isEmpty {
-            let call = RulesCall<Void>()
+            let call = FirstAnswer<Void>()
             waiting.append(call)
             guard await wait(call, "\(begun.count) edits began, not \(count)") else { break }
         }
@@ -192,7 +193,7 @@ actor Gate {
         held.removeFirst().end(.success(()))
     }
     @discardableResult
-    private func wait(_ call: RulesCall<Void>, _ what: @autoclosure () -> String) async -> Bool {
+    private func wait(_ call: FirstAnswer<Void>, _ what: @autoclosure () -> String) async -> Bool {
         let limit = DispatchWorkItem { call.end(.failure(NoAnswer())) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: limit)
         defer { limit.cancel() }

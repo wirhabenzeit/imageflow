@@ -5,13 +5,14 @@ import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
 @testable import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowTemplateCompiler
 @testable import ImageFlowPictures
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
 func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable () async -> Value) async throws -> Value {
-    do { return try await RulesCall<Value>.answer(within: 30) { await work() } } catch {
+    do { return try await FirstAnswer<Value>.answer(within: .seconds(30)) { await work() } } catch {
         XCTFail("\(what) did not end", file: file, line: line)
         throw error
     }
@@ -96,7 +97,7 @@ class AgentToolsTestCase: XCTestCase {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     }
     override func tearDown() async throws {
-        for session in sessions { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        for session in sessions { try? await FirstAnswer<Void>.answer(within: .seconds(5)) { await session.abandon() } }
         try FileManager.default.removeItem(at: work)
     }
 

@@ -3,7 +3,7 @@ import os
 
 /// The open book folder itself, whatever its path becomes: a rename or a move on the same volume keeps the inode, and
 /// the system says where it is now.
-final class FolderHandle: @unchecked Sendable {
+final class FolderHandle: Sendable {
     private let file: OSAllocatedUnfairLock<Int32>
     private let device: dev_t
     private let inode: UInt64
@@ -71,7 +71,7 @@ package struct StateFolder: Sendable, Equatable {
 }
 
 /// A lock the kernel holds and drops when the process ends, however it ends, so there is no stale lock to judge.
-package final class FileLock: @unchecked Sendable {
+package final class FileLock: Sendable {
     private let file: Int32
 
     /// `patience` is how long to wait for another holder.

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
+import ImageFlowConcurrency
 
 final class TurnsTests: BookTestCase {
     /// Asks for a turn, and says in `had` that it got it. The next asks only when this one is in the line.
@@ -84,7 +85,7 @@ final class TurnsTests: BookTestCase {
     /// Wherever the cancelling meets the waiting, the turn is not lost.
     func testCancellingAtAnyMomentLosesNoTurn() async throws {
         let turns = Turns(), inside = Box(0)
-        try await RulesCall<Void>.answer(within: 60) {
+        try await FirstAnswer<Void>.answer(within: .seconds(60)) {
             await withTaskGroup(of: Void.self) { group in
                 for n in 0..<500 {
                     group.addTask {

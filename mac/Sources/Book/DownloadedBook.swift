@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A version of a book that this Mac does not have, downloaded and checked, to become a book in a new folder.
 public struct DownloadedBook: Sendable {
@@ -167,16 +168,12 @@ extension BookSession {
     /// Puts a downloaded original into `photos/`. `staged` is on any volume and stays. Where a file is already it stays, unless its digest is `old`: an older version of
     /// the photo, which whoever calls this knows to be elsewhere, too. It is no edit and has no undo. A save waits for the copy, which takes no time on the same APFS volume.
     public func place(original staged: URL, digest: String, at path: String, replacing old: String? = nil) async throws -> PlacedOriginal {
-        let answer = Answer()
+        let answer = Mutex(PlacedOriginal.keptOther)
         try await replaceResources { folder in
             let placed = try PlacedOriginal.put(staged.path, digest, at: path, replacing: old, in: folder.path)
-            answer.lock.withLock { answer.placed = placed }
+            answer.withLock { $0 = placed }
         }
-        return answer.lock.withLock { answer.placed }
-    }
-    private final class Answer: @unchecked Sendable {
-        let lock = NSLock()
-        var placed = PlacedOriginal.keptOther
+        return answer.withLock { $0 }
     }
     /// Where originals wait that were downloaded and are not at their place yet, each under its digest; made if it is not there. It outlives the app.
     public func originalsFolder() async throws -> URL {
