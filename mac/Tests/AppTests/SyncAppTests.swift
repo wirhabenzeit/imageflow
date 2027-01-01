@@ -147,8 +147,7 @@ final class SyncAppTests: AppTestCase {
     func testWhatArrivesWhileTheUserIsTypingWaitsAndIsJoined() async throws {
         let (document, laptop) = try await pair(), folder = document.fileURL!, window = try XCTUnwrap(document.book?.bookWindow), sync = try XCTUnwrap(document.sync)
         let old = try XCTUnwrap(headings(folder)["coast"]), field = NSTextField(string: ""), book = try XCTUnwrap(document.book)
-        // A changed book is checked after some seconds, which first enters what a field has.
-        try await wait(for: "the book is checked", within: 60) { book.jobs.report != nil && !book.jobs.checking && !book.isDrawing }
+        try await wait(for: "the book is drawn", within: 60) { !book.isDrawing }
         window.contentView?.addSubview(field)
         window.makeFirstResponder(field)
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -163,7 +162,6 @@ final class SyncAppTests: AppTestCase {
         // Then the version has to be joined once more, with this.
         try await edit(document, "title", "Changed in the studio", saves: false)
         sync.syncNow()
-        // Less than until the next Book check.
         try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(sync.isHoldingBack)
         XCTAssertEqual(try headings(folder)["coast"], old, "Nothing is put in place under the user’s hands")

@@ -133,6 +133,8 @@ public final class OpenBookPictures: Sendable {
 
     /// The linked texts and parameter files, by key.
     public func linked() async -> [String: LinkedDocument] { await files.linked() }
+    /// Returns when they are known as they are now. Otherwise a file that was just written is known when the system has told of it.
+    public func readLinked() async { await files.readLinked() }
 
     /// Every picture, or of those asked for the ones the book still has.
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] {

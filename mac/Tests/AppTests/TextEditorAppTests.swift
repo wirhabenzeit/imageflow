@@ -1,6 +1,8 @@
 #if canImport(ImageFlow)
 import AppKit
 @testable import ImageFlow
+import ImageFlowBook
+import PDFKit
 import XCTest
 
 /// A text of a book in its own window (mac/checks/text-editor.mjs).
@@ -73,6 +75,121 @@ final class TextEditorAppTests: AppTestCase {
         try await close(document)
         XCTAssertEqual(next.window?.isVisible, false, "It goes with the book")
         XCTAssertEqual(try onDisk(file), "One.\nTwo. Three.")
+    }
+
+    // MARK: Exports and the Book check
+
+    /// The text of the notebook, which two pages show, in its window. What is typed there is not saved by itself.
+    private func openNotebook(linkedTo original: URL? = nil) async throws -> (document: BookDocument, book: BookWindowController, editor: TextEditorWindow, file: URL) {
+        let folder = try starterBook(), (document, book) = try await open(folder)
+        var file = folder.appendingPathComponent("texts/notebook.md")
+        if let original {
+            try FileManager.default.copyItem(at: file, to: original)
+            file = original
+            _ = try await document.editing.locate("markdown:notebook", at: original.path)
+        }
+        try await wait(for: "the first check", within: 90) { book.jobs.report != nil && !book.jobs.checking && !book.isDrawing && book.jobs.canExport(cover: false) }
+        book.textEditors.saveDelay = .seconds(600)
+        book.textEditors.edit("notebook")
+        if original != nil {
+            try await wait(for: "the question about the original") { book.bookWindow.attachedSheet != nil }
+            try book.bookWindow.endSheet(XCTUnwrap(book.bookWindow.attachedSheet), returnCode: .alertFirstButtonReturn)
+        }
+        try await wait(for: "the window of the text") { book.textEditors.windows["notebook"] != nil }
+        return (document, book, try XCTUnwrap(book.textEditors.windows["notebook"]), file)
+    }
+    /// Types a word where the pages show it.
+    private func typeInNotebook(_ word: String, _ editor: TextEditorWindow) throws {
+        let view = editor.textView, place = (view.string as NSString).range(of: "The red boathouses")
+        XCTAssertNotEqual(place.location, NSNotFound)
+        view.insertText(word + ". ", replacementRange: NSRange(location: place.location, length: 0))
+        view.endUndoStep()
+        XCTAssertEqual(editor.model.status, .edited)
+    }
+    private enum Job: String, CaseIterable { case print, proof }
+    /// The words of the PDF, or nil if none was saved.
+    private func export(_ job: Job, _ book: BookWindowController) async throws -> String? {
+        let place = folder.appendingPathComponent(job.rawValue + "-" + UUID().uuidString + ".pdf")
+        switch job {
+        case .print: book.jobs.export(to: place)
+        case .proof: book.jobs.exportProof(to: place)
+        }
+        try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting && !book.jobs.lastOutcome.isEmpty }
+        XCTAssertEqual(book.jobs.lastOutcome.hasPrefix("saved:"), FileManager.default.fileExists(atPath: place.path), book.jobs.lastOutcome)
+        return PDFDocument(url: place)?.string
+    }
+    private func check(_ book: BookWindowController) async throws {
+        try menus(book.bookWindow).choose("Book", "Check Book")
+        try await wait(for: "the end of the check", within: 90) { !book.jobs.checking }
+    }
+
+    func testAnExportAndACheckHaveWhatIsStillTypedInATextWindow() async throws {
+        let (document, book, editor, file) = try await openNotebook()
+        for (job, word) in zip(Job.allCases, ["Zanzibar", "Timbuktu"]) {
+            try typeInNotebook(word, editor)
+            let words = try await export(job, book)
+            XCTAssertEqual(words?.contains(word), true, "\(job): \(book.jobs.lastOutcome)")
+            XCTAssertEqual(editor.model.status, .saved)
+        }
+        try typeInNotebook("Samarkand", editor)
+        try await check(book)
+        XCTAssertEqual(editor.model.status, .saved)
+        XCTAssertEqual(book.jobs.report?.state, "ready")
+        try await save(document)
+        XCTAssertTrue(try onDisk(file).contains("Zanzibar. Timbuktu. Samarkand. The red"))
+    }
+
+    func testAJobNamesATextWithAnotherVersionOutsideAndTouchesNeither() async throws {
+        let (_, book, editor, file) = try await openNotebook(), report = book.jobs.report, theirs = try onDisk(file).replacingOccurrences(of: "The red boathouses", with: "Theirs. The red boathouses")
+        try typeInNotebook("Zanzibar", editor)
+        let mine = editor.textView.string
+        try Data(theirs.utf8).write(to: file)
+        try await wait(for: "the other version") { editor.model.status == .conflict }
+        for job in Job.allCases {
+            let words = try await export(job, book)
+            XCTAssertNil(words)
+            XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:“notebook.md” is not saved."), book.jobs.lastOutcome)
+        }
+        try await check(book)
+        XCTAssertTrue(book.statusText.contains("“notebook.md” is not saved."), book.statusText)
+        XCTAssertEqual(book.jobs.report, report, "No new one")
+        XCTAssertEqual([try onDisk(file), editor.textView.string, editor.model.status.rawValue], [theirs, mine, "Changed outside ImageFlow"])
+
+        await editor.model.resolve(keepingTyped: true, seen: theirs)
+        let words = try await export(.print, book)
+        XCTAssertEqual(words?.contains("Zanzibar"), true, book.jobs.lastOutcome)
+        XCTAssertEqual(words?.contains("Theirs"), false)
+    }
+
+    /// The pages read a linked text again only when the system tells of it, which is later than an export asks.
+    func testAnExportHasALinkedTextAsItWasJustSavedAndNamesOneThatCannotBe() async throws {
+        let original = folder.appendingPathComponent("Vault note.md"), (_, book, editor, _) = try await openNotebook(linkedTo: original)
+        for (job, word) in zip(Job.allCases, ["Zanzibar", "Timbuktu"]) {
+            try typeInNotebook(word, editor)
+            let words = try await export(job, book)
+            XCTAssertEqual(words?.contains(word), true, "\(job): \(book.jobs.lastOutcome)")
+        }
+        let before = try onDisk(original)
+        try typeInNotebook("Samarkand", editor)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: original.path)
+        let none = try await export(.print, book)
+        XCTAssertNil(none)
+        XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:“Vault note.md” is not saved."), book.jobs.lastOutcome)
+        XCTAssertEqual(editor.model.status, .failed)
+        XCTAssertTrue(editor.textView.string.contains("Samarkand"))
+        XCTAssertEqual(try onDisk(original), before)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: original.path)
+        let words = try await export(.print, book)
+        XCTAssertEqual(words?.contains("Samarkand"), true, book.jobs.lastOutcome)
+
+        // Written by another program while the book is drawn, it is not in the PDF, and none is saved.
+        let place = folder.appendingPathComponent("late.pdf")
+        book.jobs.export(to: place)
+        try await wait(for: "the pages are drawn", within: 60) { book.jobs.progress?.text == "Rendering spreads…" }
+        try Data((onDisk(original) + "\nA last line.\n").utf8).write(to: original)
+        try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting }
+        XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:The book changed during export."), book.jobs.lastOutcome)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path))
     }
 }
 #endif

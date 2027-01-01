@@ -219,8 +219,6 @@ final class AgentsAppTests: AgentsTestCase {
         let (document, book) = try await connected()
         try await go(book, to: "notebook")
         func entered() throws -> String? { try (((spread(document, "notebook")["pages"] as? [String: Any])?["left"] as? [String: Any])?["params"] as? [String: Any])?["heading"] as? String }
-        // A changed book is checked after some seconds, which first enters what a field has.
-        try await wait(for: "the book is checked", within: 60) { book.jobs.report != nil && !book.jobs.checking }
         XCTAssertTrue(book.inspector.sections.parameters.beginTyping(key: "heading", text: " typed"))
         XCTAssertNotNil(book.inspector.uncommittedNotice)
         let refused = try await apply([heading("coast", "Not now")])
@@ -276,9 +274,6 @@ final class AgentsAppTests: AgentsTestCase {
         let opened = try await evaluate(book, "window.__imageflowSheetTest.openEditor({ element: 'dial' }).then(one => String(one.opened))")
         XCTAssertTrue(opened.contains("true"), opened)
         try await wait(for: "the editor is open") { try await editing().contains("element editor") && book.pageEditing != nil }
-        let unasked = await book.settleForJob(isAskedFor: false), stays = try await editing()
-        XCTAssertNil(unasked)
-        XCTAssertTrue(stays.contains("element editor"), "The check of a changed book closes no editor")
         func click() async throws {
             try await self.click(book, 0.5, 0.5)
         }

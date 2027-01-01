@@ -206,7 +206,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         defer { exportTask = nil }
         do {
             await host.holdSyncBack()
-            if let problem = await host.settleForJob(isAskedFor: true) { return finish(.failed(problem)) }
+            try await (host.document as? BookDocument)?.settleForJob()
             let (copy, draw, saved) = try await prepared()
             defer { copy.end() }
             let (pdf, found) = try await draw()
@@ -331,7 +331,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     }
     private var isLookDue = false
 
-    /// A check first ends what is being typed. One that nobody asked for waits until the user is done, and ends nothing in the page.
+    /// While the user edits in the page, no check is made that nobody asked for: the book is about to be another one.
     private var isHeldBack: Bool { host.isEditingInPage }
 
     /// The check the user asks for.
@@ -349,25 +349,36 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     }
 
     private func check(_ run: CheckRun) async {
+        if run.byHand {
+            // What is still being typed is to be checked too, and is in the book then. A check that nobody asked for is of the book as it is: it takes no field the keys away, enters
+            // nothing and ends nothing. What is entered after it makes the next one due.
+            do { try await (host.document as? BookDocument)?.settleForJob() } catch {
+                notChecked(error.localizedDescription)
+                return checkEnded(run, nil)
+            }
+            guard checks.isRunning(run) else { return }
+        }
+        // Of this book, whatever is edited meanwhile.
+        let book = await editing.session.current.snapshot
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let report = await editing.drawings.templateReport() { return checkEnded(run, BookReport(report)) }
         guard checks.isRunning(run) else { return }
         // The user has begun to edit since.
         if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
-        // An edit of the page that comes after this makes the next check due.
-        if await host.settleForJob(isAskedFor: run.byHand) != nil { return checkEnded(run, nil) }
-        // What was still being typed is in the book now.
-        if checks.isKnown(run, await checkedState()) { return }
-        guard checks.isRunning(run) else { return }
         let hasCover = info?.hasCover == true
         let task = Task { () -> BookReport? in
             let types = await editing.drawings.templateTypes()
             guard !Task.isCancelled else { return nil }
-            return await editing.pages.check(types: types, cover: hasCover)
+            return await editing.pages.check(of: book, types: types, cover: hasCover)
         }
         checkRequest = (run, { task.cancel() })
         checkEnded(run, await task.value)
+    }
+    /// The report of the last check stays.
+    private func notChecked(_ why: String) {
+        host.report("The book was not checked: " + why)
+        if !Self.automated { host.alertSheet("The book was not checked", detail: why) }
     }
     private func checkedState() async -> String? { await editing.drawings.checkedState() }
 

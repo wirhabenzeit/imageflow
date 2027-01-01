@@ -34,7 +34,7 @@ extension BookDocument {
 
     /// `settle`, with what is typed in the windows of texts. Throws if one of them is not saved.
     private func settleWithTexts() async throws -> Bool {
-        for book in books { try await book.textEditors.settle(nil, holds: false) }
+        try await settleTexts()
         return await settle()
     }
 

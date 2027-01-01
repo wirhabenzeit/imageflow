@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
@@ -72,9 +73,9 @@ extension SwiftPages {
     }
 
     /// Draws the whole book as it is now, with its `cover` if it has one, and says what the pages found, after `types`. Nil when it was cancelled.
-    public func check(types: [CheckFinding], cover: Bool) async -> BookReport? {
+    public func check(of snapshot: BookSnapshot, types: [CheckFinding], cover: Bool) async -> BookReport? {
         do {
-            let (book, end) = try await forCheck()
+            let (book, end) = try await forCheck(snapshot)
             defer { end() }
             // The cover is a page of its own, as in an export.
             let outside = cover ? try await coverStatus(book) : nil

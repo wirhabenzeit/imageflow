@@ -117,8 +117,7 @@ extension BookWindowController {
 
     /// Before the book is saved, closed or printed: enters what is being typed, in the window's own fields and in the page, and waits until the
     /// book has it. Otherwise says why not, which the user has been told.
-    /// `endsPage`: whether what is open in the page is to end, too.
-    func settle(endsPage: Bool = true) async -> String? {
+    func settle() async -> String? {
         let refused = editing.refusals.count
         // Otherwise the fields take no edit: what is typed there stays.
         if acceptsEdits {
@@ -134,7 +133,7 @@ extension BookWindowController {
         }
         await editing.whenDone()
         guard editing.refusals.count == refused else { return editing.refusals.words }
-        return endsPage ? await settlePage(always: true) : nil
+        return await settlePage(always: true)
     }
 
     /// Ends what the page has open and saves what was typed there. If the page keeps it, says why, which the user has been told.
@@ -507,10 +506,6 @@ extension BookWindowController {
             inspector.showBook()
         }
     }
-
-    /// Enters what is being typed, as an export and the Book check need. Otherwise says why not, which the user has been told.
-    /// A job that nobody asked for leaves the page alone: the user may have opened an editor there a moment ago, which would close under their hands.
-    func settleForJob(isAskedFor: Bool = true) async -> String? { await settle(endsPage: isAskedFor) }
 }
 
 private extension SpreadDirection {

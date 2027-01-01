@@ -102,6 +102,10 @@ actor BookFileSources {
         wasAsked = true
         return documents
     }
+    /// Looks at them now, if the book has any.
+    func readLinked() async {
+        if sources.values.contains(where: { $0.kind != .photo }) { await look(tell: true) }
+    }
     /// Those of these, by key with their path, that were looked for at just that place and cannot be read. What a sync has just brought is looked for within a moment, which is waited
     /// for; one that was not looked for by then is not among them.
     func unreadable(_ linked: [String: String], within limit: Duration = .seconds(1)) async -> Set<String> {

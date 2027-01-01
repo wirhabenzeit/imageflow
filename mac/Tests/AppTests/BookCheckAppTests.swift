@@ -65,4 +65,73 @@ final class BookCheckAppTests: AppTestCase {
         XCTAssertFalse(panel.isVisible, "It goes with the book")
     }
 }
+
+/// What is being typed while the book is checked: a check by itself leaves it alone, and one that the user asks for has it.
+@MainActor
+final class CheckWhileTypingAppTests: DrawnBookTestCase {
+    override class var sheets: Set<String>? { ["title", "coast", "notebook", "weather"] }
+
+    /// A book that has been checked, and is about to be again as it has another title. Its notebook is in the Inspector.
+    private func changed() async throws -> (document: BookDocument, book: BookWindowController) {
+        let (document, book) = try await open(starterBook())
+        try await drawn(book)
+        try await select("notebook", in: book)
+        try await wait(for: "the first check", within: 90) { book.jobs.report != nil && !book.jobs.checking }
+        let isEdited = await book.editing.retitle("Another title")
+        XCTAssertTrue(isEdited)
+        return (document, book)
+    }
+    private func number(_ document: BookDocument) async -> Int { await document.session.current.number }
+    private func checkedByItself(_ book: BookWindowController) async throws {
+        try await wait(for: "a check by itself", within: 60) { book.jobs.checking }
+        try await wait(for: "its end", within: 90) { !book.jobs.checking }
+        XCTAssertEqual(book.jobs.report?.state, "ready")
+    }
+    /// The heading of the notebook as the book has it.
+    private func heading(_ document: BookDocument) async throws -> String? {
+        let contents = await document.session.current.snapshot.project, project = try XCTUnwrap(JSONSerialization.jsonObject(with: contents) as? [String: Any])
+        let notebook = (project["spreads"] as? [[String: Any]])?.first { $0["id"] as? String == "notebook" }
+        return ((((notebook?["pages"] as? [String: Any])?["left"] as? [String: Any])?["params"] as? [String: Any])?["heading"]) as? String
+    }
+
+    func testACheckByItselfLeavesAFieldOfTheInspectorAndOneThatIsAskedForEntersIt() async throws {
+        let (document, book) = try await changed(), form = book.inspector.sections.parameters, before = await number(document)
+        XCTAssertTrue(form.beginTyping(key: "heading", text: " typed"))
+        let typed = try XCTUnwrap(book.inspector.uncommittedParameter?.value)
+        try await wait(for: "the field has the keys") { book.bookWindow.firstResponder is NSTextView }
+        let focus = book.bookWindow.firstResponder
+        try await checkedByItself(book)
+        XCTAssertEqual(book.inspector.uncommittedParameter?.value, typed)
+        XCTAssertTrue(book.bookWindow.firstResponder === focus)
+        let after = await number(document)
+        XCTAssertEqual(after, before, "Nothing was entered")
+
+        // Entered by the user, it is an edit like any other, and checked.
+        book.inspector.commitPending()
+        try await wait(for: "it is in the book") { try await self.heading(document) == "From the notebook typed" }
+        try await checkedByItself(book)
+
+        XCTAssertTrue(form.beginTyping(key: "heading", text: " again"))
+        try menus(book.bookWindow).choose("Book", "Check Book")
+        try await wait(for: "the check has it", within: 90) { try await self.heading(document) == "From the notebook typed again" && !book.jobs.checking }
+        XCTAssertNil(book.inspector.uncommittedNotice)
+    }
+
+    /// As the search of the assets is: nothing of it goes into the book, and a word may be half composed in it.
+    func testACheckByItselfLeavesAFieldThatIsNoneOfTheBooks() async throws {
+        let (document, book) = try await changed(), window = book.bookWindow, field = NSTextField(string: ""), before = await number(document)
+        window.contentView?.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.insertText("boats ", replacementRange: editor.selectedRange())
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        let selection = editor.selectedRange()
+        try await checkedByItself(book)
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual([editor.string, NSStringFromRange(editor.selectedRange()), NSStringFromRange(editor.markedRange())], ["boats ni", NSStringFromRange(selection), "{6, 2}"])
+        let after = await number(document)
+        XCTAssertEqual(after, before)
+    }
+}
 #endif

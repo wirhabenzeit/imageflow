@@ -42,8 +42,10 @@ public final class SwiftPages {
     public func endJobs() { for page in jobs { host.close(page) } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
     public private(set) var changes = 0
-    /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.
-    private var pictureChanges = 0
+    /// Those of them that brought other pictures or linked files only. An export, which fetches originals and so learns of them, has its own copies of the pictures; the files it compares.
+    private var sourceChanges = 0
+    /// How often each linked text or parameter file was told of, by its ID.
+    private var linkedChanges: [String: Int] = [:]
 
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
     /// What this Mac's sync record says of the book's photos.
@@ -85,9 +87,12 @@ public final class SwiftPages {
     func passed(_ number: Int, _ revision: String) { passed.append((number, revision)) }
 
     /// Another picture, linked file or template is there.
-    func changed(picturesOnly: Bool = false) {
+    /// `linked`: the IDs of the linked texts and parameter files, where nothing but those and pictures is another.
+    func changed(linked: Set<String>? = nil) {
         changes += 1
-        if picturesOnly { pictureChanges += 1 }
+        guard let linked else { return }
+        sourceChanges += 1
+        for id in linked { linkedChanges[id, default: 0] += 1 }
     }
 
     /// Why there are no pages: the template cannot be compiled, in words for the user.
@@ -149,13 +154,13 @@ public final class SwiftPages {
     public func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
-            let changes = changes - pictureChanges
+            let before = Counted(self)
             var content = try await content()
             let named = Self.photos(named: content.book.project, of: Set(content.pictures.keys))
             content.originals = await pictures?.printOriginals(of: named, into: folder, progress: progress)
                 .mapValues { PageContent.Original($0.source, width: $0.width, height: $0.height) } ?? [:]
             try Task.checkCancellation()
-            return try await copy(content, in: folder, changes: changes, Changed())
+            return try await copy(content, in: folder, before, Changed())
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -171,10 +176,10 @@ public final class SwiftPages {
     public func forProof() async throws -> PrintCopy {
         let folder = try Self.printFolder()
         do {
-            let changes = changes - pictureChanges
+            let before = Counted(self)
             var content = try await content()
             content.isForCheck = true
-            return try await copy(content, in: folder, changes: changes, Changed(errorDescription: "The book changed while the proof was made. No proof was saved; export it again."))
+            return try await copy(content, in: folder, before, Changed(errorDescription: "The book changed while the proof was made. No proof was saved; export it again."))
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -185,13 +190,18 @@ public final class SwiftPages {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
-    private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
+    private func copy(_ content: PageContent, in folder: URL, _ counted: Counted, _ changed: Changed) async throws -> PrintCopy {
         let scope = scope, own = own, origins = server.apart
         let book = try await offMain { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own, origins: origins) }
         server.add(book)
-        return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)
+        return PrintCopy(pages: self, book: book, folder: folder, content, counted, changed)
     }
 
+    /// What a print compares at its end.
+    fileprivate struct Counted {
+        let others: Int, linked: [String: Int]
+        @MainActor init(_ pages: SwiftPages) { (others, linked) = (pages.changes - pages.sourceChanges, pages.linkedChanges) }
+    }
     struct Changed: LocalizedError { var errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
 
     @MainActor
@@ -203,16 +213,26 @@ public final class SwiftPages {
         public let originals: Int
         /// Goes with the copy.
         public let folder: URL
-        private let pages: SwiftPages, number: Int, changes: Int, changed: Changed
-        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int, _ changed: Changed) {
-            (self.pages, self.book, self.folder, self.changes, self.changed) = (pages, book, folder, changes, changed)
+        private let pages: SwiftPages, number: Int, counted: Counted, linked: [String: LinkedDocument], changed: Changed
+        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, _ counted: Counted, _ changed: Changed) {
+            (self.pages, self.book, self.folder, self.counted, self.linked, self.changed) = (pages, book, folder, counted, content.linked, changed)
             (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)
         }
         /// Throws when the book was changed since: the PDF would show another one than the window.
         public func checkIsCurrent() async throws {
-            guard await pages.queue.current().number == number, pages.changes - pages.pictureChanges == changes else {
-                throw changed
+            // Also of a file that was written a moment ago.
+            await pages.pictures?.readLinked()
+            let linked = await pages.pictures?.linked() ?? [:]
+            guard await pages.queue.current().number == number, Counted(pages).others == counted.others, self.linked.keys.allSatisfy({ isCurrent($0, linked[$0]) }) else { throw changed }
+        }
+        /// What was written just before the print is often told of only after it has begun: what counts is whether the PDF has what is in the file. Of one that cannot be read the book shows its own copy, and
+        /// that may be another as soon as it was told of.
+        private func isCurrent(_ key: String, _ now: LinkedDocument?) -> Bool {
+            guard let digest = linked[key]?.digest else {
+                let id = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? key
+                return now?.digest == nil && pages.linkedChanges[id] == counted.linked[id]
             }
+            return now?.digest == digest
         }
         public func end() {
             pages.server.remove(book.id)

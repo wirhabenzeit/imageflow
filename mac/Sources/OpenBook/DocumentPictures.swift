@@ -176,6 +176,8 @@ public final class DocumentPictures {
     }
     /// The linked texts and parameter files, by key.
     public func linked() async -> [String: LinkedDocument] { await own.linked() }
+    /// Returns when the linked texts and parameter files are known as they are now, also one that was written a moment ago.
+    public func readLinked() async { await own.readLinked() }
     /// What these files would be in the book, as it is now (`FileImport`).
     public func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], in book: BookSnapshot) async -> FileImport {
         await own.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, place: Self.place(of: session))
