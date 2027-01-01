@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowBookCheck
 import ImageFlowUI
@@ -10,7 +11,7 @@ import ImageFlowUI
 @MainActor
 final class CanvasController: NSObject, NSMenuItemValidation {
     private unowned let host: BookWindowController
-    private let canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow
+    private let canvas: CanvasScrollView, workspace: BookWorkspace, checks: BookChecks, sidebar: ThumbnailSidebar, bookWindow: NSWindow
     var isGrid: Bool { workspace.canvasLayout.isGrid }
     var columns: Int { workspace.canvasLayout.columns }
     private(set) var showsCover = true
@@ -23,9 +24,9 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     private var resigned: NSObjectProtocol?
     private var isSpaceHeld = false, drag: NSPoint?
 
-    init(host: BookWindowController, canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow) {
+    init(host: BookWindowController, canvas: CanvasScrollView, workspace: BookWorkspace, checks: BookChecks, sidebar: ThumbnailSidebar, bookWindow: NSWindow) {
         (self.host, self.canvas, self.workspace) = (host, canvas, workspace)
-        (self.jobs, self.sidebar, self.bookWindow) = (jobs, sidebar, bookWindow)
+        (self.checks, self.sidebar, self.bookWindow) = (checks, sidebar, bookWindow)
         super.init()
     }
 
@@ -93,7 +94,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     func refresh() {
         let document = canvas.document, rows = workspace.sheets?.rows ?? []
         if rows.count != document.sheets.count { return }
-        let marks = jobs.rows.marks
+        let marks = checks.rows.marks
         let captions = rows.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element.id.text]) }
         document.captions = captions
         document.coverIndex = rows.firstIndex { $0.id == coverID }

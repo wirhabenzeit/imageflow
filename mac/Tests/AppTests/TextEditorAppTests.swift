@@ -88,7 +88,7 @@ final class TextEditorAppTests: AppTestCase {
             file = original
             _ = try await document.editing.locate("markdown:notebook", at: original.path)
         }
-        try await wait(for: "the first check", within: 90) { book.jobs.report != nil && !book.jobs.checking && !book.isDrawing && book.jobs.canExport(cover: false) }
+        try await wait(for: "the first check", within: 90) { book.editing.checks.report != nil && !book.editing.checks.checking && !book.isDrawing && book.jobs.canExport(cover: false) }
         book.textEditors.saveDelay = .seconds(600)
         book.textEditors.edit("notebook")
         if original != nil {
@@ -120,7 +120,7 @@ final class TextEditorAppTests: AppTestCase {
     }
     private func check(_ book: BookWindowController) async throws {
         try menus(book.bookWindow).choose("Book", "Check Book")
-        try await wait(for: "the end of the check", within: 90) { !book.jobs.checking }
+        try await wait(for: "the end of the check", within: 90) { !book.editing.checks.checking }
     }
 
     func testAnExportAndACheckHaveWhatIsStillTypedInATextWindow() async throws {
@@ -134,13 +134,13 @@ final class TextEditorAppTests: AppTestCase {
         try typeInNotebook("Samarkand", editor)
         try await check(book)
         XCTAssertEqual(editor.model.status, .saved)
-        XCTAssertEqual(book.jobs.report?.state, "ready")
+        XCTAssertEqual(book.editing.checks.report?.state, "ready")
         try await save(document)
         XCTAssertTrue(try onDisk(file).contains("Zanzibar. Timbuktu. Samarkand. The red"))
     }
 
     func testAJobNamesATextWithAnotherVersionOutsideAndTouchesNeither() async throws {
-        let (_, book, editor, file) = try await openNotebook(), report = book.jobs.report, theirs = try onDisk(file).replacingOccurrences(of: "The red boathouses", with: "Theirs. The red boathouses")
+        let (_, book, editor, file) = try await openNotebook(), report = book.editing.checks.report, theirs = try onDisk(file).replacingOccurrences(of: "The red boathouses", with: "Theirs. The red boathouses")
         let original = editor.textView.string
         try typeInNotebook("Zanzibar", editor)
         let mine = editor.textView.string
@@ -157,7 +157,7 @@ final class TextEditorAppTests: AppTestCase {
             }
             try await check(book)
             XCTAssertTrue(book.statusText.contains("“notebook.md” is not saved."), book.statusText)
-            XCTAssertEqual(book.jobs.report, report, "No new one")
+            XCTAssertEqual(book.editing.checks.report, report, "No new one")
             XCTAssertEqual([try onDisk(file), editor.textView.string, editor.model.status.rawValue], [theirs, typed, "Changed outside ImageFlow"])
         }
 
@@ -191,7 +191,7 @@ final class TextEditorAppTests: AppTestCase {
         // Written by another program while the book is drawn, it is not in the PDF, and none is saved.
         let place = folder.appendingPathComponent("late.pdf")
         book.jobs.export(to: place)
-        try await wait(for: "the pages are drawn", within: 60) { book.jobs.progress?.text == "Rendering spreads…" }
+        try await wait(for: "the pages are drawn", within: 60) { book.editing.exports.progress?.text == "Rendering spreads…" }
         try Data((onDisk(original) + "\nA last line.\n").utf8).write(to: original)
         try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting }
         XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:The book changed during export."), book.jobs.lastOutcome)
@@ -200,7 +200,7 @@ final class TextEditorAppTests: AppTestCase {
 
     /// A file that is there and cannot be read holds nobody knows what. One that is away is the book's own copy.
     func testAnExportIsOfNoLinkedTextThatCannotBeRead() async throws {
-        let original = folder.appendingPathComponent("Vault note.md"), (_, book, _, _) = try await openNotebook(linkedTo: original), report = book.jobs.report
+        let original = folder.appendingPathComponent("Vault note.md"), (_, book, _, _) = try await openNotebook(linkedTo: original), report = book.editing.checks.report
         func change(_ word: String, isReadable: Bool) throws {
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: original.path)
             try Data(onDisk(original).replacingOccurrences(of: "The red boathouses", with: word + ". The red boathouses").utf8).write(to: original)
@@ -214,7 +214,7 @@ final class TextEditorAppTests: AppTestCase {
         }
         try await check(book)
         XCTAssertTrue(book.statusText.contains("“Vault note.md” cannot be read as it is now."), book.statusText)
-        XCTAssertEqual(book.jobs.report, report, "No new one")
+        XCTAssertEqual(book.editing.checks.report, report, "No new one")
 
         try change("Timbuktu", isReadable: true)
         var words = try await export(.print, book)
@@ -222,7 +222,7 @@ final class TextEditorAppTests: AppTestCase {
         // While the book is drawn.
         let place = folder.appendingPathComponent("late.pdf")
         book.jobs.export(to: place)
-        try await wait(for: "the pages are drawn", within: 60) { book.jobs.progress?.text == "Rendering spreads…" }
+        try await wait(for: "the pages are drawn", within: 60) { book.editing.exports.progress?.text == "Rendering spreads…" }
         try change("Samarkand", isReadable: false)
         try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting }
         XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:The book changed during export."), book.jobs.lastOutcome)
@@ -232,6 +232,39 @@ final class TextEditorAppTests: AppTestCase {
         words = try await export(.print, book)
         XCTAssertEqual(words?.contains("Timbuktu. The red"), true, "The copy of what was read last. " + book.jobs.lastOutcome)
         XCTAssertEqual(words?.contains("Samarkand"), false)
+    }
+
+    /// It is there and holds something else than the book's copy, as one that cannot be read does.
+    func testAnExportIsOfNoLinkedTextThatHasGrownTooLarge() async throws {
+        let original = folder.appendingPathComponent("Vault note.md"), (_, book, _, _) = try await openNotebook(linkedTo: original), report = book.editing.checks.report
+        let before = try onDisk(original), large = before.replacingOccurrences(of: "The red boathouses", with: "Zanzibar. The red boathouses") + String(repeating: "A line more.\n", count: 5 << 17)
+        XCTAssertGreaterThan(large.utf8.count, 5 << 20)
+        try Data(large.utf8).write(to: original)
+        for job in Job.allCases {
+            let words = try await export(job, book)
+            XCTAssertNil(words)
+            XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:“Vault note.md” cannot be read as it is now. It is larger than 5 MB"), book.jobs.lastOutcome)
+        }
+        try await check(book)
+        XCTAssertTrue(book.statusText.contains("“Vault note.md” cannot be read as it is now. It is larger than 5 MB"), book.statusText)
+        XCTAssertEqual(book.editing.checks.report, report, "No new one")
+
+        try Data(before.replacingOccurrences(of: "The red boathouses", with: "Timbuktu. The red boathouses").utf8).write(to: original)
+        var words = try await export(.print, book)
+        XCTAssertEqual(words?.contains("Timbuktu. The red"), true, book.jobs.lastOutcome)
+        // While the book is drawn.
+        let place = folder.appendingPathComponent("late.pdf")
+        book.jobs.export(to: place)
+        try await wait(for: "the pages are drawn", within: 60) { book.editing.exports.progress?.text == "Rendering spreads…" }
+        try Data(large.utf8).write(to: original)
+        try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting }
+        XCTAssertTrue(book.jobs.lastOutcome.hasPrefix("failed:The book changed during export."), book.jobs.lastOutcome)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path))
+
+        // One that is away is the book's own copy.
+        try FileManager.default.removeItem(at: original)
+        words = try await export(.print, book)
+        XCTAssertEqual(words?.contains("Timbuktu. The red"), true, book.jobs.lastOutcome)
     }
 }
 #endif

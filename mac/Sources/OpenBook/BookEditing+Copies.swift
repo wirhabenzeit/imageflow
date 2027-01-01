@@ -46,7 +46,7 @@ extension BookEditing {
         defer {
             copying = nil
             isCopying = false
-            tellCopied(nil)
+            copyProgress.now = nil
             try? FileManager.default.removeItem(at: folder)
         }
         try await settleForSources()
@@ -56,7 +56,7 @@ extension BookEditing {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in
-            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { [weak self] done, total in Task { @MainActor [weak self] in if let self, self.copying === turn { self.tellCopied((done, total, .preparing)) } } }
+            await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { [weak self] done, total in Task { @MainActor [weak self] in if let self, self.copying === turn { self.copyProgress.now = (done, total, .preparing) } } }
         }
         guard !turn.isCancelled else { return nil }
         // The window asks before it copies (`unreachable`): these went away since.
@@ -78,7 +78,7 @@ extension BookEditing {
             guard !turn.isCancelled else { throw CancellationError() }
         }
         isCopying = true
-        tellCopied((0, files.count, .copying))
+        copyProgress.now = (0, files.count, .copying)
         defer { releaseTexts() }
         do {
             try await copy(photos, after: 0)

@@ -253,6 +253,58 @@ final class BookFileSourcesTests: PicturesTestCase {
         XCTAssertEqual(unread.map(\.name), ["t.md"], "Nobody looks any more")
     }
 
+    /// Found without being read: too large, or not to be looked at. Only what is away is known to be so.
+    func testALinkedFileThatIsThereAndIsNotReadIsNotKnown() async throws {
+        let text = outside.appendingPathComponent("t.md"), file = outside.appendingPathComponent("f.csv"), own = try open(quiet: 600, poll: .seconds(600))
+        func states() async -> [PictureReport.State?] { let linked = await own.files.linked(); return ["markdown:t", "file:f"].map { linked[$0]?.state } }
+        func allow(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: outside.path) }
+        try write(Data("One".utf8), text)
+        try write(Data("1,2".utf8), file)
+        let places = ["markdown:t": linked("t.md"), "file:f": linked("f.csv")]
+        await own.files.open([FileSource(.markdown, "t", path: linked("t.md"), isLinked: true), FileSource(.file, "f", path: linked("f.csv"), isLinked: true)], at: try place(allowing: places))
+        var unread = await own.files.readLinked(), now = await states()
+        XCTAssertEqual(unread, [])
+        XCTAssertEqual(now, [.available, .available])
+
+        // As large as they may be, and a byte more.
+        try write(Data(repeating: 65, count: 5 << 20), text)
+        try write(Data(repeating: 65, count: 20 << 20), file)
+        unread = await own.files.readLinked()
+        XCTAssertEqual(unread, [])
+        try write(Data(repeating: 65, count: 5 << 20 + 1), text)
+        try write(Data(repeating: 65, count: 20 << 20 + 1), file)
+        for _ in 0..<2 {
+            unread = await own.files.readLinked()
+            now = await states()
+            XCTAssertEqual(unread.map(\.name), ["f.csv", "t.md"])
+            XCTAssertEqual(unread.last?.errorDescription, "“t.md” cannot be read as it is now. It is larger than 5 MB, the most that such a file may have. Try again when it can be read, or locate another file for it.")
+            XCTAssertEqual(now, [.unreadable, .unreadable])
+        }
+
+        try write(Data("Two".utf8), text)
+        try write(Data("3,4".utf8), file)
+        let (place, path) = (outside.path, linked("t.md"))
+        try allow(0o000)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place) }
+        unread = await own.files.readLinked()
+        now = await states()
+        XCTAssertEqual(unread.map(\.problem), ["Access denied", "Access denied"])
+        XCTAssertEqual(now, [.denied, .denied])
+        try allow(0o755)
+        unread = await own.files.readLinked()
+        XCTAssertEqual(unread, [])
+
+        // A folder in the place of one, and the other gone.
+        try unlinkFile("t.md")
+        try unlinkFile("f.csv")
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        unread = await own.files.readLinked()
+        now = await states()
+        XCTAssertEqual(unread.map(\.name), ["t.md"])
+        XCTAssertEqual(now, [.unreadable, .missing])
+        await own.files.close()
+    }
+
     func testATextThatIsRenamedInItsFolderIsTold() async throws {
         let text = linked("note.md"), source = FileSource(.markdown, "n", path: text, isLinked: true), place = try place(allowing: ["markdown:n": text])
         try write(Data("N".utf8), URL(fileURLWithPath: text))

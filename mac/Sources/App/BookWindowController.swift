@@ -152,10 +152,10 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var statusText: String { chrome.displayedStatus }
     /// The panes of the window, the status bar below them and the toolbar.
     private(set) var shell: WorkspaceShell!
-    /// The print export and the book check, which run beside the editor.
+    /// What this window asks of the book's exports and its check, which run beside the editor.
     private(set) lazy var jobs = BookJobs(host: self, workspace: workspace, editing: editing, bookWindow: bookWindow)
     private(set) lazy var check = makeCheck()
-    private(set) lazy var canvasShows = CanvasController(host: self, canvas: canvas, workspace: workspace, jobs: jobs, sidebar: sidebar.list, bookWindow: bookWindow)
+    private(set) lazy var canvasShows = CanvasController(host: self, canvas: canvas, workspace: workspace, checks: editing.checks, sidebar: sidebar.list, bookWindow: bookWindow)
     /// The window is being arranged as a layout has it (`show(_:)`).
     var isShowingLayout = false
     /// Focus Mode is hiding or restoring the panels one after another.
@@ -259,7 +259,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func makeCheck() -> BookCheckController {
-        let check = BookCheckController(workspace: workspace, jobs: jobs, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly)
+        let check = BookCheckController(workspace: workspace, checks: editing.checks, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly)
+        check.onCheck = { [weak self] in self?.jobs.checkByHand(scope: $0) }
         check.goToSheet = { [weak self] in self?.goToSheet($0) }
         check.page = { [weak self] in self?.editorBridge.page }
         check.state.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
@@ -507,8 +508,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - The book
 
-    func showSheetWidth() {
-        guard let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) else { return }
+    func showSheetWidth(of info: BookInfo) {
+        guard let mm = info.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) else { return }
         canvas.sheetWidthMM = CGFloat(mm)
         showZoom()
     }
@@ -534,13 +535,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 do {
                     try await editing.drawings.open()
                     let sheets = try? await panels.sheets(), snapshot = await editing.session.current.snapshot
-                    guard let self, !Task.isCancelled, !self.editorBridge.coordinator.isClosing, let drawing = panels.drawing else { return }
+                    guard let self, !Task.isCancelled, !self.editorBridge.coordinator.isClosing, panels.drawing != nil else { return }
                     self.startFailure = nil
                     self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
                     self.canvasShows.bookOpened(id: snapshot.bookID, folder: snapshot.folder)
-                    let info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
-                    self.jobs.note(revision: drawing.id, info: info)
-                    self.showSheetWidth()
+                    if let sheets { self.showSheetWidth(of: sheets.info) }
                     self.showAssets()
                     self.opened(sheets, draftKey: PageBook.viewKey(snapshot))
                     return

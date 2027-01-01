@@ -56,7 +56,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
             if !connected, channel?.hasEnded == true { Task { self?.end(problem: "The presentation has stopped. The book is not affected.") } }
         }
         var observer = BookObserver()
-        observer.onBook = { [weak channel] in channel?.post(AppEventBookChanged.self, $0) }
+        observer.onDrawn = { [weak channel] in channel?.post(AppEventBookChanged.self, AppBookChanged($0)) }
         observation = editing.observe(observer)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         fit()

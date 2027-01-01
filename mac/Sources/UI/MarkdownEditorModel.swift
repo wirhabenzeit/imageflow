@@ -160,7 +160,7 @@ public final class MarkdownEditorModel {
     public func settle() async -> Bool {
         // The file may hold what is typed here by now, or what it held before.
         if conflict != nil { await refresh() }
-        for _ in 0..<5 where isEdited && conflict == nil {
+        for _ in 0..<5 where isEdited && conflict == nil && !Task.isCancelled {
             await save()
             if problem != nil { break }
         }

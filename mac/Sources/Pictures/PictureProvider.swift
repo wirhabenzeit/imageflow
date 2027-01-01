@@ -23,6 +23,13 @@ enum PictureUnavailable: String, Sendable {
 struct PictureProblem: Error, Equatable, Sendable {
     var state: PictureUnavailable
     var text: String
+    /// A linked text or parameter file is there, or may be, and nobody can say what it holds. Otherwise it is away or not allowed here, and the book has its own copy of it.
+    var isUnverified: Bool {
+        switch state {
+        case .unreadable, .denied: true
+        case .missing, .offline, .unapproved: false
+        }
+    }
 }
 
 /// Whether a library can be read at all.

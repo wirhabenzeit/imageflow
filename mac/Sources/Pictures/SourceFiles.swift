@@ -81,6 +81,8 @@ public struct FileSource: Hashable, Sendable {
         static func == (a: Found, b: Found) -> Bool { a.file == b.file && a.stamp == b.stamp && a.modified == b.modified && a.created == b.created }
     }
 
+    private static let unreachable: Set<Int32> = [ENXIO, ENODEV, ETIMEDOUT, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH, ENOTCONN, ECONNRESET, ESTALE]
+
     /// The file and its state, without reading it. A place outside the
     /// book that is not approved is not looked at. One that is, is where its bookmark leads.
     func find(in folder: String, _ locations: SourceLocations) -> Result<Found, PictureProblem> {
@@ -90,6 +92,8 @@ public struct FileSource: Hashable, Sendable {
             switch errno {
             case ENOENT, ENOTDIR: return failure(.missing, (isLinked ? "Original missing: " : "Missing book file: ") + path)
             case EACCES, EPERM: return failure(.denied, "Access denied")
+            // On a server that does not answer. The book has a copy of a text or a parameter file, as of one that is missing.
+            case let code where isLinked && kind != .photo && Self.unreachable.contains(code): return failure(.offline, "Original offline: " + String(cString: strerror(code)) + ".")
             default: return unreadable(String(cString: strerror(errno)))
             }
         }
@@ -132,10 +136,8 @@ public struct FileSource: Hashable, Sendable {
         guard let stamp = FileStamp(file) else { return failed() }
         if kind == .markdown, type != ".md" { return unreadable("Expected a Markdown (.md) file.") }
         // A photo in the book was checked when it was imported.
-        let maximum = kind == .photo && !isLinked ? nil : kind.maximumMegabytes
-        guard stamp.isFile, maximum.map({ stamp.size <= Int64($0) << 20 }) ?? true else {
-            return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
-        }
+        guard stamp.isFile else { return unreadable("Expected a regular file.") }
+        if let maximum = kind == .photo && !isLinked ? nil : kind.maximumMegabytes, stamp.size > Int64(maximum) << 20 { return unreadable("It is larger than \(maximum) MB, the most that such a file may have.") }
         return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9), created: stamp.created, access: access))
     }
 }

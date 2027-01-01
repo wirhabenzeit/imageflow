@@ -120,6 +120,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
   A lost `pictures.json` costs reading the files again, no more.
 - **Watching** is by folder, with FSEvents (`FolderChanges`). A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
 - **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts. `take(mirror:)` puts copies there that other Macs sent (see [the sync engine](sync.md#what-is-written-in-which-order)).
+- **A linked text or parameter file that is there and was not taken** (`PictureProblem.isUnverified`: it cannot be read, is larger than a text (5 MB) or another file (20 MB) may be, or macOS denies it) is not known, and an export or a check that the user asks for ends with what is wrong with it. One that is away, as its disk is, or missing leaves the copy in `mirror/` in use.
 - A linked text or parameter file that changed is an event of its own (`linked`). Only the sheets that show it, or a changed photo, are drawn again.
 
 ### The asset strip
@@ -257,7 +258,7 @@ notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view 
 
 **The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it have their words from `ExportReport` (`Sources/BookCheck`). Originals that cannot be had are
 one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book, with the rows for its panel (`ExportReport.exportCheck`, `CheckPanel`; a text is named after its file there); what the last check said of the cover and of the template's types
-stays (`BookJobs.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.
+stays (`BookChecks.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.
 
 ## Photos and Lightroom pictures
 

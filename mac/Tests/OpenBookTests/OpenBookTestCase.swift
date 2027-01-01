@@ -13,6 +13,7 @@ import XCTest
 class OpenBookTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/"), sessions: [BookSession] = [], hosts: [BookEditing] = []
     var folder: URL { work.appendingPathComponent("Book.imageflow", isDirectory: true) }
+    private var editor: URL { work.appendingPathComponent("editor", isDirectory: true) }
     private var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
 
     /// The book `lists` of the edit goldens: `empty`, `full`, `pages` and `half` (each two pages), `old` and `dropped`, with the layouts `wide` and `page`, which have the photo box `hero`,
@@ -20,10 +21,11 @@ class OpenBookTestCase: XCTestCase {
     override func setUp() async throws {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-placement-" + UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
         let golden = try Self.golden(), template = folder.appendingPathComponent("template", isDirectory: true)
-        for place in [template, builtIn, folder.appendingPathComponent("texts", isDirectory: true)] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+        for place in [template, builtIn, editor, folder.appendingPathComponent("texts", isDirectory: true)] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
         let book = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8), photos: Array(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8)))
         try Data(book.project).write(to: folder.appendingPathComponent("project.json"))
         try Data(book.photos).write(to: folder.appendingPathComponent("photos.json"))
+        try Data().write(to: editor.appendingPathComponent("index.html"))
         try Data("export default {};\n".utf8).write(to: template.appendingPathComponent("index.tsx"))
         for text in ["arrival", "notebook", "return"] { try Data("A text.\n".utf8).write(to: folder.appendingPathComponent("texts/" + text + ".md")) }
         let hash = try XCTUnwrap(TemplateSnapshot(folder: template).templateHash), bundle = TemplateBundle(files: ["template.js": Data("compiled elsewhere".utf8)], urls: [:], pictureScopes: [:], warnings: [])
@@ -40,6 +42,11 @@ class OpenBookTestCase: XCTestCase {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/lists/book.json")
         return try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
     }
+    /// What the page of the template says that it declares.
+    static func declarations() throws -> String {
+        let template = try XCTUnwrap(golden()["template"]?.record)
+        return String(decoding: JSONText.compact(.record(Record(["info": .record(template), "defaultFormatId": template["formatId"]]))), as: UTF8.self)
+    }
     /// Before `open`: the book as ImageFlow 1.1 has it. Returns its two manifests.
     @discardableResult
     func makeLegacy() throws -> [Data] {
@@ -47,14 +54,15 @@ class OpenBookTestCase: XCTestCase {
         for (name, contents) in zip(["project.json", "photos.json"], files) { try contents.write(to: folder.appendingPathComponent(name)) }
         return files
     }
-    func open() async throws -> BookEditing {
+    /// `pages`: what draws the book for its jobs, where a test is about these.
+    func open(pages: (any HiddenPageHost)? = nil) async throws -> BookEditing {
         let template = try XCTUnwrap(Self.golden()["template"]?.record)
         let declared = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
-        let rules = SwiftBookRules(template: declared), pages = NoPages()
+        let rules = SwiftBookRules(template: declared), pages = pages ?? NoPages()
         let session = try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules, outsideChanges: .reportedByHost, saving: .onRequest)
         sessions.append(session)
         let compiled = BookTemplate(session, compiler: nil, cache: TemplateBundleCache(folder: work.appendingPathComponent("cache", isDirectory: true)), builtIn: builtIn)
-        let editing = BookEditing(session, BookParts(rules: rules, declarations: TemplatePages(pages), pages: pages), template: compiled,
+        let editing = BookEditing(session, BookParts(rules: rules, declarations: TemplatePages(pages, editor: editor), pages: pages), template: compiled,
                                   syntheticPhotos: work.appendingPathComponent("synthetic", isDirectory: true), isCopy: false, pictures: nil, facts: nil)
         hosts.append(editing)
         return editing

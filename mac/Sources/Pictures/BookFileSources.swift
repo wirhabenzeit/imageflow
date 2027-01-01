@@ -23,7 +23,7 @@ public struct UnreadLinked: LocalizedError, Equatable, Sendable {
     /// Why it cannot be read; nil while it is being changed.
     public let problem: String?
     public var errorDescription: String? {
-        "“\(name)” " + (problem.map { "cannot be read as it is now. " + $0 + " Try again when it can be read." } ?? "is being changed by another program. Try again when that is done.")
+        "“\(name)” " + (problem.map { "cannot be read as it is now. " + $0 + ($0.hasSuffix(".") ? "" : ".") + " Try again when it can be read, or locate another file for it." } ?? "is being changed by another program. Try again when that is done.")
     }
 }
 
@@ -73,7 +73,7 @@ actor BookFileSources {
     /// Where the photos are that were found, by ID.
     private(set) var originals: [String: URL] = [:]
     private var memory = FileMemory(nil)
-    /// Why a linked text or file that is there cannot be read.
+    /// Why nobody can say what a linked text or file holds that is there (`PictureProblem.isUnverified`).
     private var unreadable: [String: String] = [:]
     /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
     private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
@@ -428,6 +428,7 @@ actor BookFileSources {
             switch own.found {
             case .failure(let problem):
                 next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
+                if problem.isUnverified { unreadable[key] = problem.text.replacing("Original unavailable: ", with: "", maxReplacements: 1) }
                 await follow(renamed: own.source, problem)
             case .success(let found):
                 if before?.state == .available, before?.stamp == found.stamp, before?.file == found.file {
@@ -460,7 +461,7 @@ actor BookFileSources {
             }
             guard sources[key] == own.source else { continue }
             (documents[key], lookedFor[key]) = (next, own.source)
-            known.insert(own.source)
+            if unreadable[key] == nil { known.insert(own.source) }
             if tell || wasAsked, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
         }
         if !readings.isEmpty { memory.save() }

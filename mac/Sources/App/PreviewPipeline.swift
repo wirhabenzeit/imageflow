@@ -32,7 +32,7 @@ final class PreviewPipeline {
     /// What a pass or a batch of tiles waits for has changed: the editor, the view, a pass.
     private let changes = StateChanges()
 
-    private(set) var previewTask: Task<Void, Never>? { didSet { changes.note(); host.previewWorkChanged() } }
+    private(set) var previewTask: Task<Void, Never>? { didSet { changes.note() } }
     /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
     private(set) var previewPass: PreviewPass?
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
@@ -47,7 +47,7 @@ final class PreviewPipeline {
     private var layoutRenderTask: Task<Void, Never>?
     private var layoutRenderGeneration = 0
     /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
-    private(set) var renderingLayoutKey: String? { didSet { host.previewWorkChanged() } }
+    private(set) var renderingLayoutKey: String?
     /// Times the picker's tiles from the last choice of a sheet.
     var tileClock: TileClock?
     /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.

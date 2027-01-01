@@ -28,6 +28,18 @@ public final class BookEditing {
     /// The state of the book is that of a disposable copy.
     public let isCopy: Bool
 
+    /// Its Book check, and its export: one of each, for all windows.
+    public private(set) lazy var checks = BookChecks(drawings, pages) { [weak self] in try await self?.prepareForCheck() } mayBegin: { [weak self] in
+        guard let self, !observers.isEmpty else { return false }
+        return !observers.contains { ($0.work?()).map { $0.isEditing || $0.isDrawing } == true }
+    } isEditing: { [weak self] in self?.observers.contains { $0.work?().isEditing == true } == true }
+    public private(set) lazy var exports = BookExports(pages, drawings, checks) { [weak self] in try await self?.prepareForJob() }
+    /// Has the windows put into the book what is typed in them, and save the texts that are open in windows of their own. Throws what was not. From whoever has the windows.
+    public var settleWindows: (() async throws -> Void)?
+    var preparing = OneByOne()
+    /// The files that are being copied into the book.
+    public let copyProgress = CopyProgress()
+
     let observers = Observers<BookObserver>()
     /// The question that is asked before a book of formats 1 to 7 is edited.
     var asking: Task<Bool, Error>?
@@ -43,6 +55,7 @@ public final class BookEditing {
     private var latest: FollowerBook?
     private var following: Task<Void, Never>?
     private var delivered = 0, hasEnded = false
+    private(set) var hasClosed = false
     /// The page has been told of another book, or will be told of none any more.
     private let changes = StateChanges()
     /// What Undo and Redo would do now.
@@ -67,6 +80,7 @@ public final class BookEditing {
         }
         drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
         self.isCopy = isCopy
+        observers.onChange = { [weak self] in self?.checks.windowsChanged() }
         declarations.onTemplate = { [weak self] in
             self?.drawings.templateChanged()
             self?.sites.lookSoon()
@@ -75,10 +89,11 @@ public final class BookEditing {
         queue.onConversion { [weak self] in try await self?.askConversion() ?? false }
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (`isBehind` of mac/web/sheet/hostEdits.ts).
-        drawings.onBook = { [weak self] book in
+        drawings.onDrawn = { [weak self] drawing in
             guard let self else { return }
-            for page in connectedPages { page.post(AppEventBookChanged.self, book) }
-            observers.each { $0.onBook?(book) }
+            for page in connectedPages { page.post(AppEventBookChanged.self, AppBookChanged(drawing)) }
+            observers.each { $0.onDrawn?(drawing) }
+            checks.drawn(isEdit: drawing.followsEdit)
         }
         // Once for the book, however many windows it has, and not for a book that nobody looks at.
         pictures?.onRenamed = { [weak self] found in
@@ -98,7 +113,10 @@ public final class BookEditing {
 
     /// The book is closed. Not for a window that goes while the book has another one: that cancels its own tokens.
     public func end() {
+        hasClosed = true
         following?.cancel()
+        exports.end()
+        checks.end()
         drawings.stop()
         pictures?.close()
         pages.end()
@@ -131,7 +149,6 @@ public final class BookEditing {
         }
     }
     func releaseTexts() { observers.each { $0.releaseTexts?() } }
-    func tellCopied(_ progress: (done: Int, total: Int, stage: CopyStage)?) { observers.each { $0.onCopied?(progress) } }
 
     // MARK: Edits
 
@@ -372,6 +389,7 @@ public final class BookEditing {
         let isSame = before.revision == book.revision
         let difference = isSame ? BookDifference(change: "{}", sheets: [], concernsSources: false) : await queue.difference(from: before, to: book)
         let concernsSources = book.needsReload || difference?.concernsSources != false
+        checks.outdated()
         observers.each { $0.onChange?(book.number, difference?.sheets, concernsSources) }
         // A new picture, text or template comes with the whole book, from whoever reads those (mac/web/sheet/hostEdits.ts).
         guard !book.needsReload, let difference else { return }
@@ -406,16 +424,18 @@ public struct BookObserver {
     /// Saves what is typed in its windows of these texts (nil: of all), and throws if one is not saved. `holds`: nothing more is typed in them until `releaseTexts`.
     public var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
     public var releaseTexts: (() -> Void)?
-    /// The live page is told of this book: so is what else shows it.
-    public var onBook: ((AppBookChanged) -> Void)?
+    /// The book is drawn anew, and the live page is told: so is what else shows it.
+    public var onDrawn: ((ShownDrawing) -> Void)?
+    /// What the user is in the middle of there. What it reads is observable: a check waits for it to change.
+    public var work: (() -> WindowWork)?
+    /// Whether something is typed or entered there that is not in the book, and can be put there.
+    public var hasInput: (() -> Bool)?
     /// What its live page has marked on its sheet.
     public var onMarks: ((PageMarks) -> Void)?
     /// What a live page calls the sheets.
     public var onNames: ((PageNames) -> Void)?
     /// The template, or what it declares, is another one.
     public var onTemplateChanged: (() -> Void)?
-    /// Told how many of the files of an import, or of Copy into Book, are in the book so far, and nil at its end. `preparing`: of the originals that the libraries make first.
-    public var onCopied: (((done: Int, total: Int, stage: BookEditing.CopyStage)?) -> Void)?
     /// Asks the user whether the book, which is in a format of ImageFlow 1.1, may be converted to be edited. nil if they were not asked, or have not answered.
     public var askConversion: ((BookToConvert) async -> ConversionAnswer?)?
 
@@ -444,4 +464,9 @@ public struct BookParts {
         previews = engine.makePreviewPages()
         origins = engine.origins
     }
+}
+
+extension AppBookChanged {
+    /// As a page is told of it.
+    public init(_ drawing: ShownDrawing) { self.init(id: drawing.id, order: drawing.number) }
 }

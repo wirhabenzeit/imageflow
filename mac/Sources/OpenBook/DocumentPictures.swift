@@ -5,21 +5,20 @@ import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowSyncSchedule
+import Observation
 
 /// What a window is told of the pictures of its book (`DocumentPictures.observe`).
 @MainActor
 public struct PicturesObserver {
     /// Something that a list of them shows is another one, a thumbnail included.
     public var onStripChange: (() -> Void)?
-    /// How many of the previews on their way are here; nil once there are none.
-    public var onProgress: ((PictureProgress?) -> Void)?
 
     public init() {}
 }
 
 /// The pictures of an open book, in a library or in files, and its linked texts and parameter files. They follow the book as it is edited, and what is learned of
 /// them is written into it.
-@MainActor
+@MainActor @Observable
 public final class DocumentPictures {
     nonisolated public static let factsFile = "assets-meta.json"
 
@@ -29,11 +28,8 @@ public final class DocumentPictures {
     /// These linked texts and parameter files hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
     public var onLinkedChange: ((Set<String>) -> Void)?
     private let observers = Observers<PicturesObserver>()
-    /// Attaches a list of them, or what shows how many are on their way. Each is told until its token is cancelled or gone, and how far they are at once.
-    public func observe(_ observer: PicturesObserver) -> ObservationToken {
-        observer.onProgress?(progress)
-        return observers.add(observer)
-    }
+    /// Attaches a list of them. Each is told until its token is cancelled or gone.
+    public func observe(_ observer: PicturesObserver) -> ObservationToken { observers.add(observer) }
     /// These linked texts and files have another name in their folder now.
     public var onRenamed: (([FoundOriginal]) -> Void)?
     /// The pictures and files of the book that was just opened, or of a version that came from outside, were looked for.
@@ -43,7 +39,8 @@ public final class DocumentPictures {
 
     private let own: OpenBookPictures
     private var following: [Task<Void, Never>] = []
-    private var haveAnswered = false, hasLooked = false
+    private var haveAnswered = false
+    private var hasLooked = false
 
     /// `facts`: the book's `assets-meta.json` as it is now.
     public init(_ session: BookSession, _ queue: EditQueue, facts: Data?, libraries: PictureLibraries) {
@@ -78,9 +75,7 @@ public final class DocumentPictures {
                         stripChanged()
                     case .thumbnails: stripChanged()
                     case .renamed(let found): onRenamed?(found)
-                    case .progress(let next):
-                        progress = next
-                        observers.each { $0.onProgress?(next) }
+                    case .progress(let next): progress = next
                     }
                 }
             },
@@ -164,7 +159,8 @@ public final class DocumentPictures {
         if before == changes { known = details }
         return details
     }
-    private var known: [String: PictureDetails]?, changes = 0
+    private var known: [String: PictureDetails]?
+    private var changes = 0
     private func stripChanged() {
         (known, changes) = (nil, changes + 1)
         observers.each { $0.onStripChange?() }

@@ -2,8 +2,6 @@ import AppKit
 import ImageFlowAppSupport
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowBookPages
-import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
@@ -11,32 +9,22 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What the status bar says of a job under way.
-struct JobProgress: Equatable {
-    let text: String
-    var done: Int? = nil
-    var total: Int? = nil
-    var cancel: Bool? = nil
-}
-
-// MARK: - The jobs
-
-/// The window's two background jobs, both run beside the editor, by `SwiftPages+Jobs`: the print export
-/// (render, then the user's save panel decides where the PDF lands) and the book check, whose findings drive
-/// the status bar's badge.
+/// What a window asks of the two jobs of its book, the export (`BookExports`) and the Book check (`BookChecks`), which every window of the book has in common: the commands, the save panels, the question before a
+/// PDF with problems, and what is said at the end. What the jobs do and how far they are is theirs.
 @MainActor @Observable
 final class BookJobs: NSObject, NSMenuItemValidation {
     private unowned let host: BookWindowController
-    private let workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow
+    private let workspace: BookWorkspace, exports: BookExports, checks: BookChecks, bookWindow: NSWindow
     /// UI checks never open panels or alerts that would wait for a person.
     static let automated = CheckMode.isOn
 
     init(host: BookWindowController, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
-        (self.host, self.workspace, self.editing, self.bookWindow) = (host, workspace, editing, bookWindow)
+        (self.host, self.workspace, self.exports, self.checks, self.bookWindow) = (host, workspace, editing.exports, editing.checks, bookWindow)
         super.init()
     }
 
-    private(set) var info: BookInfo?
+    private var info: BookInfo? { workspace.shownSheets?.info }
+    private var title: String { info?.title ?? host.folderOfDocument?.deletingPathExtension().lastPathComponent ?? "Book" }
 
     // MARK: Export
 
@@ -45,27 +33,17 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     @objc func exportCoverPDF(_ sender: Any?) { export(cover: true) }
     @objc func exportProofPDF(_ sender: Any?) { exportProof() }
     /// The toolbar's button, which has a cross while an export runs.
-    @objc func exportOrCancel(_ sender: Any?) { if exporting { cancelExport() } else { export(cover: false) } }
+    @objc func exportOrCancel(_ sender: Any?) { if exports.isRunning { exports.cancel() } else { export(cover: false) } }
     func validateMenuItem(_ item: NSMenuItem) -> Bool { canExport(cover: item.action == #selector(exportCoverPDF(_:))) }
 
-    enum ExportPhase { case idle, rendering, reviewing, saving }
-    private(set) var phase: ExportPhase = .idle { didSet { if (oldValue == .idle) != (phase == .idle) { host.exportingChanged() } } }
-    private(set) var progress: JobProgress?
-    /// The previews of photos without a file (Apple Photos, Lightroom) that are being fetched; nil once none are. The status bar shows it while no export or check shows its own.
-    private(set) var previewsLoading: JobProgress?
-    /// The files that are being copied into the book.
-    var importing: JobProgress?
-    private var destination: URL?
-    private var cancelRequested = false
-    private var exportTask: Task<Void, Never>?
-    /// What the last export ended with, for checks: the saved path or the failure.
+    /// This window asked for the export that runs: what it still has to ask is asked here, and it ends with the window.
+    private(set) var exporting = false
+    /// What the last export of this window ended with, for checks: the saved path or the failure.
     private(set) var lastOutcome = ""
-    var exporting: Bool { phase != .idle }
 
-    /// An export may start: the book is open and no other export runs. The cover PDF needs a cover.
+    /// An export may start: the book is open and no other export of it runs. The cover PDF needs a cover.
     func canExport(cover: Bool) -> Bool {
-        guard !exporting, host.isBookOpen,
-              info != nil else { return false }
+        guard !exports.isRunning, host.isBookOpen else { return false }
         return cover ? info?.hasCover == true : workspace.sheets?.isWithoutSpreads != true
     }
 
@@ -73,15 +51,15 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     func exportProof(to preset: URL? = nil) {
         guard canExport(cover: false) else { QuietChecks.beep(); return }
         let options = ProofOptionsState(proofChoices, hasCover: info?.hasCover == true)
-        if let preset { return begin(proof: options, url: preset) }
-        // The save panel is AppKit's, with SwiftUI's choices in it: the exporter of SwiftUI has no room for any.
-        let panel = savePanel("Export Proof", " - Proof"), accessory = NSHostingView(rootView: ProofOptionsView(state: options))
-        accessory.setFrameSize(accessory.fittingSize)
-        panel.accessoryView = accessory
-        panel.beginSheetModal(for: bookWindow) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { self?.begin(proof: options, url: url) }
+        func begin(_ url: URL) {
+            proofChoices = options.choices
+            self.begin(.proof(title: title, spreadsPerSheet: options.choices.spreadsPerSheet, cover: options.includesCover), to: url)
         }
+        if let preset { return begin(preset) }
+        // The save panel is AppKit's, with SwiftUI's choices in it: the exporter of SwiftUI has no room for any.
+        let accessory = NSHostingView(rootView: ProofOptionsView(state: options))
+        accessory.setFrameSize(accessory.fittingSize)
+        askForPlace("Export Proof", " - Proof", accessory, then: begin)
     }
     /// The choices made last. Checks have none of the user's, and leave them alone.
     var proofChoices: ProofChoices {
@@ -90,67 +68,40 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     }
     private static var proofChoicesOfChecks = ProofChoices()
 
-    private func savePanel(_ title: String, _ suffix: String) -> NSSavePanel {
+    /// Asks where to save (or uses `preset`, which a check passes) and starts the export.
+    func export(cover: Bool = false, to preset: URL? = nil) {
+        guard canExport(cover: cover) else { QuietChecks.beep(); return }
+        let kind = cover ? BookExports.Kind.cover : .content
+        if let preset { return begin(kind, to: preset) }
+        askForPlace(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "") { [weak self] in self?.begin(kind, to: $0) }
+    }
+    private func askForPlace(_ title: String, _ suffix: String, _ accessory: NSView? = nil, then begin: @escaping (URL) -> Void) {
         let panel = NSSavePanel()
         panel.title = title
         panel.prompt = "Export"
         panel.allowedContentTypes = [.pdf]
         panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        panel.nameFieldStringValue = (info?.title ?? "Book").replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression) + suffix + ".pdf"
-        return panel
-    }
-
-    private func begin(proof options: ProofOptionsState, url: URL) {
-        guard canExport(cover: false) else { return }
-        proofChoices = options.choices
-        start(url, "Laying out proof…")
-        exportTask = Task { [weak self, editing] in await self?.proof(editing, options, to: url) }
-    }
-    private func start(_ url: URL, _ stage: String) {
-        destination = url
-        cancelRequested = false
-        lastOutcome = ""
-        phase = .rendering
-        progress = JobProgress(text: stage, cancel: true)
-    }
-
-    /// Asks where to save (or uses `preset`, which a check passes) and starts the export.
-    func export(cover: Bool = false, to preset: URL? = nil) {
-        guard canExport(cover: cover) else { QuietChecks.beep(); return }
-        if let preset { begin(cover: cover, url: preset); return }
-        let panel = savePanel(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "")
-        panel.beginSheetModal(for: bookWindow) { [weak self] response in
+        panel.nameFieldStringValue = self.title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression) + suffix + ".pdf"
+        panel.accessoryView = accessory
+        panel.beginSheetModal(for: bookWindow) { response in
             guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { self?.begin(cover: cover, url: url) }
+            MainActor.assumeIsolated { begin(url) }
         }
     }
 
-    private func begin(cover: Bool, url: URL) {
-        guard canExport(cover: cover) else { return }
-        start(url, cover ? "Rendering cover…" : "Preparing export…")
-        exportTask = Task { [weak self, editing] in await self?.export(editing, cover: cover, to: url) }
-    }
-
-    /// Stops a running render.
-    func cancelExport() {
-        guard phase == .rendering else { return }
-        cancelRequested = true
-        progress = JobProgress(text: "Cancelling…")
-        exportTask?.cancel()
-    }
-
-    /// The template may not reach its sites any more. The pages of an export or a check that runs could go on doing so: both end (docs/decisions/0006).
-    func sitesWithdrawn() {
-        if phase == .rendering {
-            isWithdrawn = true
-            cancelExport()
+    private func begin(_ kind: BookExports.Kind, to place: URL) {
+        // The window may have been closed while it asked for the place.
+        guard host.isBookOpen else { return }
+        let asks = !Self.automated || asksInChecks, isProof = if case .proof = kind { true } else { false }
+        // Nobody would answer for a window that is gone.
+        let review = { [weak self] (errors: [RenderFinding]) async -> Bool in await self?.mayExport(errors) ?? false }
+        guard exports.begin(kind, to: place, review: asks ? review : nil, ended: { [weak self] in self?.finish($0, isProof: isProof) }) else {
+            // Another window was quicker.
+            QuietChecks.beep()
+            return host.report("This book is being exported already. Export it again when that is done.")
         }
-        let again = checks.withdrawn()
-        stopUselessCheck()
-        editing.pages.endJobs()
-        if again { runCheck() }
+        (exporting, lastOutcome) = (true, "")
     }
-    private var isWithdrawn = false
 
     /// The question on show, whether to save a PDF with problems.
     let question = ExportQuestion()
@@ -159,99 +110,22 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     /// Asks the user whether to save a PDF with these errors.
     private func mayExport(_ errors: [RenderFinding]) async -> Bool {
-        phase = .reviewing
-        progress = nil
-        return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)
+        await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)
     }
 
-    /// The whole export, up to the saved PDF.
-    private func export(_ editing: BookEditing, cover: Bool, to place: URL) async {
-        await make("PDF saved.", .print, to: place) {
-            let copy = try await editing.pages.forPrint { [weak self] done, total in
-                Task { @MainActor in self?.exportProgress(JobProgress(text: "Preparing originals", done: done, total: total)) }
-            }
-            let state = await editing.drawings.checkedState()
-            exportProgress(JobProgress(text: cover ? "Rendering cover…" : "Rendering spreads…"))
-            return (copy, {
-                let (pdf, found) = try await editing.pages.printed(copy, cover: cover)
-                try await copy.checkIsCurrent()
-                try Task.checkCancellation()
-                if !found.errors.isEmpty, !Self.automated || self.asksInChecks {
-                    guard await self.mayExport(found.errors) else { throw CancellationError() }
-                    // An agent or a sync may have changed it meanwhile.
-                    try await copy.checkIsCurrent()
-                }
-                return (pdf, found)
-            }, { [weak self] found in if !cover { await self?.printed(found, of: state, copy.book.data, editing) } })
-        }
-    }
-    /// A design proof. It saves whatever it finds: the notice says how much is missing or wrong in it.
-    private func proof(_ editing: BookEditing, _ options: ProofOptionsState, to place: URL) async {
-        await make("Proof saved.", .proof, to: place) {
-            let copy = try await editing.pages.forProof()
-            return (copy, {
-                let made = try await editing.pages.proof(copy, title: self.info?.title ?? "Book", perSheet: options.choices.spreadsPerSheet, cover: options.includesCover) {
-                    self.exportProgress(JobProgress(text: $0))
-                }
-                try await copy.checkIsCurrent()
-                return made
-            }, { _ in })
-        }
-    }
-
-    private enum Kind { case print, proof }
-    /// `prepared` takes the copy of the book, and gives with it what draws it and what is done once the PDF is saved.
-    private func make(_ notice: String, _ kind: Kind, to place: URL, _ prepared: () async throws -> (copy: SwiftPages.PrintCopy, draw: () async throws -> (pdf: URL, found: PrintedBook.Finished),
-                                                                                                     saved: (PrintedBook.Finished) async -> Void)) async {
-        defer { exportTask = nil }
-        do {
-            await host.holdSyncBack()
-            try await (host.document as? BookDocument)?.settleForJob()
-            let (copy, draw, saved) = try await prepared()
-            defer { copy.end() }
-            let (pdf, found) = try await draw()
-            // How often each kind of finding, which the notice only counts.
-            let kinds = [("error", found.errors), ("warning", found.warnings)].flatMap { name, all in Dictionary(grouping: all) { $0.code ?? "PDF" }.map { "\($0.value.count) × \(name) \($0.key)" } }.sorted()
-            if !kinds.isEmpty { fputs("Export: " + kinds.joined(separator: ", ") + "\n", stderr) }
-            try Task.checkCancellation()
-            phase = .saving
-            progress = JobProgress(text: "Saving PDF…")
-            try await offMain { try PrintedBook.save(pdf, at: place) }
-            await saved(found)
-            finish(.saved(at: place), notice + ExportReport.exportFound(found, isProof: kind == .proof))
-        } catch {
-            if cancelRequested || error is CancellationError || Task.isCancelled { return finish(.cancelled) }
-            finish(.failed(error.localizedDescription))
-        }
-    }
-
-    /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
-    /// types, which stay as the last check had them; where that was of another book, a check follows.
-    private func printed(_ found: PrintedBook.Finished, of state: String, _ book: Data, _ editing: BookEditing) async {
-        guard let all = try? await ExportReport.exportCheck(found, book: book) else { return }
-        let issues = all.findings
-        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state) : nil
-        let kept = (before?.report.issues ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
-        let report = CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" })
-        checks.printed(BookReport(report: report, rows: all.rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
-    }
-
-    private enum Ending { case saved(at: URL), failed(String), cancelled }
-    /// `found`: what is said of a PDF that was saved.
-    private func finish(_ ending: Ending, _ found: String = "") {
-        let notice: String
+    private func finish(_ ending: BookExports.Ending, isProof: Bool) {
+        exporting = false
         switch ending {
-        case .saved(let place): (notice, lastOutcome) = (found, "saved:" + place.path)
-        case .failed(let message): (notice, lastOutcome) = ("Export failed: " + message, "failed:" + message)
-        case .cancelled: (notice, lastOutcome) = (isWithdrawn ? "Export cancelled: this book’s template is not trusted any more. No PDF was saved." : "Export cancelled.", "cancelled")
-        }
-        isWithdrawn = false
-        phase = .idle
-        progress = nil
-        destination = nil
-        cancelRequested = false
-        host.report(notice)
-        if case .failed(let message) = ending, !Self.automated {
+        case .saved(let place, let found):
+            lastOutcome = "saved:" + place.path
+            host.report((isProof ? "Proof saved." : "PDF saved.") + ExportReport.exportFound(found, isProof: isProof))
+        case .cancelled(let isWithdrawn):
+            lastOutcome = "cancelled"
+            host.report(isWithdrawn ? "Export cancelled: this book’s template is not trusted any more. No PDF was saved." : "Export cancelled.")
+        case .failed(let message):
+            lastOutcome = "failed:" + message
+            host.report("Export failed: " + message)
+            guard !Self.automated else { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The PDF could not be exported"
@@ -262,155 +136,26 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     // MARK: Check
 
-    private var checks = CheckOrder<String, BookReport>() { didSet { checkSoon() } }
-    /// The last finished report; nil until the first check ends.
-    var report: CheckReport? { checks.report?.report }
-    var rows: [BookCheckRow] { checks.report?.rows ?? [] }
-    var checking: Bool { checks.running != nil }
-    private typealias CheckRun = CheckOrder<String, BookReport>.Run
-    /// The last check that was begun, until it has answered or was told to stop.
-    private var checkRequest: (run: CheckRun, stop: () -> Void)?
-    private var latestRevision: String?
-    var findings: [CheckFinding] { report?.issues ?? [] }
-    /// Every place of every problem counts. What is only good to know does not (`BookCheckRow.Level.info`).
-    var errorCount: Int { rows.count(.error) }
-    var warningCount: Int { rows.count(.warning) }
-
-    /// What the badge says.
-    var badgeText: String {
-        guard report != nil else { return "Checking book…" }
-        if report?.state == "error", errorCount == 0 { return "Check failed" }
-        return rows.countsText
-    }
-
-    /// A new revision means the book changed and wants a check.
-    func note(revision: String?, info next: BookInfo?, isEdit: Bool = false) {
-        if let next { info = next }
-        guard let revision, revision != latestRevision else { return }
-        latestRevision = revision
-        let wait = isEdit ? Self.quietTimeOfEdits : Self.quietTime
-        checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: wait)
-        stopUselessCheck()
-        quiet?.cancel()
-        let look = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.checkIfQuiet() } }
-        quiet = look
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: look)
-    }
-
-    /// The book has changed. `note` follows once it is drawn.
-    func bookOutdated() {
-        checks.outdated()
-        stopUselessCheck()
-    }
-
-    private static let quietTime = 1.0
-    /// A check draws the whole book: many times the work of the edit before it. Edits that follow each other within this time share one.
-    private static let quietTimeOfEdits = 4.0
-    private var quiet: DispatchWorkItem?
-
-    /// A changed book is checked once it has been quiet for a moment and no work runs: looked at when that moment is
-    /// over (`note`), and when anything has ended that it waited for (`checkSoon`).
-    func checkIfQuiet() {
-        // Asked first: whatever sets `checks` comes back here.
-        let now = ProcessInfo.processInfo.systemUptime
-        if isHeldBack { return }
-        guard checks.isDue(at: now), host.isBookOpen,
-              !host.isDrawing, let run = checks.beginDue(at: now) else { return }
-        // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
-        Task { [host] in await check(run); withExtendedLifetime(host) {} }
-    }
-
-    /// Something that a check waits for may have ended: the editor opened or left a sheet, pictures were drawn, another check ended. It is looked at once for all that ends together.
-    func checkSoon() {
-        guard !isLookDue else { return }
-        isLookDue = true
-        DispatchQueue.main.async { [weak self] in
-            self?.isLookDue = false
-            self?.checkIfQuiet()
-        }
-    }
-    private var isLookDue = false
-
-    /// While the user edits in the page, no check is made that nobody asked for: the book is about to be another one.
-    private var isHeldBack: Bool { host.isEditingInPage }
-
-    /// The check the user asks for.
-    func runCheck() {
-        guard let run = checks.beginByHand() else { return }
-        stopUselessCheck()
-        // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
-        Task { [host] in await check(run); withExtendedLifetime(host) {} }
-    }
-
-    /// Check Book, and Check This Spread with its sheet's ID: the panel shows, and says how far the check is.
+    /// Check Book, and Check This Spread with its sheet's ID: the panel of this window shows, and says how far the check is.
     func checkByHand(scope: String? = nil) {
         runCheck()
         host.showCheck(scope: scope)
     }
-
-    private func check(_ run: CheckRun) async {
-        if run.byHand {
-            // What is still being typed is to be checked too, and is in the book then. A check that nobody asked for is of the book as it is: it takes no field the keys away, enters
-            // nothing and ends nothing. What is entered after it makes the next one due.
-            do { try await (host.document as? BookDocument)?.settleForJob() } catch {
-                notChecked(error.localizedDescription)
-                return checkEnded(run, nil)
+    /// The check the user asks for. Why there is none is said in the window where they asked; the report of the last one stays.
+    func runCheck() {
+        let check = checks.checkNow()
+        Task { [weak self] in
+            do { try await check.value } catch is CancellationError {} catch {
+                guard let self, host.isBookOpen else { return }
+                host.report("The book was not checked: " + error.localizedDescription)
+                if !Self.automated { host.alertSheet("The book was not checked", detail: error.localizedDescription) }
             }
-            guard checks.isRunning(run) else { return }
-        }
-        if checks.isKnown(run, await checkedState()) { return }
-        guard checks.isRunning(run) else { return }
-        if let report = await editing.drawings.templateReport() { return checkEnded(run, BookReport(report)) }
-        guard checks.isRunning(run) else { return }
-        // The user has begun to edit since.
-        if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
-        let task = Task { await editing.pages.check { await editing.drawings.templateTypes() } }
-        checkRequest = (run, { task.cancel() })
-        checkEnded(run, await task.value)
-    }
-    /// The report of the last check stays.
-    private func notChecked(_ why: String) {
-        host.report("The book was not checked: " + why)
-        if !Self.automated { host.alertSheet("The book was not checked", detail: why) }
-    }
-    private func checkedState() async -> String? { await editing.drawings.checkedState() }
-
-    /// `report`: nil if the check could not be made.
-    private func checkEnded(_ run: CheckRun, _ report: BookReport?) {
-        // One that was stopped answers too, maybe after the next one has begun.
-        guard checks.isRunning(run) else { return }
-        checkRequest = nil
-        if let report { checks.finished(run, report, isLasting: report.report.isLasting) } else { checks.gaveUp(run) }
-        if checks.isAskedAgain { runCheck() }
-    }
-
-    /// Ends a check whose report nobody waits for any more.
-    private func stopUselessCheck() {
-        guard let checkRequest, !checks.isRunning(checkRequest.run) else { return }
-        self.checkRequest = nil
-        checkRequest.stop()
-    }
-
-    // MARK: Progress
-
-    func exportProgress(_ next: JobProgress) {
-        if exporting, phase == .rendering, !cancelRequested {
-            progress = JobProgress(text: next.text, done: next.done, total: next.total, cancel: true)
         }
     }
 
-    func previewProgress(done: Int?, total: Int?) {
-        if let done, let total, total > 0 {
-            previewsLoading = JobProgress(text: "Loading previews \(done) of \(total)…", done: done, total: total)
-        } else {
-            previewsLoading = nil
-        }
-    }
-
-    /// The window is closed.
+    /// The window is closed. Its export ends, as nobody would be told of it. A check does not: it is of the book.
     func end() {
-        exportTask?.cancel()
+        if exporting { exports.stop() }
         question.dismiss()
-        checkRequest?.stop()
     }
 }

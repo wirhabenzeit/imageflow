@@ -115,7 +115,7 @@ extension BookDocument {
             let syncs = sync?.syncs == true
             guard await SyncQuestion.stopTrusting(syncs: syncs).ask(on: window) == 0 else { return }
             try await editing.sites.stopTrusting()
-            for book in books { book.jobs.sitesWithdrawn() }
+            editing.sitesWithdrawn()
             // An untrusted book never syncs (docs/decisions/0012). Whatever becomes of that, the trust is gone.
             try await sync?.endHere()
             book?.report("This book’s template is not trusted any more.")

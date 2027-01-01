@@ -79,10 +79,10 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
         for spread in ["title", "headlands"] {
             try await show(spread, in: book)
             try await openHero(book)
-            XCTAssertTrue(book.isEditingInPage, "The app is told that the user edits")
+            XCTAssertTrue(book.editorBridge.isEditingInPage, "The app is told that the user edits")
             let isDone = try await book.evaluate("window.__imageflowEditBar.action('done').ok", as: Bool.self)
             XCTAssertTrue(isDone)
-            try await wait(for: "no bar") { book.editBarState.kind == .none && !book.isEditingInPage }
+            try await wait(for: "no bar") { book.editBarState.kind == .none && !book.editorBridge.isEditingInPage }
         }
     }
 

@@ -49,7 +49,7 @@ extension BookEditing {
         isCopying = true
         defer {
             isCopying = false
-            tellCopied(nil)
+            copyProgress.now = nil
         }
         try await session.copyIn(copies) { [weak self] done in Task { @MainActor in self?.copied(done, of: copies.count) } }
         let added = found.files.map { file in
@@ -75,7 +75,7 @@ extension BookEditing {
         }
     }
 
-    func copied(_ done: Int, of total: Int) { if isCopying { tellCopied((done, total, copying == nil ? .importing : .copying)) } }
+    func copied(_ done: Int, of total: Int) { if isCopying { copyProgress.now = (done, total, copying == nil ? .importing : .copying) } }
     /// Has files that are imported from now on copied into the book, or left where they are.
     public func set(copiesImports: Bool) async throws -> String { try await say(.setImportMode(copiesImports ? .copy : .link), label: "Import policy changed") }
 

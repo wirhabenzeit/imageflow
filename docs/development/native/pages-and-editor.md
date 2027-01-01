@@ -100,7 +100,7 @@ saves, previews, checks and exports a book, and nothing runs but the app and mac
 - `SwiftPages.editor` and `SwiftPages.host` (`Sources/OpenBook/SwiftPages*.swift`) answer the editor and the hidden pages. Only these two hosts are the app's own in a page; every
   other address goes through the rules of [the sites](template-code.md#sites-a-template-may-reach).
 - `LocalDrawings` decides which sheets are drawn again, by what each draws of the book, its pictures and its texts.
-- `BookJobs` has the Book check, the export and the changes that end them. An edit during an export stops it, new facts of a picture that was fetched for it do not.
+- `BookChecks` has the Book check and `BookExports` the export, with the changes that end them, both for the whole document. An edit during an export stops it, new facts of a picture that was fetched for it do not.
 
 - `PageBook` is a book as its pages know it, made anew after each edit and then never changed: `data` is what a page draws the
   book from, `summary` what the live sheet knows of it.
