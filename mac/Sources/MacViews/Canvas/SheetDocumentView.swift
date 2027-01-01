@@ -32,6 +32,23 @@ public final class SheetDocumentView: NSView {
             needsDisplay = true
         }
     }
+    /// Which spread or cover of the book each of them is. Another picture of a sheet (`sheets[index] = …`) leaves it that sheet.
+    public private(set) var sheetIDs: [String] = [] {
+        didSet {
+            places = Dictionary(zip(sheetIDs, sheetIDs.indices), uniquingKeysWith: { first, _ in first })
+            sheetElements = sheetElements.filter { places[$0.key] != nil }
+        }
+    }
+    private var places: [String: Int] = [:]
+    /// Shows these in place of all that were there. One that was there keeps its caption until the captions are set anew.
+    public func show(_ items: [SheetItem], ids: [String]) {
+        let known = Dictionary(zip(sheetIDs, captions), uniquingKeysWith: { first, _ in first })
+        if ids != sheetIDs {
+            sheetIDs = ids
+            if !known.isEmpty { captions = ids.map { known[$0] ?? SheetCaption(title: "") } }
+        }
+        sheets = items
+    }
     /// What stands above each sheet.
     public var captions: [SheetCaption] = [] { didSet { if oldValue != captions { needsDisplay = true } } }
     /// The guides of a spread and of the cover, whether they show, and which sheet the cover is.
@@ -515,9 +532,9 @@ public final class SheetDocumentView: NSView {
 
     // MARK: - Accessibility
 
-    /// What VoiceOver and Switch Control have of each sheet, by its index: made when they first ask, and kept, so that the one they are on stays the same
-    /// while its preview is replaced or the canvas is laid out again. An element reads what it says from the view.
-    private var sheetElements: [SheetAccessibilityElement] = []
+    /// What VoiceOver and Switch Control have of each sheet, by its ID: made when they first ask, and kept, so that the one they are on stays the same
+    /// while its preview is replaced, the canvas is laid out again or the sheets are in another order. An element reads what it says from the view.
+    private var sheetElements: [String: SheetAccessibilityElement] = [:]
 
     /// The sheets are what there is to go to. The canvas around them (`CanvasScrollView`) says what they are of.
     public override func isAccessibilityElement() -> Bool { false }
@@ -529,24 +546,28 @@ public final class SheetDocumentView: NSView {
     /// `point` is on the screen, as for every view.
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         // AppKit asks on the main thread, which this method's declaration, unlike the ones above, does not say.
-        let element = MainActor.assumeIsolated { window.flatMap { sheetIndex(at: convert($0.convertPoint(fromScreen: point), from: nil)) }.map(accessibilityElement) }
+        let element = MainActor.assumeIsolated { window.flatMap { sheetIndex(at: convert($0.convertPoint(fromScreen: point), from: nil)) }.flatMap(accessibilityElement) }
         return element ?? super.accessibilityHitTest(point)
     }
 
     /// The sheet that a view lies over, as the live editor does: its parent for assistive apps, so that what they find under the pointer there is the sheet.
     public func accessibilitySheet(under view: NSView) -> Any? {
-        sheetIndex(at: CGPoint(x: view.frame.midX, y: view.frame.midY)).map(accessibilityElement)
+        sheetIndex(at: CGPoint(x: view.frame.midX, y: view.frame.midY)).flatMap(accessibilityElement)
     }
 
     private var shownElements: [SheetAccessibilityElement] {
-        (0..<min(sheets.count, sheetFrames.count)).filter { sheetFrames[$0].width > 0 }.map(accessibilityElement)
+        (0..<min(sheets.count, sheetFrames.count)).filter { sheetFrames[$0].width > 0 }.compactMap(accessibilityElement)
     }
-    private func accessibilityElement(of index: Int) -> SheetAccessibilityElement {
-        // Those of sheets that are gone say nothing any more, should somebody still have them.
-        if sheetElements.count > sheets.count { sheetElements.removeLast(sheetElements.count - sheets.count) }
-        while sheetElements.count <= index { sheetElements.append(SheetAccessibilityElement(self, index: sheetElements.count)) }
-        return sheetElements[index]
+    private func accessibilityElement(of index: Int) -> SheetAccessibilityElement? {
+        guard sheetIDs.indices.contains(index) else { return nil }
+        let id = sheetIDs[index]
+        if let element = sheetElements[id] { return element }
+        let element = SheetAccessibilityElement(self, sheet: id)
+        sheetElements[id] = element
+        return element
     }
+    /// Where the sheet is now. nil for one that is gone, whose element says and does nothing any more, should somebody still have it.
+    fileprivate func accessibilityPlace(of sheet: String) -> Int? { places[sheet].flatMap { sheets.indices.contains($0) ? $0 : nil } }
 
     /// Only once somebody has asked for the sheets: a resize lays them out many times.
     private func tellAccessibility(_ change: NSAccessibility.Notification) {
@@ -888,34 +909,43 @@ public final class SheetDocumentView: NSView {
 @MainActor
 final class SheetAccessibilityElement: NSAccessibilityElement, @unchecked Sendable {
     private weak var canvas: SheetDocumentView?
-    let index: Int
+    /// The ID of its spread, or the cover's.
+    let sheet: String
 
-    init(_ canvas: SheetDocumentView, index: Int) {
-        (self.canvas, self.index) = (canvas, index)
+    init(_ canvas: SheetDocumentView, sheet: String) {
+        (self.canvas, self.sheet) = (canvas, sheet)
         super.init()
     }
 
     /// Of the canvas, for the methods below, which are not declared to be the main actor's.
-    private nonisolated func read<Value: Sendable>(_ value: @MainActor (SheetDocumentView) -> Value?) -> Value? { MainActor.assumeIsolated { canvas.flatMap(value) } }
+    private nonisolated func read<Value: Sendable>(_ value: @MainActor (SheetDocumentView) -> Value?) -> Value? {
+        // The compiler does not take the class's word for it.
+        nonisolated(unsafe) let element = self
+        return MainActor.assumeIsolated { element.canvas.flatMap(value) }
+    }
+    /// Of the sheet, where it is now.
+    private nonisolated func readSheet<Value: Sendable>(_ value: @MainActor (SheetDocumentView, Int) -> Value?) -> Value? {
+        read { [sheet] canvas in canvas.accessibilityPlace(of: sheet).flatMap { value(canvas, $0) } }
+    }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityParent() -> Any? { read { $0 }.flatMap { NSAccessibility.unignoredAncestor(of: $0) } }
     override func accessibilityWindow() -> Any? { read { $0.window } as NSWindow? }
     override func accessibilityTopLevelUIElement() -> Any? { read { $0.window } as NSWindow? }
-    override func accessibilityIdentifier() -> String { "canvas.sheet.\(index)" }
-    override func accessibilityIndex() -> Int { index }
-    override func accessibilityLabel() -> String? { read { [index] in $0.accessibilityTitle(of: index) } }
-    override func accessibilityValue() -> Any? { read { [index] in $0.accessibilityDetail(of: index) } as String? }
-    override func isAccessibilitySelected() -> Bool { read { $0.selection } == index }
+    override func accessibilityIdentifier() -> String { "canvas.sheet." + sheet }
+    override func accessibilityIndex() -> Int { readSheet { $1 } ?? NSNotFound }
+    override func accessibilityLabel() -> String? { readSheet { $0.accessibilityTitle(of: $1) } }
+    override func accessibilityValue() -> Any? { readSheet { $0.accessibilityDetail(of: $1) } as String? }
+    override func isAccessibilitySelected() -> Bool { readSheet { $0.selection == $1 } ?? false }
     override func isAccessibilityEnabled() -> Bool { read { $0.onSelect != nil } ?? false }
     override func accessibilityFrame() -> NSRect {
-        read { [index] canvas in
+        readSheet { canvas, index in
             guard canvas.window != nil, canvas.sheetFrames.indices.contains(index) else { return nil }
             return NSAccessibility.screenRect(fromView: canvas, rect: canvas.sheetFrames[index])
         } ?? .zero
     }
-    override func accessibilityPerformPress() -> Bool { read { [index] in $0.accessibilityPress(index) } ?? false }
+    override func accessibilityPerformPress() -> Bool { readSheet { $0.accessibilityPress($1) } ?? false }
 }
 
 /// Weak-forwarding target for `CADisplayLink` so the display link never strongly retains its owning view.

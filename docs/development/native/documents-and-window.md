@@ -158,6 +158,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **A sheet that is gone while it opens** (Duplicate and at once Undo) is given up by the page (`gone`), and the one that is then selected opens (`DocumentCoordinator.openOvertaken`).
 
 - **Issue dots.** A sheet on which the Book check found an error or a warning has a dot by its pages, in the list and above the sheet on the canvas, and Check This Spread in its menu.
+- **What VoiceOver has of the canvas** is a button for each sheet, which is that of its spread or the cover (`SheetDocumentView.show(_:ids:)`): in another order or beside new sheets it says and selects the same one, and once its sheet is gone it does nothing.
 - **Several spreads** are selected with ⌘-click, ⇧-click, ⇧-arrows and ⌘A, and deleted, duplicated or moved together, each as one step of Undo. The cover is selected alone, and the sheet on show is one of the selection. A sheet chosen on the canvas (a click, its menu, an arrow key) is selected alone, so a command there never takes spreads that only the list shows as selected; the menus say how many they mean.
   What a selection can do is worked out from the book (`SheetList.selections`, `spreadCommandState` of `src/spread-commands.ts`). A move is the command `move_spreads`, which orders the book as `spreadSelectionOrder` of
   `src/spread-order.ts` does.
