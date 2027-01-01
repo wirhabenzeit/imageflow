@@ -353,8 +353,9 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 
         for change in UndoRouting.changes { center.addObserver(self, selector: #selector(historyChanged), name: change, object: nil) }
 
-        items = Follower { [weak self] in self?.showItems() }
+        // A button that is moved is a new one, which has no tooltip yet.
         placeSidebarButton()
+        items = Follower { [weak self] in self?.showItems() }
         historyChanged()
     }
 
