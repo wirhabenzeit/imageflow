@@ -299,7 +299,7 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
         try await append("for both", document)
         BookDocument.placeOfDuplicate = (copy, true)
         try menus(book.bookWindow).choose("File", "Duplicate…")
-        try await wait(for: "the copy is open") { controller.books.contains { $0.fileURL?.path == copy.path } }
+        try await wait(for: "the copy is open, and its window, which comes after it") { controller.books.contains { $0.fileURL?.path == copy.path && $0.book != nil } }
         let second = try await ready(XCTUnwrap(controller.books.first { $0.fileURL?.path == copy.path })).document
         XCTAssertEqual(second.title, "Second", "It is called as its file is")
         XCTAssertNotEqual(try project(of: copy)["bookId"] as? String, try project(of: folder)["bookId"] as? String)

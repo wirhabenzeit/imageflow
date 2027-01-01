@@ -8,7 +8,7 @@ import ImageFlowUI
 @MainActor
 final class SidebarController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
-    let list = ThumbnailSidebar(frame: .zero)
+    let list: ThumbnailSidebar
     var model: SidebarModel { list.model }
     var sheets: SheetListModel { list.model.list }
     /// Its place in the window.
@@ -16,15 +16,14 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
+        list = ThumbnailSidebar(frame: .zero, workspace: book.workspace)
         super.init()
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
             // The list may still show one that is gone.
             // `self.book`: the bare name is the initializer's, which the list would hold, and the window with it after it closes.
-            guard let index = self.book.workspace.index(of: sheet) else { return sync() }
-            // Before the one of them that is shown, so that they stay together.
-            self.book.workspace.select(sheets.selection)
-            navigate(index, animated: true)
+            guard self.book.workspace.index(of: sheet) != nil else { return sync() }
+            navigate(to: sheet, animated: true)
         }
         model.onCommand = { [weak self] command, sheets in self?.perform(command, on: sheets) }
         model.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
@@ -92,8 +91,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             guard let self, next == .hidden, self.hasFocus else { return }
             _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
-        pane.onMode = { [weak self] next in
-            self?.model.isCompact = next == .compact
+        pane.onMode = { [weak self] _ in
+            self?.model.modeChanged()
             self?.book.panelModeChanged()
         }
         pane.onSettled = { [weak self] in self?.book.panelsResized() }
@@ -140,15 +139,13 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func sync() {
         guard let state = book.workspace.sheets, state.ids.count == book.canvas.document.sheets.count else { return }
         model.groupActions = { [weak self] ids in self?.book.workspace.shownSheets?.state.selections.actions(for: ids) ?? .init() }
-        model.update(items: book.canvas.document.sheets, state: state, selection: book.editorBridge.requested)
-        // The list may have selected new copies together.
-        book.workspace.select(sheets.selection)
+        model.update(items: book.canvas.document.sheets, state: state)
     }
 
-    func navigate(_ index: Int, animated: Bool = false) {
-        guard book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
+    func navigate(to sheet: String, animated: Bool = false) {
+        guard let index = book.workspace.index(of: sheet), book.canvas.document.sheetFrames.indices.contains(index) else { return sync() }
         book.inspector?.asset.hide()
-        book.editorBridge.select(index)
+        book.editorBridge.select(sheet)
         book.canvas.focusSheetForEditing(index, animated: animated)
         list.focusList()
     }

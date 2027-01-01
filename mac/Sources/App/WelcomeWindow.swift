@@ -111,7 +111,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         case .locate: attempt { [self] in try await locate(book, window) }
         case .manageSync: NSApp.sendAction(#selector(DocumentAppDelegate.showSyncedBooks(_:)), to: nil, from: nil)
         case .remove: if let id = book.recentID { recents.remove(id) }
-        case .download, .cancelDownload: if let row = synced.rows.first(where: { $0.id == book.syncedID }) { synced.perform(action == .download ? .download : .cancelDownload, on: row, window) }
+        case .download, .cancelDownload: if let row = synced.rows.first(where: { $0.id == book.syncedID }) { synced.perform(action == .download ? .download : .cancelDownload, on: row, SyncedBooksAsker(window: window)) }
         }
     }
 

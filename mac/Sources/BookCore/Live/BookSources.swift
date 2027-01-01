@@ -6,8 +6,8 @@ public enum ImportMode: String, CaseIterable, Sendable { case copy, link }
 public struct BookSources: Equatable, Sendable {
     /// A sheet that uses a source.
     public struct Place: Equatable, Sendable {
-        /// As the window counts the sheets, the cover being the first; nil for the settings of the whole book.
-        public let sheet: Int?
+        /// Its ID; nil for the settings of the whole book, and for a cover that the format has no sheet for.
+        public let sheet: String?
         /// "3", "4–5", "Cover" or "Book settings".
         let pages: String
         /// What the template calls the layout there; nil where that is not known.
@@ -86,7 +86,7 @@ extension LiveBook {
 
     /// `knowsLayouts`: false for a book `withoutTemplate`. All that is kept then counts as shown, and the spreads are numbered.
     public func sources(knowsLayouts: Bool = true) -> BookSources {
-        let template = context.template, hasCover = sheet(coverID) != nil, first = hasCover ? 1 : 0
+        let template = context.template, hasCover = sheet(coverID) != nil
         let numbers = template.format.pageNumbers(spreads)
         var uses: [BookSources.Kind: [ExactString: BookSources.Use]] = [:]
         func add(_ kind: BookSources.Kind, _ id: ExactString, _ place: BookSources.Place, isAside: Bool = false) {
@@ -113,11 +113,11 @@ extension LiveBook {
         }
 
         var stored: [(sheet: Sheet, place: BookSources.Place)] = spreads.enumerated().map { index, spread in
-            (spread, .init(sheet: index + first, pages: knowsLayouts ? numbers[index].map(String.init).joined(separator: "–") : "Spread \(index + 1)", layout: knowsLayouts ? template.name(of: spread) : nil))
+            (spread, .init(sheet: spread.id.text, pages: knowsLayouts ? numbers[index].map(String.init).joined(separator: "–") : "Spread \(index + 1)", layout: knowsLayouts ? template.name(of: spread) : nil))
         }
         if let cover {
             let layout = cover.record["definition"]?.text.flatMap { template.coverLayouts(fitting: template.formatID)[$0.text]?.label }
-            stored.append((cover, .init(sheet: hasCover ? 0 : nil, pages: "Cover", layout: layout)))
+            stored.append((cover, .init(sheet: hasCover ? coverID.text : nil, pages: "Cover", layout: layout)))
         }
         // Those in a parameter come after those in a box, as in the Electron app.
         var parameters: [(JObject, BookSources.Place)] = []

@@ -4,13 +4,14 @@ import SwiftUI
 
 /// `SidebarView` in the window of a book, with what AppKit does better: the keys of the list, and the menu of a sheet, as a right click selects it first and the canvas has the same menu.
 public final class ThumbnailSidebar: NSHostingView<SidebarView> {
-    public let model = SidebarModel()
+    public let model: SidebarModel
     private var list: SheetListModel { model.list }
     /// A sheet is being dragged, or not any more.
     public var onDragging: ((Bool) -> Void)?
     private var dragKeys: Any?
 
-    public init(frame: NSRect) {
+    public init(frame: NSRect, workspace: BookWorkspace? = nil) {
+        model = SidebarModel(workspace: workspace)
         super.init(rootView: SidebarView(model))
         self.frame = frame
         sizingOptions = []

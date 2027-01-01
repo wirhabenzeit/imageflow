@@ -52,10 +52,10 @@ public struct AssetItem: Identifiable, Equatable, Sendable {
     /// A sheet that uses it, or keeps it out of sight.
     public struct Place: Equatable, Sendable {
         public let label: String, layout: String?
-        /// As the sidebar counts the sheets; nil for the settings of the whole book.
-        public let sheet: Int?
+        /// Its ID; nil for the settings of the whole book.
+        public let sheet: String?
         public let isAside: Bool
-        public init(_ label: String, layout: String? = nil, sheet: Int?, isAside: Bool = false) { (self.label, self.layout, self.sheet, self.isAside) = (label, layout, sheet, isAside) }
+        public init(_ label: String, layout: String? = nil, sheet: String?, isAside: Bool = false) { (self.label, self.layout, self.sheet, self.isAside) = (label, layout, sheet, isAside) }
     }
 
     public var content: Content
@@ -115,7 +115,7 @@ public struct AssetItem: Identifiable, Equatable, Sendable {
     /// The file to look at: of a photo its preview, if the original is not here.
     public var shownPath: String? { path ?? thumbnailPath }
     /// The sheets that have it, those that keep it out of sight last.
-    public var sheets: [(label: String, sheet: Int)] {
+    public var sheets: [(label: String, sheet: String)] {
         places.compactMap { place in place.sheet.map { (place.label + (place.isAside ? " (Set Aside)" : ""), $0) } }
     }
 }

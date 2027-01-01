@@ -23,11 +23,9 @@ final class SyncSetupTests: XCTestCase {
             try settings.set(sync: setting)
             XCTAssertEqual(settings.sync, setting)
         }
-        try settings.note(folder, syncs: true)
         try settings.set(sync: nil)
         XCTAssertNil(settings.sync)
         XCTAssertTrue(settings.agentAccess)
-        XCTAssertEqual(settings.syncedBooks.map(\.path), [folder.path])
         XCTAssertNotNil(try object(Data(contentsOf: settings.file))["later"])
         // A setting of a later version is none that this one can use.
         for text in [#"{"sync":{"kind":"webdav"}}"#, #"{"sync":{"kind":"folder","path":"relative"}}"#, #"{"sync":3}"#, "{"] {

@@ -72,13 +72,12 @@ final class NativeSettingsCachingTests: XCTestCase {
     /// The app has several `NativeSettings` of one file: none loses what another one wrote.
     func testChangesAtOnceLoseNothing() throws {
         let folder = try XCTUnwrap(folder), count = 60, failures = OSAllocatedUnfairLock<[String]>(initialState: [])
-        let books = (0..<count).map { URL(fileURLWithPath: "/books/\($0)", isDirectory: true) }
         try NativeSettings(userData: folder).set(agentAccess: true)
         DispatchQueue.concurrentPerform(iterations: count * 3) { index in
             let settings = NativeSettings(userData: folder)
             do {
                 switch index % 3 {
-                case 0: try settings.note(books[index / 3], syncs: true)
+                case 0: try settings.set(sync: .folder(URL(fileURLWithPath: "/storage/\(index / 3)", isDirectory: true)))
                 case 1: try settings.update { $0["key \(index / 3)"] = index / 3 }
                 default: break
                 }
@@ -88,7 +87,7 @@ final class NativeSettingsCachingTests: XCTestCase {
         }
         XCTAssertEqual(failures.withLock { $0 }, [])
         let settings = NativeSettings(userData: folder), values = settings.read()
-        XCTAssertEqual(Set(settings.syncedBooks.map(\.path)), Set(books.map(\.path)))
+        XCTAssertEqual(settings.formerSync.count, NativeSettings.mostFormer)
         for index in 0..<count { XCTAssertEqual(values["key \(index)"] as? Int, index) }
         XCTAssertEqual(try names(), ["preferences.json"])
     }

@@ -30,9 +30,10 @@ extension EditorBridge {
     }
 
     func placeBrowser() {
-        guard let active, let browser, let container = editorContainer,
-              canvas.document.sheetFrames.indices.contains(active) else { return }
-        prepareEditor(browser, container: container, rect: canvas.document.sheetFrames[active])
+        // What could not be saved of a sheet that is gone lies over the one that is selected now.
+        guard active != nil, let index = activeIndex ?? workspace.requestedIndex, let browser, let container = editorContainer,
+              canvas.document.sheetFrames.indices.contains(index) else { return }
+        prepareEditor(browser, container: container, rect: canvas.document.sheetFrames[index])
     }
 
     func expectedEditorFrame(for index: Int) -> NSRect {

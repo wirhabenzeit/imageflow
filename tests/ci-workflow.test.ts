@@ -11,13 +11,14 @@ import { parse } from 'yaml';
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
 const { swiftRelevant } = await script<{ swiftRelevant(files: string[]): boolean }>('ci-changes');
 const { versionChanged } = await script<{ versionChanged(before: string | undefined, after: string): boolean }>('version-changed');
+const { pinned } = await script<{ pinned: { image: string } }>('select-xcode');
 
 test('the native tests that need no window run nightly in full, and before the rest of `npm run test:mac`', async () => {
   const workflow = await readFile('.github/workflows/desktop-full.yml', 'utf8');
   const scripts = JSON.parse(await readFile('package.json', 'utf8')).scripts as Record<string, string>;
   // The steps are those of scripts/mac-suites.mjs, and of no other list.
   const steps = (parse(workflow).jobs.native.steps as { run?: string }[]).flatMap(({ run }) => run?.trim().split('\n') ?? []);
-  assert.deepEqual(steps, ['npm ci', 'swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs nightly']);
+  assert.deepEqual(steps, ['node scripts/select-xcode.mjs', 'npm ci', 'swift --version && xcrun --show-sdk-version', 'node scripts/mac-suites.mjs nightly']);
   assert.match(scripts['test:mac'], /npm run build && npm run test:mac:unit && /);
 });
 
@@ -74,7 +75,7 @@ test('hosted Macs test a version commit, or what is started by hand, and nothing
   const { on, jobs } = parse(await readFile(folder + 'packaged.yml', 'utf8'));
   assert.deepEqual(Object.keys(on), ['push', 'workflow_dispatch']);
   // One Mac for a version commit.
-  assert.deepEqual(Object.entries(jobs).map(([name, job]) => [name, (job as { 'runs-on': string })['runs-on']]), [['version', 'ubuntu-latest'], ['packaged', 'macos-latest']]);
+  assert.deepEqual(Object.entries(jobs).map(([name, job]) => [name, (job as { 'runs-on': string })['runs-on']]), [['version', 'ubuntu-latest'], ['packaged', pinned.image]]);
 });
 
 test('a cache has only folders that something builds into', async () => {

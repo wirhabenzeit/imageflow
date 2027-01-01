@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowOpenBook
 import ImageFlowSync
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -72,11 +73,11 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
     /// For checks, too: does what a button or a menu item of the row does. False when the row does not offer it.
     @discardableResult func perform(_ action: SyncedBookRow.Action, _ id: String) -> Bool {
         guard let window, let row = books.rows.first(where: { $0.id == id }), row.actions.contains(action) else { return false }
-        books.perform(action, on: row, window)
+        books.perform(action, on: row, SyncedBooksAsker(window: window))
         return true
     }
 
-    private func clean() { if let window { books.cleanUp(window) } }
+    private func clean() { if let window { books.cleanUp(SyncedBooksAsker(window: window)) } }
     func clickCleanUp() { if state.canCleanUp { clean() } }
 
     var words: [String: Any] {
@@ -86,5 +87,33 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
              return ["id": row.id, "title": row.title, "place": row.place, "status": row.status,
                      "isOn": row.isOn.map { $0 as Any } ?? NSNull(), "actions": row.actions.map(\.rawValue)] as [String: Any]
          }]
+    }
+}
+
+extension AppSync: SyncedBooksApp {}
+
+extension BookDocumentController: SyncedBooksLibrary {
+    func shows(download bookID: String, _ progress: (done: Int, total: Int)?) { DockProgress.show("download " + bookID, progress.map { ($0.done, $0.total) }) }
+    func noted(download bookID: String, _ failure: (any Error)?) { Logs.sync("download", failure.map(LogFile.words(of:)) ?? "done", book: bookID) }
+    var openBooks: [OpenSyncedBook] { books.compactMap { document in document.sync.map { OpenSyncedBook(session: document.session, sync: $0) } } }
+    func open(_ folder: URL) async throws -> BookSyncModel? {
+        let document: BookDocument? = try await withCheckedThrowingContinuation { answer in
+            openDocument(withContentsOf: folder, display: true) { document, _, error in
+                if let error { answer.resume(throwing: error) } else { answer.resume(returning: document as? BookDocument) }
+            }
+        }
+        return document?.sync
+    }
+    func reveal(_ folder: URL) { Outside.show(folder) }
+}
+
+/// A window of the Mac in which something is done with synced books.
+struct SyncedBooksAsker: SyncedBooksAsking {
+    let window: NSWindow
+    var isOpen: Bool { window.isVisible }
+    func ask(_ question: SyncQuestion) async -> Int { await AppPorts.answer(to: question, on: window) }
+    func tell(_ error: any Error) async { _ = await AppPorts.answer(to: NSAlert(error: error), on: window) }
+    func placeForDownload(named name: String) async -> URL? {
+        await AppPorts.place(.init(purpose: .downloadBook, title: "Download Book", prompt: "Download", name: name), on: window)
     }
 }

@@ -49,7 +49,7 @@ jobs:
   build-native:
     needs: version
     if: needs.version.outputs.app == 'native'
-    runs-on: macos-latest
+    runs-on: macos-26
     # About an hour: the release build, the Swift tests without a cache, and the development build, which the check of an update runs.
     timeout-minutes: 120
     env:
@@ -64,6 +64,8 @@ jobs:
           cache: npm
       - name: Require Apple silicon
         run: node -e "if (process.arch !== 'arm64') throw new Error('Releases are built on Apple silicon')"
+      - name: Use the Xcode of mac/xcode.json
+        run: node scripts/select-xcode.mjs
       - run: npm ci
       - name: Build without release credentials
         run: |
@@ -95,7 +97,7 @@ jobs:
   sign-and-notarize-native:
     needs: [version, build-native]
     if: needs.version.outputs.app == 'native'
-    runs-on: macos-latest
+    runs-on: macos-26
     environment: release
     # Two submissions to Apple.
     timeout-minutes: 60
@@ -110,6 +112,8 @@ jobs:
           package-manager-cache: false
       - name: Require Apple silicon
         run: node -e "if (process.arch !== 'arm64') throw new Error('Releases are signed on Apple silicon')"
+      - name: Use the Xcode of mac/xcode.json
+        run: node scripts/select-xcode.mjs
       - name: Recheck the release branch before credential access
         run: node scripts/release-branch.mjs
       - name: Validate release credentials before signing

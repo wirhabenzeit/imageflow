@@ -6,6 +6,7 @@ import ImageFlowBookPages
 import ImageFlowLocations
 import ImageFlowMacViews
 import ImageFlowPictures
+import ImageFlowSyncSetup
 import ImageFlowUI
 
 /// What macOS keeps of a book's window, to open it again with the app: which book it shows (with a bookmark so renaming while closed still resolves it, excluding the Trash), the sheet that is selected, and how the window is arranged. Its frame is AppKit's.
@@ -113,7 +114,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// A sheet of the sidebar or a tile of the strip is being dragged.
     var isDraggingInList = false { didSet { sync?.lookAtWork() } }
     /// The sync of the book.
-    weak var sync: DocumentSync?
+    weak var sync: BookSyncModel?
     /// The book on the whole screen, while it is shown there.
     var bookPresentation: BookPresentation? { didSet { followers?.presentation.again() } }
     /// What this window shows of the book: sheets, the Inspector's subject and the panels.
@@ -267,6 +268,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func connectEditBar() {
         editBar.onAction = { [weak self] in self?.editorBridge.performEditBarAction($0) }
+        editBar.settings.workspace = workspace
         editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
         editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
     }
@@ -288,12 +290,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
-    func goToSheet(_ index: Int) {
-        guard canvas.document.sheetFrames.indices.contains(index) else {
+    func goToSheet(_ sheet: String) {
+        guard let index = workspace.index(of: sheet), canvas.document.sheetFrames.indices.contains(index) else {
             QuietChecks.beep()
             return
         }
-        editorBridge.select(index)
+        editorBridge.select(sheet)
         canvas.focusSheetForEditing(index, animated: true)
     }
 
@@ -346,8 +348,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
         canvas.document.onSelect = { [weak self] index, point in
-            self?.inspector?.asset.hide()
-            self?.editorBridge.select(index, at: point)
+            guard let self, let sheet = workspace.sheet(at: index) else { return }
+            inspector?.asset.hide()
+            editorBridge.select(sheet, at: point)
         }
         canvas.document.onArrowKey = { [weak self] in
             self?.inspector?.asset.hide()
@@ -355,7 +358,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
         canvas.document.onSelectedClick = { [weak self] index, point in
-            guard let self, index == self.editorBridge.requested else { return }
+            guard let self, index == self.workspace.requestedIndex else { return }
             self.editorBridge.clickWhenLive(at: point)
         }
         canvas.onViewportChange = { [weak self] in self?.viewportChanged() }
@@ -387,7 +390,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.updateDocumentLayout(preservingViewport: false)
         if beginsAtSelection, !items.isEmpty {
             beginsAtSelection = false
-            canvas.focusSheetForEditing(editorBridge.requested)
+            if let index = workspace.requestedIndex { canvas.focusSheetForEditing(index) }
         }
         followers?.canvas.again()
         followers?.position.again()
@@ -398,7 +401,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// AppKit asks when the state is out of date (`invalidateRestorableState`), and as the app quits, before the books are closed.
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
         guard window === bookWindow, let book = (document as? BookDocument)?.fileURL else { return }
-        BookWindowState(book: book, sheet: sheetToRestore ?? editorBridge.selectedSpread, layout: workspace.layout).encode(with: state)
+        BookWindowState(book: book, sheet: sheetToRestore ?? workspace.requestedSheetID, layout: workspace.layout).encode(with: state)
     }
     /// The sheet that the book is to open on, and how its window was arranged. In a book that is open already the user's own choices stay.
     func restore(_ state: BookWindowState) {
@@ -430,8 +433,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Whether so much of the selected sheet is in view that a change of it would be seen: a quarter of it, or of what the window can show of it.
     var isSelectionVisible: Bool {
         let frames = canvas.document.sheetFrames, view = canvas.uncoveredRect
-        guard frames.indices.contains(editorBridge.requested) else { return false }
-        let sheet = frames[editorBridge.requested], shown = view.intersection(sheet)
+        guard let index = workspace.requestedIndex, frames.indices.contains(index) else { return false }
+        let sheet = frames[index], shown = view.intersection(sheet)
         return !shown.isNull && shown.width * shown.height * 4 >= min(sheet.width, view.width) * min(sheet.height, view.height)
     }
 
@@ -441,11 +444,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @discardableResult
     func revealSelection(animated: Bool = true) -> Bool {
         let document = canvas.document, frames = document.sheetFrames
-        guard frames.indices.contains(editorBridge.requested), !isSelectionVisible else { return false }
+        guard let index = workspace.requestedIndex, frames.indices.contains(index), !isSelectionVisible else { return false }
         // Begun again with every key that repeats, the scroll would never get anywhere.
         if animated, document.isAnimatingScroll { return true }
         document.stopScroll()
-        return document.ensureRectVisible(frames[editorBridge.requested], padding: 10, whole: true, animated: animated)
+        return document.ensureRectVisible(frames[index], padding: 10, whole: true, animated: animated)
     }
 
     /// Whether a key goes no further because it would act on the selected sheet while that is out of view, as Delete does, and every key of an open
@@ -495,8 +498,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func panelsResized() {
         bookWindow.contentView?.layoutSubtreeIfNeeded()
         let frames = canvas.document.sheetFrames
-        if !assetsPane.isDragged, selectionInView, frames.indices.contains(editorBridge.requested), !frames[editorBridge.requested].intersects(canvas.documentVisibleRect) {
-            _ = canvas.document.ensureRectVisible(frames[editorBridge.requested], padding: 10)
+        if !assetsPane.isDragged, selectionInView, let index = workspace.requestedIndex, frames.indices.contains(index), !frames[index].intersects(canvas.documentVisibleRect) {
+            _ = canvas.document.ensureRectVisible(frames[index], padding: 10)
         }
         editorBridge.placeBrowser()
     }
@@ -554,22 +557,20 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         editorBridge.drafts.load(key: draftKey)
         editorBridge.coordinator.bookOpened()
         showFirst(sheets)
-        editorBridge.coordinator.hasSheets = workspace.sheets?.ids.isEmpty == false
         showEmptyBook()
         let restored = sheetToRestore
         sheetToRestore = nil
-        guard editorBridge.coordinator.hasSheets else {
+        let ids = workspace.sheetIDs
+        guard !ids.isEmpty else {
             // They may still come, once the template's declarations are known.
             sheetToSelect = restored
             return report("This book has no spreads yet.")
         }
         // A book opens on its first spread, as Electron's does, the cover being one click above it. One that macOS opens again is where it was.
-        if let restored, let index = workspace.sheets?.ids.firstIndex(of: restored) {
-            editorBridge.coordinator.setRequested(index)
+        if let restored, ids.contains(restored) {
+            workspace.request(restored)
             beginsAtSelection = true
-        } else if editorBridge.coordinator.requested == 0, workspace.sheets?.ids.first == ".cover", (workspace.sheets?.ids.count ?? 0) > 1 {
-            editorBridge.coordinator.setRequested(1)
-        }
+        } else { workspace.request(ids.first { $0 != ".cover" } ?? ids.first) }
         drawFirstPreviews()
     }
 
@@ -577,23 +578,19 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// `dirty`: the sheets to draw again, nil for all. `placeholder`: how large one is, also in a canvas that is still empty; else as the first sheet there.
     func arrange(_ next: ShownSheets, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
         let ids = workspace.sheetIDs, nextIDs = next.state.ids, sheets = canvas.document.sheets
-        let place = { (index: Int) in ids.indices.contains(index) ? nextIDs.firstIndex(of: ids[index]) : nil }
         let moved = ids != nextIDs
-        // Before the window has them: the coordinator still counts by the old ones.
-        editorBridge.coordinator.hasSheets = !nextIDs.isEmpty
-        if moved { editorBridge.forgetSheets() }
+        if moved { editorBridge.abandonCapture() }
+        // What is selected, live or being opened is known by its ID, and stays so. Where the selected sheet is gone comes the one in its place.
         workspace.show(next)
-        if moved {
-            // As the page does for a selected sheet that is gone: the sheet now in its place.
-            editorBridge.coordinator.sheetsChanged(selected: workspace.requestedIndex ?? max(0, min(editorBridge.requested, nextIDs.count - 1)), place: place)
-            bookWindow.invalidateRestorableState()
-        }
+        // The first ones of a book that had none.
+        if workspace.requestedSheetID == nil { workspace.request(nextIDs.first) }
+        if moved { bookWindow.invalidateRestorableState() }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
         workspace.markDirty(dirty)
         guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return sidebar.sync() }
         if sheets.count != nextIDs.count { canvas.document.selection = -1 }
         showItems(nextIDs.enumerated().map { index, id in old[id] ?? SheetItem(url: previews.previewFile(index), placeholderSize: size) })
-        canvas.document.selection = editorBridge.requested
+        canvas.document.selection = workspace.requestedIndex ?? -1
         if animated { canvas.document.animateReorder(from: sheets.map(\.id)) }
         editorBridge.placeBrowser()
     }
@@ -621,14 +618,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Reads the selected sheet's layout state without disturbing the editor or the command in flight.
     func refreshLayouts() {
         if workspace.sheets?.ids.isEmpty == true { return inspector.showNoSheet() }
-        guard let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) else { return }
-        showLayouts(of: ids[editorBridge.requested])
+        if let sheet = workspace.requestedSheetID { showLayouts(of: sheet) }
     }
 
     /// Reads the selected sheet's parameter state.
     func refreshInspector() {
-        guard let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) else { return }
-        showInspector(of: ids[editorBridge.requested])
+        if let sheet = workspace.requestedSheetID { showInspector(of: sheet) }
     }
 
     // MARK: - Shutdown

@@ -22,6 +22,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { buildNumber, bundleId, copyright, helperId, helperSuffixes, iconFiles, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey, updatePublicKey } from '../update-key.mjs';
 import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
+import { builtWith, pinned } from '../../scripts/select-xcode.mjs';
 import { withApp } from './document-app.mjs';
 
 const signed = process.argv[2] === '--signed' ? resolve(process.argv[3]) : undefined;
@@ -57,6 +58,11 @@ async function inspect(app, key) {
   const info = plist(join(app, 'Contents/Info.plist'));
   assert.deepEqual([info.CFBundleIdentifier, info.CFBundleShortVersionString, info.CFBundleVersion, info.NSHumanReadableCopyright, info.LSApplicationCategoryType, info.LSMinimumSystemVersion],
     [bundleId, version, buildNumber(version), copyright, 'public.app-category.photography', '15.0']);
+  // By the Xcode of mac/xcode.json, which a developer's Mac need not have: what users get is built on a hosted one.
+  if (process.env.GITHUB_ACTIONS) {
+    const { DTXcode, DTXcodeBuild, DTSDKName } = info;
+    assert.deepEqual({ DTXcode, DTXcodeBuild, DTSDKName }, builtWith(pinned), 'The app was built with another Xcode or SDK than mac/xcode.json names');
+  }
   assert.deepEqual(info.CFBundleDocumentTypes.map((type) => [type.LSItemContentTypes[0], type.LSHandlerRank, type.CFBundleTypeIconFile]),
     [[bundleId + '.book', 'Owner', 'ImageFlowBook.icns'], [bundleId + '.template', 'Owner', 'ImageFlowTemplate.icns']]);
   assert.deepEqual(info.UTExportedTypeDeclarations.map((type) => type.UTTypeIdentifier), [bundleId + '.book', bundleId + '.template']);

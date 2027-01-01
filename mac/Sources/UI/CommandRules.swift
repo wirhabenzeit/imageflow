@@ -13,7 +13,7 @@ public enum AssetCommand: Hashable, Sendable {
 
     case edit, quickLook, placeOnCurrentSpread, rename, copyIntoBook, reveal, openInApp
     /// A sheet that has the asset, as the sidebar counts them.
-    case goTo(Int)
+    case goTo(String)
     case showInLightroom, refreshLightroom, showInPhotos
     /// For one that cannot be had.
     case launchLightroom, allowPhotos, retry, locate, locateFolder
@@ -43,9 +43,9 @@ public struct AssetSubject: Equatable, Sendable {
     /// There is a file on this device to look at.
     public var hasFile = false
     /// The sheets that have it.
-    public var sheets: [Int] = []
+    public var sheets: [String] = []
 
-    public init(kind: AssetKind, id: String, provider: SourceProvider? = nil, state: PictureReport.State? = nil, repairs: [AssetRepair] = [], hasFile: Bool = false, sheets: [Int] = []) {
+    public init(kind: AssetKind, id: String, provider: SourceProvider? = nil, state: PictureReport.State? = nil, repairs: [AssetRepair] = [], hasFile: Bool = false, sheets: [String] = []) {
         (self.kind, self.id, self.provider, self.state) = (kind, id, provider, state)
         (self.repairs, self.hasFile, self.sheets) = (repairs, hasFile, sheets)
     }

@@ -45,7 +45,7 @@ public struct WorkspaceReading: Equatable, Sendable {
     let turn: Int
 }
 
-/// What one window (or scene) of a book shows of it: its sheets and what there is of their previews, which of them are requested, live and selected, what the Inspector is about, and how the panels
+/// What one window (or scene) of a book shows of it: its sheets and what there is of their previews, which of them are requested and selected, what the Inspector is about, and how the panels
 /// show. Whatever in the window asks for one of these asks here.
 /// The book, its edits and its Undo are the session's, which several workspaces can share; none of them knows of another.
 ///
@@ -66,27 +66,30 @@ public final class BookWorkspace {
     public var sheetIDs: [String] { shownSheets?.state.ids ?? [] }
     /// The one that the user asked for last. The canvas, the sidebar and the Inspector are about it.
     public private(set) var requestedSheetID: String?
+    /// The page of it that the user chose or that the editor page says is selected; nil for the whole sheet.
+    public private(set) var requestedSide: PageSide?
     /// The page of it that the panels are about, on a sheet whose pages have a layout each; nil on any other.
-    public private(set) var requestedPage: PageSide?
-    /// The one that the live editor holds or is opening. Behind `requestedSheetID` while the editor finishes another.
-    public private(set) var activeSheetID: String?
+    public var requestedPage: PageSide? {
+        guard let shownSheets, let requestedSheetID, shownSheets.split.contains(requestedSheetID), let requestedIndex else { return nil }
+        return shownSheets.pages.side(of: requestedIndex, selected: requestedSide) ?? .left
+    }
     /// All that are selected, the requested one among them.
     public private(set) var selectedSheetIDs: Set<String> = []
 
     public func index(of sheet: String?) -> Int? { sheet.flatMap { sheetIDs.firstIndex(of: $0) } }
     public var requestedIndex: Int? { index(of: requestedSheetID) }
-    public var activeIndex: Int? { index(of: activeSheetID) }
     /// The sheet at this place of the list.
     public func sheet(at index: Int) -> String? { sheetIDs.indices.contains(index) ? sheetIDs[index] : nil }
     /// In the order of the book.
     public var selectedIndices: [Int] { sheetIDs.indices.filter { selectedSheetIDs.contains(sheetIDs[$0]) } }
 
-    /// The book has these sheets now. What is requested, live and selected stays so wherever it is now. For a requested sheet that is gone comes the one in its place,
+    /// The book has these sheets now. What is requested and selected stays so wherever it is now. For a requested sheet that is gone comes the one in its place,
     /// or the last. `sheets`: nil for a book that is open while nothing is known of them.
     public func show(_ sheets: ShownSheets?) {
         let before = self.sheets, next = sheets?.state.ids ?? []
         guard next != sheetIDs else {
-            (shownSheets, isOpen) = (sheets, true)
+            // A sheet can have a layout for each page now, or one for both: another place for the panels.
+            selecting { (shownSheets, isOpen) = (sheets, true) }
             if self.sheets != before { forgetPreviews(but: Set(next)) }
             return
         }
@@ -95,7 +98,6 @@ public final class BookWorkspace {
             (shownSheets, isOpen) = (sheets, true)
             forgetPreviews(but: known)
             if let place, let requestedSheetID, !known.contains(requestedSheetID) { goTo(next.isEmpty ? nil : next[min(place, next.count - 1)]) }
-            if let activeSheetID, !known.contains(activeSheetID) { self.activeSheetID = nil }
             if let selectedPhoto, !known.contains(selectedPhoto.spread) { self.selectedPhoto = nil }
             set(\.selectedSheetIDs, selectedSheetIDs.intersection(known))
             includeRequested()
@@ -109,11 +111,11 @@ public final class BookWorkspace {
             includeRequested()
         }
     }
-    /// Another page of the requested sheet is selected, or the sheet has one layout for both now (nil). Said after the sheet: a newly requested one begins without.
-    public func request(page: PageSide?) { selecting { set(\.requestedPage, requestedSheetID == nil ? nil : page) } }
+    /// Another page of the requested sheet is selected, or none (nil). Said after the sheet: a newly requested one begins without.
+    public func request(side: PageSide?) { selecting { set(\.requestedSide, requestedSheetID == nil ? nil : side) } }
     private func goTo(_ sheet: String?) {
         guard sheet != requestedSheetID else { return }
-        (requestedSheetID, requestedPage) = (sheet, nil)
+        (requestedSheetID, requestedSide) = (sheet, nil)
     }
     private func includeRequested() {
         guard let requestedSheetID else { return set(\.selectedSheetIDs, []) }
@@ -125,12 +127,6 @@ public final class BookWorkspace {
     /// Which sheets a command of the menu bar or a key is for: all that are selected, in the order of the book. A new spread goes behind the requested one.
     public func sheets(for command: SpreadCommand) -> [String] {
         command == .newSpread || selectedSheetIDs.count < 2 ? requestedSheetID.map { [$0] } ?? [] : sheetIDs.filter(selectedSheetIDs.contains)
-    }
-
-    /// The state machine behind the live editor counts sheets by their places in `sheetIDs`.
-    public func follow(requested: Int, active: Int?) {
-        request(sheet(at: requested))
-        set(\.activeSheetID, active.flatMap(sheet(at:)))
     }
 
     // MARK: - Previews
@@ -164,10 +160,10 @@ public final class BookWorkspace {
 
     // MARK: - The Inspector
 
-    /// The box of a photo on a sheet.
+    /// The box of a photo on a sheet, with what its crop editor edits beside it.
     public struct Photo: Equatable, Sendable {
-        public let spread: String, page: PageSide?, box: String
-        public init(spread: String, page: PageSide?, box: String) { (self.spread, self.page, self.box) = (spread, page, box) }
+        public let spread: String, page: PageSide?, box: String, attached: [String]
+        public init(spread: String, page: PageSide?, box: String, attached: [String] = []) { (self.spread, self.page, self.box, self.attached) = (spread, page, box, attached) }
     }
     public private(set) var selectedPhoto: Photo?
     public private(set) var selectedAsset: AssetItem.ID?

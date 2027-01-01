@@ -1,20 +1,26 @@
 import CoreGraphics
 import Foundation
+import ImageFlowBook
 import ImageFlowBookCore
 @testable import ImageFlowUI
 import XCTest
 
 @MainActor
 final class SheetListModelTests: XCTestCase {
-    private var sidebar: SidebarModel!
+    private var sidebar: SidebarModel!, workspace: BookWorkspace!
     private var list: SheetListModel { sidebar.list }
     private var chosen: [Int] = [], moved: [String] = [], swapped: [String] = [], grouped: [String] = []
     private let all = SheetList.Actions(add: true, duplicate: true, delete: true, up: true, down: true, start: true, end: true)
 
     override func setUp() async throws {
-        sidebar = SidebarModel()
+        workspace = BookWorkspace()
+        sidebar = SidebarModel(workspace: workspace)
         (chosen, moved, swapped, grouped) = ([], [], [], [])
-        sidebar.onSelect = { [weak self] in self?.chosen.append(self?.list.index(of: $0) ?? -1) }
+        // As the window does.
+        sidebar.onSelect = { [weak self] in
+            self?.workspace.request($0)
+            self?.chosen.append(self?.list.index(of: $0) ?? -1)
+        }
         sidebar.onCommand = { [weak self] command, ids in
             switch command {
             case .move(let other): self?.moved.append(ids.joined() + " after " + (other ?? "none"))
@@ -33,7 +39,9 @@ final class SheetListModelTests: XCTestCase {
         let state = SheetList(rows: ids.enumerated().map { at, id in
             .init(id: ExactString(id), pages: at == 0 ? "Cover" : "\(at)", name: "", isMovable: at > 0 && id == id.lowercased(), canSwapPages: at > 0, actions: all)
         })
-        sidebar.update(items: ids.map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 3, height: 2)) }, state: state, selection: selected)
+        workspace.show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: state, info: BookInfo(title: "", hasCover: true), pages: PageSteps(halves: []), split: []))
+        workspace.request(ids[selected])
+        sidebar.update(items: ids.map { _ in SheetItem(url: URL(fileURLWithPath: "/none.png"), placeholderSize: CGSize(width: 3, height: 2)) }, state: state)
     }
     private var selected: String { list.selectedIDs.joined() }
     /// On the words of a sheet, as the list is scrolled.

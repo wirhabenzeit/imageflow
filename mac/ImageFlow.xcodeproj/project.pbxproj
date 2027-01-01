@@ -93,8 +93,8 @@
 		1F100000000000000000008B /* ImageFlow Helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "ImageFlow Helper"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000008C /* CEFHelper.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelper.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000091 /* ImageFlowThumbnail.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ImageFlowThumbnail.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		1F10000000000000000000AA /* AppTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppTests.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000092 /* ThumbnailExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ThumbnailExtension.xcconfig; sourceTree = "<group>"; };
+		1F10000000000000000000AA /* AppTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppTests.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -118,13 +118,6 @@
 				CEF/Helper.mm,
 			);
 			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
-		};
-		1F1000000000000000000094 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowThumbnail" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = 1F1000000000000000000090 /* ImageFlowThumbnail */;
 		};
 		1F1000000000000000000095 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowAppTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -151,16 +144,6 @@
 			path = Editor;
 			sourceTree = "<group>";
 		};
-		1F10000000000000000000A8 /* PhotosFake */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = PhotosFake;
-			sourceTree = "<group>";
-		};
-		1F10000000000000000000A9 /* UIChecks */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = UIChecks;
-			sourceTree = "<group>";
-		};
 		1F1000000000000000000078 /* AppTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			name = AppTests;
@@ -170,10 +153,19 @@
 		1F1000000000000000000093 /* ThumbnailExtension */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				1F1000000000000000000094 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowThumbnail" target */,
 				1F1000000000000000000095 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowAppTests" target */,
 			);
 			path = ThumbnailExtension;
+			sourceTree = "<group>";
+		};
+		1F10000000000000000000A8 /* PhotosFake */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PhotosFake;
+			sourceTree = "<group>";
+		};
+		1F10000000000000000000A9 /* UIChecks */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UIChecks;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */

@@ -20,8 +20,10 @@ struct SheetListLayout: Equatable {
 
     let rows: [Row]
     let height: CGFloat
+    let isCompact: Bool
 
     init(aspects: [CGFloat] = [], width: CGFloat = 0, isCompact: Bool = false) {
+        self.isCompact = isCompact
         var y = Metrics.end
         let room = max(24, width - 2 * Metrics.inset), around = Metrics.above + (isCompact ? Metrics.noWords : Metrics.words)
         rows = aspects.map { given in

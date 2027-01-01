@@ -109,12 +109,13 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
     }
 
     func testTheSidebarHasTheHeaderAboveItsList() {
-        let model = SidebarModel()
+        let workspace = BookWorkspace(), model = SidebarModel(workspace: workspace)
         model.header.title = "Coast"
         let host = show(SidebarView(model), width: 220, height: 600)
         XCTAssertGreaterThan(model.list.frame.minY, 60)
         XCTAssertEqual(model.list.frame.maxY, 600, accuracy: 1)
-        model.isCompact = true
+        workspace.sidebarMode = .compact
+        model.modeChanged()
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date() + 0.1)
         XCTAssertEqual(model.list.frame.height, 600, "a rail is all list")

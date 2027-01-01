@@ -15,11 +15,13 @@ final class BookSourcesTests: XCTestCase {
     private func labels(_ list: [BookSources.Photo]) -> [String: String] { Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.use.label) }) }
 
     func testWhereAPhotoIsUsed() throws {
-        let sources = try book("everything").book.sources(), photos = labels(sources.photos)
+        let everything = try book("everything"), sources = try everything.book.sources(), photos = labels(sources.photos)
+        let project = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(everything.project)) as? [String: Any])
+        let first = try XCTUnwrap((project["spreads"] as? [[String: Any]])?.first?["id"] as? String)
         XCTAssertEqual(photos["aurora"], "Pages 4–5, 6–7, 10–11, 14–15, 48–49")
-        // The first sheet is one page, and the window counts it as the second, behind the cover.
+        // A place names its sheet by the spread's ID, so it stays right when the sheets move.
         let sunset = try XCTUnwrap(sources.photos.first { $0.id == "sunset" })
-        XCTAssertEqual(sunset.use.places.first.map { [$0.sheet.map(String.init), $0.pages] }, ["1", "1"])
+        XCTAssertEqual(sunset.use.places.first.map { [$0.sheet, $0.pages] }, [first, "1"])
         XCTAssertEqual(sunset.use.places.map(\.label).prefix(2), ["Page 1", "Pages 8–9"])
         XCTAssertEqual([sunset.path?.split(separator: "/").last.map(String.init), sunset.title], ["sunset.jpg", "The peaks at sunset"])
         XCTAssertEqual(sunset.provider, .package)
