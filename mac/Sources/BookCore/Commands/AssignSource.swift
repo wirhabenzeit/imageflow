@@ -1,15 +1,16 @@
 /// `assign_source`: puts a photo or a text into a box, or another photo into an item of a photo set. The crops and turns of
 /// what was there go; the parameters of the box stay.
-struct AssignSource: BookCommand {
-    static let name = "assign_source"
+struct AssignSource: OperationCommand {
     static let shape = OperationShape(OperationShape.box.fields + [
         OperationShape.required("kind", .oneOf("photo", "text")), OperationShape.required("source", .id)], rule: OperationShape.addressProblem)
 
     private let target: BoxAddress, content: Content, source: String
-    init(_ fields: OperationFields) throws {
-        target = try BoxAddress(fields)
-        content = sameBytes(try fields.text("kind"), "photo") ? .photo : .text
-        source = try fields.text("source")
+    init(_ source: BoxSource, to place: BoxPlace) throws {
+        target = try BoxAddress(place)
+        switch source {
+        case .photo(let id): (content, self.source) = (.photo, try Check.id.take(id))
+        case .text(let id): (content, self.source) = (.text, try Check.id.take(id))
+        }
     }
 
     func run(in run: inout CommandRun) throws {

@@ -81,14 +81,8 @@ public struct EditRefusal: Error, Equatable, Sendable {
     public static let changed = "PLACE_CHANGED"
     /// The book is closed, or is being closed.
     public static let closed = "BOOK_CLOSED"
-    /// The id of the request is that of another one, which was asked before.
-    public static let reused = "OPERATION_ID_REUSED"
     /// The template of the book cannot be read, or is still being read, so no edit can be judged.
     public static let template = "TEMPLATE_UNAVAILABLE"
-    /// The request was answered too long ago for the answer to be remembered.
-    public static let answered = "ALREADY_ANSWERED"
-    /// The request had not come when its sender asked for the answer (`EditQueue.answer(to:)`). The page knows this one (mac/web/sheet/edits.ts).
-    public static let notMade = "NOT_MADE"
     /// The book is in a format of ImageFlow 1.1, and the user has not said yet whether it may be converted (`BookSession.convert`).
     public static let conversionRequired = "CONVERSION_REQUIRED"
     /// The same, and they have said that it may not.

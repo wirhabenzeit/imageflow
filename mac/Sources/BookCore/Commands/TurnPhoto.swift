@@ -1,15 +1,10 @@
 /// `turn_photo`: a quarter turn or a flip of the photo in a box, from how it stands now. The focus and the crops of every
 /// layout keep the same part of the picture in view. `set_crop` says how the photo is to stand outright.
-struct TurnPhoto: BookCommand {
-    static let name = "turn_photo"
+struct TurnPhoto: OperationCommand {
     static let shape = OperationShape(OperationShape.box.fields + [OperationShape.required("by", .oneOf("left", "right", "flip-horizontal", "flip-vertical"))], rule: OperationShape.addressProblem)
 
-    private let target: BoxAddress, by: PhotoOrientation.Turn
-    init(_ fields: OperationFields) throws {
-        target = try BoxAddress(fields)
-        guard let by = try fields.value("by").string.flatMap(PhotoOrientation.Turn.init(rawValue:)) else { throw CommandError(invalid: "The field by is no turn.") }
-        self.by = by
-    }
+    private let target: BoxAddress, by: PhotoTurn
+    init(_ place: BoxPlace, _ by: PhotoTurn) throws { (target, self.by) = (try BoxAddress(place), by) }
 
     func run(in run: inout CommandRun) throws {
         let place = try run.locate(target.state), id = target.box

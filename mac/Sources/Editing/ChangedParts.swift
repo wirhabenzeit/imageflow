@@ -67,8 +67,8 @@ extension EditQueue {
         guard let seen = known(request.basedOn) else { return nil }
         let commands: BookEdit
         switch request.edit {
-        case .operations(let operations): commands = EditRequest.commands(operations, label: nil)
-        case .text(let id, let contents): commands = EditRequest.text(id, contents: contents, label: nil)
+        case .operations(let operations): commands = BookEdit(.operations(operations))
+        case .text(let id, let contents): commands = BookEdit(.text(id, contents: contents))
         case .undo, .redo: return nil
         }
         let now = await session.current.snapshot

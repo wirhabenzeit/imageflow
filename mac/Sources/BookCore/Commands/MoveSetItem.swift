@@ -1,11 +1,13 @@
 /// `move_set_item`: another place for an item in the order of its photo set, before another item or at the end.
-struct MoveSetItem: BookCommand {
-    static let name = "move_set_item"
+struct MoveSetItem: OperationCommand {
     static let shape = OperationShape(OperationShape.setFields + [OperationShape.required("item", .id), OperationShape.required("before", .nullable(.id))])
 
     /// `before`: nil for the end.
     private let target: BoxAddress, item: String, before: String?
-    init(_ fields: OperationFields) throws { target = try BoxAddress(fields); item = try fields.text("item"); before = fields.optionalText("before") }
+    init(_ item: ExactString, in place: BoxPlace, before: ExactString?) throws {
+        (target, self.item) = (try BoxAddress(ofSet: place), try Check.id.take(item))
+        self.before = try before.map(Check.id.take)
+    }
 
     func run(in run: inout CommandRun) throws {
         let place = try run.locate(target.state), set = target.box

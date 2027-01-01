@@ -2,16 +2,6 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 
-/// Names one request, so that sending it again does nothing twice. Whoever makes the request chooses it: a page or a panel that
-/// had no answer in time repeats the request with the same one. For another edit it needs another id: a page that counts from 1 would use its
-/// ids again after it was loaded anew.
-public struct OperationID: Hashable, Sendable {
-    public let text: String
-    public init(_ text: String) { self.text = text }
-    /// One that nobody has used.
-    public init() { text = UUID().uuidString.lowercased() }
-}
-
 /// What a page is showing: a render of the book, in `/render/<id>`.
 ///
 /// **Not a `BookRevision`.** That one names a state of the book and changes with each committed edit; edits and follows name it. The
@@ -93,7 +83,6 @@ public struct EditRequest: Equatable, Sendable {
         }
     }
 
-    public let operationID: OperationID
     /// The book the sender saw.
     public let basedOn: BookRevision
     public let edit: Edit
@@ -103,15 +92,9 @@ public struct EditRequest: Equatable, Sendable {
     /// What the rules have to know besides the book: `RulesContext(originals:)` for `replace_source`.
     public let context: RulesContext
 
-    public init(operationID: OperationID = OperationID(), basedOn: BookRevision, edit: Edit, label: String? = nil, ifStale: StaleRule = .refuse,
+    public init(basedOn: BookRevision, edit: Edit, label: String? = nil, ifStale: StaleRule = .refuse,
                 context: RulesContext = RulesContext()) {
-        (self.operationID, self.basedOn, self.edit) = (operationID, basedOn, edit)
+        (self.basedOn, self.edit) = (basedOn, edit)
         (self.label, self.ifStale, self.context) = (label, ifStale, context)
     }
-}
-
-extension EditRequest {
-    /// The form the rules take.
-    static func commands(_ operations: [EditOperation], label: String?) -> BookEdit { BookEdit(.operations(operations.map(\.record)), label: label) }
-    static func text(_ id: ExactString, contents: ExactString, label: String?) -> BookEdit { BookEdit(.text(id, contents: contents), label: label) }
 }

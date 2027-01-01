@@ -1,5 +1,8 @@
 // The form of the operations that a book carries out. Agents are told of it in `CommandSchemas.swift` of the agent contract. A batch is checked
 // whole before any of it runs. The first problem counts, in zod's words, because agents read them.
+//
+// An `EditOperation` has the form already. What its values can still have wrong, such as an id of no identifier's form, each command refuses as it is made, by the same
+// checks and in the order of its shape: so an edit of the app and the same one from a page or an agent are refused alike.
 
 /// Checks a value: what is wrong with it, or nil. A missing field is checked as nil.
 struct Check: Sendable {
@@ -129,32 +132,27 @@ struct OperationShape: Sendable {
     static let box = OperationShape(addressFields + [required("box", .id)], rule: addressProblem)
 }
 
-/// The fields of one operation, whose form was checked. What a command still finds missing or of another type is a
-/// mistake in its shape, and is refused like any malformed operation.
-struct OperationFields {
-    private let object: JObject
-    init(_ object: JObject) { self.object = object }
-
-    func has(_ key: String) -> Bool { object.has(key) }
-    func value(_ key: String) throws -> JSON { try found(object[key], key) }
-    func text(_ key: String) throws -> String { try found(object.string(key), key) }
-    func optionalText(_ key: String) -> String? { object.string(key) }
-    func fields(_ key: String) throws -> OperationFields { OperationFields(try found(object.object(key), key)) }
-    /// The records under `key` as the TypeScript rules get them from the schema, each read by `read`; none if it was left out.
-    func records(_ key: String, _ read: (JObject) -> JObject) -> JObject { entries(key) { value in value.object.map { .object(read($0)) } ?? value } }
-    /// Values by the ID of their parameter.
-    func parameterValues(_ key: String) -> JObject { entries(key, Check.readParameterValue) }
-    private func entries(_ key: String, _ read: (JSON) -> JSON) -> JObject {
-        let given = object.object(key)?.entries ?? []
-        return JObject(given.filter { !sameBytes($0.key, Check.droppedKey) }.map { ($0.key, read($0.value)) })
+extension Check {
+    /// Refuses a value of a typed operation in the words in which a record with this value is refused.
+    func take(_ value: JSON) throws { if let problem = problem(value) { throw CommandError(invalid: problem) } }
+    func take(_ text: ExactString) throws -> String {
+        try take(.string(text.text))
+        return text.text
     }
-    /// The state these fields address.
-    func state() throws -> StateAddress {
-        object.has("cover") ? .cover : .spread(try text("spread"), page: object.string("page").flatMap(PageSide.init))
+    func take(_ number: Double) throws -> Double {
+        try take(Value.number(number).written)
+        return number == 0 ? 0 : number
     }
-    private func found<T>(_ value: T?, _ key: String) throws -> T {
-        guard let value else { throw CommandError(invalid: "The field " + key + " is missing or has another type.") }
-        return value
+}
+extension Value {
+    /// The value as it would be read from its own text, which has no number that is not finite and no -0.
+    var written: JSON {
+        switch self {
+        case .number(let number): return number.isFinite ? .number(number == 0 ? 0 : number) : .null
+        case .list(let items): return .list(items.map(\.written))
+        case .record(let record): return .record(record.fields.map { ($0.key, $0.value.written) })
+        case .null, .bool, .text: return json
+        }
     }
 }
 
@@ -163,5 +161,7 @@ enum StateAddress: Equatable {
     case cover
     /// By ID or batch reference.
     case spread(String, page: PageSide?)
+    /// A sheet as an `EditOperation` names it. The cover has no pages.
+    init(_ sheet: ExactString, page: PageSide?) throws { self = sheet == coverID ? .cover : .spread(try Check.spread.take(sheet), page: page) }
     var page: PageSide? { if case .spread(_, let page) = self { return page }; return nil }
 }

@@ -1,10 +1,9 @@
 /// `swap_pages`: exchanges the two pages of a spread shown as pages, with their layouts and all they hold.
-struct SwapPages: BookCommand {
-    static let name = "swap_pages"
+struct SwapPages: OperationCommand {
     static let shape = OperationShape([OperationShape.required("spread", .spread)])
 
     private let spread: String
-    init(_ fields: OperationFields) throws { spread = try fields.text("spread") }
+    init(_ spread: ExactString) throws { self.spread = try Check.spread.take(spread) }
 
     func run(in run: inout CommandRun) throws {
         let position = try run.position(of: spread), sheet = run.book.spreads[position]

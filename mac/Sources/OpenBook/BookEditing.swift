@@ -313,30 +313,32 @@ public final class BookEditing {
         // What is marked is said of the sheet on this page, and each window has another one. What the sheets are called is the same for all.
         page.observe(PageEventMarks.self) { [weak self, weak window] marks in if let window, window.isActive { self?.observers.each(of: window) { $0.onMarks?(marks) } } }
         page.observe(PageEventNames.self) { [weak self] names in self?.observers.each { $0.onNames?(names) } }
-        page.answer(AppAsksRequestEdit.self) { [weak self, weak window] ask in await Self.$origin.withValue(window) { await self?.edit(from: ask) } ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
-        page.answer(AppAsksSaveCaption.self) { [weak self, weak window] ask in await Self.$origin.withValue(window) { await self?.caption(from: ask) } ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.") }
+        let log = PageEditLog()
+        let answer = { @MainActor [weak self, weak window] (edit: PageEdit) in
+            await Self.$origin.withValue(window) { await self?.answer(edit, log) } ?? PageEditAnswer(outcome: "refused", code: EditRefusal.closed, message: "The book is closed.")
+        }
+        page.answer(AppAsksRequestEdit.self) { await answer(.operations($0)) }
+        page.answer(AppAsksSaveCaption.self) { await answer(.caption($0)) }
+    }
+    /// `log`: that of the page that asks.
+    func answer(_ edit: PageEdit, _ log: PageEditLog) async -> PageEditAnswer {
+        let reply = log.reply(to: edit) {
+            switch edit {
+            case .operations(let request): await self.make(request)
+            case .caption(let request): await self.make(request)
+            }
+        }
+        switch reply {
+        case .answer(let answer): return await answer.value
+        case .refused(let code, let message): return refuse(code, message)
+        }
     }
 
-    private func edit(from request: AppAsksRequestEdit) async -> PageEditAnswer {
-        if request.answerOnly == true { return await answer(await queue.answer(to: OperationID(request.operationId)).value) }
+    private func make(_ request: AppAsksRequestEdit) async -> PageEditAnswer {
         // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
         guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations.map { EditOperation($0) }),
-                                                      label: request.label, ifStale: rule))
+        let outcome = await queue.request(EditRequest(basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations.map { EditOperation($0) }), label: request.label, ifStale: rule))
         return await answer(outcome)
-    }
-    /// The captions that the page asked for, the last ones, with their answers. What a caption changes is worked out from the book as it is when it comes, so one that is
-    /// sent again would be another edit to the queue, which refuses that under the same id.
-    private var captions: [(request: AppAsksSaveCaption, answer: Task<PageEditAnswer, Never>)] = []
-    private func caption(from request: AppAsksSaveCaption) async -> PageEditAnswer {
-        let isQuestion = request.answerOnly == true
-        if let known = captions.last(where: { $0.request.operationId == request.operationId && (isQuestion || $0.request == request) }) { return await known.answer.value }
-        if isQuestion { return await answer(await queue.answer(to: OperationID(request.operationId)).value) }
-        let made = Task { await make(request) }
-        captions.append((request, made))
-        // As many as the queue keeps.
-        if captions.count > 100 { captions.removeFirst() }
-        return await made.value
     }
     /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
     private func make(_ request: AppAsksSaveCaption) async -> PageEditAnswer {
@@ -349,13 +351,12 @@ public final class BookEditing {
             // A caption of the book is the one that was typed over; where it has none, the photo's own was shown.
             let stored = book.photos[photo]?["caption"]
             let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .string(request.before))])
-            let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])),
-                                                          label: label, ifStale: .applyIf(meant)))
+            let outcome = await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])), label: label, ifStale: .applyIf(meant)))
             // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
             // A caption that changed meanwhile is one: the newer one stays.
             if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
                 if let now = try await queue.book().0.photos[photo]?["caption"], now != .string(request.before) { return await answer(outcome) }
-                return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId + "-photo"), basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
+                return await answer(await queue.request(EditRequest(basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
             }
             return await answer(outcome)
         } catch { return refuse(EditRefusal.closed, error.localizedDescription) }

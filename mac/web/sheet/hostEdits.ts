@@ -32,9 +32,9 @@ export type HostEdits = {
    *
    * Without an answer it rejects with an error of the channel (`isOutcomeUnknown`). The same object can then be asked `again`: it goes to the app as it
    * went the first time, whatever the page shows by now, and the app does it once. */
-  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis; operationId?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
+  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** As `request`, for a caption. */
-  caption(request: CaptionRequest & { label?: string; operationId?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
+  caption(request: CaptionRequest & { label?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;
   /** The editor shows this book from now on. */
@@ -141,6 +141,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
 
   /** The edits as they were sent, by what the page asked for. */
   const sent = new WeakMap<object, AppAsks['requestEdit' | 'saveCaption']['params']>();
+  /** The ids count the edits of this page in the order in which they are sent, which is how the app knows one that comes again or too late (`requestEdit` of src/page-protocol.ts). */
+  const page = crypto.randomUUID();
+  let count = 0;
+  const nextId = () => `${page}/${++count}`;
   async function ask<K extends 'requestEdit' | 'saveCaption'>(kind: K, edit: object, again: AskedAgain | undefined, make: (revision: string) => AppAsks[K]['params']) {
     let params = sent.get(edit) as AppAsks[K]['params'] | undefined;
     if (!params) {
@@ -153,10 +157,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
 
   const edits: HostEdits = {
     request: (edit, again) => ask('requestEdit', edit, again, (basedOn) => {
-      const { operations, label, expects, operationId = crypto.randomUUID() } = edit;
-      return { operationId, basedOn, operations, ...(label ? { label } : {}), ...(expects ? { expects } : {}) };
+      const { operations, label, expects } = edit;
+      return { operationId: nextId(), basedOn, operations, ...(label ? { label } : {}), ...(expects ? { expects } : {}) };
     }),
-    caption: (edit, again) => ask('saveCaption', edit, again, () => ({ operationId: crypto.randomUUID(), ...edit })),
+    caption: (edit, again) => ask('saveCaption', edit, again, () => ({ ...edit, operationId: nextId() })),
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },
     adopted(summary) {
       shown = summary;

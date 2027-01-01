@@ -116,14 +116,14 @@ final class PageEditSettlementAppTests: AppTestCase {
               .then(({ outcome, code }) => outcome + ' ' + (code ?? ''))
             """, book)
         }
-        let first = try await caption("one", "A peak"), made = await document.session.current.number
+        let first = try await caption("test/1", "A peak"), made = await document.session.current.number
         XCTAssertEqual(first, "applied ")
         XCTAssertGreaterThan(made, number)
         for more in ["", ", answerOnly: true"] {
-            let again = try await caption("one", "A peak", more)
+            let again = try await caption("test/1", "A peak", more)
             XCTAssertEqual(again, "applied ")
         }
-        let missed = try await caption("two", "Another", before: "A peak", ", answerOnly: true"), late = try await caption("two", "Another", before: "A peak"), other = try await caption("one", "Another", before: "A peak")
+        let missed = try await caption("test/2", "Another", before: "A peak", ", answerOnly: true"), late = try await caption("test/2", "Another", before: "A peak"), other = try await caption("test/1", "Another", before: "A peak")
         XCTAssertEqual([missed, late, other], ["refused NOT_MADE", "refused NOT_MADE", "refused OPERATION_ID_REUSED"])
         let after = await document.session.current.number
         XCTAssertEqual(after, made)

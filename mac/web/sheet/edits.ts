@@ -121,8 +121,8 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
       under++;
       tell();
       if ('caption' in edit) captions.set(edit.caption.photo, edit.caption.caption);
-      const { label } = edit, operationId = crypto.randomUUID(), before = unconfirmed.find((one) => isTry(one.edit, edit));
-      const request: Request = 'caption' in edit ? { ...edit.caption, label, operationId } : { operations: edit.operations, label, expects: edit.expects, operationId };
+      const { label } = edit, before = unconfirmed.find((one) => isTry(one.edit, edit));
+      const request: Request = 'caption' in edit ? { ...edit.caption, label } : { operations: edit.operations, label, expects: edit.expects };
       const asked: Asked = { edit, request, overtaken: false };
       waiting.add(asked);
       return inTurn(() => carryOut(asked, before).finally(() => {

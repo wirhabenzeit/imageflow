@@ -6,10 +6,8 @@ import XCTest
 final class CommandRunTests: XCTestCase {
     /// A command that is only a function.
     private struct Test: BookCommand {
-        static let name = "test", shape = OperationShape([])
         let body: (inout CommandRun) throws -> Void
         init(_ body: @escaping (inout CommandRun) throws -> Void) { self.body = body }
-        init(_ fields: OperationFields) throws { body = { _ in } }
         func run(in run: inout CommandRun) throws { try body(&run) }
     }
     private func open() throws -> LiveBook { try Golden.edits(of: "everything").open(id: "00000000-0000-4000-8000-000000000001") }

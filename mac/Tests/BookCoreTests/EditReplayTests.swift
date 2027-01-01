@@ -91,6 +91,8 @@ final class EditReplay {
                 if edit.reflow != (step["reflow"]?.bool ?? false) { return "the texts are\(edit.reflow ? "" : " not") laid out again" }
                 if edit.renumbered != step.string("renumbered") { return "renumbered: \(edit.renumbered ?? "none")" }
                 if edit.book.projectFile() != session.book.projectFile() { return "the edit and the session have different books" }
+            } catch is NoRecords {
+                return step.string("refused") == "INVALID_OPERATION" ? nil : "its operations are no records"
             } catch let error as CommandError {
                 refused += 1
                 guard let code = step.string("refused") else { return "it is refused: \(error)" }

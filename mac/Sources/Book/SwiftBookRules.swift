@@ -117,7 +117,7 @@ public actor SwiftBookRules: BookRules {
         case .text(let id, let contents): return try write(contents.text, to: id, label: edit.label, in: snapshot)
         }
     }
-    private func apply(_ operations: [Record], label: String?, to snapshot: BookSnapshot, _ context: RulesContext) throws -> BookChange {
+    private func apply(_ operations: [EditOperation], label: String?, to snapshot: BookSnapshot, _ context: RulesContext) throws -> BookChange {
         var before = try book(snapshot)
         // The id the store has for the book. One that `project.json` lacks, or has of another book, is written with the first edit.
         if let id = snapshot.bookID, before.id?.text.lowercased() != id { before.id = nil }
@@ -161,15 +161,15 @@ public actor SwiftBookRules: BookRules {
     }
 
     /// What `replace_source` has to know. Without it the core would reset every crop.
-    private func originals(for operations: [Record], in book: LiveBook, _ context: RulesContext) throws -> [ExactString: PhotoOriginal] {
-        let replaced = operations.enumerated().filter { $1.string("op") == "replace_source" }
+    private func originals(for operations: [EditOperation], in book: LiveBook, _ context: RulesContext) throws -> [ExactString: PhotoOriginal] {
+        let replaced = operations.enumerated().compactMap { index, operation -> (Int, [ExactString])? in
+            // Replaced with itself a photo stays, whatever its size.
+            if case .replaceSource(let photo, let other) = operation { (index, photo == other ? [] : [photo, other]) } else { nil }
+        }
         if replaced.isEmpty { return [:] }
         let known = context.originals
         guard known.values.allSatisfy({ $0.map { $0.width > 0 && $0.height > 0 } ?? true }) else { throw CommandError("INVALID_FACTS", "What is known of the photos’ originals cannot be read.") }
-        for (index, operation) in replaced {
-            let photos = ["source", "with"].compactMap { operation.string($0).map(ExactString.init) }
-            // Replaced with itself it stays, whatever its size.
-            if photos.count == 2, photos[0] == photos[1] { continue }
+        for (index, photos) in replaced {
             // Photos the book does not list are the core's to refuse.
             for photo in photos where book.photos[photo] != nil && !known.keys.contains(photo) {
                 throw CommandError("ORIGINALS_UNKNOWN", "ImageFlow does not know the size of these photos yet, so it cannot tell whether their crops still fit. Try again in a moment.",
@@ -204,14 +204,13 @@ public actor SwiftBookRules: BookRules {
 
     /// The book with those of its sources that `places` names, by kind and id, in these places.
     private func relocated(_ book: LiveBook, _ places: [String: String]) throws -> LiveBook {
-        let sources = places.sorted { $0.key < $1.key }.compactMap { source, path -> Value? in
+        let sources = places.sorted { $0.key < $1.key }.compactMap { source, path -> RelocatedSource? in
             let parts = source.split(separator: ":", maxSplits: 1).map(String.init)
-            guard parts.count == 2, book.lists(ExactString(parts[1])) else { return nil }
-            return .record([("kind", .string(parts[0])), ("id", .string(parts[1])), ("path", .string(path))])
+            guard parts.count == 2, let kind = SourceListKind(rawValue: parts[0]), book.lists(ExactString(parts[1])) else { return nil }
+            return RelocatedSource(kind, id: parts[1], path: path)
         }
         if sources.isEmpty { return book }
-        let operation = Record([("op", .string("relocate_sources")), ("sources", .list(sources))])
-        var moved = try book.applying([operation], limit: nil, random: random).book
+        var moved = try book.applying([.relocateSources(sources)], limit: nil, random: random).book
         moved.id = book.id
         return moved
     }

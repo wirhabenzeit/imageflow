@@ -1,6 +1,6 @@
 // An edit of the native app's page whose answer does not come (#787): the page does not know whether the book has it, says so for as long as that is so, and
 // finds out by asking again under the same operation id. Page channel, edits and queue are the page's own (src/page-channel.ts, mac/web/sheet); the app is a book
-// that does an operation id once, as `EditQueue` of mac/Sources/Editing does (mac/Tests/EditingTests, mac/Tests/AppTests/PageEditSettlementAppTests.swift).
+// that does an operation id once, as `PageEditLog` of mac/Sources/OpenBook does (mac/Tests/OpenBookTests, mac/Tests/AppTests/PageEditSettlementAppTests.swift).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SheetEdit } from '../mac/web/sheet/actions';
@@ -21,11 +21,15 @@ function page({ retryMs = 60_000 } = {}) {
   /** The steps of Undo, and the revision after them. */
   const steps: string[] = [], notices: string[] = [], asked: { kind: string; params: any }[] = [], pending: { active: boolean; unconfirmed?: string }[] = [], late: (() => void)[] = [];
   const known = new Map<string, { params: string; answer: Answer }>(), refusals = new Map<string, Answer>();
-  let way: (label: string) => Way = () => 'answered', seq = 0, connection = 0;
-  /** As `EditQueue.submit` and `EditQueue.answer(to:)`. */
+  let way: (label: string) => Way = () => 'answered', seq = 0, connection = 0, newest = 0;
+  /** As `PageEditLog.reply`. */
   function carryOut({ operationId, answerOnly, ...params }: any): Answer {
     const before = known.get(operationId);
     if (before) return answerOnly || before.params === JSON.stringify(params) ? before.answer : { outcome: 'refused', code: 'OPERATION_ID_REUSED', message: 'Another edit.' };
+    // The app takes the edits of a page in their order only.
+    const number = Number(operationId.split('/')[1]);
+    assert.ok(answerOnly || number > newest);
+    newest = Math.max(newest, number);
     const answer = answerOnly ? { outcome: 'refused', code: 'NOT_MADE', message: 'It was not made.' } : refusals.get(params.label) ?? { outcome: 'applied', label: params.label };
     if (answer.outcome === 'applied') steps.push(params.label);
     known.set(operationId, { params: JSON.stringify(params), answer });
@@ -101,7 +105,7 @@ test('an edit whose reply is lost is asked again as it was, and made once', asyn
   assert.deepEqual(await finish(), { revision: 'r1' });
   assert.deepEqual(steps, ['Crop']);
   assert.equal(new Set(asked.map(({ params }) => JSON.stringify(params))).size, 1, 'the same request, with the same id and book');
-  assert.match(asked[0].params.operationId, /^[0-9a-f-]{36}$/);
+  assert.match(asked[0].params.operationId, /^[0-9a-f-]{36}\/1$/);
   assert.deepEqual([notices.at(-1), pending.at(-1)], ['notice Crop', { active: false }]);
 });
 

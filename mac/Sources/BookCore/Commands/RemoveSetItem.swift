@@ -1,10 +1,9 @@
 /// `remove_set_item`: takes an item out of a photo set, also out of one the state keeps for another layout.
-struct RemoveSetItem: BookCommand {
-    static let name = "remove_set_item"
+struct RemoveSetItem: OperationCommand {
     static let shape = OperationShape(OperationShape.setFields + [OperationShape.required("item", .id)])
 
     private let target: BoxAddress, item: String
-    init(_ fields: OperationFields) throws { target = try BoxAddress(fields); item = try fields.text("item") }
+    init(_ item: ExactString, from place: BoxPlace) throws { (target, self.item) = (try BoxAddress(ofSet: place), try Check.id.take(item)) }
 
     func run(in run: inout CommandRun) throws {
         let place = try run.locate(target.state)

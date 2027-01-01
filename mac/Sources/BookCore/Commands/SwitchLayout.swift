@@ -1,13 +1,12 @@
 /// `switch_layout`: gives a spread, one of its pages or the cover another layout. Content the new layout has no place for
 /// stays in the spread (`LayoutPlanner`).
-struct SwitchLayout: BookCommand {
-    static let name = "switch_layout"
+struct SwitchLayout: OperationCommand {
     static let shape = OperationShape(OperationShape.addressFields + [OperationShape.required("definition", .id)], rule: OperationShape.addressProblem)
 
     private let state: StateAddress, definition: String
-    init(_ fields: OperationFields) throws {
-        state = try fields.state()
-        definition = try fields.text("definition")
+    init(_ sheet: ExactString, page: PageSide?, to layout: ExactString) throws {
+        state = try StateAddress(sheet, page: page)
+        definition = try Check.id.take(layout)
     }
 
     func run(in run: inout CommandRun) throws {

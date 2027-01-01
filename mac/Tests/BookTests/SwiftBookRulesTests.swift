@@ -51,7 +51,7 @@ final class SwiftBookRulesTests: XCTestCase {
         return try await session.apply(BookEdit(.operations(Self.operations(operations)), label: label), basedOn: await session.current.snapshot.revision)
     }
 
-    private static func operations(_ json: String) throws -> [Record] { try XCTUnwrap(Value(parsing: "[" + json + "]").list).map { try XCTUnwrap($0.record) } }
+    private static func operations(_ json: String) throws -> [EditOperation] { try XCTUnwrap(Value(parsing: "[" + json + "]").list).map { EditOperation(try XCTUnwrap($0.record)) } }
     /// What only the rules of a test understand, in the place of a text's contents.
     private func send(_ words: String, _ session: BookSession) async throws -> BookCommit {
         try await session.apply(BookEdit(.text(Self.words, contents: ExactString(words))), basedOn: await session.current.snapshot.revision)
@@ -447,13 +447,15 @@ final class SwiftBookRulesTests: XCTestCase {
     /// Operations may be a page's or an agent's, whose word nobody takes: they are values here, and their form is checked all the same.
     func testTheFormOfOperationsIsChecked() async throws {
         let rules = try makeBook(), session = try await open(rules), book = await session.current.snapshot
-        func outcome(_ operations: [Record]) async -> String {
+        func outcome(_ operations: [EditOperation]) async -> String {
             do { return "\(try await rules.apply(BookEdit(.operations(operations)), to: book, context: RulesContext()).report.messages.count)" } catch { return (error as? CommandError)?.code ?? "\(error)" }
         }
-        func setting(_ value: Double) throws -> [Record] { try Self.operations(count).map { $0.setting(["key"], .text("free")).setting(["value"], .number(value)) } }
+        func setting(_ value: Double) throws -> [EditOperation] {
+            try Self.operations(count).map { if case .setParameter(let at, _) = $0 { .setParameter(ParameterAddress(sheet: at.sheet, page: at.page, owner: at.owner, key: "free"), to: .number(value)) } else { $0 } }
+        }
         let good = [await outcome(try Self.operations(count + "," + move)), await outcome(try setting(-0.0))]
         XCTAssertEqual(good, ["2", "1"])
-        for bad in [[], [Record()], try Self.operations(move + #",{"op":"move_spread","spread":"every","after":null,"more":1}"#), try Self.operations(#"{"op":"set_title","title":7}"#), try setting(.nan), try setting(.infinity)] {
+        for bad in [[], [EditOperation(Record())], try Self.operations(move + #",{"op":"move_spread","spread":"every","after":null,"more":1}"#), try Self.operations(#"{"op":"set_title","title":7}"#), try setting(.nan), try setting(.infinity)] {
             let code = await outcome(bad)
             XCTAssertTrue(["INVALID_OPERATION", "INVALID_PARAMETER"].contains(code), "\(code) \(bad)")
         }

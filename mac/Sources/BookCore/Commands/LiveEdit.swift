@@ -44,22 +44,9 @@ extension LiveBook {
     /// `goesOn` is asked before each operation and before the result is put together: what it throws ends the batch, of which nothing is left.
     ///
     /// Throws a `CommandError`, or a `DocumentError` if the book would no longer be valid.
-    public func applying(_ operations: [Record], limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
+    public func applying(_ operations: [EditOperation], limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
                          makeID: () -> String = { UUID().uuidString.lowercased() }, goesOn: () throws -> Void = {}) throws -> LiveEdit {
-        try applying(JSON.list(operations.map { Self.written(.record($0)) }), limit: limit, random: random, originals: originals, makeID: makeID, goesOn: goesOn)
-    }
-    /// The value as it would be read from its own text, which has no number that is not finite and no -0.
-    private static func written(_ value: Value) -> JSON {
-        switch value {
-        case .number(let number): return number.isFinite ? .number(number == 0 ? 0 : number) : .null
-        case .list(let items): return .list(items.map(written))
-        case .record(let record): return .record(record.fields.map { ($0.key, written($0.value)) })
-        case .null, .bool, .text: return value.json
-        }
-    }
-    func applying(_ operations: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
-                         makeID: () -> String = { UUID().uuidString.lowercased() }, goesOn: () throws -> Void = {}) throws -> LiveEdit {
-        try applying(readOperations(operations, limit: limit), random: random, originals: originals, makeID: makeID, goesOn: goesOn)
+        try applying(commands(operations, limit: limit), random: random, originals: originals, makeID: makeID, goesOn: goesOn)
     }
     func applying(_ commands: [any BookCommand], random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String, goesOn: () throws -> Void = {}) throws -> LiveEdit {
         var run = CommandRun(self, random: random, originals: originals)

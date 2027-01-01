@@ -2,16 +2,11 @@
 /// shown as a whole becomes two pages, so its other side shows what that page remembers, or is blank too.
 ///
 /// The answer says that the page was cleared even if it was blank already.
-struct ClearPage: BookCommand {
-    static let name = "clear_page"
+struct ClearPage: OperationCommand {
     static let shape = OperationShape([OperationShape.required("spread", .spread), OperationShape.required("page", .oneOf("left", "right"))])
 
     private let spread: String, page: PageSide
-    init(_ fields: OperationFields) throws {
-        spread = try fields.text("spread")
-        guard let side = PageSide(rawValue: try fields.text("page")) else { throw CommandError(invalid: "The field page is no page.") }
-        page = side
-    }
+    init(_ spread: ExactString, _ page: PageSide) throws { (self.spread, self.page) = (try Check.spread.take(spread), page) }
 
     func run(in run: inout CommandRun) throws {
         let position = try run.position(of: spread), sheet = run.book.spreads[position]

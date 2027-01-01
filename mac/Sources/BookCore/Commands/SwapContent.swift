@@ -1,11 +1,10 @@
 /// `swap_content`: two boxes exchange their photos or texts. Two items of one photo set change places in its order, and an
 /// item moves out of its set into an empty box.
-struct SwapContent: BookCommand {
-    static let name = "swap_content"
+struct SwapContent: OperationCommand {
     static let shape = OperationShape([OperationShape.required("from", OperationShape.box.check), OperationShape.required("to", OperationShape.box.check)])
 
     private let from: BoxAddress, to: BoxAddress
-    init(_ fields: OperationFields) throws { self.init(from: try BoxAddress(fields.fields("from")), to: try BoxAddress(fields.fields("to"))) }
+    init(_ from: BoxPlace, _ to: BoxPlace) throws { self.init(from: try BoxAddress(from), to: try BoxAddress(to)) }
     init(from: BoxAddress, to: BoxAddress) { self.from = from; self.to = to }
 
     func run(in run: inout CommandRun) throws {
@@ -58,5 +57,10 @@ struct SwapContent: BookCommand {
 struct BoxAddress {
     let state: StateAddress, box: String
     init(state: StateAddress, box: String) { self.state = state; self.box = box }
-    init(_ fields: OperationFields) throws { self.init(state: try fields.state(), box: try fields.text("box")) }
+    init(_ place: BoxPlace) throws { self.init(state: try StateAddress(place.sheet, page: place.page), box: try Check.id.take(place.box)) }
+    /// A photo set, of which the cover has none.
+    init(ofSet place: BoxPlace) throws {
+        if place.sheet == coverID, let problem = Check.spread.problem(nil) { throw CommandError(invalid: problem) }
+        try self.init(place)
+    }
 }

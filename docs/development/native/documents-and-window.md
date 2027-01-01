@@ -293,7 +293,22 @@ Where the change depends on the book, the page does not work it out but says wha
 first caption of a photo switches on that the box prints it, `LiveBook.captionSwitch`), a layout chosen in the menu of a sheet (`chooseLayout`, carried out as a choice of the Layouts panel),
 and Place on Current Spread, which never reaches the page (`LiveBook.plan(dropping:)`, as a drop). A turn or a flip is an operation of its own (`turn_photo`).
 
-Each page edit carries a client-generated `operationId` (`edits.ts`, `hostEdits.ts`). Confirmed host refusals are reported once, whereas a transport timeout or lost reply stays unresolved until reconciled with the host (`EditQueue`'s per-operation answer cache and `BookEditing`'s caption answer cache guarantee retries and late replies never double-apply or add a second undo step; if later edits already went out, reconciliation queries with `answerOnly` so a dropped older edit cannot overwrite newer work). Save, close, navigation, and agent access (`WindowForAgents`) see unconfirmed edits and offer Try Again / Discard / Cancel recovery when reconciliation fails.
+**An answer can get lost.** The page then does not know whether the book has the edit. It asks again, and the app makes an edit once however often it is asked for. Each edit has an `operationId`, `<page>/<n>`: a name that the page makes
+for itself when it is loaded, and the number of the edit in the order in which they are sent (`hostEdits.ts`). `PageEditLog`, one for each page, has the rules, for edits and captions alike:
+
+| What comes | What the page is answered |
+| --- | --- |
+| a number higher than all before | the edit is made |
+| one of the last 100 that were answered, or one still being made, with the same content | the answer of the first time |
+| the same number for another edit | `OPERATION_ID_REUSED` |
+| an older one, whose answer was given up | `ALREADY_ANSWERED`: whether the book has it is not known any more, and it is not made |
+| a lower number that never came, or a question for the answer alone (`answerOnly`) of an edit that never came | `NOT_MADE`, now and if it comes later: the page has sent others since, over which it would be made |
+
+The order is what lets the log forget: beside the last answers it needs two numbers, and still makes none of the edits before them twice. It goes with the page, as a page that is loaded anew has another name and nothing comes from the old one
+any more. The edits under way are made all the same.
+
+A refusal is said once. An edit without an answer stays unresolved in the page (`edits.ts`) until the app has said what became of it; saving, closing, going elsewhere and agents (`WindowForAgents`) wait for that, and the user is offered Try Again, Discard and Cancel
+where the app does not say.
 
 ### Menus of the page
 

@@ -1,11 +1,10 @@
 /// `clear_box`: takes the photo or text out of a box. The key of an item removes the item from its photo set, and the ID of
 /// a set all its items. What a state keeps for other layouts can be cleared too.
-struct ClearBox: BookCommand {
-    static let name = "clear_box"
+struct ClearBox: OperationCommand {
     static let shape = OperationShape.box
 
     private let target: BoxAddress
-    init(_ fields: OperationFields) throws { target = try BoxAddress(fields) }
+    init(_ place: BoxPlace) throws { target = try BoxAddress(place) }
 
     func run(in run: inout CommandRun) throws {
         let place = try run.locate(target.state), id = target.box, sheet = place.sheet.id

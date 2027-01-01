@@ -143,10 +143,8 @@ final class HistoryTests: XCTestCase {
     /// Sources that a command takes out by putting a list back without them: the step knows by itself which are gone.
     func testACommandThatTakesSourcesOut() throws {
         struct RemoveSources: BookCommand {
-            static let name = "test", shape = OperationShape([])
             let photo: String, text: String, file: String
             init(photo: String, text: String, file: String) { self.photo = photo; self.text = text; self.file = file }
-            init(_ fields: OperationFields) throws { self.init(photo: "", text: "", file: "") }
             func run(in run: inout CommandRun) throws {
                 func without(_ id: String, _ record: Record?) -> JObject { let list = (record?.object ?? JObject()).shallowCopy(); list[id] = nil; return list }
                 run.save(photos: run.book.photos.removing([ExactString(photo)]))

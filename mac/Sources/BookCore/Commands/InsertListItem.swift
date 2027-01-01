@@ -1,14 +1,15 @@
 /// `insert_list_item`: adds an item to a list parameter, with an ID of its own unless it brings one.
-struct InsertListItem: BookCommand {
-    static let name = "insert_list_item"
+struct InsertListItem: OperationCommand {
     static let shape = OperationShape(ParameterTarget.fields + [
         OperationShape.required("item", .itemValues), OperationShape.optional("after", .nullable(.id))], rule: ParameterTarget.problem)
 
-    private let target: ParameterTarget, fields: JObject, place: ListItems.Place
-    init(_ fields: OperationFields) throws {
-        target = try ParameterTarget(fields)
-        self.fields = fields.itemValues("item")
-        place = try ListItems.Place(fields)
+    private let target: ParameterTarget, fields: JObject, place: ListPlace
+    init(_ item: Record, in list: ParameterAddress, at place: ListPlace) throws {
+        target = try ParameterTarget(list)
+        fields = try Check.takeItemValues(item)
+        if case .after(let id) = place { _ = try Check.id.take(id) }
+        try target.checkPlace()
+        self.place = place
     }
 
     func run(in run: inout CommandRun) throws {

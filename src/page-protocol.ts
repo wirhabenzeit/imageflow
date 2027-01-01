@@ -99,7 +99,7 @@ const pageEditBasis = named('PageEditBasis', z.object({
 }));
 
 /** An edit is asked for again, with the same `operationId`, for its answer alone: other edits have been sent since, so one that the app never got
- * is not carried out any more, now or later, and refused as `NOT_MADE`. */
+ * is not carried out any more, now or later, and refused as `NOT_MADE`. So is one with a lower number than an edit that came before it. */
 const answerOnly = boolean.optional();
 
 /** How an edit the page asked for ended. `label` is what Undo calls it; `code` and `message` say why it was refused. */
@@ -111,6 +111,8 @@ export const appAsks = {
   ping: { params: ping(), result: pong },
   /** An edit of the book (docs/decisions/0018, decision 2). `basedOn` is the revision the edit was made against: a session that has moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
    * that holds there. The same `operationId` is never carried out twice: sent again, by a page that got no answer, it has the answer of the first.
+   * It is a name of the page's own, as long as the page is loaded, and the number of the edit, `name/1`, `name/2` and so on in the order in which they are sent. The app keeps the last answers only,
+   * and refuses an edit of before that as `ALREADY_ANSWERED`.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */

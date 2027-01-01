@@ -41,7 +41,7 @@ final class NewSpreadTests: XCTestCase {
             let rows = list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init) }
             XCTAssertEqual(rows.map { $0[0] }, book.spreads.map(\.id.text), name)
             for (n, row) in rows.enumerated() {
-                let operation = try XCTUnwrap(book.newSpread(behind: ExactString(row[0])), row[0]), pages = operation["pages"]?.record
+                let operation = try XCTUnwrap(book.newSpread(behind: ExactString(row[0])), row[0]).record, pages = operation["pages"]?.record
                 let layout = pages.map { pages in PageSide.allCases.map { pages[ExactString($0.rawValue)]?.record?["definition"]?.text?.text ?? "-" }.joined(separator: "+") }
                 XCTAssertEqual([row[0], layout ?? operation["definition"]?.text?.text, operation["after"]?.text?.text], row, name)
                 // Reading and editing a book takes its time in a debug build.
@@ -62,7 +62,7 @@ final class NewSpreadTests: XCTestCase {
             XCTAssertEqual(first.map(\.id).joined(separator: " "), all, name)
             for (id, label) in first {
                 XCTAssertEqual(label, template.layouts[id]?.label)
-                let operation = try XCTUnwrap(book.firstSpread(id)), edit = try add([operation], to: book)
+                let operation = try XCTUnwrap(book.firstSpread(id)).record, edit = try add([operation], to: book)
                 XCTAssertEqual(edit.book.spreads.count, 1, name + " " + id)
             }
             XCTAssertNil(book.firstSpread("gone"))
@@ -72,14 +72,14 @@ final class NewSpreadTests: XCTestCase {
     func testTheOpeningSpreads() throws {
         let declared = #"[{"layout":"title","params":{"heading":"Hello"}},{"pages":{"left":{},"right":{"layout":"contents"}}},{"pages":{"left":{"layout":"photo"},"right":{"layout":"textPage"}}}]"#
         let (book, _) = try empty("starter", opening: declared)
-        let spreads = try add(book.openingSpreads, to: book).book.spreads
+        let spreads = try add(book.openingSpreads.map(\.record), to: book).book.spreads
         XCTAssertEqual(spreads.count, 3)
-        XCTAssertEqual(book.openingSpreads.map { $0["op"]?.text?.text }, ["insert_spread", "insert_page_pair", "insert_page_pair"])
-        XCTAssertEqual(book.openingSpreads[0]["params"]?.record?["heading"]?.text, "Hello")
-        XCTAssertNil(book.openingSpreads[1]["pages"]?.record?["left"]?.record?["definition"])
+        XCTAssertEqual(book.openingSpreads.map { $0.record["op"]?.text?.text }, ["insert_spread", "insert_page_pair", "insert_page_pair"])
+        XCTAssertEqual(book.openingSpreads[0].record["params"]?.record?["heading"]?.text, "Hello")
+        XCTAssertNil(book.openingSpreads[1].record["pages"]?.record?["left"]?.record?["definition"])
         // Two blank pages: the spread has the template's first layout, as openingSpreadStates of src/editing.ts gives it.
         let (blank, template) = try empty("starter", opening: #"[{"layout":"title"},{"pages":{"left":{},"right":{}}}]"#)
-        let pair = try XCTUnwrap(add(blank.openingSpreads, to: blank).book.spreads.last?.record)
+        let pair = try XCTUnwrap(add(blank.openingSpreads.map(\.record), to: blank).book.spreads.last?.record)
         XCTAssertEqual(pair["definition"]?.text?.text, template.layouts.keys.first)
         XCTAssertEqual(PageSide.allCases.map { pair["pages"]?.record?[ExactString($0.rawValue)]?.record?["definition"] }, [nil, nil])
         XCTAssertTrue(try empty("starter").0.openingSpreads.isEmpty)

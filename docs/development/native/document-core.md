@@ -14,14 +14,13 @@ decided. The app and the modules around it use them. It imports Foundation and n
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
 | `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), the Inspector (`LiveBook.inspector`), and the settings of the whole book (`LiveBook.bookSettings`). |
-| `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop. A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Commands` | The operations on a book: `EditOperation`, which says what is wanted in Swift types, its reader for the records that pages and agents send, and a command for each, which carries it out. A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). |
 | `Merge` | The three-way merge of two versions of a book. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs, without any other package: an iPad app builds this module too. |
 
 It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
-Every other operation is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
-in JavaScript to learn what it declares.
+The template still has to be run in JavaScript to learn what it declares.
 
 `SwiftBookRules` (`Sources/Book`) puts the core behind the book store: it hands back the changed files, and the `LiveBook` with them
 (`BookChange.held`), which stays with the snapshot. What changed between two states is a `LiveChange` of their books. It is given two things from outside:
@@ -92,6 +91,18 @@ key, a field named `__proto__`, a value with half a character, nesting beyond ab
 hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
 `yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these.
 
+### The files of a book
+
+`project.json` and `photos.json` have a form of their own, which does not depend on who wrote the code for it. `JSONText.file` writes it, and the two are always written whole:
+
+- UTF-8 without a byte order mark, two spaces for each level, one line for each value, `[]` and `{}` where there is nothing in them, and one line feed at the end.
+- **The order of the keys stays.** A value that is changed keeps its place, and a new one goes last.
+- **What the app does not know stays.** A field that no schema names, of the book, a spread, a box or a photo, is kept with its value, also over Undo, and goes only with what it is a field of.
+  What a book needs a newer app for is named in `requires`, and such a book is refused instead.
+- A number is written with the fewest digits that read back as the same number, a text with `\"`, `\\` and the escapes of control characters and no others, as ECMAScript's `JSON.stringify` does.
+
+So a save changes the lines of what was edited, and the same book is the same bytes on every Mac. What the files may say is the schema's ([What the formats are](#what-the-formats-are)).
+
 ### Snapshots for sync
 
 `Sources/BookCore/Sync/` makes and reads what a remote holds of a book, for books of formats 1 to 7 as `src/sync-snapshot.ts` does. It has no disk and no network:
@@ -146,13 +157,16 @@ The tests need neither Node nor network. The fixtures hold only the sample books
 
 ### Adding a command
 
-1. Write `Sources/BookCore/Commands/<Name>.swift` with a `BookCommand`: its name, its fields (`OperationShape`) and `run`.
+An operation is an `EditOperation` from whoever asks to `run`, in Swift types. Only what a page or an agent sends is a record: `EditOperation(_ record:)` reads it where it comes in, and nothing writes one again. Most
+of the places below that are forgotten the compiler asks for.
+
+1. Give it a case in `EditOperation`, and in `OperationName`, the list of what the operations are called in a record. `isOffered` says whether agents are told of it.
+2. Write `Sources/BookCore/Commands/<Name>.swift` with an `OperationCommand`: an initialiser that takes the values of the case and throws for those that no book takes, the fields of its record (`OperationShape`), and `run`.
    `run` finds and changes things only through `CommandRun`, which checks each changed sheet. What several commands of one group need goes into a file of that group, as an extension of `CommandRun`.
-2. Add its line to the list of its group (`SpreadCommands.swift`, `ValueCommands.swift`, `BoxCommands.swift` or
-   `SourceCommands.swift`), in alphabetical order.
-3. If the app itself asks for it, give it a case in `EditOperation` (`Sources/Editing`), and its fields in `EditOperation+Record.swift`, which reads and writes the JSON that agents and the page send. What is not one of the cases, or has other fields, stays
-   as it came (`.unread`), and the rules refuse it in their own words.
-4. Write its tests in Swift, for accepted and refused operations, Undo included. The golden cases have only the commands there were when they were written.
+3. Name its command in `EditOperation+Command.swift`, and read its record in `EditOperation+Record.swift`. A record with fields the operation does not have, or without one it needs, stays as it came (`.unread`),
+   and is refused in the words of the shape. `EditOperationTests` compares the two ways in, and its writer of records (`OperationRecords.swift`) is for tests only.
+4. If agents are offered it, describe its arguments in `CommandSchemas.swift` (`Sources/Agents`). `ContractTests` fails while that list and `OperationName.offered` differ. Then run `npm run generate:agent-contract`.
+5. Write its tests in Swift, for accepted and refused operations, Undo included. The golden cases have only the commands there were when they were written.
 
 What a template declares has cases of its own, `Fixtures/template/<template>.json`: of every template
 that was in the repository and of `complete`, a made-up one, which declares everything there is. `TemplateTests` reads each into the model
@@ -212,9 +226,8 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 the page, and answers `applied`, `unchanged` or `refused` with a message for the user. It needs neither AppKit nor the browser.
 
 - *Order.* One edit at a time, Undo and Redo among them, in the order of the calls of `submit`.
-- *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so
-  ids must be unique for as long as the book is open: a page that counts from 1 needs something of its own in them. The last 100 answers are kept; an older request is refused as
-  `ALREADY_ANSWERED`.
+- *No repeats.* Each `submit` is an edit, and the queue keeps nothing of it once it is answered: a panel has its answer by the call. Only a page can lose one on the way, and ask again. That is settled before the queue, by
+  the log of that page ([Edits from the page](documents-and-window.md#edits-from-the-page)). Agents have receipts of their own, in the history of the book's saves.
 - *Older books.* `basedOn` is the `BookRevision` the sender saw. Unless the sender says otherwise, an edit of an older book is refused as
   `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIfEmpty` it is applied if the book has no spread. With `.applyIf(expectation)` it is applied if the sheet's page
   still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can

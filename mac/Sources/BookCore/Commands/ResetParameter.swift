@@ -1,11 +1,13 @@
 /// `reset_parameter`: takes the saved value of a parameter away, so that the template's default counts again. It also
 /// removes one the template no longer declares.
-struct ResetParameter: BookCommand {
-    static let name = "reset_parameter"
+struct ResetParameter: OperationCommand {
     static let shape = OperationShape(ParameterTarget.fields, rule: ParameterTarget.problem)
 
     private let target: ParameterTarget
-    init(_ fields: OperationFields) throws { target = try ParameterTarget(fields) }
+    init(_ address: ParameterAddress) throws {
+        target = try ParameterTarget(address)
+        try target.checkPlace()
+    }
 
     func run(in run: inout CommandRun) throws {
         let located = try target.locate(in: run)

@@ -1,10 +1,9 @@
 /// `discard_kept`: takes content that a layout change set aside out of its spread. The photo or text stays in the book, and the box keeps its parameters.
-struct DiscardKept: BookCommand {
-    static let name = "discard_kept"
+struct DiscardKept: OperationCommand {
     static let shape = OperationShape(KeptAddress.fields, rule: OperationShape.addressProblem)
 
     private let address: KeptAddress
-    init(_ fields: OperationFields) throws { address = try KeptAddress(fields) }
+    init(_ kept: KeptPlace, of sheet: ExactString) throws { address = try KeptAddress(kept, of: sheet) }
 
     func run(in run: inout CommandRun) throws {
         let (item, sheet, id) = try address.find(in: run), state = item.location.state(in: sheet)

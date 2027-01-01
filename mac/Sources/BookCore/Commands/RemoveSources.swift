@@ -1,18 +1,18 @@
 /// `remove_sources`: takes photos, texts or files out of the book, with every use of them. The files on disk stay.
-struct RemoveSources: BookCommand {
-    static let name = "remove_sources"
-    static let shape = OperationShape([OperationShape.required("kind", .oneOf("photo", "text", "file")), OperationShape.required("sources", Check { value in
+struct RemoveSources: OperationCommand {
+    static let shape = OperationShape([OperationShape.required("kind", .oneOf("photo", "text", "file")), OperationShape.required("sources", list)])
+    private static let list = Check { value in
         guard let items = value?.array?.items else { return Check.expected("array", value) }
         // zod looks at the size before the items.
         if items.count > 1000 { return "Too big: expected array to have <=1000 items" }
         if let problem = items.lazy.compactMap({ Check.id.problem($0) }).first { return problem }
         return items.isEmpty ? "Too small: expected array to have >=1 items" : nil
-    })])
+    }
 
     private let kind: String, sources: [ExactString]
-    init(_ fields: OperationFields) throws {
-        kind = try fields.text("kind")
-        sources = unique((try fields.value("sources").array?.strings ?? []).map(ExactString.init))
+    init(_ kind: SourceListKind, _ sources: [ExactString]) throws {
+        try Self.list.take(.list(sources.map { .string($0.text) }))
+        (self.kind, self.sources) = (kind.rawValue, unique(sources))
     }
 
     func run(in run: inout CommandRun) throws {

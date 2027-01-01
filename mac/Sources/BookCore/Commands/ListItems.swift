@@ -7,25 +7,17 @@ struct ListItems {
     private let path: String
     init(_ items: [JObject], path: String) { self.items = items; self.path = path }
 
-    /// Where an item goes: `after` left out, null, or the ID of another item.
-    enum Place {
-        case end, start, after(String)
-        init(_ fields: OperationFields) throws {
-            if !fields.has("after") { self = .end } else { self = try fields.value("after").isNull ? .start : .after(fields.text("after")) }
-        }
-    }
-
     private func firstIndex(of id: String) -> Int? { items.firstIndex { $0.string("id").map { sameBytes($0, id) } ?? false } }
     func has(_ id: String) -> Bool { firstIndex(of: id) != nil }
     func index(of id: String) throws -> Int {
         guard let index = firstIndex(of: id) else { throw CommandError("ITEM_NOT_FOUND", path + " has no item " + id + ".") }
         return index
     }
-    func position(of place: Place) throws -> Int {
+    func position(of place: ListPlace) throws -> Int {
         switch place {
-        case .end: return items.count
-        case .start: return 0
-        case .after(let id): return try index(of: id) + 1
+        case .last: return items.count
+        case .first: return 0
+        case .after(let id): return try index(of: id.text) + 1
         }
     }
     /// `newItemId`: "i" and ten hexadecimal digits, which no other item has.
@@ -80,7 +72,11 @@ extension Check {
         }
     })
 }
-extension OperationFields {
-    /// The fields of a list item as the TypeScript rules get them from the schema.
-    func itemValues(_ key: String) -> JObject { records(key) { $0 } }
+extension Check {
+    /// Checks the fields of a list item, and returns them as the TypeScript rules get them from the schema.
+    static func takeItemValues(_ values: Record) throws -> JObject {
+        let values = Value.record(values).written
+        try itemValues.take(values)
+        return JObject((values.object?.entries ?? []).filter { !sameBytes($0.key, droppedKey) })
+    }
 }
