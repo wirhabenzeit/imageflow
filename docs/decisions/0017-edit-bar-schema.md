@@ -23,15 +23,16 @@ While a photo is cropped, text is typed on the page, an element is edited or a M
     - Unknown, repeated and editor-owned names fail the load, as in `controls`. A name a box's row cannot draw or has no room for, one `controls` leaves out, and a `bar` on an element whose editor opens as a dialog are `declaration-bar-ignored` warnings. An element without an editor has the popover's row, with a box's limits. Document editors take no `bar`: their bar holds no generated controls.
     - ImageFlow 1.0 ignores `bar` except on a cover layout's box, a strict object there, which needs the capability `cover-box-bar` ([compatibility](../template-api/compatibility.md#the-edit-bars-parameters-bar)).
 
+*Since 2027-01-02 (#809):* the crop and the text bar are not described in this way any more. The native app had never drawn them from it: the page reports their state with its `editBar` event (the zoom, the marks that hold at the caret, what may be done), and the app has their controls and words (`EditBarContentView`). `cropBar`, `textBar` and the app's drawing in React (`EditBar.tsx`) are gone, and with them the `slider` and the `phase` of an action. `elementBar` and `popoverBar` stay as decided here; the app draws them (`EditBarModels`).
+
 ## Not yet described
 
 The Electron bars show these, and the description does not. A host that draws only the description lacks them.
 
 - The panels the crop bar's photo menu opens. The options `replace-photo` and `crop-values` are there, marked `opens: 'panel'`, but not the photo choices of Replace Photo, nor the Crop Values fields, which are not template parameters and have no `FieldTarget`.
 - The caption panel that Caption… opens. A box whose layout prints no caption has no Caption… item, though Edit Caption… in its context menu still opens the panel.
-- The text bar's recovery message with the unsaved text, its restore offer (Restore, Dismiss) and the discard question; the popover's discard question likewise.
+- The offer of an earlier text (Restore, Dismiss), the message about a text that was not saved and the discard question. Since 2027-01-02 (#809) the page reports only their state and the app words and draws them (`EditBarNote`).
 - That the element bar's status line is drawn above the bar, not in its row. The description only puts it first.
-- Whether a text mark is on at the cursor: the editor frame does not report it, so bold, italic and strikethrough are buttons, not toggles.
 
 ## Not part of this decision
 

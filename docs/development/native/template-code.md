@@ -28,8 +28,8 @@ also of the sheets the last edit did not change (`keepPreviews`): the next launc
 changed outside the app, or the app ended before the pass did), the launch shows the newest preview it has of each spread at once, and draws them all again.
 The app logs when each step of the launch was done (`Launch: … at … ms`, `LaunchClock`) and what each preview took.
 
-The picture taken of a sheet as it leaves the live editor follows the same rule: the app asks the sheet's frame whether its
-pictures are drawn (`sheet-pictures`), and one that lacks some is shown for now, while the sheet waits for those pages.
+The picture taken of a sheet as it leaves the live editor follows the same rule: the page asks the sheet's frame whether its
+pictures are drawn (`sheet-pictures`) and [tells the app](pages-and-editor.md#the-picture-of-the-sheet-that-leaves), and a picture that lacks some is shown for now, while the sheet waits for those pages.
 
 The live editor runs the template too:
 
@@ -40,7 +40,18 @@ The live editor runs the template too:
 - `Sources/AppSupport/NavigationRule.swift` decides every navigation: the page loads only the URL the
   app sent it to, and a frame only a render view of the book or an empty document. No popups, new windows or downloads.
 
-The frames of the live editor that run the template (the live sheet, the inline text, the element editor) have a
+### The frames of the live editor
+
+The frames that run the template (the live sheet, the inline text, the element and document editors, the presentation) have the attribute `sandbox="allow-scripts allow-same-origin"`, and those of a template's own editors `allow-forms` as well (`src/origins.ts`,
+[ADR 0006](../../decisions/0006-template-capabilities.md#frames-and-their-sandbox)). Chromium then refuses them popups, downloads, dialogs and every move of the page around them, before the app is asked, which still refuses the same by itself. Three things follow:
+
+- **They keep their origin**, `https://render`, which is not the page's (`https://editor`). What a frame cannot do to the page rests on that, and on the [channel](pages-and-editor.md#the-channel-between-the-page-and-the-app), which listens to the page's own context alone.
+- **A frame cannot take the keys by itself.** The page gives the keys to the frame whose text opens, and the text then takes the caret (`takeKeys` in `src/InlineTextEditor.tsx`).
+- **In WebKit** the answers carry `sandbox allow-scripts` themselves, so the frames have no origin there. A message to one is addressed to `renderTarget()`, never to an origin worked out from its address.
+
+Tests: `testTheFramesOfTheTemplateAreSandboxed` tries the ways out of a real template's frame, `testAFrameOfTheTemplateCannotSpeakForThePage` the channel, and `node mac/checks/sandbox.mjs` the built app.
+
+These frames have a
 renderer process of their own, so a layout that computes for seconds does not hold up the editor page. The answers of `https://render`
 carry `Origin-Agent-Cluster: ?1`, which parts the processes and leaves cookies and `SameSite` as they were.
 The frames still share that one process, so a slow live sheet does hold up the inline text and an element editor.

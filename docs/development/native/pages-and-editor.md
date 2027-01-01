@@ -14,6 +14,20 @@ the panels, the edit bar, the guides and the outline of what is edited. It lays 
 - **A press** is worked out from where the boxes of the drawn sheet are (`geometry.ts`), and does something only while what is drawn is the book as it is (`data-ready`). A click opens the editor of what it is on (`useEditors.ts`), a double click on a
   text shows it in Quick Look, and a drag moves what is in a box to another box or into a photo set (`useMove.ts`, `moves.ts`).
 - **What the app asks** the page for, such as another sheet, a zoom, or to finish what is open, is answered in `lifecycle.ts`; what the page tells without being asked is in `report.ts`.
+- **What is the page's and what is the app's.** The page has what only a browser knows: the layout, where things are, the caret, a word that an input method composes, and a crop or a drag under way. None of that waits for the app.
+  The app has the rest, and the page tells it as it happens:
+
+  | | The page tells | The app |
+  |---|---|---|
+  | Typed text | the text with every change (`editBar.draft`) | [keeps the backups](#text-that-is-being-typed), offers one again, asks before it discards (`EditBarNote`) |
+  | The bar | what is on, also bold or italic at the caret, and why something cannot be saved (`problem`) | draws it, words the problem |
+  | A right click | the box and what is in it (`contextMenu`) | makes the menu from the book as it is (`BoxMenu`, `SidebarModel`) and runs the commands |
+  | Keys that the sheet does not use | which key (`canvasKey`) | goes to another sheet, deletes or presents |
+  | The caption of a photo that the sheet does not print | which box (`editCaption`) | has the field (`CaptionEditor`), its backup and the edit |
+  | Pictures and texts of a box | that a file is to be chosen (`chooseFiles`), or the source opened (`sourceAction`) | opens the panel, the file or Quick Look |
+  | Words for the user | `showNotice` | shows them |
+
+  Still the page's: the popover of a box whose settings are open on the sheet, and the editors and dialogs that a template brings, which are React components of the template.
 - **The checks** read the page through `window.__imageflowSheetTest` (`testHook.ts`). Nothing else uses it, and a release build does not have it: `bundle.sh` gives `web/build.mjs` `--release` for one.
 
 ## The built pages
@@ -95,15 +109,26 @@ What the channel does not do, and whoever uses it has to:
   before it. For edits there is the [edit queue](document-core.md#the-edit-queue).
 - **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
   have done it, may yet do it, or never got it. An edit has an ID of its own that makes a repetition harmless.
-- **Payloads are checked on arrival only, and only by the app.** The crop and text editors publish the state of
-  `editBar` as `state: object`: a field renamed there
-  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is.
+- **Payloads are checked on arrival only, and only by the app.** TypeScript and Swift have the same types for every message, and for each operation of an edit. What the page is sent, it takes as it is.
 
-**What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
-which also works on a page that never connected), the capture of the live sheet, the text
-under the pointer for input methods, and the test control. **What still looks repeatedly**: the hidden pages of
+**What still evaluates scripts**: the introduction of a page, the text under the pointer for input methods, the marks by which a paint is known, and the test control. **What still looks repeatedly**: the hidden pages of
 previews until they are drawn, a preview pass while an edit is under way, and CEF's message pump (at least 30 times a second
 while anything happens, 4 times when nothing has for a quarter of a second, `Bridge.mm`).
+
+**Finishing what is open.** `LivePage.finish` asks the page to end its editor and tells how that went, once: the question has its number before it is sent, so an answer that comes at once counts, and one that comes twice, too late or
+for another question does not. An input method is ended first, and the actions of the bar go before it. Nothing that the user does next overtakes the end: a click on another sheet, ⌘S and closing wait for it, and an edit that is refused leaves the
+editor open with its text. Every wait ends with the page, too: its renderer, its window or another document.
+
+## The picture of the sheet that leaves
+
+A sheet that leaves the editor is pictured, so that the canvas shows at once what was typed in it (`SheetCapture`, `web/sheet/capture.ts`):
+
+1. `prepareCapture`: the page waits until the sheet is drawn in the revision that is asked for, hides what its editors draw over it, and says where the sheet is and whether it has all its pictures.
+2. The engine takes the picture (`EditorPageView.picture`).
+3. `endCapture`: the page shows everything again, and says whether the sheet stayed as it was. Otherwise the picture is thrown away.
+
+Each step has a limit of its own, and the call into the engine does, too. All of it ends at once when the renderer ends, another document loads or the sheet is given up. The page is told of the end in each case and goes on by itself after 15 s
+without a word. A picture that comes later is nobody's. `PreviewPipeline` takes only a picture of the book as it is now, and a later one of a sheet wins over an earlier.
 
 ## Pages of an open book
 
@@ -117,7 +142,7 @@ saves, previews, checks and exports a book, and nothing runs but the app and mac
 - `BookChecks` has the Book check and `BookExports` the export, with the changes that end them, both for the whole document. An edit during an export stops it, new facts of a picture that was fetched for it do not.
 
 - `PageBook` is a book as its pages know it, made anew after each edit and then never changed: `data` is what a page draws the
-  book from, `summary` what the live sheet knows of it.
+  book from, `summary` what the live sheet knows of it: only what the page reads (`testTheEditorIsToldOnlyWhatItReads`), so neither the Undo history nor where the book is.
 - `BookPageServer` answers `https://render/…` with the built app, the data, the photos (`photo`, `thumb`, `proof-photo`, turned
   and at a width), the template and the pictures it draws. Nothing listens on a port. The address of a photo stays the same from edit to edit for as long as the picture does.
 - `FontFile` reads which characters a font has and its PostScript names, from WOFF2 too, without Core Text.
@@ -140,17 +165,18 @@ A book of 43 sheets and 1,193 photos is made in about 0.2 s.
 
 ## Text that is being typed
 
-A page keeps a backup of what is typed in its inline editor (`src/inline-draft.ts`), and offers it when that field is opened again after the text was not saved. Its own store,
-`localStorage`, is gone with each editor browser, so the app keeps a copy for it (`InlineDrafts.swift`, `PageDrafts.swift`): it mirrors the page's while a text editor is
-open, after each save (also while the window closes, so a saved text's backup goes) and when the editor is taken down, and puts it into each new editor page before the editor
-is shown, so the page's own recovery offers it. There is one file per book,
-`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the page's key for the book>.json` (the key is `PageBook.viewKey`, under which the
-page files the book's drafts, so a renamed or moved book keeps them),
-written whole and moved into place (mode 0600), so two running apps never overwrite each other's; only the open
-book's backups go into its page. The file goes with its last draft, and files nothing was saved to for 30 days are removed
-when a book opens. A temporary copy keeps its file in its work folder. A run
-under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `--work` folder instead
-(`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
+The app keeps a backup of every text that is typed on a sheet and is not in the book yet, and offers it when that field is opened again. The page only tells what is typed; it stores nothing.
+
+- `BookDrafts` (`Sources/OpenBook`) has the backups of an open book, one for all its windows, so that none writes over what was typed in another. `LivePage` gives it each text with the event that brings it, which asks nothing of the page and holds up no key.
+- **What is there at once and what is not.** A text is in `BookDrafts` with the message that brings it. The file is written 0.3 s after the first change, off the main thread. Closing an editor or a window and quitting write what waits without that pause.
+- **The backup is not the save.** A switch, ⌘S, a close and a quit first finish the editor, which puts its last text into the book. The backup is for what then goes wrong: a renderer that ends, an edit that is refused, a crash, or Discard.
+- **It goes** once the book has that text, or when the user restores or dismisses it. A text typed since, or open in another window, stays.
+- **If the file cannot be written**, the user is told once, the backups stay in memory, and it is tried again after 1, 5 and then every 30 s.
+- **The files** are `~/Library/Application Support/<bundle id>/inline-drafts/<hash>.json`, one per book, by the key under which its pages know it, so a renamed or moved book keeps them. They are replaced whole (mode 0600). The file goes with its last backup, and files that nothing
+  was saved to for 30 days are removed when a book opens. They have the format of the builds before, whose backups are still offered. A temporary copy keeps its file in its work folder, and a run under the test control below `--work`.
+  Whoever makes the window gives it the folder and, in a test, the disk (`BookDrafts.Disk`): nothing here asks which mode the app runs in.
+
+A caption that is typed in the app's own field (`CaptionEditor`) is kept in the same way.
 
 ## Off-screen CEF editor (#537)
 
@@ -217,6 +243,8 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 
 A line can therefore break elsewhere in a PDF than in the window. The Book check goes by the PDF.
 
+- What every engine gives is in portable modules: `EditorPageView` (`Sources/LiveEditor`: end an input method, take a picture), `HiddenPageHost` (`Sources/OpenBook`) and `PageTransport` (`Sources/Protocol`). Views, events and windows are the adapters': `EditorEngine` in
+  `Sources/Editor`. `HiddenPageContractAppTests` holds both hosts of hidden pages to the same rules, and `WebSheetCaptureTests` and `LiveEditorAppTests` have a picture end in both engines.
 - `WebKitEngine` (`Sources/Editor/WebKit`) is the `EditorEngine` of this mode. It has a `CEFEngine` for the right column, which starts Chromium with the first
   check, PDF or drawing for an agent, and not with the app: until then none of its processes runs.
 - `Sources/WebPages` is what an iPad app would share: the hidden pages, the live page, and what keeps a template in.
@@ -233,7 +261,8 @@ A line can therefore break elsewhere in a PDF than in the window. The Book check
   So is every named font, but not the system's, which has other widths at each size: a label on a sheet (`.if-placeholder`) has `font-optical-sizing: none`.
 - **Network:** a content rule list blocks everything but the app's own schemes and the sites the template may reach, before the first page loads and again when trust is taken away. No rule and no policy sees WebRTC,
   which gets out of a page. So a template's page has an origin of its own (`sandbox allow-scripts`, `WebPages.apart`), and a script removes the `RTC…` names from every window. Neither is enough alone;
-  together they need no private API ([`spikes/webkit-isolation`](../../../spikes/webkit-isolation)). Messages from such a page come from the origin `null`: who listens goes by `event.source`.
+  together they need no private API ([`spikes/webkit-isolation`](../../../spikes/webkit-isolation)). The `sandbox` attribute of the frames ([Template code](template-code.md#the-frames-of-the-live-editor)) cannot widen that policy: the two are intersected, so a form of a
+  template's editor is not submitted in WebKit. Messages from such a page come from the origin `null`: who listens goes by `event.source`.
 - **Hidden pages** are in a window that is never on the screen and says that it is (`Backstage`): WebKit gives a page that nobody can see no `requestAnimationFrame`, and a map would never be done.
   Whoever shows the book makes the stage and hands it over (`WebHiddenPages(on: WebStage())`; on an iPad `WebStage(behind:)` with a view of the scene): two scenes share none, and nothing is static.
 - **Keys and menus:** a frame of another origin gets the keys only from the app, so the field of a text asks for them (`WebEditorPage.focusField`). A right click goes to the frame that draws the sheet although it
