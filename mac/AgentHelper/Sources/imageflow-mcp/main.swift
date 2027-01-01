@@ -17,6 +17,6 @@ let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist"
 do {
     let helper = try await AgentHelper(
         connectionFile: URL(fileURLWithPath: arguments[2]).path, version: info?["CFBundleShortVersionString"] as? String ?? "0.0.0",
-        contract: resources.appendingPathComponent("agents"), skills: resources.appendingPathComponent("skills"), transport: StdioTransport())
+        skills: resources.appendingPathComponent("skills"), transport: StdioTransport())
     try await helper.run()
 } catch { fail("ImageFlow's agent helper stopped: " + error.localizedDescription) }

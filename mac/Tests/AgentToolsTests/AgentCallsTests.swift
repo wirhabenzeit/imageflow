@@ -36,7 +36,7 @@ final class AgentCallsTests: AgentToolsTestCase {
 
     private func replay(_ file: String) async throws {
         let calls = try AgentCalls(file), known = Set(try XCTUnwrap(JSONParser.parse(calls.photos).object).entries.map(\.key)), folder = try makeBook(calls)
-        let contract = try AgentContract(resources: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Agents/Resources").standardizedFileURL)
+        let contract = AgentContract()
         var book = try await open(folder, Declared(calls.declarations)), names = Names()
         _ = names.naming(book.handle)
         _ = await names.naming(book.revision)

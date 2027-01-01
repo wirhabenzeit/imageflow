@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowBookCore
 
-/// The synthetic book of some fixtures (`fixtureProject` of src/fixtures.ts, `fixtureDraft` of desktop/fixtures.ts): the saved one with a spread for each fixture, or a cover,
+/// The synthetic book of some fixtures : the saved one with a spread for each fixture, or a cover,
 /// in place of its own. The document's settings stay as saved, so that the layouts look as in the user's book. The app has the two photos (`SyntheticPhotos`).
 struct FixtureBook {
     let project: Record, photos: Record

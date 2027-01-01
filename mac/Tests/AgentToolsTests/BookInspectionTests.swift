@@ -14,7 +14,7 @@ final class BookInspectionTests: AgentToolsTestCase {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
         return try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
     }
-    private static let contract = Result { try AgentContract(resources: sources.appendingPathComponent("mac/Sources/Agents/Resources")) }
+    private static let contract = AgentContract()
 
     /// A copy of a sample with the manifests of the file.
     private func open(_ all: JObject, sample: String) async throws -> Open {
@@ -44,7 +44,7 @@ final class BookInspectionTests: AgentToolsTestCase {
     private func ask(_ book: Open, _ tool: String, _ args: JObject) async throws -> AgentValue {
         var arguments = Record(["project": .text(ExactString(book.handle))])
         for (key, value) in args.entries { arguments.set(ExactString(key), Value(value)) }
-        let call = try Self.contract.get().call(tool, .object(arguments.object)), agent = book.agent
+        let call = try Self.contract.call(tool, .object(arguments.object)), agent = book.agent
         return try await soon(tool) {
             do {
                 switch call {

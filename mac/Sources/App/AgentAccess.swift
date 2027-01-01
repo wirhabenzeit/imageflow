@@ -64,10 +64,8 @@ final class AgentAccess {
         guard listener == nil else { return }
         problem = nil
         do {
-            guard let resources = Bundle.main.resourceURL else { throw EditorError("This copy of the app has no resources.") }
-            let contract = try AgentContract(resources: resources.appendingPathComponent("agents"))
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            listener = try AgentListener(connectionFile: connectionFile, contract: contract, version: version, onClients: { [weak self] clients in
+            listener = try AgentListener(connectionFile: connectionFile, contract: AgentContract(), version: version, onClients: { [weak self] clients in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(clients) } }
             }, answer: { [weak self] call, client in
                 guard let self else { throw LinkError("CONNECTION_CLOSED", "ImageFlow is quitting.") }

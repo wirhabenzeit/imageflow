@@ -1,7 +1,8 @@
 import Foundation
+import ImageFlowAgents
 import ImageFlowBookCore
 
-/// What a fixture fills a layout with (src/fixtures.ts).
+/// What a fixture fills a layout with.
 enum FixtureCase: String, CaseIterable {
     case typical, longText = "long-text", empty, portraitPhotos = "portrait-photos", malformedFiles = "malformed-files", alternateFiles = "alternate-files"
 
@@ -33,7 +34,7 @@ enum FixtureCase: String, CaseIterable {
 }
 
 enum FixtureLimits {
-    static let layouts = 24, formats = 4, cellsPerFormat = 48, previewCells = 12, diagnostics = 100
+    static let layouts = ContractLimits.fixtureLayouts, formats = ContractLimits.fixtureFormats, cellsPerFormat = 48, previewCells = ContractLimits.fixturePreviews, diagnostics = 100
     /// More drawings in one check, to find which fixtures make a fixture book fail.
     static let isolationRenders = 12
 }

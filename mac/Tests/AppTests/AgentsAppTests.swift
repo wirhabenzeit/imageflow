@@ -673,8 +673,7 @@ final class AgentsAppTests: AppTestCase {
                 #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_books","arguments":{}}}"#,
             ], until: [1, 2, 3])
             XCTAssertEqual((answers[1]?["serverInfo"] as? [String: Any])?["name"] as? String, "imageflow")
-            let resources = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("agents/mcp-catalog.json"), catalog = try XCTUnwrap(json(resources)["tools"] as? [[String: Any]])
-            XCTAssertEqual((answers[2]?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, catalog.compactMap { $0["name"] as? String })
+            XCTAssertEqual((answers[2]?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, AgentTool.allCases.map(\.rawValue))
             let books = (answers[3]?["structuredContent"] as? [String: Any])?["projects"] as? [[String: Any]]
             XCTAssertEqual(books?.compactMap { $0["project"] as? String }, [document.agentHandle])
         }
@@ -698,8 +697,7 @@ private extension AgentsAppTests {
 
     /// A client of the app's socket, as the helper has one.
     func agent(_ file: String? = nil) throws -> AgentLink {
-        let contract = try AgentContract(resources: XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("agents"))
-        return AgentLink(connectionFile: file ?? connection.path, version: "test", tools: ServedTools(contract))
+        AgentLink(connectionFile: file ?? connection.path, version: "test", tools: ServedTools(AgentContract()))
     }
     /// An open book, and an agent that may use it. `dial`: with a spread that has an editor of its own, which needs no internet; its template is no longer the starter's, so the app asks whether to trust it.
     func connected(dial: Bool = false, track: Bool = false) async throws -> (BookDocument, BookWindowController) {

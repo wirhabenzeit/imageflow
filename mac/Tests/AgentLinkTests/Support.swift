@@ -5,10 +5,7 @@ import ImageFlowBookCore
 import XCTest
 @testable import ImageFlowAgentLink
 
-let contract: AgentContract = {
-    let mac = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return try! AgentContract(resources: mac.appendingPathComponent("Sources/Agents/Resources"))
-}()
+let contract = AgentContract()
 func object(_ text: String) -> Value { Value(try! JSONParser.parse(text)) }
 let books = object(#"{"projects":[]}"#)
 

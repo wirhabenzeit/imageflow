@@ -34,7 +34,7 @@ final class CheckBookTests: AgentToolsTestCase {
         var all = try XCTUnwrap(Value(JSONParser.parse(Data(arguments.utf8))).record)
         all.set("project", .text(ExactString(book.handle)))
         // As it arrives: the contract looks at it first.
-        guard case .checkBook(let asked) = try AgentContract(resources: Self.sources.appendingPathComponent("mac/Sources/Agents/Resources")).call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
+        guard case .checkBook(let asked) = try AgentContract().call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
         return try await book.call { try await $0.check(asked, by: Self.caller) }
     }
 

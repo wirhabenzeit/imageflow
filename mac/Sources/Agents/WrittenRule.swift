@@ -1,11 +1,9 @@
 import ImageFlowBookCore
 
-/// The rules that are functions in TypeScript, written again by hand. The generator gives each its name and message
-/// (`writtenRules` in scripts/mcp-contract-swift.mjs); the last three are the `superRefine` of a tool's arguments
-/// (src/mcp-contract.ts), which have messages of their own.
-enum WrittenRule: String {
+/// The rules between fields and on texts that JSON Schema has no keyword for. The last three are those between the arguments of a tool, which have messages of their own.
+enum WrittenRule {
     case notInherited, batchReference, somePage, contactSheetEdge, boxOrElement, coverFixture, address, coverWithoutPages, someEnd, boxSource, parameterTarget
-    case inspectBook = "inspect_book", checkBook = "check_book", importSources = "import_sources"
+    case inspectBook, checkBook, importSources
 
     func issues(_ value: JSON, _ message: String) -> [ArgumentIssue] {
         switch self {
@@ -59,7 +57,7 @@ enum WrittenRule: String {
             if view != "sources" { refuse(option + " requires the sources view.", at: option) }
             else if let kind, kind != "photo" { refuse(option + " is about photos; use kind photo or omit it.", at: option) }
         }
-        if request.has("sheet"), let limit = request.number("limit"), limit > maxSheetPhotos { refuse("A sheet shows at most " + JSONText.number(maxSheetPhotos) + " photos.", at: "limit") }
+        if request.has("sheet"), let limit = request.number("limit"), limit > Double(ContractLimits.sheetPhotos) { refuse("A sheet shows at most " + String(ContractLimits.sheetPhotos) + " photos.", at: "limit") }
         let hasSpread = isGiven(request["spread"]), hasPage = request.has("page"), hasCover = request.has("cover")
         let hasBox = isGiven(request["box"]), hasElement = isGiven(request["element"])
         if hasPage && view != "elements" { refuse("Page filtering requires the elements view.") }
@@ -69,8 +67,6 @@ enum WrittenRule: String {
         if hasBox && hasElement { refuse("Choose either a box or an element.") }
         return issues
     }
-    /// `maxSheetPhotos` (src/photo-sheet.ts)
-    private static let maxSheetPhotos = 48.0
 
     private static func checkBook(_ request: JObject) -> [ArgumentIssue] {
         var issues: [ArgumentIssue] = []

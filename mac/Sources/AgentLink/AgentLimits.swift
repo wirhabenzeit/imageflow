@@ -1,13 +1,14 @@
 import Foundation
+import ImageFlowAgents
 
-/// What a connection between an agent's helper and the app may take: `mcpLimits` of src/mcp-contract.ts. Others are for tests.
+/// What a connection between an agent's helper and the app may take. Others are for tests.
 public struct AgentLimits: Sendable {
     public var requestBytes = 1 << 20
     public var responseBytes = 8 << 20
     /// Before a client has shown the token. A greeting is a token and a name of at most 120 characters.
     public var greetingBytes = 4096
     public var clients = 8
-    public var callsPerClient = 4
+    public var callsPerClient = AgentContract.callsPerClient
     /// Calls of all clients that have not ended, also cancelled ones: those keep their place until their work has stopped.
     public var runningCalls = 32
     public var handshake: TimeInterval = 5
