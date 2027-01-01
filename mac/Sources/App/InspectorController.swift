@@ -446,10 +446,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// Enters at once what the fields of the Inspector, the book's settings and the selected photo hold back: a colour waits for a pause, a text for its end.
     /// Returns when the book has it. Otherwise says why not, which the user has been told.
-    func enterPending() async -> String? {
+    func enterPending(before step: () throws -> Void) async rethrows -> String? {
         let editing = book.editing, refused = editing.refusals.count
         // Again if the user went on meanwhile.
         while uncommittedNotice != nil {
+            try step()
             commitPending()
             if uncommittedNotice != nil, editing.refusals.count == refused { book.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()

@@ -398,7 +398,7 @@ public final class BookSyncModel {
     // MARK: While the user is at work
 
     /// Holds back synced versions while something is open in the window that is not in the book yet. Called where such work begins and ends: the page (`editorWorkStateDidChange`), a drag
-    /// (`isDraggingInList`), an export (`exportingChanged`), a field (`lookAtField`), and a window that goes. And, for the case that it could not hold back at once, after whatever a version is put in
+    /// (`isDraggingInList`), an export (`BookExports.onChange`), a field (`lookAtField`), and a window that goes. And, for the case that it could not hold back at once, after whatever a version is put in
     /// place with: the state of the sync (`show`), the book's own (`BookDocument.show`), its change and its drawing (`sheetsChange`, `show(_:)` of the window).
     public func lookAtWork() {
         guard window.isUserAtWork || field.holds(at: Self.now) else {
@@ -412,12 +412,12 @@ public final class BookSyncModel {
         if work == nil { work = try? session.beginEdit() }
     }
     public var isHoldingBack: Bool { work != nil }
-    /// The same, and returns when it does: a version that is just being put in place is waited for, though not for ever.
+    /// The same, and returns when it does: a version that is just being put in place is waited for, though not for ever, and only until the task that waits is cancelled.
     public func holdBack() async {
         let end = Self.now + 10
         lookAtWork()
         while work == nil, window.isUserAtWork, Self.now < end {
-            try? await Task.sleep(for: .milliseconds(50))
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
             lookAtWork()
         }
     }

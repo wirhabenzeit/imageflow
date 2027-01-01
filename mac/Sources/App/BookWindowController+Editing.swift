@@ -15,7 +15,7 @@ extension BookWindowController {
     func connectEditing() {
         connectEmptyBook()
         var book = BookObserver()
-        book.settlePage = { [weak self] in await self?.settlePage() }
+        book.settlePage = { [weak self] in await self?.settlePage {} }
         // Undo is of whatever came last, on any sheet, unless something is open on this one.
         book.willEdit = { [weak self] operations in
             guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
@@ -110,11 +110,15 @@ extension BookWindowController {
 
     /// Before the book is saved, closed or printed: enters what is being typed, in the window's own fields and in the page, and waits until the
     /// book has it. Otherwise says why not, which the user has been told.
-    func settle() async -> String? {
+    func settle() async -> String? { await settle {} }
+    /// `step` comes before each thing that is entered or asked of the page, and ends it all by throwing.
+    func settle(before step: () throws -> Void) async rethrows -> String? {
+        try step()
         let refused = editing.refusals.count
         // Otherwise the fields take no edit: what is typed there stays.
         if acceptsEdits {
-            if let problem = await inspector.enterPending() { return problem }
+            if let problem = try await inspector.enterPending(before: step) { return problem }
+            try step()
             // Leaving a field of another panel enters it. The page's own view is no text of the window.
             if bookWindow.firstResponder is NSTextView { _ = bookWindow.makeFirstResponder(nil) }
         } else if let notice = inspector.uncommittedNotice, !toldNotTaken.contains(notice) {
@@ -126,16 +130,17 @@ extension BookWindowController {
         }
         await editing.whenDone()
         guard editing.refusals.count == refused else { return editing.refusals.words }
-        return await settlePage(always: true)
+        return try await settlePage(always: true, before: step)
     }
 
     /// Ends what the page has open and saves what was typed there. If the page keeps it, says why, which the user has been told.
     /// `always`: also asks a page that has told of nothing: it may have a moment ago.
-    func settlePage(always: Bool = false) async -> String? {
+    func settlePage(always: Bool = false, before step: () throws -> Void) async rethrows -> String? {
         var isAsked = false
         while let page = editorBridge.page, page.isConnected, editorBridge.pageHasEditor || editorBridge.pageHasEdits || always && !isAsked {
             isAsked = true
             await withCheckedContinuation { continuation in page.afterActions { continuation.resume() } }
+            try step()
             let hasWork = editorBridge.pageHasEditor || editorBridge.pageHasEdits
             do {
                 // A page that hangs, or never gets its book, is not to keep a window open that has nothing to lose.

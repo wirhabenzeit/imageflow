@@ -313,4 +313,67 @@ final class BookChecksTests: OpenBookTestCase {
         XCTAssertEqual(pages.prints, 2)
         XCTAssertNil(editing.exports.progress)
     }
+
+    // MARK: An export that is cancelled before it draws
+
+    func testAnExportThatIsCancelledWhileItWaitsForTheSyncEntersNothing() async throws {
+        let editing = try await opened()
+        var resume: CheckedContinuation<Void, Never>?, settled = 0, isCancelled = false
+        editing.exports.willBegin = { await withCheckedContinuation { resume = $0 } }
+        editing.settleWindows = { settled += 1 }
+        XCTAssertTrue(export(editing) { if case .cancelled = $0 { isCancelled = true } })
+        try await wait("the wait for the sync") { resume != nil }
+        editing.exports.cancel()
+        resume?.resume()
+        try await wait("its end") { isCancelled }
+        XCTAssertEqual(settled, 0)
+        XCTAssertEqual(pages.prints, 0)
+    }
+    /// The turns of the others are theirs, whichever of them is cancelled.
+    func testAnExportThatIsStoppedBehindAnotherJobEntersNothingWhenItsTurnComes() async throws {
+        let editing = try await opened()
+        var calls = 0, resume: CheckedContinuation<Void, Never>?
+        editing.settleWindows = {
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { resume = $0 } }
+        }
+        let first = editing.checks.checkNow()
+        try await wait("the preparation of the check") { resume != nil }
+        XCTAssertTrue(export(editing) { _ in })
+        try await pause()
+        let last = editing.checks.checkNow()
+        try await pause()
+        editing.exports.stop()
+        resume?.resume()
+        try await first.value
+        try await last.value
+        try await wait("the end of the export") { !editing.exports.isRunning }
+        XCTAssertEqual(calls, 2, "Once for each of the two checks")
+        XCTAssertEqual(pages.prints, 0)
+    }
+    /// What is just going into the book gets there; what is typed afterwards stays where it is, and the check behind it has it.
+    func testAnExportThatIsCancelledWhileAWindowIsSettledDoesNotTryAgain() async throws {
+        let editing = try await opened()
+        var calls = 0, committed = 0, resume: CheckedContinuation<Void, Never>?
+        editing.settleWindows = { [windows] in
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { resume = $0 } }
+            committed += 1
+            // The user goes on in the other window.
+            windows[1].hasInput = calls == 1
+        }
+        XCTAssertTrue(export(editing) { _ in })
+        try await wait("the preparation of the export") { resume != nil }
+        let check = editing.checks.checkNow()
+        try await pause()
+        editing.exports.cancel()
+        try await pause()
+        XCTAssertTrue(editing.exports.isRunning, "Until what goes into the book is there")
+        resume?.resume()
+        try await wait("the end of the export") { !editing.exports.isRunning }
+        try await check.value
+        XCTAssertEqual([calls, committed], [2, 2], "Once for the export, and once for the check")
+        XCTAssertFalse(windows[1].hasInput)
+        XCTAssertEqual(pages.prints, 0)
+    }
 }

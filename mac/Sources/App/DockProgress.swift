@@ -5,6 +5,8 @@ import ImageFlowUI
 @MainActor
 enum DockProgress {
     private static var all = CombinedProgress()
+    /// What the bar shows now; nil without one.
+    static var share: Double? { all.share }
     /// For checks: the shares that were shown.
     private(set) static var shown: [Double] = []
 

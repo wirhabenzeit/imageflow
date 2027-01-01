@@ -1,6 +1,7 @@
 #if canImport(ImageFlow)
 import AppKit
 @testable import ImageFlow
+@testable import ImageFlowOpenBook
 import ImageFlowUI
 import PDFKit
 import XCTest
@@ -262,6 +263,66 @@ final class TwoWindowJobsAppTests: DrawnBookTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("second.pdf").path))
         XCTAssertFalse(exports.isRunning)
         XCTAssertFalse(document.isUserAtWork)
+    }
+
+    /// Whoever cancels it, and wherever it is by then, what is typed in the other window stays there, and keeps the keys.
+    func testACancelledExportLeavesTheOtherWindowAlone() async throws {
+        let (document, one, other) = try await two(), exports = document.editing.exports, place = folder.appendingPathComponent("print.pdf")
+        try await select("notebook", in: other)
+        XCTAssertTrue(other.inspector.sections.parameters.beginTyping(key: "heading", text: " Zanzibar"))
+        try await wait(for: "the field has the keys") { other.bookWindow.firstResponder is NSTextView }
+        let typed = try XCTUnwrap(other.inspector.uncommittedParameter?.value), keys = other.bookWindow.firstResponder
+        func assertAlone(_ line: UInt = #line) async {
+            XCTAssertEqual(other.inspector.uncommittedParameter?.value, typed, line: line)
+            XCTAssertTrue(other.bookWindow.firstResponder === keys, line: line)
+            let contents = await document.session.current.snapshot.project
+            XCTAssertFalse(String(decoding: contents, as: UTF8.self).contains("Zanzibar"), line: line)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), line: line)
+        }
+
+        // Just as the windows are about to enter what they hold.
+        let settle = try XCTUnwrap(document.editing.settleWindows)
+        document.editing.settleWindows = {
+            exports.cancel()
+            try await settle()
+        }
+        one.jobs.export(to: place)
+        try await wait(for: "its end") { !exports.isRunning }
+        XCTAssertEqual(one.jobs.lastOutcome, "cancelled")
+        await assertAlone()
+        document.editing.settleWindows = settle
+
+        // The window that asked is closed while the export waits for the sync.
+        var resume: CheckedContinuation<Void, Never>?
+        exports.willBegin = { await withCheckedContinuation { resume = $0 } }
+        one.jobs.export(to: place)
+        try await wait(for: "the wait for the sync") { resume != nil }
+        one.bookWindow.performClose(nil)
+        try await wait(for: "the question") { one.bookWindow.attachedSheet != nil }
+        one.bookWindow.endSheet(try XCTUnwrap(one.bookWindow.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await wait(for: "one window") { document.books.count == 1 }
+        resume?.resume()
+        try await wait(for: "its end") { !exports.isRunning }
+        await assertAlone()
+    }
+
+    /// The bar in the Dock is of all that runs: a job of the book is in it once, until it has ended.
+    func testAJobOfTheBookIsInTheDockOnceForAllItsWindows() async throws {
+        let (document, _, other) = try await two(), job = document.editing.copyProgress
+        XCTAssertNil(DockProgress.share)
+        DockProgress.show("another job", (3, 4))
+        defer { DockProgress.show("another job", nil) }
+        job.now = (1, 4, .copying)
+        try await wait(for: "both jobs") { DockProgress.share != 0.75 }
+        // With the job twice it would be 5/12.
+        XCTAssertEqual(DockProgress.share, 0.5)
+        try await closeWindow(other, of: document)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(DockProgress.share, 0.5, "The window had no part in it")
+        job.now = (2, 4, .copying)
+        try await wait(for: "the next step") { DockProgress.share == 0.625 }
+        try await close(document)
+        XCTAssertEqual(DockProgress.share, 0.75, "The job ends with the book")
     }
 }
 #endif

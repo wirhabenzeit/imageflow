@@ -92,7 +92,6 @@ extension BookWindowController {
                 chrome.set(\.canPresent, offersPresentation)
             },
             others: [
-                Follower { [weak self] in self?.showInDock() },
                 Follower { [weak self] in self?.check.refresh() },
                 Follower { [weak self] in
                     let words = self?.copying?.text
@@ -113,13 +112,6 @@ extension BookWindowController {
     }
     /// A presentation does not begin under a question.
     @objc private func sheetsOfWindowChanged() { followers?.presentation.again() }
-
-    private func showInDock() {
-        showInDock("export", editing.exports.progress.map { ($0.done, $0.total) })
-        showInDock("import", editing.copyProgress.now.map { ($0.done, $0.total) })
-        showInDock("originals", (sync?.status?.fetching).map { ($0.done, $0.total) })
-    }
-    private func showInDock(_ task: String, _ progress: (done: Int?, total: Int?)?) { DockProgress.show("\(ObjectIdentifier(self)) " + task, progress) }
 
     /// How the canvas is zoomed, after everything that changes it: the canvas tells of its view (`CanvasScrollView.onViewportChange`).
     func showZoom() {
@@ -155,7 +147,6 @@ extension BookWindowController {
     func endChrome() {
         followers?.end()
         shell.end()
-        for task in ["export", "import", "originals"] { showInDock(task, nil) }
     }
 }
 

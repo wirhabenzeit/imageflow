@@ -5,18 +5,25 @@ extension BookEditing {
     /// Before a job that a user asks for, a check or an export: has everything in the book that is typed for it in any window, and in the windows of its texts, and has its linked files read as they are now. What
     /// is then in the book is what the job is of. Throws what is not saved, did not go in or cannot be read: nothing typed is dropped for it, and no other version of a file written over. One that
     /// nobody asked for does without: it takes the book as it is.
+    ///
+    /// One at a time. Who is cancelled, also while they wait for their turn, has nothing more entered from then on: what is just going into the book gets there, and the turns of the others are theirs.
     func prepareForJob() async throws {
-        try await preparing.attempt { [weak self] in
+        let turn = preparing.attempt { [weak self] in
             for _ in 0..<3 {
                 guard let self, !hasClosed else { throw CancellationError() }
+                try Task.checkCancellation()
                 try await settleWindows?()
+                try Task.checkCancellation()
                 // The pages know of a linked text that was just saved only when the system tells of it.
-                if let unread = await pictures?.readLinked().first { throw unread }
+                let unread = await pictures?.readLinked().first
+                try Task.checkCancellation()
+                if let unread { throw unread }
                 // While one window is settled, and while files are read, the user can go on in another.
                 guard running > 0 || observers.contains(where: { $0.hasInput?() == true }) else { return }
             }
             throw SourceFailure(errorDescription: "The book is still being edited. Finish what you are typing, and try again.")
-        }.value
+        }
+        try await withTaskCancellationHandler { try await turn.value } onCancel: { turn.cancel() }
     }
     /// The same before a check, and waits until what was entered is drawn: a drawing that comes once the check runs would have the same book checked again.
     func prepareForCheck() async throws {

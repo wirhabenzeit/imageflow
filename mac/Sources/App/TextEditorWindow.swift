@@ -27,7 +27,7 @@ final class TextEditors {
         Task { [weak self] in
             do {
                 // What is being typed for it on the page is to be in the text.
-                if let problem = await book.settlePage() { throw BookEditing.SourceFailure(errorDescription: problem) }
+                if let problem = await book.settlePage(before: {}) { throw BookEditing.SourceFailure(errorDescription: problem) }
                 let text = BookText(id, in: editing)
                 if try await self?.mayOpen(text, editing) == true {
                     let (place, contents) = (try await text.place(), try await text.read())
@@ -84,6 +84,7 @@ final class TextEditors {
             for window in some { window.model.hold(.copying) }
         }
         for window in some {
+            try Task.checkCancellation()
             guard await window.model.settle() else { throw BookEditing.SourceFailure(errorDescription: "“\(window.model.name)” is not saved. Go back to its window, or close it, and try again.") }
         }
     }

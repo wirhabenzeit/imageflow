@@ -98,6 +98,7 @@ public final class BookExports {
     private func make(_ kind: Kind, to place: URL, _ review: (([RenderFinding]) async -> Bool)?) async -> Ending {
         do {
             await willBegin?()
+            try Task.checkCancellation()
             try await prepare()
             try Task.checkCancellation()
             let copy = if kind.isProof { try await pages.forProof() } else {

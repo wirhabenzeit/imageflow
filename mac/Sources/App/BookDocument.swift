@@ -59,7 +59,7 @@ final class BookDocument: NSDocument {
 
     nonisolated let session: BookSession
     private let setup: DocumentSetup
-    /// What agents call the book by. A book that is opened again gets another one.
+    /// What agents call the book by, and its jobs in the Dock. A book that is opened again gets another one.
     let agentHandle = UUID().uuidString.lowercased()
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
     private static let agentReference = AgentReference(skills: resources.appendingPathComponent("skills"), agents: resources.appendingPathComponent("agents"))
@@ -97,6 +97,8 @@ final class BookDocument: NSDocument {
     var askedAbout: OutsideChange.ID?
     var isDuplicating = false
     private var following: [Task<Void, Never>] = []
+    /// Shows in the Dock how far the jobs of the book are: each once, however many windows show it in their status bars.
+    private var dock: Follower?
 
     private init(_ session: BookSession, _ editing: BookEditing, _ setup: DocumentSetup) {
         (self.session, self.editing, self.setup) = (session, editing, setup)
@@ -121,8 +123,15 @@ final class BookDocument: NSDocument {
         document.show(current)
         document.follow()
         document.sync = await DocumentSyncWindow.begin(setup.sync, document, opening)
+        document.dock = Follower { [weak document] in document?.showInDock() }
         return document
     }
+    private func showInDock() {
+        showInDock("export", editing.exports.progress.map { ($0.done, $0.total) })
+        showInDock("import", editing.copyProgress.now.map { ($0.done, $0.total) })
+        showInDock("originals", (sync?.status?.fetching).map { ($0.done, $0.total) })
+    }
+    private func showInDock(_ task: String, _ progress: (done: Int?, total: Int?)?) { DockProgress.show(agentHandle + " " + task, progress) }
 
     private func follow() {
         let session = session
@@ -220,10 +229,13 @@ final class BookDocument: NSDocument {
         return nil
     }
     /// What the windows do for a job (`BookEditing.prepareForJob`): has the texts saved that are open in windows of their own, and has the book take what is being typed in its windows. Throws which text is
-    /// not saved, or what else did not go in.
+    /// not saved, or what else did not go in. If the job is cancelled, nothing more is entered or saved, and no field loses the keys.
     private func settleForJob() async throws {
-        try await settleTexts()
-        if let problem = await unsettled() { throw BookEditing.SourceFailure(errorDescription: problem) }
+        for book in books {
+            try Task.checkCancellation()
+            try await book.textEditors.settle(nil, holds: false)
+        }
+        for book in books { if let problem = try await book.settle(before: Task.checkCancellation) { throw BookEditing.SourceFailure(errorDescription: problem) } }
     }
     /// Has the texts saved that are open in windows of their own. Throws if one of them is not.
     func settleTexts() async throws {
@@ -554,6 +566,8 @@ final class BookDocument: NSDocument {
         super.close()
         for book in books { book.closeWithDocument() }
         books = []
+        dock?.end()
+        for task in ["export", "import", "originals"] { showInDock(task, nil) }
         // The last of what shows the book is gone.
         editing.end()
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
