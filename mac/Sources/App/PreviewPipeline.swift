@@ -752,8 +752,8 @@ final class StateChanges {
 }
 
 /// Serializes all preview file writes and immediate cache hard-links for one window on a dedicated off-main FIFO
-/// queue. Callers enqueue synchronously from the main actor before suspending, so write order on disk matches
-/// main-actor state order and cache hard-links always capture the exact file written by that job.
+/// queue. `write` runs where its caller does, so it takes its place in the queue before the caller suspends: write order on
+/// disk matches main-actor state order, and cache hard-links always capture the exact file written by that job.
 final class PreviewFileWriter: Sendable {
     struct CacheLink: Sendable {
         let cache: PreviewCache
@@ -771,7 +771,7 @@ final class PreviewFileWriter: Sendable {
 
     private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.preview-writer", qos: .userInitiated)
 
-    func write(_ png: Data, places: SheetPlaces?, to file: URL, cacheLink: CacheLink? = nil) async throws -> SheetItem {
+    func write(_ png: Data, places: SheetPlaces?, to file: URL, cacheLink: CacheLink? = nil, isolation: isolated (any Actor)? = #isolation) async throws -> SheetItem {
         let job = Job(png: png, places: places, file: file, cacheLink: cacheLink)
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
