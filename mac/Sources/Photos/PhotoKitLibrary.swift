@@ -8,6 +8,7 @@ import CoreLocation
 import Foundation
 import ImageFlowBookCore
 import ImageFlowConcurrency
+import ImageFlowPictures
 import ImageIO
 import Photos
 import Synchronization
@@ -402,28 +403,31 @@ final class CaptureOffsets: Sendable {
         var tried: [String: Date] = [:]
         var queued: Set<String> = []
         var changed: [String] = []
-        var zones: [String: ZoneResult] = [:]
     }
     private let state = Mutex(State())
     /// Called with the corrections read so far.
     private let report: @Sendable ([String]) -> Void
 
-    init(report: @escaping @Sendable ([String]) -> Void) { self.report = report }
+    init(zones: PlaceZones = .shared, report: @escaping @Sendable ([String]) -> Void) {
+        (self.zones, self.report) = (zones, report)
+        let (assets, queue) = AsyncStream<PHAsset>.makeStream()
+        self.queue = queue
+        let task = Task(priority: .utility) { [weak self] in for await asset in assets { await self?.read(asset) } }
+        reading.withLock { $0 = task }
+    }
 
     private static let retry: TimeInterval = 600
     /// Enough for the metadata of any original: one read this far without finding it is taken to record no offset.
     private static let readLimit = 64 * 1024 * 1024
     /// How long one original may take to read before it is left for later, so that one stalled file holds up little.
-    private static let readTimeout: DispatchTimeInterval = .seconds(10)
+    private static let readTimeout: Duration = .seconds(10)
     /// Corrections are reported this long after the first of them, together.
     private static let reportDelay: DispatchTimeInterval = .seconds(3)
-    /// A place's time zone lookup may take this long.
-    private static let zoneTimeout: DispatchTimeInterval = .seconds(15)
 
-    private let queue = DispatchQueue(label: "imageflow.photos.offsets", qos: .utility)
-    private let zonesQueue = DispatchQueue(label: "imageflow.photos.zones", qos: .userInitiated)
-
-    enum ZoneResult: Sendable { case zone(TimeZone), noZone }
+    private let zones: PlaceZones
+    /// What is still to be read, in order, and the task that reads it: until this goes.
+    private let queue: AsyncStream<PHAsset>.Continuation, reading = Mutex<Task<Void, Never>?>(nil)
+    deinit { reading.withLock { $0?.cancel() } }
 
     /// The original's own offset, `.recordsNone` for one known to record none, or nil when it is not known yet.
     func known(_ local: String) -> Offset? { state.withLock { $0.offsets[local] } }
@@ -458,32 +462,29 @@ final class CaptureOffsets: Sendable {
         return whole ? Offset.recordsNone : nil
     }
 
-    /// The offset the original of `asset` records (see `offset(in:whole:)`), or nil where it is not on this Mac or unreadable.
-    private func readOffset(_ asset: PHAsset) -> Offset? {
-        var original: PHAssetResource?
-        for resource in PHAssetResource.assetResources(for: asset) {
-            if resource.type == .photo { original = resource; break }
-            if original == nil, resource.type == .alternatePhoto { original = resource }
+    /// The offset the original of `asset` records (see `offset(in:whole:)`), or nil where it is not on this Mac or unreadable, and when the task is cancelled.
+    private static func readOffset(_ asset: PHAsset) async -> Offset? {
+        let read = OffsetRead(), manager = PHAssetResourceManager.default()
+        let named = await offMain(priority: .utility) { () -> PHAssetResourceDataRequestID? in
+            var original: PHAssetResource?
+            for resource in PHAssetResource.assetResources(for: asset) {
+                if resource.type == .photo { original = resource; break }
+                if original == nil, resource.type == .alternatePhoto { original = resource }
+            }
+            guard let original else { return nil }
+            let options = PHAssetResourceRequestOptions()
+            options.isNetworkAccessAllowed = false
+            let named = manager.requestData(for: original, options: options, dataReceivedHandler: { read.receive($0, limit: readLimit, manager: manager) },
+                                            completionHandler: { read.complete(failed: $0 != nil) })
+            read.named(named, manager: manager)
+            return named
         }
-        guard let original else { return nil }
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = false
-        let read = OffsetRead()
-        let manager = PHAssetResourceManager.default()
-        let finished = DispatchSemaphore(value: 0)
-        let named = manager.requestData(for: original, options: options, dataReceivedHandler: { chunk in
-            if read.receive(chunk, limit: Self.readLimit, manager: manager) { finished.signal() }
-        }, completionHandler: { error in
-            read.complete(failed: error != nil)
-            finished.signal()
-        })
-        read.named(named, manager: manager)
-        if finished.wait(timeout: .now() + Self.readTimeout) == .timedOut {
+        guard let named else { return nil }
+        do { return try await FirstAnswer.answer(within: readTimeout) { try await read.end.answer() } } catch {
             read.abandon()
             manager.cancelDataRequest(named)
             return nil
         }
-        return read.found
     }
 
     /// The state of one original's read, shared by PhotoKit's two handlers.
@@ -497,31 +498,34 @@ final class CaptureOffsets: Sendable {
             var found: Offset?
         }
         private let state = Mutex(State())
-        var found: Offset? { state.withLock { $0.found } }
+        /// What was found, once the read is over.
+        let end = FirstAnswer<Offset?>()
 
-        /// True when the read is over.
-        func receive(_ chunk: Data, limit: Int, manager: PHAssetResourceManager) -> Bool {
-            let enough = state.withLock { state in
-                if state.done { return false }
+        func receive(_ chunk: Data, limit: Int, manager: PHAssetResourceManager) {
+            let (enough, found) = state.withLock { state in
+                if state.done { return (false, Offset?.none) }
                 state.data.append(chunk)
                 // Parsed again each time the data doubled: an original without EXIF is read to its end, and parsed a few times only.
                 if state.data.count >= state.parseAt { state.found = CaptureOffsets.offset(in: state.data, whole: false); state.parseAt = state.data.count * 2 }
                 // One this large records no offset where ImageIO could find it.
                 if state.found == nil, state.data.count > limit { state.found = Offset.recordsNone }
                 if state.found != nil { state.done = true }
-                return state.done
+                return (state.done, state.found)
             }
-            if enough { stop(manager) }
-            return enough
+            guard enough else { return }
+            stop(manager)
+            end.end(.success(found))
         }
 
         func complete(failed: Bool) {
-            state.withLock { state in
-                if state.done { return }
+            let found = state.withLock { state in
+                if state.done { return state.found }
                 state.done = true
                 // The whole file came without an offset: it records none. A failure (not on this Mac) tells nothing.
                 if !failed { state.found = CaptureOffsets.offset(in: state.data, whole: true) }
+                return state.found
             }
+            end.end(.success(found))
         }
 
         func abandon() { state.withLock { $0.done = true } }
@@ -545,40 +549,16 @@ final class CaptureOffsets: Sendable {
         }
     }
 
-    /// The time zone at `location`, or nil where it could not be looked up now. Asked of Apple's geocoder, which needs
-    /// the network but no download of the original and no location permission, once per cell of about 10 km, so a
-    /// trip's photos ask a handful of times. A failed lookup (offline, throttled) tells nothing and is not kept; a
-    /// place with no time zone (open sea) is kept as such.
-    private func zone(at location: CLLocation) -> ZoneResult? {
-        let at = location.coordinate
-        let cell = String(format: "%.1f,%.1f", (at.latitude * 10).rounded() / 10, (at.longitude * 10).rounded() / 10)
-        if let known = state.withLock({ $0.zones[cell] }) { return known }
-        let answer = Mutex<ZoneResult?>(nil)
-        let done = DispatchSemaphore(value: 0)
-        let geocoder = CLGeocoder()
-        geocoder.reverseGeocodeLocation(location) { placemarks, error in
-            if error == nil {
-                let found = placemarks?.first?.timeZone.map { ZoneResult.zone($0) } ?? .noZone
-                answer.withLock { $0 = found }
-            } else if let error = error as? CLError, error.code == .geocodeFoundNoResult { answer.withLock { $0 = .noZone } }
-            done.signal()
-        }
-        if done.wait(timeout: .now() + Self.zoneTimeout) == .timedOut { geocoder.cancelGeocode(); return nil }
-        guard let found = answer.withLock({ $0 }) else { return nil }
-        state.withLock { $0.zones[cell] = found }
-        return found
-    }
-
     /// What the place of `asset` says of its offset where its original said `own`: `own` when it is an offset; else
     /// the offset of the place's time zone at that instant, or what `own` was where the place tells nothing. Where the
     /// lookup failed, nil (try again later) rather than `.recordsNone`, so the place is asked again.
-    private func offsetByPlace(_ asset: PHAsset, _ own: Offset?) -> Offset? {
+    private func offsetByPlace(_ asset: PHAsset, _ own: Offset?) async -> Offset? {
         if case .minutes? = own { return own }
         guard let created = asset.creationDate, let location = asset.location, CLLocationCoordinate2DIsValid(location.coordinate) else { return own }
-        switch zonesQueue.sync(execute: { zone(at: location) }) {
-        case .zone(let zone)?: return .minutes(zone.secondsFromGMT(for: created) / 60)
-        case .noZone?: return own
-        case nil: return nil
+        switch await zones.zone(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude) {
+        case .zone(let zone): return .minutes(zone.secondsFromGMT(for: created) / 60)
+        case .none: return own
+        case .unknown: return nil
         }
     }
 
@@ -592,33 +572,29 @@ final class CaptureOffsets: Sendable {
                 return true
             }
         }
-        guard !todo.isEmpty else { return }
-        queue.async { [self, todo] in
-            for asset in todo {
-                autoreleasepool {
-                    // The original's own offset, else its place's (API-020).
-                    let own = offsetByPlace(asset, readOffset(asset))
-                    let local = asset.localIdentifier, hasDate = asset.creationDate != nil
-                    let first = state.withLock { state in
-                        state.queued.remove(local)
-                        guard let own else {
-                            state.tried[local] = Date()
-                            return false
-                        }
-                        state.offsets[local] = own
-                        state.tried[local] = nil
-                        // Reported also when it equals this Mac's offset: the book then records it without `offsetGuessed`, so
-                        // another Mac in another zone keeps it rather than guessing anew. Not a visible change, so it reloads nothing.
-                        guard case .minutes = own, hasDate else { return false }
-                        // The first correction since the last report schedules the next one, off this queue: a slow original
-                        // after it does not hold it up.
-                        defer { state.changed.append(local) }
-                        return state.changed.isEmpty
-                    }
-                    if first { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.reportDelay) { [weak self] in self?.reportChanges() } }
-                }
+        for asset in todo { queue.yield(asset) }
+    }
+    private func read(_ asset: PHAsset) async {
+        // The original's own offset, else its place's (API-020).
+        let own = await offsetByPlace(asset, Self.readOffset(asset))
+        let local = asset.localIdentifier, hasDate = asset.creationDate != nil
+        let first = state.withLock { state in
+            state.queued.remove(local)
+            guard let own else {
+                state.tried[local] = Date()
+                return false
             }
+            state.offsets[local] = own
+            state.tried[local] = nil
+            // Reported also when it equals this Mac's offset: the book then records it without `offsetGuessed`, so
+            // another Mac in another zone keeps it rather than guessing anew. Not a visible change, so it reloads nothing.
+            guard case .minutes = own, hasDate else { return false }
+            // The first correction since the last report schedules the next one, beside this task: a slow original
+            // after it does not hold it up.
+            defer { state.changed.append(local) }
+            return state.changed.isEmpty
         }
+        if first { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.reportDelay) { [weak self] in self?.reportChanges() } }
     }
 
     private func reportChanges() {
