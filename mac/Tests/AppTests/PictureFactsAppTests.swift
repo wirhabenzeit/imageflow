@@ -149,7 +149,7 @@ final class PictureFactsAppTests: AppTestCase {
         try await connect(place.lightroom, book)
         try await wait(for: "the facts in the book", within: 60) { place.ids.allSatisfy(self.facts(place.folder).keys.contains) }
         try await finished(book)
-        let sheet = try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: "weather")), contents = try XCTUnwrap(book.inspector).sections.contents
+        let sheet = try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: "weather")), contents = try XCTUnwrap(book.inspector).sections.contents
         book.select(sheet)
         try await wait(for: "the sheet in the editor", within: 60) { book.editorShowsSheet && book.active == sheet }
         try await wait(for: "the heading in the Inspector") { contents.items.contains { if case .marked = $0.kind { $0.label == "Heading" } else { false } } }
@@ -294,7 +294,7 @@ private extension PictureFactsAppTests {
     func red(_ id: String, _ book: BookWindowController) -> Double {
         let width = 120, height = 80
         // Missing, or replaced while it is read.
-        guard let index = book.sidebar.state?.ids.firstIndex(of: id), let picture = (try? Data(contentsOf: book.previewFile(index))).flatMap(NSBitmapImageRep.init(data:))?.cgImage,
+        guard let index = book.workspace.sheets?.ids.firstIndex(of: id), let picture = (try? Data(contentsOf: book.previewFile(index))).flatMap(NSBitmapImageRep.init(data:))?.cgImage,
               let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
                                                                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return 0 }
         context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))

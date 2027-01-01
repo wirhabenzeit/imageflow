@@ -149,7 +149,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
         // Not by this window, which would go along with the sheet it moves.
         let old = book.workspace.requestedIndex
-        let isMoved = await document.editing.edit([.moveSpread("coast", after: "weather")], label: "Moved", basedOn: book.shownSheets?.revision, ifStale: .apply)
+        let isMoved = await document.editing.edit([.moveSpread("coast", after: "weather")], label: "Moved", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         XCTAssertTrue(isMoved)
         try await wait(for: "the other order") { self.ids(book).firstIndex(of: "coast")! > self.ids(book).firstIndex(of: "weather")! }
         XCTAssertNotNil(book.pending, "The page has not answered yet")
@@ -166,7 +166,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try await holdPage(book)
         try choose("weather", book)
         XCTAssertNotNil(book.pending)
-        let isGone = await document.editing.edit([.removeSpread("weather")], label: "Removed", basedOn: book.shownSheets?.revision, ifStale: .apply)
+        let isGone = await document.editing.edit([.removeSpread("weather")], label: "Removed", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         XCTAssertTrue(isGone)
         try await wait(for: "the sheet is gone") { !self.ids(book).contains("weather") }
         try await settled(on: next, book)
@@ -204,13 +204,13 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         for id in ["weather", "water"] { list.click(try XCTUnwrap(ids(book).firstIndex(of: id)), .toggles) }
         XCTAssertEqual(book.workspace.selectedSheetIDs, ["coast", "weather", "water"])
         XCTAssertEqual(book.workspace.requestedSheetID, "water")
-        let isMoved = await document.editing.edit([.moveSpread("coast", after: "water")], label: "Moved", basedOn: book.shownSheets?.revision, ifStale: .apply)
+        let isMoved = await document.editing.edit([.moveSpread("coast", after: "water")], label: "Moved", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         XCTAssertTrue(isMoved)
         try await wait(for: "the other order") { self.ids(book).firstIndex(of: "coast")! > self.ids(book).firstIndex(of: "water")! }
         XCTAssertEqual(book.workspace.selectedSheetIDs, ["coast", "weather", "water"])
         XCTAssertEqual(list.selection, book.workspace.selectedSheetIDs)
         XCTAssertEqual(book.workspace.selectedIndices.map { self.ids(book)[$0] }, ["weather", "water", "coast"])
-        let isGone = await document.editing.edit([.removeSpread("weather")], label: "Removed", basedOn: book.shownSheets?.revision, ifStale: .apply)
+        let isGone = await document.editing.edit([.removeSpread("weather")], label: "Removed", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         XCTAssertTrue(isGone)
         try await wait(for: "one is gone") { !self.ids(book).contains("weather") }
         XCTAssertEqual(book.workspace.selectedSheetIDs, ["coast", "water"])
@@ -229,7 +229,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try await quiet(book)
         func readings() -> [Int] { WorkspacePanel.allCases.map(workspace.readings) }
         func align(_ sheet: ExactString, _ value: String) async -> Bool {
-            await document.editing.edit([.setParameter(ParameterAddress(sheet: sheet, page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.shownSheets?.revision, ifStale: .apply)
+            await document.editing.edit([.setParameter(ParameterAddress(sheet: sheet, page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply)
         }
         let field = try XCTUnwrap(form.visibleFields.first { $0.target.key.text == "align" })
         guard case .options(let options) = field.parameter.kind, options.count > 1 else { return XCTFail("\(field.parameter.kind)") }
@@ -243,7 +243,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         }
         let made = await document.session.current
         XCTAssertGreaterThan(made.number, 16)
-        try await wait(for: "the window has the last of them") { book.shownSheets?.number == made.number }
+        try await wait(for: "the window has the last of them") { book.workspace.shownSheets?.number == made.number }
         try await quiet(book)
         XCTAssertEqual(readings(), before)
         XCTAssertEqual(picker.renderedTileCount, picker.state.choices.count)
@@ -273,10 +273,10 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
     func testTwoWindowsHaveAWorkspaceEach() async throws {
         let one = try await open(starterBook("One")).book, two = try await open(starterBook("Two")).book
-        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.setAssetsMode(.expanded); book.inspector.setMode(.expanded) } }
+        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.assetsPane.set(.expanded); book.inspector.setMode(.expanded) } }
         for book in [one, two] {
             book.sidebar.setMode(.expanded)
-            book.setAssetsMode(.expanded)
+            book.assetsPane.set(.expanded)
             book.inspector.setMode(.expanded)
             try await wait(for: "the sheets") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == self.ids(book).count }
         }
@@ -284,7 +284,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         try choose("weather", two)
         one.sidebar.sheets.click(try XCTUnwrap(ids(one).firstIndex(of: "water")), .toggles)
         one.sidebar.setMode(.compact)
-        one.setAssetsMode(.hidden)
+        one.assetsPane.set(.hidden)
         one.assetStrip.onChoose?()
         XCTAssertEqual(one.workspace.selectedSheetIDs, ["coast", "water"])
         XCTAssertEqual([one.workspace.requestedSheetID, two.workspace.requestedSheetID], ["water", "weather"])
@@ -303,7 +303,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
     func testTwoWindowsOfOneBookShowTheirOwnPartOfIt() async throws {
         let (document, one) = try await open(starterBook()), two = try await another(document)
-        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.setAssetsMode(.expanded); book.inspector.setMode(.expanded) } }
+        defer { for book in [one, two] { book.sidebar.setMode(.expanded); book.assetsPane.set(.expanded); book.inspector.setMode(.expanded) } }
         XCTAssertTrue(one.editing === two.editing && one.workspace !== two.workspace)
         for book in [one, two] {
             book.inspector.setMode(.expanded)
@@ -317,7 +317,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
 
         func readings(_ book: BookWindowController) -> [WorkspacePanel: Int] { Dictionary(uniqueKeysWithValues: WorkspacePanel.allCases.map { ($0, book.workspace.readings(of: $0)) }) }
         func align(_ value: String, in book: BookWindowController) async throws {
-            book.begin { await document.editing.edit([.setParameter(ParameterAddress(sheet: "settlements", page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.shownSheets?.revision) }
+            book.begin { await document.editing.edit([.setParameter(ParameterAddress(sheet: "settlements", page: .left, key: "align"), to: .text(ExactString(value)))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision) }
             await document.editing.whenDone()
             XCTAssertEqual(document.editing.refusals.count, 0, document.editing.refusals.words)
         }
@@ -331,7 +331,7 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         let before = [one, two].map(readings)
         try await align("facing", in: one)
         let number = await document.session.current.number
-        try await wait(for: "both have it") { [one, two].allSatisfy { $0.shownSheets?.number == number } }
+        try await wait(for: "both have it") { [one, two].allSatisfy { $0.workspace.shownSheets?.number == number } }
         for book in [one, two] { try await quiet(book) }
         XCTAssertGreaterThan(readings(one)[.inspector]!, before[0][.inspector]!)
         XCTAssertGreaterThan(readings(one)[.layouts]!, before[0][.layouts]!)
@@ -361,12 +361,12 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         XCTAssertTrue(one.observation.isActive)
         XCTAssertTrue(controller.books.contains { $0 === document })
         try await wait(for: "the first one has it") { self.textSize(one) == .number(13) }
-        let gone = two.shownSheets?.number
+        let gone = two.workspace.shownSheets?.number
         settings.onChangeParameter?(address, .number(11), settings.basis)
         await document.editing.whenDone()
         XCTAssertEqual(document.editing.refusals.count, 1, document.editing.refusals.words)
         try await wait(for: "the first one still hears") { self.textSize(one) == .number(11) }
-        XCTAssertEqual(two.shownSheets?.number, gone)
+        XCTAssertEqual(two.workspace.shownSheets?.number, gone)
         XCTAssertEqual(one.workspace.requestedSheetID, "settlements")
         try await drawn(one)
 

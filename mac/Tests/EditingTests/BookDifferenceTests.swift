@@ -28,6 +28,31 @@ final class BookDifferenceTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// The follower gets the latest book only. A panel that was told of the one before may have read one that came after it, as when the user does something else right after Undo.
+    func testASheetThatIsAsItWasButWasAnotherInBetween() async throws {
+        let book = try await open(EditGolden("everything")), books = book.queue.follow(), count = ParameterAddress(sheet: "every", key: "count")
+        _ = try await books.book()
+        _ = await book.ask(.setParameter(count, to: .number(7)))
+        let first = try await books.book()
+        _ = await book.ask(.undo)
+        _ = await book.ask(.setParameter(count, to: .number(7)))
+        let last = try await books.book(), there = await book.queue.difference(from: first, to: last)
+        XCTAssertEqual([first.number, last.number], [2, 4])
+        XCTAssertEqual(last.project, first.project)
+        XCTAssertEqual(there?.sheets?.contains("every"), true)
+        XCTAssertEqual(there?.concernsSources, false)
+        // The page has shown neither.
+        let change = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(there).change.utf8)) as? [String: Any])
+        XCTAssertEqual((change["spreads"] as? [Any])?.count ?? 0, 0)
+        // With too many in between it is not known.
+        for number in 0..<24 { _ = await book.ask(.setParameter(count, to: .number(number.isMultiple(of: 2) ? 3 : 4))) }
+        let late = try await books.book(), all = await book.queue.difference(from: last, to: late)
+        XCTAssertTrue(late.needsReload)
+        XCTAssertNotNil(all)
+        XCTAssertNil(all?.sheets)
+        await book.session.abandon()
+    }
+
     /// A new photo has to be read, but no sheet shows it yet.
     func testAnImportDrawsNoSheetAgain() async throws {
         let book = try await open(EditGolden("everything")), books = book.queue.follow(), start = try await books.book()

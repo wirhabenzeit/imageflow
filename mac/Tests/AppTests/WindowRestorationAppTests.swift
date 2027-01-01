@@ -55,7 +55,7 @@ final class WindowRestorationAppTests: AppTestCase {
     // MARK: Opened again
 
     func testABookComesBackOnTheSheetItWasLeftOn() async throws {
-        let folder = try starterBook(), (document, book) = try await open(folder), ids = try XCTUnwrap(book.sidebar.state?.ids), last = ids.count - 1
+        let folder = try starterBook(), (document, book) = try await open(folder), ids = try XCTUnwrap(book.workspace.sheets?.ids), last = ids.count - 1
         XCTAssertGreaterThan(last, 1, "One that a book does not open on by itself")
         XCTAssertNotEqual(book.requested, last)
         // The canvas gets its sheets with the first preview.
@@ -91,7 +91,7 @@ final class WindowRestorationAppTests: AppTestCase {
         one.book.sidebar.setMode(.compact)
         one.book.canvasShows.setLayout(grid: true, columns: 3)
         two.book.inspector.setMode(.hidden)
-        two.book.setAssetsMode(.compact)
+        two.book.assetsPane.set(.compact)
         // Focus Mode passes: the window comes back with the panels of before.
         two.book.toggleFocusMode()
         XCTAssertTrue(two.book.workspace.isFocusMode)
@@ -112,7 +112,7 @@ final class WindowRestorationAppTests: AppTestCase {
             try await ready(document)
             XCTAssertEqual(book.workspace.layout, layout)
             XCTAssertFalse(book.workspace.isFocusMode)
-            XCTAssertEqual([book.sidebar.mode, book.assetsMode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
+            XCTAssertEqual([book.sidebar.mode, book.assetsPane.mode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
             XCTAssertEqual([book.sidebar.model.isCompact, book.assetStrip.compact], [layout.modes.sidebar == .compact, layout.modes.assets == .compact])
             XCTAssertEqual(book.canvas.document.columns, layout.canvas.isGrid ? layout.canvas.columns : 1)
         }
@@ -150,7 +150,7 @@ final class WindowRestorationAppTests: AppTestCase {
 
     func testABookRenamedWhileClosedStillComesBack() async throws {
         let original = try starterBook("BeforeRename"), renamed = folder.appendingPathComponent("AfterRename.imageflow")
-        let (document, book) = try await open(original), ids = try XCTUnwrap(book.sidebar.state?.ids), last = ids.count - 1
+        let (document, book) = try await open(original), ids = try XCTUnwrap(book.workspace.sheets?.ids), last = ids.count - 1
         try await wait(for: "the sheets") { book.canvas.document.sheets.count == ids.count }
         book.goToSheet(last)
         let archive = try archive(book)
@@ -189,7 +189,7 @@ final class WindowRestorationAppTests: AppTestCase {
     }
 
     func testAnOpenBookKeepsItsWindowAndItsSheet() async throws {
-        let folder = try starterBook(), (document, book) = try await open(folder), sheet = book.selectedSpread, last = try XCTUnwrap(book.sidebar.state?.ids.last)
+        let folder = try starterBook(), (document, book) = try await open(folder), sheet = book.selectedSpread, last = try XCTUnwrap(book.workspace.sheets?.ids.last)
         XCTAssertNotEqual(sheet, last)
         let answer = await restore(try archive(BookWindowState(book: folder, sheet: last)))
         XCTAssertNil(answer.error)

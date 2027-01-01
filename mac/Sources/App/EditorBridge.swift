@@ -6,6 +6,7 @@ import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
+import Observation
 import UniformTypeIdentifiers
 
 /// What `EditorBridge` asks of its owning book window without knowing `BookWindowController` or its sibling controllers.
@@ -13,25 +14,8 @@ import UniformTypeIdentifiers
 protocol EditorHost: AnyObject {
     /// Its window among those that show the book.
     var observation: ObservationToken! { get }
-    var shownSheets: ShownSheets? { get }
-    var previewURLs: [String] { get }
-    var hasPendingSheetChanges: Bool { get }
-    var acceptsEdits: Bool { get }
-    var isReadOnly: Bool { get }
-    var sheetIDs: [String]? { get }
     var sidebarHasFocus: Bool { get }
-    func isSheetDirty(_ id: String) -> Bool
-    func isPreviewOwed(_ index: Int) -> Bool
-    func markPreviewOwed(_ index: Int)
     func thumbnailPath(forPhoto id: String) -> String?
-
-    func expectedEditorFrame(for index: Int) -> NSRect
-    func prepareEditor(_ view: NSView, container: NSView, rect: CGRect)
-    func placeBrowser()
-    func setEditorVisible(_ view: NSView, _ visible: Bool)
-    func whenDraftsSeeded(_ action: @escaping @MainActor () -> Void)
-    func resetDraftsSeeded()
-    func mirrorDrafts()
 
     func editorCoordinatorDidChange()
     func editorSelectionDidMove(to index: Int, changed: Bool)
@@ -40,15 +24,10 @@ protocol EditorHost: AnyObject {
     func editorWorkStateDidChange()
     func editorEditBarDidChange(_ state: EditBarState)
     func editorPageEditingEnded()
-    func editorAbandonLayoutPreviews()
     func editorSyncSidebar()
     func editorRevealSelection(animated: Bool)
     func reportStatus(_ message: String)
     func showNotice(_ text: String, isError: Bool)
-
-    func installLiveCapture(_ live: SheetPreview, places: SheetPlaces?, at index: Int) async throws
-    func cacheLiveCapture(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String)
-    func drawOwedPictures(at index: Int)
 
     func decoratePageMenu(_ ask: AppAsksShowMenu) -> AppAsksShowMenu
     func handleCheckMenuChoice(_ choice: String?) -> Bool
@@ -67,13 +46,19 @@ protocol EditorHost: AnyObject {
 /// Selecting another sheet finishes the live one (the canvas keeps a capture of it), then opens the next. `DocumentCoordinator` owns the transition
 /// rules; every command to the page waits for the previous reply, so selection changes coalesce: only the latest request opens. What the page tells
 /// of or asks for is answered here, and what the window has to do with it is asked of `EditorHost`.
-@MainActor
+@MainActor @Observable
 final class EditorBridge {
     private unowned let host: any EditorHost
-    private let engine: EditorEngine
+    /// What the window shows of the book: its sheets, of which one is live here.
+    private let workspace: BookWorkspace
+    /// Draws the sheets that are not live, and takes the picture of one that leaves the editor.
+    private let previews: PreviewPipeline
+    /// What is typed on the page has a backup in the app.
+    let drafts: PageDrafts
+    let engine: EditorEngine
     private let editing: BookEditing
-    private let bookWindow: BookDocumentWindow
-    private let canvas: CanvasScrollView
+    let bookWindow: BookDocumentWindow
+    let canvas: CanvasScrollView
     private let editBar: EditBarView
     private let statusBar: StatusBarView
     private let canvasColumn: NSView
@@ -141,10 +126,13 @@ final class EditorBridge {
     /// (AppKit latches a gesture to the view under the cursor where the gesture began; see `show(menu:)`).
     private var pinchInEditor = false
 
-    init(host: any EditorHost, engine: EditorEngine, editing: BookEditing, bookWindow: BookDocumentWindow,
+    init(host: any EditorHost, workspace: BookWorkspace, previews: PreviewPipeline, drafts: PageDrafts, engine: EditorEngine, editing: BookEditing, bookWindow: BookDocumentWindow,
          canvas: CanvasScrollView, editBar: EditBarView, statusBar: StatusBarView,
          canvasColumn: NSView, assetStripEdge: NSView) {
         self.host = host
+        self.workspace = workspace
+        self.previews = previews
+        self.drafts = drafts
         self.engine = engine
         self.editing = editing
         self.bookWindow = bookWindow
@@ -153,7 +141,13 @@ final class EditorBridge {
         self.statusBar = statusBar
         self.canvasColumn = canvasColumn
         self.assetStripEdge = assetStripEdge
+        previews.editor = self
+        drafts.page = { [weak self] in self?.browser.map { ($0, self?.page) } }
     }
+
+    /// Whether the window takes an edit: the book is open, and not for reading only.
+    var acceptsEdits: Bool { coordinator.acceptsEdits && !isReadOnly }
+    var isReadOnly: Bool { editing.session.isReadOnly }
 
     /// The sheet the editor shows, from its open request until it finishes.
     var active: Int? { coordinator.active }
@@ -183,8 +177,8 @@ final class EditorBridge {
     // MARK: - The selected page
 
     /// The page that the panels are about, on a sheet whose pages have a layout each.
-    var selectedPage: PageSide? { selectedSpread.flatMap { host.shownSheets?.split.contains($0) == true ? host.shownSheets?.pages.side(of: requested, selected: selectedSide) ?? .left : nil } }
-    var selectedSpread: String? { host.sheetIDs.flatMap { $0.indices.contains(requested) ? $0[requested] : nil } }
+    var selectedPage: PageSide? { selectedSpread.flatMap { workspace.shownSheets?.split.contains($0) == true ? workspace.shownSheets?.pages.side(of: requested, selected: selectedSide) ?? .left : nil } }
+    var selectedSpread: String? { workspace.sheet(at: requested) }
 
     private func take(_ selection: PageSelected) {
         reportedSelection = selection
@@ -216,7 +210,7 @@ final class EditorBridge {
     }
 
     func showPageOutline() {
-        guard let spread = selectedSpread, let sheets = host.shownSheets else { return canvas.document.pageOutline = nil }
+        guard let spread = selectedSpread, let sheets = workspace.shownSheets else { return canvas.document.pageOutline = nil }
         let isSplit = sheets.split.contains(spread), side = sheets.pages.side(of: requested, selected: selectedSide) ?? (isSplit ? .left : nil)
         let isWhole = sheets.pages.halves.indices.contains(requested) && sheets.pages.halves[requested].count < 2
         canvas.document.pageOutline = isWhole ? nil : side.map { PageOutline(side: $0, isSplit: isSplit) }
@@ -229,7 +223,7 @@ final class EditorBridge {
     func select(_ index: Int) {
         if index != coordinator.requested {
             forgetQueued()
-            host.editorAbandonLayoutPreviews()
+            previews.abandonLayoutPreviewBatch()
             selectedSide = nil
         }
         let previous = coordinator.requested
@@ -256,7 +250,7 @@ final class EditorBridge {
     }
 
     func select(_ index: Int, at point: CGPoint) {
-        select(index, side: host.shownSheets?.pages.side(of: index, selected: point.x < 0.5 ? .left : .right))
+        select(index, side: workspace.shownSheets?.pages.side(of: index, selected: point.x < 0.5 ? .left : .right))
     }
 
     /// Takes the next step towards the requested state: finish the live sheet, or open the requested sheet. Does
@@ -274,9 +268,9 @@ final class EditorBridge {
         }
         swappedLiveSheet = nil
         if page?.hasEnded == true { dropEditor() }
-        let rect = host.expectedEditorFrame(for: index)
+        let rect = expectedEditorFrame(for: index)
         if let container = editorContainer, let browser {
-            host.prepareEditor(browser, container: container, rect: rect)
+            prepareEditor(browser, container: container, rect: rect)
         } else {
             var parts = URLComponents(string: EditorPage.url(at: engine.origins))!
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
@@ -290,12 +284,12 @@ final class EditorBridge {
             }
             let container = EditorContainerView(frame: rect)
             view.frame = container.bounds
-            host.setEditorVisible(view, false)
+            setEditorVisible(view, false)
             container.addSubview(view)
             browser = view
             page = channel
             editorContainer = container
-            host.prepareEditor(view, container: container, rect: rect)
+            prepareEditor(view, container: container, rect: rect)
         }
         host.reportStatus("Preparing spread \(index + 1)…")
         sendOpen(index)
@@ -312,21 +306,21 @@ final class EditorBridge {
                     && self.coordinator.active == command.sheet && self.coordinator.requested == command.sheet
             }
             if effects.isEmpty, live() {
-                self.host.placeBrowser()
+                self.placeBrowser()
                 self.matchSelectedPage()
                 self.showPageOutline()
                 // A new editor page holds the app's backups before it is shown, or a click replayed into it opens a
                 // field that does not offer them.
-                self.host.whenDraftsSeeded { [weak self] in
+                self.drafts.whenSeeded { [weak self] in
                     // The canvas scrolls to the sheet's preview, and the editor takes its place once it is there.
                     self?.canvas.document.whenScrollEnds {
                         guard let self, live() else { return }
                         // One that is only read is shown as its preview has it: the page would take edits.
-                        guard !self.host.isReadOnly else {
+                        guard !self.isReadOnly else {
                             self.host.reportStatus("This book is open for reading only.")
                             return self.host.editorSideDidChange()
                         }
-                        if let browser = self.browser { self.host.setEditorVisible(browser, true) }
+                        if let browser = self.browser { self.setEditorVisible(browser, true) }
                         LaunchClock.note("live sheet")
                         self.startEditBar()
                         self.syncSelectionHint()
@@ -338,13 +332,13 @@ final class EditorBridge {
                 }
             }
         }
-        guard let ids = host.sheetIDs, ids.indices.contains(index), let page, let command = coordinator.beginCommand(.open, sheet: index) else { return }
+        guard let spread = workspace.sheet(at: index), let page, let command = coordinator.beginCommand(.open, sheet: index) else { return }
         started = ProcessInfo.processInfo.systemUptime
         page.afterActions { [weak self] in
             guard self?.pending == command.id else { return }
-            page.send(PageAsksOpenSheet(spread: ids[index], page: self?.selectedSide?.rawValue), timeout: .seconds(60), mustGo: true) { [weak self] result in
+            page.send(PageAsksOpenSheet(spread: spread, page: self?.selectedSide?.rawValue), timeout: .seconds(60), mustGo: true) { [weak self] result in
                 guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
-                if case .failure = result, self.host.sheetIDs?.contains(ids[index]) != true {
+                if case .failure = result, self.workspace.index(of: spread) == nil {
                     return self.perform(self.coordinator.openOvertaken(command))
                 }
                 opened(self.completed(command, result) != nil, command)
@@ -359,7 +353,7 @@ final class EditorBridge {
         if let browser { engine.closeEditorView(browser) }
         editorContainer?.removeFromSuperview()
         (browser, editorContainer) = (nil, nil)
-        host.resetDraftsSeeded()
+        drafts.pageEnded()
     }
 
     /// Where the app edits the book itself, only the page has something to finish: its edits then are in the book.
@@ -377,7 +371,7 @@ final class EditorBridge {
                 return
             case .failure: break
             }
-            self.host.mirrorDrafts()
+            self.drafts.mirror()
             self.finished(command.sheet, revision: revision, command: command)
         }
         guard let page, page.isConnected else { return ended(.success(PageFinished())) }
@@ -421,8 +415,9 @@ final class EditorBridge {
     }
 
     private func finished(_ index: Int, revision: String?, command: DocumentCoordinator.Command) {
-        guard let ids = host.sheetIDs, ids.indices.contains(index), host.previewURLs.indices.contains(index), canvas.document.sheets.indices.contains(index) else { return finishEnded(command) }
-        capture(index, edited: host.isSheetDirty(ids[index]), revision: revision, spread: ids[index], preview: host.previewURLs[index], command: command)
+        guard let spread = workspace.sheet(at: index), canvas.document.sheets.indices.contains(index) else { return finishEnded(command) }
+        let preview = workspace.preview(of: spread)
+        capture(index, edited: preview.isDirty, revision: revision, spread: spread, preview: preview.url, command: command)
     }
 
     /// Keeps a picture of the sheet that leaves the editor, if it looks different. One without all the pictures its template draws is
@@ -435,11 +430,11 @@ final class EditorBridge {
         }
         // Hold further commands until the capture is installed.
         let started = ProcessInfo.processInfo.systemUptime
-        host.markPreviewOwed(index)
+        workspace.setDirty(true, at: index)
         captureTask = Task { @MainActor [weak self, weak host] in
             defer { self?.captureTask = nil }
             guard let self, let host else { return }
-            // The capture asks the host for something at every step.
+            // The window stays until its capture has ended.
             defer { withExtendedLifetime(host) {} }
             var cancelled = false
             do {
@@ -448,14 +443,14 @@ final class EditorBridge {
                 try Task.checkCancellation()
                 guard !self.coordinator.isClosing else { cancelled = true; return }
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
-                if live.pictures != .drawing || host.isPreviewOwed(index) {
-                    try await host.installLiveCapture(live, places: places, at: index)
+                if live.pictures != .drawing || self.workspace.isDirty(at: index) {
+                    try await self.previews.install(live, places: places, at: index)
                 }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
                 // sheet, so the handoff completes without waiting for them.
                 // Not under a book that is older than the picture.
-                if live.pictures == .drawn, !host.hasPendingSheetChanges { host.cacheLiveCapture(live.png, places: places, index: index, previewURL: preview) }
+                if live.pictures == .drawn, !self.previews.hasChangesToDraw { self.previews.storeInCache(live.png, places: places, index: index, previewURL: preview) }
             } catch {
                 if !Task.isCancelled && !self.coordinator.isClosing {
                     fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
@@ -464,7 +459,7 @@ final class EditorBridge {
             }
             fputs("preview spread \(index + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
             guard !cancelled, !self.coordinator.isClosing else { return }
-            if host.isPreviewOwed(index) { host.drawOwedPictures(at: index) }
+            if self.workspace.isDirty(at: index) { self.previews.drawOwedPictures(index) }
             self.finishEndedUI()
             self.perform(self.coordinator.completeCapture())
         }
@@ -473,7 +468,7 @@ final class EditorBridge {
     private func hideEditor() {
         swappedLiveSheet = nil
         guard let browser else { return }
-        host.setEditorVisible(browser, false)
+        setEditorVisible(browser, false)
         applyEditBar()
     }
 
@@ -564,7 +559,7 @@ final class EditorBridge {
         next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.host.startPresentation(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
         next.answer(AppAsksChooseLayout.self) { [weak self] ask in
-            guard let self, self.host.acceptsEdits, self.host.sheetIDs?.contains(ask.spread) == true else { return PageActionResult(ok: false) }
+            guard let self, self.acceptsEdits, self.workspace.index(of: ask.spread) != nil else { return PageActionResult(ok: false) }
             self.host.switchLayout(of: ask.spread, page: ask.page, to: ask.layout)
             return PageActionResult(ok: true)
         }
@@ -606,7 +601,7 @@ final class EditorBridge {
 
     /// A command of the page's menu for a spread, as the sidebar carries it out.
     private func perform(_ ask: AppAsksSpreadCommand) -> Bool {
-        guard host.acceptsEdits, host.sheetIDs?.contains(ask.spread) == true, let command = SpreadCommand(page: ask.command) else { return false }
+        guard acceptsEdits, workspace.index(of: ask.spread) != nil, let command = SpreadCommand(page: ask.command) else { return false }
         host.perform(command, on: ask.spread)
         return true
     }
@@ -701,7 +696,7 @@ final class EditorBridge {
 
     /// Outlines what the open editor of the live sheet edits.
     private func showEditedBox() {
-        let sheet = active.flatMap { index in host.sheetIDs?.indices.contains(index) == true && host.sheetIDs?[index] == pageEdited?.spread ? index : nil }
+        let sheet = active.flatMap { index in workspace.sheet(at: index).map { $0 == pageEdited?.spread } == true ? index : nil }
         guard editBarFollows, let browser, browser.alphaValue >= 0.5, let sheet, let place = pageEdited?.place else { return canvas.document.edited = nil }
         canvas.document.edited = .init(sheet: sheet, box: CGRect(x: place.x, y: place.y, width: place.width, height: place.height))
     }
@@ -744,7 +739,7 @@ final class EditorBridge {
         applyToEditBar(next)
         syncSelectionHint()
         // Typing, saving and closing a text editor change the page's backups: the app's copy follows.
-        if next.kind == .text || wasText { host.mirrorDrafts() }
+        if next.kind == .text || wasText { drafts.mirror() }
     }
 
     // MARK: - Wheel and pinch over the editor
@@ -844,7 +839,7 @@ final class EditorBridge {
         carried = DraggedContent(isPhoto: kind == "photo", source: source, spread: spread, page: report.page, box: box)
         guard carryMonitor == nil else { return }
         carryMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
-            guard let self, let content = self.carried, event.window === self.bookWindow, self.host.acceptsEdits,
+            guard let self, let content = self.carried, event.window === self.bookWindow, self.acceptsEdits,
                   self.pointInEditor(event.locationInWindow) == nil || self.canvas.dropEdge(at: event.locationInWindow) != 0 else { return event }
             self.carryOut(content, event)
             return nil
@@ -880,7 +875,7 @@ final class EditorBridge {
     // MARK: - Choosing files from the page
 
     private func chooseFiles(_ ask: AppAsksChooseFiles) -> Bool {
-        guard host.acceptsEdits, host.sheetIDs?.contains(ask.spread) == true else { return false }
+        guard acceptsEdits, workspace.index(of: ask.spread) != nil else { return false }
         // Automated tests intercept this through `filesAsked`.
         if BookJobs.automated { filesAsked = ask; return true }
         let isPhoto = ask.kind == "photo", panel = NSOpenPanel()

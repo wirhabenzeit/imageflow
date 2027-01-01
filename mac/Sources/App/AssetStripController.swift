@@ -1,0 +1,209 @@
+import AppKit
+import ImageFlowMacViews
+import ImageFlowUI
+
+/// The place of the asset strip below the canvas: its height, its mode, and how it slides and is dragged from one to another. The side panes have theirs in `SidePane`.
+/// What is in the strip, and what is done with it, is the window's (`BookWindowController.connectAssetStrip`).
+@MainActor
+final class AssetStripController: NSObject, NSMenuItemValidation {
+    let strip: AssetStripView
+    /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
+    let edge = PanelEdgeView()
+    private let column: NSView, canvas: NSView
+    private let workspace: BookWorkspace
+
+    /// The compact or hidden strip's height, and the one an expanded strip is dragged to: less than a window's own size, so that a
+    /// small window shortens the strip and not the strip the window.
+    private let height: NSLayoutConstraint, wanted: NSLayoutConstraint
+    /// Zero, or how far the strip is below the column's bottom while it slides in or out.
+    private let bottom: NSLayoutConstraint
+    /// Counts the strip's changes of mode, so that the end of a slide which another one has replaced does nothing.
+    private var moves = 0
+    /// While the strip's edge is dragged: its height before.
+    private var heightBeforeDrag: CGFloat?
+    /// The mode the status bar's toggle and ⌥⌘3 bring a hidden strip back to.
+    private var lastVisibleMode = PanelMode.expanded
+
+    /// The strip has another mode, or was set to the one it has.
+    var onMode: (() -> Void)?
+    /// The user has arranged the window anew.
+    var onLayout: (() -> Void)?
+    /// The canvas has another height.
+    var onResized: (() -> Void)?
+
+    /// Both are in the column: the canvas takes whatever the strip leaves, and the strip keeps its height while open.
+    init(strip: AssetStripView, below canvas: NSView, in column: NSView, workspace: BookWorkspace) {
+        (self.strip, self.canvas, self.column, self.workspace) = (strip, canvas, column, workspace)
+        height = strip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
+        wanted = strip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
+        wanted.priority = NSLayoutConstraint.Priority(480)
+        bottom = strip.bottomAnchor.constraint(equalTo: column.bottomAnchor)
+        super.init()
+        edge.translatesAutoresizingMaskIntoConstraints = false
+        column.addSubview(edge, positioned: .above, relativeTo: nil)
+        edge.onDrag = { [weak self] extent, ended in self?.dragged(to: extent, ended: ended) }
+        edge.extentOrigin = { [weak column] in column?.convert(NSPoint.zero, to: nil).y ?? 0 }
+        strip.onPreferredHeightChanged = { [weak self] in self?.preferredHeightChanged() }
+        NSLayoutConstraint.activate([
+            canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            bottom,
+            wanted,
+            strip.heightAnchor.constraint(lessThanOrEqualTo: column.heightAnchor, multiplier: 0.5),
+
+            // A few points either side of the strip's top edge; along the column's bottom while hidden.
+            edge.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            edge.centerYAnchor.constraint(equalTo: strip.topAnchor),
+            edge.heightAnchor.constraint(equalToConstant: 8),
+        ])
+    }
+
+    /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
+    /// hidden. Expanded by default, so the book's assets are visible at once. The workspace has it, for all that show or ask for it.
+    private(set) var mode: PanelMode {
+        get { workspace.assetsMode }
+        set { if workspace.assetsMode != newValue { workspace.assetsMode = newValue } }
+    }
+    var isDragged: Bool { heightBeforeDrag != nil }
+
+    /// Hides the strip, or brings a hidden one back in its last visible mode.
+    func toggle() { set(mode == .hidden ? lastVisibleMode : .hidden, animated: true) }
+
+    // The commands of the menu bar.
+    @objc func toggleAssetStrip(_ sender: Any?) { toggle() }
+    @objc func chooseAssetsMode(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? PanelMode else { return }
+        set(mode, animated: true)
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(chooseAssetsMode(_:)): item.state = item.representedObject as? PanelMode == mode ? .on : .off
+        case #selector(toggleAssetStrip(_:)): item.title = mode == .hidden ? "Show Assets" : "Hide Assets"
+        default: break
+        }
+        return true
+    }
+
+    /// Shows the strip in `next`: its full height with the control bar, one row of small tiles, or nothing.
+    /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
+    func set(_ next: PanelMode, animated: Bool = false) {
+        let shown = strip.isHidden ? 0 : max(0, strip.frame.height - bottom.constant)
+        let isSliding = animated && next != mode && PanelMotion.isOn(in: column.window)
+        if next != .hidden { lastVisibleMode = next }
+        mode = next
+        moves += 1
+        if next != .hidden || !isSliding { strip.isHidden = next == .hidden }
+        // One that slides out keeps its look until it is gone.
+        if next != .hidden || !isSliding { strip.compact = next == .compact }
+        // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
+        if next == .hidden, let window = column.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: strip) {
+            _ = window.makeFirstResponder(canvas)
+        }
+        onLayout?()
+        if isSliding { slide(from: shown) } else { settle() }
+        onMode?()
+    }
+
+    /// The strip wants another height: the canvas takes the difference, by the same resize as a window's (C-14).
+    private func preferredHeightChanged() {
+        guard mode == .expanded else { return }
+        place()
+        onResized?()
+    }
+    private func place() {
+        let points = mode == .hidden ? 0 : strip.preferredHeight
+        (height.constant, wanted.constant) = (points, points)
+        // In this order when both change: never two at once.
+        if mode == .expanded { height.isActive = false; wanted.isActive = true }
+        else { wanted.isActive = false; height.isActive = true }
+        bottom.constant = 0
+    }
+
+    private func settle() {
+        // A slide on its way would go on over what is set here.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            height.animator().constant = height.constant
+            bottom.animator().constant = 0
+        }
+        column.clipsToBounds = false
+        place()
+        onResized?()
+    }
+
+    /// Slides the strip from `shown` points above the column's bottom to its place in the new mode. It has its new height at once and
+    /// moves as a whole, so that its tiles are not laid out with every step; only one that gets lower shrinks. The canvas follows
+    /// each step as it follows a resize of the window.
+    private func slide(from shown: CGFloat) {
+        let move = moves
+        let points = mode == .hidden ? max(shown, strip.frame.height) : min(strip.preferredHeight, (column.bounds.height / 2).rounded(.down))
+        column.clipsToBounds = true
+        wanted.isActive = false
+        height.constant = max(points, shown)
+        bottom.constant = max(points, shown) - shown
+        height.isActive = true
+        column.window?.contentView?.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PanelMotion.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            height.animator().constant = points
+            bottom.animator().constant = mode == .hidden ? points : 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.moves == move else { return }
+                self.strip.isHidden = self.mode == .hidden
+                self.strip.compact = self.mode == .compact
+                self.settle()
+            }
+        }
+    }
+
+    /// A drag of the strip's top edge to `extent` above the column's bottom: the strip follows it down to its least height, and
+    /// then snaps to the compact row and to nothing (`PanelMode.dragged`). One that ends there leaves the height as it was, for
+    /// when the strip is expanded again.
+    private func dragged(to extent: CGFloat, ended: Bool) {
+        let (next, points) = PanelMode.dragged(extent: extent, minimum: AssetStripView.minimumHeight, compact: AssetStripView.compactHeight)
+        let before = heightBeforeDrag ?? strip.model.viewOptions.height.map { CGFloat($0) } ?? AssetStripView.stripHeight
+        heightBeforeDrag = before
+        defer { if ended { heightBeforeDrag = nil } }
+        if next == .expanded { strip.setPanelHeight(min(points, column.bounds.height / 2), isOver: ended) }
+        if next != mode { set(next) }
+        if next != .expanded, ended { strip.setPanelHeight(before, isOver: true) }
+    }
+}
+
+/// A thin horizontal edge that resizes like a split view divider: the up-down cursor over it, and a drag that
+/// reports the pointer's height above `extentOrigin` (a window y) until mouse up.
+final class PanelEdgeView: NSView {
+    var onDrag: ((CGFloat, Bool) -> Void)?
+    var extentOrigin: (() -> CGFloat)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+
+    /// How far from the edge itself the pointer took hold of it: a press alone moves nothing.
+    private var hold: CGFloat = 0
+    private var isDragged = false
+
+    override func mouseDown(with event: NSEvent) {
+        (hold, isDragged) = (event.locationInWindow.y - convert(NSPoint(x: 0, y: bounds.midY), to: nil).y, false)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        isDragged = true
+        report(event, ended: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDragged { report(event, ended: true) }
+        (hold, isDragged) = (0, false)
+    }
+
+    private func report(_ event: NSEvent, ended: Bool) {
+        guard let origin = extentOrigin?() else { return }
+        onDrag?(event.locationInWindow.y - hold - origin, ended)
+    }
+}

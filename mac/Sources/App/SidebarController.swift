@@ -11,41 +11,19 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     let list = ThumbnailSidebar(frame: .zero)
     var model: SidebarModel { list.model }
     var sheets: SheetListModel { list.model.list }
-    /// The panes of the window: this one, the canvas and the inspector's.
-    let split: WorkspaceShell
-    private var pane: SidePane { split.sidebar }
-    private(set) var state: SheetList? {
-        didSet {
-            book.workspace.show(sheetIDs: state?.ids ?? [])
-            book.chromeChanged()
-        }
-    }
-
-    /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
-    private(set) var dirtyIDs = Set<String>()
+    /// Its place in the window.
+    private var pane: SidePane!
 
     init(_ book: BookWindowController) {
         self.book = book
-        split = WorkspaceShell(book: book, sidebar: list, content: book.canvasColumn, statusBar: book.statusBar, inspector: book.inspector.pane)
         super.init()
-        pane.willChange = { [weak self] next in
-            guard let self, next == .hidden, self.hasFocus else { return }
-            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
-        }
-        pane.onMode = { [weak self] next in
-            self?.model.isCompact = next == .compact
-            self?.book.refreshChrome()
-        }
-        pane.onSettled = { [weak self] in self?.book.panelsResized() }
-        split.onDrag = { [weak self] in self?.book.panelsResized() }
-        book.inspector.join(split.inspector)
-
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
             // The list may still show one that is gone.
-            guard let index = state?.ids.firstIndex(of: sheet) else { return sync() }
+            // `self.book`: the bare name is the initializer's, which the list would hold, and the window with it after it closes.
+            guard let index = self.book.workspace.index(of: sheet) else { return sync() }
             // Before the one of them that is shown, so that they stay together.
-            book.workspace.select(sheets.selection)
+            self.book.workspace.select(sheets.selection)
             navigate(index, animated: true)
         }
         model.onCommand = { [weak self] command, sheets in self?.perform(command, on: sheets) }
@@ -108,6 +86,19 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     // MARK: - Modes
 
+    func join(_ pane: SidePane) {
+        self.pane = pane
+        pane.willChange = { [weak self] next in
+            guard let self, next == .hidden, self.hasFocus else { return }
+            _ = self.book.bookWindow.makeFirstResponder(self.book.canvas)
+        }
+        pane.onMode = { [weak self] next in
+            self?.model.isCompact = next == .compact
+            self?.book.panelModeChanged()
+        }
+        pane.onSettled = { [weak self] in self?.book.panelsResized() }
+    }
+
     var mode: PanelMode { pane.mode }
     var isRail: Bool { pane.isRail }
     var savedWidth: CGFloat { pane.savedWidth }
@@ -115,19 +106,20 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     var occupiedWidth: CGFloat { pane.occupiedWidth }
     func setMode(_ next: PanelMode) { pane.set(next) }
     func show(_ mode: PanelMode, width: Double?) { pane.show(mode, width: width) }
-    @objc func toggle() { pane.toggle() }
+    func toggle() { pane.toggle() }
 
-    @objc func chooseMode(_ sender: NSMenuItem) {
+    // The commands of the menu bar and the toolbar.
+    @objc func toggleSidebarAction(_ sender: Any?) { toggle() }
+    @objc func chooseSidebarModeAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? PanelMode else { return }
         pane.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseSidebarModeAction(_:)) {
-            menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
-        }
-        if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleSidebarAction(_:)) {
-            menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar"
+        switch menuItem.action {
+        case #selector(chooseSidebarModeAction(_:)): menuItem.state = menuItem.representedObject as? PanelMode == mode ? .on : .off
+        case #selector(toggleSidebarAction(_:)): menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar"
+        default: break
         }
         return true
     }
@@ -138,27 +130,17 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func showSelectedTile() { if let index = sheets.currentIndex { sheets.reveal(index) } }
 
-    @objc func focus() {
+    @objc func focusSidebarAction(_ sender: Any?) { focus() }
+    func focus() {
         if mode == .hidden { toggle() }
         list.focusList()
     }
 
-    func accept(_ next: SheetList?) {
-        if let next { state = next }
-        sync()
-    }
-
-    /// The sheets are others: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
-    func bookChanged(_ next: SheetList, dirty: Set<String>? = nil) {
-        dirtyIDs = dirty.map { dirtyIDs.union($0).intersection(next.ids) } ?? Set(next.ids)
-        accept(next)
-    }
-    func markDirty(_ ids: Set<String>) { dirtyIDs.formUnion(ids) }
-
+    /// Shows the sheets as the window has them, with the pictures that the canvas shows of them.
     func sync() {
-        guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
-        model.groupActions = { [weak self] ids in self?.book.shownSheets?.state.selections.actions(for: ids) ?? .init() }
-        model.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
+        guard let state = book.workspace.sheets, state.ids.count == book.canvas.document.sheets.count else { return }
+        model.groupActions = { [weak self] ids in self?.book.workspace.shownSheets?.state.selections.actions(for: ids) ?? .init() }
+        model.update(items: book.canvas.document.sheets, state: state, selection: book.editorBridge.requested)
         // The list may have selected new copies together.
         book.workspace.select(sheets.selection)
     }
@@ -166,7 +148,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func navigate(_ index: Int, animated: Bool = false) {
         guard book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
         book.inspector?.asset.hide()
-        book.select(index)
+        book.editorBridge.select(index)
         book.canvas.focusSheetForEditing(index, animated: animated)
         list.focusList()
     }
@@ -180,21 +162,5 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
         if case .chooseLayout(let definition) = command, let sheet = sheets.first { return book.inspector.perform(definition: definition, sheet: sheet) }
         book.edit(command, sheets)
-    }
-
-    func previewReady(_ index: Int) {
-        if let state, state.ids.indices.contains(index) { dirtyIDs.remove(state.ids[index]) }
-        sync()
-    }
-
-    /// The sheet's preview lacks pictures its template draws: it is owed another, by a pass that replaces this one too.
-    func previewOwed(_ index: Int) {
-        if let state, state.ids.indices.contains(index) { dirtyIDs.insert(state.ids[index]) }
-        sync()
-    }
-
-    func isPreviewOwed(_ index: Int) -> Bool {
-        guard let state, state.ids.indices.contains(index) else { return false }
-        return dirtyIDs.contains(state.ids[index])
     }
 }

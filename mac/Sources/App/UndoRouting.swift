@@ -87,7 +87,7 @@ enum UndoRouting {
     }
 
     private static func textOnPage(_ window: NSWindow, _ book: BookWindowController?) -> NSResponder? {
-        guard let book, book.pageTyping, let browser = book.browser, let focus = window.firstResponder as? NSView, focus.isDescendant(of: browser) else { return nil }
+        guard let book, book.editorBridge.pageTyping, let browser = book.editorBridge.browser, let focus = window.firstResponder as? NSView, focus.isDescendant(of: browser) else { return nil }
         return focus
     }
 

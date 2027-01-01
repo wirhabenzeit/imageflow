@@ -94,8 +94,6 @@ public final class BookChromeState {
     public var canZoomIn = true
     public var isExporting = false
     public var canExportContent = false
-    public var canExportCover = false
-    public var canExportProof = false
     public var canPresent = false
 
     // MARK: - Actions

@@ -19,7 +19,11 @@ final class SheetDetailDrawer {
         init(_ renderer: PreviewRenderer) { self.renderer = renderer }
     }
 
-    private unowned let book: BookWindowController
+    private let workspace: BookWorkspace, document: SheetDocumentView
+    private let makeRenderer: () async throws -> PreviewRenderer
+    /// Has the live editor, whose sheet is sharp by itself.
+    weak var pipeline: PreviewPipeline?
+    private var editor: EditorBridge? { pipeline?.editor }
     private var task: Task<Void, Never>?
     /// Numbers the tasks, so that one that was cancelled does not clear the reference of the next.
     private var generation = 0
@@ -39,9 +43,9 @@ final class SheetDetailDrawer {
     private var failed: Set<String> = []
     private var hasEnded = false
 
-    init(book: BookWindowController) { self.book = book }
-
-    private var document: SheetDocumentView { book.canvas.document }
+    init(workspace: BookWorkspace, document: SheetDocumentView, makeRenderer: @escaping () async throws -> PreviewRenderer) {
+        (self.workspace, self.document, self.makeRenderer) = (workspace, document, makeRenderer)
+    }
 
     /// The canvas shows something else, a sheet has another preview, or the live editor went to another sheet.
     func update() {
@@ -101,16 +105,15 @@ final class SheetDetailDrawer {
     /// The sheets in view, if the canvas is zoomed in so far that their previews are too coarse. The small previews of the checks are to be shown as they
     /// are, as long as those of the app would do.
     private var shown: [SheetDetailNeed] { document.detailNeeds.filter { $0.pixelWidth > CGFloat(PreviewCache.fullWidth) } }
-    private func needs(_ shown: [SheetDetailNeed]) -> [SheetDetailNeed] { shown.filter { !($0.index == book.active && book.editorShowsSheet) } }
+    private func needs(_ shown: [SheetDetailNeed]) -> [SheetDetailNeed] { shown.filter { !($0.index == editor?.active && editor?.editorShowsSheet == true) } }
 
     /// The address of a sheet that can be drawn now: not while another one is opened for editing, nor as long as its preview is to be replaced.
     private func url(of index: Int) -> String? {
-        guard book.pending == nil, let ids = book.sheetIDs, ids.count == document.sheets.count, ids.count == book.previewURLs.count, ids.indices.contains(index),
-              !book.previewURLs[index].isEmpty, !book.isSheetDirty(ids[index]), !book.isPreviewOwed(index), !document.sheets[index].isExchanged,
-              !failed.contains(key(index)) else { return nil }
-        return book.previewURLs[index]
+        guard let editor, editor.pending == nil, workspace.sheetIDs.count == document.sheets.count, let preview = workspace.sheet(at: index).map(workspace.preview(of:)),
+              !preview.url.isEmpty, !preview.isDirty, !document.sheets[index].isExchanged, !failed.contains(key(index)) else { return nil }
+        return preview.url
     }
-    private func key(_ index: Int) -> String { "\(document.sheets[index].id) \(book.previewURLs[index])" }
+    private func key(_ index: Int) -> String { "\(document.sheets[index].id) \(workspace.previewURL(at: index) ?? "")" }
 
     /// The first sheet that is not sharp yet, or else one that would not be after scrolling on a little.
     private func next(of needs: [SheetDetailNeed]) -> (need: SheetDetailNeed, url: String)? {
@@ -177,7 +180,7 @@ final class SheetDetailDrawer {
     private func page(for url: String, besides shown: [SheetDetailNeed]) async throws -> Page {
         if let page = pages.first(where: { $0.url == url }) { return page }
         if pages.count < Self.maxPages {
-            let page = Page(try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages))
+            let page = Page(try await makeRenderer())
             guard !Task.isCancelled, !hasEnded else {
                 await page.renderer.close()
                 throw CancellationError()

@@ -20,7 +20,7 @@ extension BookWindowController {
     }
 
     func showSwapped(_ sheet: String) -> SwappedSheet? {
-        guard let index = sidebar.state?.ids.firstIndex(of: sheet), canvas.document.sheets.indices.contains(index) else { return nil }
+        guard let index = workspace.sheets?.ids.firstIndex(of: sheet), canvas.document.sheets.indices.contains(index) else { return nil }
         coverLiveSheet(index)
         let before = canvas.document.sheets[index]
         guard let standIn = SheetItem(swappingPagesOf: before) else { return nil }
@@ -34,34 +34,34 @@ extension BookWindowController {
     /// `book`: the one with the swap; nil if there is none, and the sheet is again as it was.
     func pagesSwapped(_ swapped: SwappedSheet?, _ book: BookRevision?) {
         guard let book else {
-            swappedLiveSheet = nil
+            editorBridge.swappedLiveSheet = nil
             // Unless it has been drawn meanwhile.
             guard let swapped, let index = canvas.document.sheets.firstIndex(where: { $0.id == swapped.standIn.id }) else { return }
             canvas.document.sheets[index] = swapped.before
             return sidebar.sync()
         }
-        guard let cover = swappedLiveSheet, let browser else { return }
+        guard let cover = editorBridge.swappedLiveSheet, let browser = editorBridge.browser else { return }
         Task { [weak self] in
             _ = try? await self?.engine.evaluate(browser, Self.untilDrawn(book.id))
             // The picture of the frame is on its way to the screen.
             try? await Task.sleep(for: .milliseconds(50))
-            guard let self, self.swappedLiveSheet === cover else { return }
-            self.swappedLiveSheet = nil
+            guard let self, self.editorBridge.swappedLiveSheet === cover else { return }
+            self.editorBridge.swappedLiveSheet = nil
         }
     }
 
     private func coverLiveSheet(_ index: Int) {
-        guard index == active, let browser, browser.alphaValue >= 0.5, let container = editorContainer else { return swappedLiveSheet = nil }
+        guard index == editorBridge.active, let browser = editorBridge.browser, browser.alphaValue >= 0.5, let container = editorBridge.editorContainer else { return editorBridge.swappedLiveSheet = nil }
         // A second swap before the first is drawn is of what is on show.
-        let shown = swappedLiveSheet.flatMap { $0.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) } ?? Self.picture(of: browser)
+        let shown = editorBridge.swappedLiveSheet.flatMap { $0.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) } ?? Self.picture(of: browser)
             ?? SheetImageCache.shared.nearestImage(for: canvas.document.sheets[index].id, bucket: SheetImageCache.buckets.last!)
-        guard let shown, let image = exchangingHalves(of: shown) else { return swappedLiveSheet = nil }
+        guard let shown, let image = exchangingHalves(of: shown) else { return editorBridge.swappedLiveSheet = nil }
         let cover = SwappedSheetView(frame: container.bounds)
         cover.imageScaling = .scaleAxesIndependently
         cover.image = NSImage(cgImage: image, size: container.bounds.size)
         cover.autoresizingMask = [.width, .height]
         container.addSubview(cover, positioned: .above, relativeTo: browser)
-        swappedLiveSheet = cover
+        editorBridge.swappedLiveSheet = cover
     }
 
     /// What the editor's view shows now; nil if AppKit cannot draw it into a bitmap.

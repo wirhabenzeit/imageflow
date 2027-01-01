@@ -4,13 +4,34 @@ import ImageFlowMacViews
 import ImageFlowPageChannel
 import ImageFlowUI
 
+/// What `CanvasController` asks of its window.
+@MainActor
+protocol CanvasHost: AnyObject {
+    /// Text is being typed on the page, which takes the Space.
+    var isTypingOnPage: Bool { get }
+    /// Whether a key goes no further, as it would act on a sheet that is out of view.
+    func holdsBack(_ event: NSEvent) -> Bool
+    func goToSheet(_ index: Int)
+    /// The canvas is laid out anew: the live editor goes along.
+    func panelsResized()
+    /// A presentation has the keys, and with them the zoom commands, which have no limits for it.
+    var presentationHasKeys: Bool { get }
+    /// Does it there. False if there is none.
+    func zoomsPresentation(_ command: BookWindowController.PresentationZoom) -> Bool
+    /// The canvas has another zoom: the live editor goes along, and the bars show it.
+    func canvasZoomed()
+    /// The user has chosen another layout, which is kept.
+    func layoutChanged()
+}
+
 /// How the canvas shows the book: its layout, the guides, the cover, the captions and marks above the sheets, the menus
 /// of the sheets that are not being edited, and Space-drag. The canvas draws; this says what.
 @MainActor
 final class CanvasController: NSObject, NSMenuItemValidation {
-    private unowned let book: BookWindowController
-    var isGrid: Bool { book.workspace.canvasLayout.isGrid }
-    var columns: Int { book.workspace.canvasLayout.columns }
+    private unowned let host: any CanvasHost
+    private let canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow
+    var isGrid: Bool { workspace.canvasLayout.isGrid }
+    var columns: Int { workspace.canvasLayout.columns }
     private(set) var showsCover = true
     /// Whether the cover is hidden is remembered for the book, for its next window. nil until the book is open.
     private var coverIsHidden: BookFlag?
@@ -21,13 +42,14 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     private var resigned: NSObjectProtocol?
     private var isSpaceHeld = false, drag: NSPoint?
 
-    init(book: BookWindowController) {
-        self.book = book
+    init(host: any CanvasHost, canvas: CanvasScrollView, workspace: BookWorkspace, jobs: BookJobs, sidebar: ThumbnailSidebar, bookWindow: NSWindow) {
+        (self.host, self.canvas, self.workspace) = (host, canvas, workspace)
+        (self.jobs, self.sidebar, self.bookWindow) = (jobs, sidebar, bookWindow)
         super.init()
     }
 
-    private var canvas: CanvasScrollView { book.canvas }
-    private var ids: [String] { book.sidebar.state?.ids ?? [] }
+    private var ids: [String] { workspace.sheetIDs }
+    private var requested: Int { workspace.requestedIndex ?? 0 }
 
     /// Once the canvas is in its window.
     func start() {
@@ -37,7 +59,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         canvas.document.isSplit = { [weak self] in self?.pages(of: $0).split ?? false }
         monitors = [
             NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-                self?.space(event) == true || self?.book.holdsBack(event) == true ? nil : event
+                self?.space(event) == true || self?.host.holdsBack(event) == true ? nil : event
             },
             NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
                 if self?.pan(event) == true { return nil }
@@ -46,7 +68,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             },
         ].compactMap { $0 }
         // The key comes up in another window, or in another app.
-        resigned = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: book.bookWindow, queue: .main) { [weak self] _ in
+        resigned = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: bookWindow, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.release() }
         }
     }
@@ -71,7 +93,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     }
 
     private func pages(of index: Int) -> (count: Int, split: Bool) {
-        let sheets = book.shownSheets
+        let sheets = workspace.shownSheets
         let count = sheets.flatMap { $0.pages.halves.indices.contains(index) ? $0.pages.halves[index].count : nil } ?? 1
         return (count, count > 1 && ids.indices.contains(index) && sheets?.split.contains(ids[index]) == true)
     }
@@ -83,21 +105,21 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             return SheetCaption(title: coverLabel ?? ["Cover", row.name].filter { !$0.isEmpty }.joined(separator: " · "), mark: mark)
         }
         let title = [(row.pages.contains("–") ? "Pages " : "Page ") + row.pages, row.name].filter { !$0.isEmpty }.joined(separator: " · ")
-        return SheetCaption(title: title, mark: mark, symbol: book.shownSheets == nil ? nil : symbol.0, symbolName: symbol.1)
+        return SheetCaption(title: title, mark: mark, symbol: workspace.shownSheets == nil ? nil : symbol.0, symbolName: symbol.1)
     }
 
     /// With every change of what the window shows.
     func refresh() {
-        let document = canvas.document, rows = book.sidebar.state?.rows ?? []
+        let document = canvas.document, rows = workspace.sheets?.rows ?? []
         if rows.count != document.sheets.count { return }
-        let marks = book.jobs.rows.marks
+        let marks = jobs.rows.marks
         let captions = rows.enumerated().map { caption(of: $0.offset, $0.element, mark: marks[$0.element.id.text]) }
         document.captions = captions
         document.coverIndex = rows.firstIndex { $0.id == coverID }
         // A cover that is chosen is shown, as in the Electron app.
-        if shownRequested != book.requested {
-            shownRequested = book.requested
-            if !showsCover, book.requested == document.coverIndex { setCover(shown: true) }
+        if shownRequested != requested {
+            shownRequested = requested
+            if !showsCover, requested == document.coverIndex { setCover(shown: true) }
         }
         apply()
     }
@@ -129,53 +151,79 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         guard hidden != document.hiddenSheets || columns != document.columns else { return }
         (document.hiddenSheets, document.columns) = (hidden, columns)
         canvas.updateDocumentLayout(preservingViewport: true)
-        book.panelsResized()
+        host.panelsResized()
     }
 
-    @objc func toggleCover(_ sender: Any?) {
+    @objc func toggleCanvasCover(_ sender: Any?) {
         // The selection does not stay on a sheet that goes.
-        if showsCover, book.requested == canvas.document.coverIndex {
+        if showsCover, requested == canvas.document.coverIndex {
             guard ids.count > 1 else { return QuietChecks.beep() }
-            book.goToSheet(book.requested == 0 ? 1 : 0)
-            if book.requested == canvas.document.coverIndex { return }
+            host.goToSheet(requested == 0 ? 1 : 0)
+            if requested == canvas.document.coverIndex { return }
         }
-        shownRequested = book.requested
+        shownRequested = requested
         setCover(shown: !showsCover)
     }
 
-    @objc func toggleGuides(_ sender: Any?) {
+    @objc func toggleCanvasGuides(_ sender: Any?) {
         canvas.document.showsGuides.toggle()
         canvas.document.placeGuides()
     }
 
-    @objc func chooseVertical(_ sender: Any?) { setLayout(grid: false, columns: columns) }
-    @objc func chooseGrid(_ sender: Any?) { setLayout(grid: true, columns: columns) }
-    @objc func chooseColumns(_ sender: NSMenuItem) { setLayout(grid: true, columns: sender.tag) }
+    @objc func chooseCanvasVertical(_ sender: Any?) { setLayout(grid: false, columns: columns) }
+    @objc func chooseCanvasGrid(_ sender: Any?) { setLayout(grid: true, columns: columns) }
+    @objc func chooseCanvasColumns(_ sender: NSMenuItem) { setLayout(grid: true, columns: sender.tag) }
 
     func show(_ layout: CanvasLayout) {
-        book.workspace.canvasLayout = layout
+        workspace.canvasLayout = layout
         apply()
     }
     func setLayout(grid: Bool, columns: Int) {
         show(CanvasLayout(isGrid: grid, columns: columns))
-        book.layoutChanged()
-        canvas.document.scrollToVisible(canvas.document.sheetFrames.indices.contains(book.requested) ? canvas.document.sheetFrames[book.requested] : .zero)
+        host.layoutChanged()
+        canvas.document.scrollToVisible(canvas.document.sheetFrames.indices.contains(requested) ? canvas.document.sheetFrames[requested] : .zero)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(chooseVertical), #selector(BookWindowController.chooseCanvasVertical(_:)): item.state = isGrid ? .off : .on
-        case #selector(chooseGrid), #selector(BookWindowController.chooseCanvasGrid(_:)): item.state = isGrid ? .on : .off
-        case #selector(chooseColumns(_:)), #selector(BookWindowController.chooseCanvasColumns(_:)):
+        case #selector(chooseCanvasVertical(_:)): item.state = isGrid ? .off : .on
+        case #selector(chooseCanvasGrid(_:)): item.state = isGrid ? .on : .off
+        case #selector(chooseCanvasColumns(_:)):
             item.state = isGrid && columns == item.tag ? .on : .off
             return isGrid
-        case #selector(toggleGuides), #selector(BookWindowController.toggleCanvasGuides(_:)): item.state = canvas.document.showsGuides ? .on : .off
-        case #selector(toggleCover), #selector(BookWindowController.toggleCanvasCover(_:)):
+        case #selector(toggleCanvasGuides(_:)): item.state = canvas.document.showsGuides ? .on : .off
+        case #selector(toggleCanvasCover(_:)):
             item.state = hasCover && canvas.document.hiddenSheets.isEmpty ? .on : .off
             return hasCover
+        case #selector(zoomInAction(_:)): return host.presentationHasKeys || canZoomIn
+        case #selector(zoomOutAction(_:)): return host.presentationHasKeys || canZoomOut
         default: break
         }
         return true
+    }
+
+    // MARK: - Zoom
+
+    var canZoomIn: Bool { canvas.magnification < canvas.maxMagnification - 0.001 }
+    var canZoomOut: Bool { canvas.magnification > canvas.minMagnification + 0.001 }
+
+    @objc func zoomInAction(_ sender: Any?) { if !host.zoomsPresentation(.zoomIn) { zoom(by: 1.2) } }
+    @objc func zoomOutAction(_ sender: Any?) { if !host.zoomsPresentation(.zoomOut) { zoom(by: 1 / 1.2) } }
+    @objc func zoomActualSizeAction(_ sender: Any?) {
+        if host.zoomsPresentation(.zoomFit) { return }
+        canvas.zoomToActualSize()
+        host.canvasZoomed()
+    }
+    @objc func zoomToFitAction(_ sender: Any?) {
+        if host.zoomsPresentation(.zoomFit) { return }
+        canvas.resetZoomToFit()
+        host.canvasZoomed()
+    }
+    private func zoom(by factor: CGFloat) {
+        let clip = canvas.contentView
+        let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
+        canvas.magnify(by: factor - 1, atWindowPoint: centre)
+        host.canvasZoomed()
     }
 
     // MARK: - The pointer over sheets that are not edited
@@ -183,21 +231,21 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     private func menu(of index: Int) -> NSMenu? {
         if index == canvas.document.coverIndex {
             let menu = NSMenu(title: "Cover")
-            menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCover), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCanvasCover(_:)), keyEquivalent: "").target = self
             return menu
         }
         // The sidebar's menu of the sheet, which selects it first. A menu on the canvas is about its one sheet.
-        book.sidebar.sheets.selectCurrentOnly()
-        return book.sidebar.list.contextMenu(forRow: index)
+        sidebar.model.list.selectCurrentOnly()
+        return sidebar.contextMenu(forRow: index)
     }
 
     /// A sheet clicked on the canvas, on its preview or in its live editor, is meant alone and not with the spreads selected in the list.
     private func chooseAlone(_ event: NSEvent) {
-        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.bookWindow, book.sidebar.sheets.isGroup else { return }
+        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === bookWindow, sidebar.model.list.isGroup else { return }
         let document = canvas.document, point = document.convert(event.locationInWindow, from: nil)
         guard document.sheetFrames.contains(where: { $0.contains(point) }),
-              book.bookWindow.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
-        book.sidebar.sheets.selectCurrentOnly()
+              bookWindow.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
+        sidebar.model.list.selectCurrentOnly()
     }
 
     /// Where a box of a sheet is, in parts of it, from what is kept with its picture.
@@ -214,15 +262,15 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     /// Space held with the canvas zoomed in: a drag moves it. Not while text is typed, and not at fit, where there is nowhere to go sideways.
     private func space(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 49, event.window === book.bookWindow else { return false }
+        guard event.keyCode == 49, event.window === bookWindow else { return false }
         if event.type == .keyUp {
             guard isSpaceHeld else { return false }
             release()
             return true
         }
         if isSpaceHeld { return true }
-        let focus = book.bookWindow.firstResponder
-        guard !book.pageTyping, !(focus is NSText), !(focus is NSButton), canvas.magnification > 1.01,
+        let focus = bookWindow.firstResponder
+        guard !host.isTypingOnPage, !(focus is NSText), !(focus is NSButton), canvas.magnification > 1.01,
               event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return false }
         isSpaceHeld = true
         NSCursor.openHand.set()
@@ -236,7 +284,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     }
 
     private func pan(_ event: NSEvent) -> Bool {
-        guard isSpaceHeld, event.window === book.window else { return false }
+        guard isSpaceHeld, event.window === bookWindow else { return false }
         switch event.type {
         case .leftMouseDown:
             guard canvas.bounds.contains(canvas.convert(event.locationInWindow, from: nil)) else { return false }

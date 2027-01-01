@@ -7,9 +7,10 @@ import ImageFlowSync
 import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
+import Observation
 
 /// The sync of a book that has a window: how it stands, what its menu and its status bar offer, and what a synced version waits for while the user is at work.
-@MainActor
+@MainActor @Observable
 final class DocumentSync {
     let id: OpenBookID
     let app: AppSync
@@ -22,13 +23,20 @@ final class DocumentSync {
     private var following: Task<Void, Never>?
     /// The question that was dealt with, or is being.
     private var question: BookQuestion?
-    private var hasToldOfDivergence = false, isAsking = false, hasAskedToConvert = false, isToStart = false
-    /// What the user decided about conflicts, until it is carried out; the sheet that asks; and what was chosen in it last.
+    private var hasToldOfDivergence = false
+    private var isAsking = false
+    private var hasAskedToConvert = false
+    private var isToStart = false
+    /// What the user decided about conflicts, until it is carried out.
     private let resolver: ConflictResolver
-    private var conflicts: ConflictSheet?, choices: ConflictChoices?
+    /// The sheet that asks, and what was chosen in it last.
+    private var conflicts: ConflictSheet?
+    private var choices: ConflictChoices?
     /// While there is one, no synced version is put in place.
     private var work: OpenEdit?
-    private var field = FieldHold(), fieldTimer: Task<Void, Never>?, typing: NSObjectProtocol?
+    private var field = FieldHold()
+    private var fieldTimer: Task<Void, Never>?
+    private var typing: NSObjectProtocol?
 
     /// `opening`: what `AppSync.opening` gave.
     static func begin(_ app: AppSync, _ document: BookDocument, _ opening: SyncScheduler.Opening) async -> DocumentSync {
@@ -61,7 +69,8 @@ final class DocumentSync {
     private func show(_ next: BookSyncStatus) async {
         status = next
         if let syncs = SyncWords.syncs(next.state) { await note(syncs) }
-        for book in document?.books ?? [] { book.syncChanged() }
+        // A version that was put in place is there now, or was given up: what the user has begun meanwhile holds the next one back.
+        lookAtWork()
         if case .diverged = next.state {
             if !hasToldOfDivergence { document?.book?.report("Sync paused: this book changed on two Macs. Edits are saved locally until you click “Changed on two Macs” to merge.") }
             hasToldOfDivergence = true
@@ -240,7 +249,7 @@ final class DocumentSync {
     /// As the window calls its sheets and assets, and the template its fields. What only the other version has goes by that one.
     private func names(for divergence: SyncDivergence) async -> ConflictNames? {
         guard let window = document?.book, let mine = try? await window.editing.queue.book().book else { return nil }
-        let sheets = window.sidebar.state.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
+        let sheets = window.workspace.sheets.map { Dictionary($0.rows.map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first }) }
         let sources = Dictionary((window.assets?.items ?? []).map { ($0.id.text, $0.name) }, uniquingKeysWith: { first, _ in first })
         return ConflictNames(mine, others: divergence.versions.reversed().map { ($0.project, $0.photos) }, titles: sheets ?? [:], sources: sources,
                              facts: [divergence.facts] + divergence.versions.reversed().map(\.facts))
@@ -293,7 +302,7 @@ final class DocumentSync {
     private func tell(ofAgent decision: ConflictResolver.Decision) { if let words = decision.words { document?.book?.report(words) } }
 
     /// For the tools of agents. They decide with the same `resolver`, so never at the same time as the user.
-    private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
+    @ObservationIgnored private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
         BookSyncAccess.Facts(place: self?.app.place, syncs: self?.syncs ?? false, isAutomatic: self?.app.settings.syncAutomatically ?? false)
     } tookIn: { @MainActor [weak self] in self?.tell(ofAgent: $0) }
 
@@ -370,7 +379,9 @@ final class DocumentSync {
 
     // MARK: While the user is at work
 
-    /// Holds back synced versions while something is open in the window that is not in the book yet. Called whenever that may have changed.
+    /// Holds back synced versions while something is open in the window that is not in the book yet. Called where such work begins and ends: the page (`editorWorkStateDidChange`), a drag
+    /// (`isDraggingInList`), an export (`exportingChanged`), a field (`lookAtField`), and a window that goes. And, for the case that it could not hold back at once, after whatever a version is put in
+    /// place with: the state of the sync (`show`), the book's own (`BookDocument.show`), its change and its drawing (`sheetsChange`, `show(_:)` of the window).
     func lookAtWork() {
         guard document?.isUserAtWork == true || field.holds(at: Self.now) else {
             guard work != nil else { return }
@@ -437,7 +448,7 @@ extension BookWindowController {
     /// The user has begun something that is not in the book yet: a text that is open, an editor or a drag in the page, a drag in a list, or an export, which reads the
     /// folder as it goes.
     var isUserAtWork: Bool {
-        pageTyping || pageEditing != nil || pageHasEdits || isDraggingInList || jobs.exporting
+        editorBridge.pageTyping || editorBridge.pageEditing != nil || editorBridge.pageHasEdits || isDraggingInList || jobs.exporting
     }
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.
@@ -449,15 +460,15 @@ extension BookWindowController {
     /// The one that was drawn last, which may be of the book before its last edits: for a list, where that is better than none.
     func latestCover() async -> Data? {
         guard canvas.document.sheets.first?.isReadable == true else { return nil }
-        return await cover(previewFile(0))
+        return await cover(previews.previewFile(0))
     }
     private func cover(_ file: URL) async -> Data? {
-        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.rows.first?.pages).map { !$0.contains("–") } ?? false
+        let isSpread = workspace.sheets?.ids.first == ".cover" || (workspace.sheets?.rows.first?.pages).map { !$0.contains("–") } ?? false
         return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {
-        guard changesToShow.isEmpty, let first = sidebar.state?.ids.first, !sidebar.dirtyIDs.contains(first), canvas.document.sheets.first?.isReadable == true else { return nil }
-        if let pass = previewPass, !pass.completed.contains(0) || pass.incomplete.contains(0) { return nil }
-        return previewFile(0)
+        guard !previews.hasChangesToDraw, let first = workspace.sheets?.ids.first, !workspace.preview(of: first).isDirty, canvas.document.sheets.first?.isReadable == true else { return nil }
+        if let pass = previews.previewPass, !pass.completed.contains(0) || pass.incomplete.contains(0) { return nil }
+        return previews.previewFile(0)
     }
 }

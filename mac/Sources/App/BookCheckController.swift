@@ -15,22 +15,28 @@ final class BookCheckPanel: NSPanel {
 @MainActor
 final class BookCheckController: NSObject, NSWindowDelegate {
     let state = BookCheckState()
-    private unowned let book: BookWindowController
+    private let workspace: BookWorkspace, jobs: BookJobs, bookWindow: NSWindow
+    /// Has a mark at each sheet with a problem.
+    private let sheets: SheetListModel
+    /// What is done in the window with a finding.
+    var goToSheet: (Int) -> Void = { _ in }
+    var page: () -> PageChannel? = { nil }
+    var thumbnailPath: (_ photo: String) -> String? = { _ in nil }
     private(set) var panel: BookCheckPanel?
     /// The page outlines a box.
     private var isOutlining = false
     private var wanted: Set<String> = []
 
-    init(book: BookWindowController) {
-        self.book = book
+    init(workspace: BookWorkspace, jobs: BookJobs, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool) {
+        (self.workspace, self.jobs, self.sheets, self.bookWindow) = (workspace, jobs, sheets, bookWindow)
         super.init()
+        state.canLocate = !isReadOnly
         state.onGo = { [weak self] in self?.go(to: $0) }
         state.onClear = { [weak self] in self?.outline(nil) }
         state.onCopy = { words in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(words, forType: .string)
         }
-        state.onLocateFolder = { [weak book] in book?.locateMissingAssets() }
         state.onNeedsThumbnail = { [weak self] in self?.thumbnail($0) }
     }
 
@@ -41,7 +47,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         state.open(scope: scope)
         refresh()
         let panel = self.panel ?? make()
-        if panel.parent == nil { book.bookWindow.addChildWindow(panel, ordered: .above) }
+        if panel.parent == nil { bookWindow.addChildWindow(panel, ordered: .above) }
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -55,26 +61,20 @@ final class BookCheckController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         state.close()
-        if let panel { book.bookWindow.removeChildWindow(panel) }
+        if let panel { bookWindow.removeChildWindow(panel) }
     }
 
-    private var selectedSheet: String? {
-        let ids = book.sidebar.state?.ids ?? []
-        return ids.indices.contains(book.requested) ? ids[book.requested] : nil
-    }
+    private var selectedSheet: String? { workspace.requestedSheetID }
 
     /// Reads the check and the book into the panel's state; with every change of what the window shows.
     func refresh() {
-        let jobs = book.jobs
         state.update(rows: jobs.rows, checking: jobs.checking, hasReport: jobs.report != nil)
-        let numbers = Dictionary((book.sidebar.state?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
+        let numbers = Dictionary((workspace.sheets?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
         if state.pageNumbers != numbers { state.pageNumbers = numbers }
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }
-        let canLocate = !book.isReadOnly
-        if state.canLocate != canLocate { state.canLocate = canLocate }
         let marks = jobs.rows.marks
-        if book.sidebar.sheets.marks != marks { book.sidebar.sheets.marks = marks }
+        if sheets.marks != marks { sheets.marks = marks }
     }
 
     private func make() -> BookCheckPanel {
@@ -91,7 +91,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         panel.contentViewController = host
         panel.setContentSize(NSSize(width: 420, height: 480))
         // Above the badge that opens it, at the window's lower right.
-        let window = book.bookWindow.frame
+        let window = bookWindow.frame
         panel.setFrameOrigin(NSPoint(x: window.maxX - panel.frame.width - 16, y: window.minY + 44))
         if !BookJobs.automated { panel.setFrameAutosaveName("BookCheckPanel") }
         self.panel = panel
@@ -103,7 +103,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The page's sheet menu, with Check This Spread before Delete where the selected sheet has findings. The page's own
     /// findings are those of what it has drawn; the app's are the whole book's.
     func added(to ask: AppAsksShowMenu) -> AppAsksShowMenu {
-        guard ask.sheet == true, let sheet = selectedSheet, book.jobs.rows.marks[sheet] != nil else { return ask }
+        guard ask.sheet == true, let sheet = selectedSheet, jobs.rows.marks[sheet] != nil else { return ask }
         var items = ask.items
         let end = items.lastIndex { $0.id == nil && $0.submenu == nil } ?? items.count
         items.insert(contentsOf: [PageMenuItem(), PageMenuItem(id: Self.checkSpread, label: "Check This Spread")], at: end)
@@ -113,13 +113,13 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The entry that was chosen is the app's own, and done.
     func takes(_ chosen: String?) -> Bool {
         guard chosen == Self.checkSpread, let sheet = selectedSheet else { return false }
-        book.jobs.checkByHand(scope: sheet)
+        jobs.checkByHand(scope: sheet)
         return true
     }
 
     private func go(to item: BookCheckRow.Item) {
-        guard let target = item.target, let index = book.sidebar.state?.ids.firstIndex(of: target) else { QuietChecks.beep(); return }
-        book.goToSheet(index)
+        guard let index = workspace.index(of: item.target) else { QuietChecks.beep(); return }
+        goToSheet(index)
         outline(item)
     }
 
@@ -128,12 +128,12 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         let box = item?.box ?? item?.element
         guard box != nil || isOutlining else { return }
         isOutlining = box != nil
-        book.page?.send(PageAsksShowFinding(spread: box == nil ? nil : item?.target, box: box, page: item?.page), mustGo: true) { _ in }
+        page()?.send(PageAsksShowFinding(spread: box == nil ? nil : item?.target, box: box, page: item?.page), mustGo: true) { _ in }
     }
 
     private func thumbnail(_ photo: String) {
         guard state.thumbnails[photo] == nil, !wanted.contains(photo),
-              let path = book.assets?[AssetKey(.photo, photo)]?.thumbnailPath else { return }
+              let path = thumbnailPath(photo) else { return }
         wanted.insert(photo)
         _ = AssetThumbnailCache.shared.request(path: path) { [weak self] image in
             guard let self else { return }

@@ -243,6 +243,8 @@ final class CanvasAndZoomAppTests: AppTestCase {
             try bar.choose("Book", title)
             try await wait(for: what) { isSo() }
         }
+        // The window hears of the sheets and of what Undo offers by two ways, in either order.
+        func offersUndo(of label: String) async throws { try await wait(for: "Undo of “\(label)”") { book.editing.undoLabel == label } }
         func undo() async throws {
             try bar.choose(bar.undo())
             try await wait(for: "one Undo takes it back") { book.ids == before }
@@ -255,7 +257,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         let can = try XCTUnwrap(model.groupActions?([a, b]))
         XCTAssertEqual([can.up, can.down, can.delete, can.duplicate], [false, true, true, true], "Nothing goes before the opening page")
         try await choose("Move Down", "both moved down, still selected") { Array(book.ids[2..<5]) == [c, a, b] && sheets.selectedIDs == [a, b] }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads moved")
+        try await offersUndo(of: "2 spreads moved")
         try await undo()
 
         // With sheets between them the rows move one past another, and the sheet on show goes along.
@@ -275,9 +277,9 @@ final class CanvasAndZoomAppTests: AppTestCase {
         sheets.click(2, .only)
         sheets.click(3, .extends)
         try await choose("Duplicate 2 Spreads", "the copies are selected") { book.ids.count == before.count + 2 && sheets.selectedIDs.count == 2 && Set(sheets.selectedIDs).isDisjoint(with: before) }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads duplicated")
+        try await offersUndo(of: "2 spreads duplicated")
         try await choose("Delete 2 Spreads", "the copies are gone") { book.ids == before && sheets.selectedIDs.count == 1 }
-        XCTAssertEqual(book.editing.undoLabel, "2 spreads deleted")
+        try await offersUndo(of: "2 spreads deleted")
     }
 
     // MARK: Zoom
@@ -504,7 +506,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
             let painter = try await renderer(), capturer = try await renderer()
             capturer.onlyCaptures = true
             func compare(_ index: Int, _ width: CGFloat, _ part: CGRect) async throws {
-                let url = book.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
+                let url = book.workspace.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
                 let drawn = try await painter.detail(url: url, part: part, pixelWidth: width), painted = try XCTUnwrap(drawn, what)
                 let picture = try await capturer.detail(url: url, part: painted.part, pixelWidth: width), captured = try XCTUnwrap(picture, what)
                 XCTAssertEqual(Double(painted.image.width), Double(captured.image.width), accuracy: 1, what)
@@ -572,9 +574,9 @@ final class CanvasAndZoomAppTests: AppTestCase {
             """).write(to: template, atomically: true, encoding: .utf8)
         let book = try await settledBook(folder)
         let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
-        let preview = try await renderer.sheet(url: book.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
+        let preview = try await renderer.sheet(url: book.workspace.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
         XCTAssertEqual(preview.pictures, .failed)
-        let detail = try await renderer.detail(url: book.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
+        let detail = try await renderer.detail(url: book.workspace.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
         XCTAssertNil(detail)
         await renderer.close()
     }
@@ -592,7 +594,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
         book.canvas.updateDocumentLayout(preservingViewport: true)
         XCTAssertEqual(document.sheetFrames[0].width / document.sheetFrames[0].height, 3, accuracy: 0.01)
         let middle = document.visibleRect.midY - document.sheetFrames[1].minY
-        try book.beginPreviewPass(book.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
+        try book.beginPreviewPass(book.workspace.previewURLs, first: XCTUnwrap(book.active), refreshing: [0])
         try await wait(for: "the cover") { document.sheets[0].isReadable && book.previewTask == nil }
         try check("Drawn")
         XCTAssertEqual(document.visibleRect.midY - document.sheetFrames[1].minY, middle, accuracy: 2, "What is looked at stays where it is")
@@ -695,7 +697,7 @@ private struct SurfaceState: Decodable {
 }
 
 private extension BookWindowController {
-    var ids: [String] { sidebar.state?.ids ?? [] }
+    var ids: [String] { workspace.sheets?.ids ?? [] }
     /// The page has the outline of what its open editor edits on the canvas.
     var isBoxOpen: Bool { canvas.document.isEditingBox }
     var pageHasKeys: Bool { browser.map { (bookWindow.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false }

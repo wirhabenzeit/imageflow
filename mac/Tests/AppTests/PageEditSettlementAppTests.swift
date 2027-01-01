@@ -168,8 +168,8 @@ private extension PageEditSettlementAppTests {
     }
     func isLive(_ book: BookWindowController) -> Bool { book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
     func select(_ id: String, _ book: BookWindowController) async throws {
-        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
-        book.choose(try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id), id))
+        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.workspace.sheets?.ids.count }
+        book.choose(try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: id), id))
         try await wait(for: id + " in the page and the panels", within: 60) {
             isLive(book) && book.selectedSpread == id && book.inspector.sections.parameters.state.spreadId == id && book.inspector.layoutPicker.state.spreadId == id
         }

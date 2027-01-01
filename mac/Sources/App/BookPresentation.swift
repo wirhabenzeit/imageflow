@@ -132,11 +132,11 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return QuietChecks.beep() }
-        present(from: ids[requested])
+        guard let ids = workspace.sheets?.ids, ids.indices.contains(editorBridge.requested) else { return QuietChecks.beep() }
+        present(from: ids[editorBridge.requested])
     }
     @objc func presentFromBeginning() {
-        guard let first = sidebar.state?.ids.first else { return QuietChecks.beep() }
+        guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
         present(from: first)
     }
 
@@ -145,8 +145,8 @@ extension BookWindowController {
 
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
-        sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
-            && !pageHasEditor && bookWindow.attachedSheet == nil
+        workspace.sheets?.ids.isEmpty == false && editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing
+            && !editorBridge.pageHasEditor && bookWindow.attachedSheet == nil
     }
 
     /// Shows the book from this sheet on. False if it cannot now.
@@ -156,7 +156,7 @@ extension BookWindowController {
             bookPresentation.window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard canPresent, sidebar.state?.ids.contains(sheet) == true,
+        guard canPresent, workspace.sheets?.ids.contains(sheet) == true,
               let screen = bookWindow.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
         _ = bookWindow.makeFirstResponder(nil)
@@ -167,9 +167,9 @@ extension BookWindowController {
     /// The window is as it was, on the sheet that was shown last.
     private func presentationEnded(_ sheet: String, _ problem: String?) {
         bookPresentation = nil
-        guard !coordinator.isClosing, bookWindow.isVisible else { return }
+        guard !editorBridge.coordinator.isClosing, bookWindow.isVisible else { return }
         if let problem { report(problem) }
-        if let index = sidebar.state?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
+        if let index = workspace.sheets?.ids.firstIndex(of: sheet), index != editorBridge.requested { goToSheet(index) }
         bookWindow.makeKeyAndOrderFront(nil)
         _ = bookWindow.makeFirstResponder(canvas.document)
     }
@@ -182,6 +182,8 @@ extension BookWindowController {
         return true
     }
 
+    var presentationHasKeys: Bool { bookPresentation?.window.isKeyWindow == true }
+
     /// What the menus offer because of a presentation; nil for what it does not concern. While it has the keys, nothing that opens a panel under it.
     func offersPresentation(_ item: NSMenuItem) -> Bool? {
         switch item.action {
@@ -189,15 +191,14 @@ extension BookWindowController {
             item.title = bookPresentation == nil ? "Presentation" : "End Presentation"
             return bookPresentation != nil || canPresent
         case #selector(presentFromBeginning): return bookPresentation == nil && canPresent
-        case #selector(resetZoomToFit), #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)): return nil
-        default: return bookPresentation?.window.isKeyWindow == true ? false : nil
+        default: return presentationHasKeys ? false : nil
         }
     }
 
     enum PresentationZoom: String { case zoomIn = "zoom-in", zoomOut = "zoom-out", zoomFit = "zoom-fit" }
     /// The zoom commands are the presentation's while it has the keys.
     func zoomsPresentation(_ command: PresentationZoom) -> Bool {
-        guard let bookPresentation, bookPresentation.window.isKeyWindow else { return false }
+        guard let bookPresentation, presentationHasKeys else { return false }
         bookPresentation.zoom(PageAsksPresentationZoom(command: command.rawValue))
         return true
     }

@@ -61,7 +61,7 @@ final class DocumentEditsAppTests: AppTestCase {
             try await wait(for: "the order of before") { ids(book) == before }
             assertSame(try project(of: folder), start, what)
         }
-        let movable = try XCTUnwrap(book.sidebar.state).rows.map(\.isMovable)
+        let movable = try XCTUnwrap(book.workspace.sheets).rows.map(\.isMovable)
         try await moved("a drag down", to: sheet + 2) { book.ask(.move(after: before[sheet + 2]), sheet) }
         try await select("coast", book)
         try await moved("to the start", to: try XCTUnwrap(movable.firstIndex(of: true))) { book.ask(.moveToStart, sheet) }
@@ -79,8 +79,8 @@ final class DocumentEditsAppTests: AppTestCase {
         let (folder, document, book) = try await openBook(), start = try project(of: folder), before = try spread("arriving", folder)
         try await select("arriving", book)
         let sheet = book.requested
-        XCTAssertEqual(book.sidebar.state?.rows[sheet].canSwapPages, true)
-        XCTAssertEqual(book.sidebar.state?.rows[try XCTUnwrap(ids(book).firstIndex(of: "coast"))].canSwapPages, false, "One layout for the whole spread")
+        XCTAssertEqual(book.workspace.sheets?.rows[sheet].canSwapPages, true)
+        XCTAssertEqual(book.workspace.sheets?.rows[try XCTUnwrap(ids(book).firstIndex(of: "coast"))].canSwapPages, false, "One layout for the whole spread")
         try await edit("swap", document) { book.ask(.swapPages, sheet) }
         XCTAssertEqual(document.editing.undoLabel, "Pages swapped")
         let old = try XCTUnwrap(before["pages"] as? [String: Any]), new = try XCTUnwrap(spread("arriving", folder)["pages"] as? [String: Any])
@@ -141,7 +141,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try await edit("text size", document) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "textSize"), .number(12), settings.basis) }
         XCTAssertEqual((try project(of: folder)["params"] as? [String: Any])?["textSize"] as? Double, 12)
         assertSame(try project(of: folder)["spreads"], aligned["spreads"], "No spread is another")
-        try await wait(for: "every sheet is drawn again", within: 60) { book.changesToShow.isEmpty && book.sidebar.dirtyIDs.isEmpty }
+        try await wait(for: "every sheet is drawn again", within: 60) { !book.previews.hasChangesToDraw && book.workspace.dirtyIDs.isEmpty }
         try await assertPageHasTheBook(book, folder)
         try await edit("undo of the text size", document) { document.undo() }
         assertSame(try project(of: folder), aligned, "Undo of the text size alone")
@@ -152,7 +152,7 @@ final class DocumentEditsAppTests: AppTestCase {
         XCTAssertEqual(before.first, ".cover")
         try await select(".cover", book)
         for command in [.duplicate, .delete, .moveUp, .moveDown, .moveToStart, .moveToEnd, .swapPages] as [SpreadCommand] { XCTAssertFalse(book.allows(command), "\(command)") }
-        XCTAssertEqual(book.sidebar.state?.rows.first?.isMovable, false)
+        XCTAssertEqual(book.workspace.sheets?.rows.first?.isMovable, false)
         _ = try await setting("frontFlapText", book)
         try await edit("flap text", document) { set("frontFlapText", .text("On the flap"), book) }
         XCTAssertEqual(document.editing.undoLabel, "Front flap text updated")
@@ -225,7 +225,7 @@ final class DocumentEditsAppTests: AppTestCase {
         try JSONSerialization.data(withJSONObject: other, options: .prettyPrinted).write(to: folder.appendingPathComponent("project.json"))
         try await wait(for: "the title is taken in") { document.title == "From outside" }
         try await wait(for: "no step is left") { !document.editing.canUndo && !document.editing.canRedo }
-        try await wait(for: "the settings of the new book") { book.inspector.sections.parameters.basis?.revision == book.shownSheets?.revision.id }
+        try await wait(for: "the settings of the new book") { book.inspector.sections.parameters.basis?.revision == book.workspace.shownSheets?.revision.id }
         try await edit("an edit afterwards", document) { set("frontFlapText", .text("Afterwards"), book) }
         XCTAssertEqual([try project(of: folder)["title"] as? String, try flap()], ["From outside", "Afterwards"])
         try await edit("its undo", document) { document.undo() }
@@ -497,13 +497,13 @@ private extension DocumentEditsAppTests {
 
     // MARK: The window
 
-    func ids(_ book: BookWindowController) -> [String] { book.sidebar.state?.ids ?? [] }
+    func ids(_ book: BookWindowController) -> [String] { book.workspace.sheets?.ids ?? [] }
     /// The page shows the selected sheet and takes commands for it.
     func isLive(_ book: BookWindowController) -> Bool { book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1 }
     /// Selects a sheet as a click in the sidebar does, and waits until the page and the panels are of it.
     func select(_ id: String, _ book: BookWindowController) async throws {
         // The list takes no click before the canvas has its first previews.
-        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.sidebar.state?.ids.count }
+        try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == book.workspace.sheets?.ids.count }
         book.choose(try XCTUnwrap(ids(book).firstIndex(of: id), id))
         do {
             try await wait(for: id + " in the page and the panels", within: 60) {
@@ -534,7 +534,7 @@ private extension DocumentEditsAppTests {
         await document.editing.whenDone()
         try await wait(for: what + " on the disk") {
             let now = await document.session.current
-            return !now.hasUnsavedEdits && !document.hasUnsavedEdits && document.book?.shownSheets?.revision == now.snapshot.revision && document.editing.undoLabel == now.history.undo
+            return !now.hasUnsavedEdits && !document.hasUnsavedEdits && document.book?.workspace.shownSheets?.revision == now.snapshot.revision && document.editing.undoLabel == now.history.undo
         }
     }
 

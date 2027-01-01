@@ -204,3 +204,11 @@ final class SharedBookEditingTests: OpenBookTestCase {
         XCTAssertEqual(format, "square")
     }
 }
+
+private extension BookWorkspace {
+    /// A book of which only the sheets are said.
+    func show(sheetIDs: [String]) {
+        let list = SheetList(rows: sheetIDs.map { .init(id: ExactString($0), pages: "", name: "", isMovable: true, canSwapPages: false) })
+        show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: list, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: []), split: []))
+    }
+}

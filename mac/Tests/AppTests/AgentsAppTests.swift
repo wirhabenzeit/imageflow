@@ -134,7 +134,7 @@ final class AgentsAppTests: AppTestCase {
     }
 
     func testAChangeShowsEverywhereAndIsTakenBackAsAWhole() async throws {
-        let (document, book) = try await connected(), old = try XCTUnwrap(headings(document)["coast"]), ids = try XCTUnwrap(book.sidebar.state?.ids), settings = book.sidebar.model.settings
+        let (document, book) = try await connected(), old = try XCTUnwrap(headings(document)["coast"]), ids = try XCTUnwrap(book.workspace.sheets?.ids), settings = book.sidebar.model.settings
         try await go(book, to: "notebook")
         settings.isOpen = true
         func font() -> String? { settings.visibleFields.first { $0.target.key.text == "headingFont" }?.value.text?.text }
@@ -146,13 +146,13 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(revision, answer["revision"] as? String)
         try await isShown(book)
         try await draws(book, "coast", "Written by an agent")
-        try await wait(for: "the settings and the sidebar") { font() == "sans" && book.sidebar.state?.ids.count == ids.count + 1 }
+        try await wait(for: "the settings and the sidebar") { font() == "sans" && book.workspace.sheets?.ids.count == ids.count + 1 }
         try await wait(for: "the Inspector") { book.inspector.sections.parameters.fieldText("heading") == "Beside the notebook" }
 
         let undo = try menus(book.bookWindow).undo()
         XCTAssertTrue(undo.title.contains("Agent change 1"), undo.title)
         try menus(book.bookWindow).choose(undo)
-        try await wait(for: "all is as before") { font() == "serif" && book.sidebar.state?.ids == ids }
+        try await wait(for: "all is as before") { font() == "serif" && book.workspace.sheets?.ids == ids }
         // The window went to where the sheet was that is gone.
         try await go(book, to: "notebook")
         try await wait(for: "the Inspector as before") { book.inspector.sections.parameters.fieldText("heading") == "From the notebook" }
@@ -806,12 +806,12 @@ private extension AgentsAppTests {
     // MARK: The window
 
     func go(_ book: BookWindowController, to spread: String) async throws {
-        let ids = try XCTUnwrap(book.sidebar.state?.ids)
+        let ids = try XCTUnwrap(book.workspace.sheets?.ids)
         try await wait(for: "the places of the sheets") { book.canvas.document.sheetFrames.count == ids.count }
         book.goToSheet(try XCTUnwrap(ids.firstIndex(of: spread)))
         try await wait(for: spread + " in the panels and the page", within: 60) {
             // With previews of an earlier test the page is the last to have the sheet: a click before that is for the one before.
-            guard book.inspector.sections.parameters.state.spreadId == spread, !StatusBarView.workInProgress(book), book.pending == nil, book.active == book.requested,
+            guard book.inspector.sections.parameters.state.spreadId == spread, !book.isDrawing, book.pending == nil, book.active == book.requested,
                   let page = book.browser, page.alphaValue == 1, page.layer?.contents != nil, book.previewTask == nil, book.canvas.document.sheets.allSatisfy(\.isReadable) else { return false }
             return try await evaluate(book, "document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.spread ?? ''") == spread
         }
@@ -837,7 +837,7 @@ private extension AgentsAppTests {
     func isShown(_ book: BookWindowController) async throws {
         try await wait(for: "the window shows the book as it is", within: 60) {
             let number = await book.editing.session.current.number
-            return book.changesToShow.isEmpty && book.editing.pageTook?.number == number
+            return !book.previews.hasChangesToDraw && book.editing.pageTook?.number == number
         }
     }
     func draws(_ book: BookWindowController, _ spread: String, _ heading: String, line: UInt = #line) async throws {

@@ -1,3 +1,4 @@
+import ImageFlowBook
 import ImageFlowBookCore
 import Observation
 import XCTest
@@ -15,6 +16,20 @@ final class BookWorkspaceTests: XCTestCase {
     }
 
     // MARK: Sheets
+
+    func testThePreviewOfASheetStaysItsOwnWhereverItGoes() {
+        let one = workspace()
+        one.markDirty(["b", "new"])
+        one.show(previews: Dictionary(uniqueKeysWithValues: sheets.map { ($0, "url of " + $0) }), of: "1")
+        one.show(sheetIDs: [".cover", "new", "c", "b", "a"])
+        XCTAssertEqual(one.previewURLs, ["url of .cover", "", "url of c", "url of b", "url of a"])
+        XCTAssertEqual(one.dirtyIDs, ["b", "new"], "one can be out of date before it is listed")
+        one.setDirty(false, at: 3)
+        XCTAssertEqual(one.dirtyIDs, ["new"])
+        one.show(sheetIDs: sheets)
+        XCTAssertEqual(one.dirtyIDs, [])
+        XCTAssertEqual(one.previewURL(at: 4), "", "a sheet that was gone is another one when it is back")
+    }
 
     func testSheetsKeepTheirIDsAndTheirPlacesFollow() {
         let one = workspace()
@@ -256,5 +271,13 @@ final class BookWorkspaceTests: XCTestCase {
         XCTAssertFalse(one.takes(first), "older than what is shown")
         XCTAssertTrue(one.isSettled(.bookSettings))
         XCTAssertEqual(one.readings(of: .inspector), 0)
+    }
+}
+
+extension BookWorkspace {
+    /// A book of which only the sheets are said.
+    func show(sheetIDs: [String]) {
+        let list = SheetList(rows: sheetIDs.map { .init(id: ExactString($0), pages: "", name: "", isMovable: true, canSwapPages: false) })
+        show(ShownSheets(number: 0, revision: BookRevision(id: ""), state: list, info: BookInfo(title: "", hasCover: false), pages: PageSteps(halves: []), split: []))
     }
 }

@@ -361,7 +361,7 @@ private extension ImportAssetsAppTests {
         await book.editing.whenDone()
         try await wait(for: "the book saved and shown", line: line) {
             let isSaved = await !book.editing.session.current.hasUnsavedEdits
-            return isSaved && book.changesToShow.isEmpty
+            return isSaved && !book.previews.hasChangesToDraw
         }
     }
     func step(_ book: BookWindowController, line: UInt = #line, _ go: (BookEditing) -> Void) async throws {

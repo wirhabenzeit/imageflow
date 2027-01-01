@@ -6,12 +6,38 @@ import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
+import Observation
+
+/// What `PreviewPipeline` has its window do.
+@MainActor
+protocol PreviewHost: AnyObject {
+    /// Shows these in the canvas and the sidebar, in place of all that were there.
+    func showItems(_ items: [SheetItem])
+    /// Sheets have other previews, or one that is out of date: the sidebar shows it.
+    func previewsChanged()
+    /// Whether the sidebar shows this sheet, or nearly.
+    func isNearInSidebar(_ index: Int) -> Bool
+    func show(tiles: [String: CGImage], for key: String)
+    func report(_ message: String)
+    /// A pass or a batch of tiles has begun or ended.
+    func previewWorkChanged()
+}
 
 /// Draws the pictures of a window's sheets that are not live: the previews of the canvas and the sidebar, one pass at a time, the files they are in,
 /// and the tiles of the layout picker. The window says when, and hands over the pictures it takes of the live sheet.
-@MainActor
+@MainActor @Observable
 final class PreviewPipeline {
-    private unowned let book: BookWindowController
+    private unowned let host: any PreviewHost
+    /// The live editor, which goes first: nothing is drawn while it opens or leaves a sheet.
+    @ObservationIgnored weak var editor: EditorBridge!
+    /// What the window shows of the book. The pipeline keeps in it what there is of each preview.
+    private let workspace: BookWorkspace
+    private let engine: EditorEngine
+    private let editing: BookEditing
+    private let bookWindow: NSWindow
+    private let canvas: CanvasScrollView
+    /// The window's own, where the canvas reads the previews from.
+    private let directory: URL
     private let previewCache: PreviewCache
     /// Serial off-main writer for this window's preview files and immediate cache hard-links.
     private let previewWriter = PreviewFileWriter()
@@ -20,26 +46,22 @@ final class PreviewPipeline {
     /// What a pass or a batch of tiles waits for has changed: the editor, the view, a pass.
     private let changes = StateChanges()
 
-    private(set) var previewTask: Task<Void, Never>? { didSet { changes.note(); book.chromeChanged() } }
+    private(set) var previewTask: Task<Void, Never>? { didSet { changes.note(); host.previewWorkChanged() } }
     /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
     private(set) var previewPass: PreviewPass?
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
     private var previewGeneration = 0
-    /// Where the newest drawing has each sheet; empty for one it does not have.
-    var previewURLs: [String] = []
     /// The book was drawn again while the pass that shows the first sheet was drawing it. That sheet is shown all the
-    /// same, and `previewURLs` are newer than the pass has.
+    /// same, and `BookWorkspace.previewURLs` are newer than the pass has.
     var changedBeforeShown = false
-    /// The sheets, by ID, whose preview lacks a picture that its template draws, or shows that one failed: not one to keep for the next launch.
-    private var lackingPreviews: Set<String> = []
 
     /// The layout picker's batch render, one at a time: the newest state supersedes any running one. The
     /// generation numbers them, so a cancelled batch cannot clear the reference of its replacement.
     private var layoutRenderTask: Task<Void, Never>?
     private var layoutRenderGeneration = 0
     /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
-    private(set) var renderingLayoutKey: String? { didSet { book.chromeChanged() } }
+    private(set) var renderingLayoutKey: String? { didSet { host.previewWorkChanged() } }
     /// Times the picker's tiles from the last choice of a sheet.
     var tileClock: TileClock?
     /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.
@@ -52,15 +74,48 @@ final class PreviewPipeline {
     /// What makes the previews sharp that are zoomed in on.
     private let details: SheetDetailDrawer
 
-    init(book: BookWindowController) {
-        self.book = book
-        details = SheetDetailDrawer(book: book)
-        previewCache = PreviewCache(engine: book.engine.name)
+    init(host: any PreviewHost, workspace: BookWorkspace, engine: EditorEngine, editing: BookEditing, bookWindow: NSWindow, canvas: CanvasScrollView, directory: URL) {
+        (self.host, self.workspace, self.engine, self.editing) = (host, workspace, engine, editing)
+        (self.bookWindow, self.canvas, self.directory) = (bookWindow, canvas, directory)
+        details = SheetDetailDrawer(workspace: workspace, document: canvas.document) { try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }
+        previewCache = PreviewCache(engine: engine.name)
+        details.pipeline = self
     }
 
-    private var canvas: CanvasScrollView { book.canvas }
-    private var sidebar: SidebarController { book.sidebar }
-    private var coordinator: DocumentCoordinator { book.coordinator }
+    // MARK: - What is to be drawn
+
+    /// The changes that are not drawn yet, by the number of the book they led to. nil: of all sheets.
+    private var undrawn: [(number: Int, sheets: Set<String>?)] = []
+    private var due: DispatchWorkItem?
+
+    /// The book was changed, and no drawing has that yet.
+    var hasChangesToDraw: Bool { !undrawn.isEmpty }
+    func bookChanged(_ number: Int, _ sheets: Set<String>?) {
+        undrawn.append((number, sheets))
+        workspace.markDirty(sheets)
+    }
+    /// A drawing has the book with the changes up to this number. Which sheets look different in it: `redraw`, and those that the changes were about. nil: all.
+    func bookDrawn(_ number: Int, redraw: Set<String>?) -> Set<String>? {
+        var dirty = redraw
+        for change in undrawn where change.number <= number { dirty = change.sheets.flatMap { dirty?.union($0) } }
+        undrawn.removeAll { $0.number <= number }
+        return dirty
+    }
+
+    /// Draws the sheets that are out of date once edits pause: a slider makes many.
+    func drawOutdatedSoon() {
+        due?.cancel()
+        let next = DispatchWorkItem { [weak self] in self?.drawOutdated() }
+        due = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: next)
+    }
+    /// Draws the sheets that are out of date or have no preview, from the book as it is now.
+    func drawOutdated() {
+        let previews = workspace.sheetIDs.map(workspace.preview(of:)), shown = canvas.document.sheets
+        guard !editor.coordinator.isClosing, previews.count == shown.count else { return }
+        let dirty = Set(previews.indices.filter { !previews[$0].url.isEmpty && (previews[$0].isDirty || !shown[$0].isReadable) })
+        if !dirty.isEmpty { beginPreviewPass(previews.map(\.url), first: min(editor.requested, previews.count - 1), refreshing: dirty) }
+    }
 
     /// The window tells of whatever is waited for here: what the editor does and which sheet is asked for, the edit bar, and what the canvas shows.
     func windowChanged() {
@@ -70,6 +125,7 @@ final class PreviewPipeline {
 
     /// The window goes. Whatever runs ends soon, and nothing waits for it.
     func end() {
+        due?.cancel()
         previewTask?.cancel()
         details.end()
         closeLayoutPreviewRenderer()
@@ -79,22 +135,22 @@ final class PreviewPipeline {
 
     /// Where the canvas reads a sheet's preview. Named after the spread, so a reorder keeps each file with its spread.
     func previewFile(_ index: Int) -> URL {
-        if let ids = sidebar.state?.ids, ids.indices.contains(index) {
-            let name = SHA256.hash(data: Data(ids[index].utf8)).map { String(format: "%02x", $0) }.joined()
-            return book.directory.appendingPathComponent("spread-\(name).png")
+        if let sheet = workspace.sheet(at: index) {
+            let name = SHA256.hash(data: Data(sheet.utf8)).map { String(format: "%02x", $0) }.joined()
+            return directory.appendingPathComponent("spread-\(name).png")
         }
-        return book.directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
+        return directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
     }
 
     /// Decodes a replacement preview for the sidebar and canvas before it is installed, so neither shows a
     /// placeholder for a frame. Off-screen sidebar rows skip eager decoding and decode lazily when scrolled into view.
     private func prepareReplacement(_ item: SheetItem, at index: Int) async {
-        if sidebar.sheets.isNear(index) {
+        if host.isNearInSidebar(index) {
             await SidebarThumbnailStore.shared.prepare(item)
         }
         let document = canvas.document
         guard document.sheetFrames.indices.contains(index), document.sheetFrames[index].intersects(document.visibleRect) else { return }
-        let pixels = document.sheetFrames[index].width * book.bookWindow.backingScaleFactor * canvas.magnification
+        let pixels = document.sheetFrames[index].width * bookWindow.backingScaleFactor * canvas.magnification
         await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
     }
 
@@ -118,15 +174,16 @@ final class PreviewPipeline {
         try checkOpen()
         guard writes.isLatest(token) else { return }
         put(item, at: index)
-        note(live.pictures, of: index)
-        if live.pictures != .drawing { sidebar.previewReady(index) } else { sidebar.sync() }
+        workspace.setLacksPictures(live.pictures != .drawn, at: index)
+        if live.pictures != .drawing { workspace.setDirty(false, at: index) }
+        host.previewsChanged()
         canvas.document.displayIfNeeded()
         details.update()
     }
 
     private func checkOpen() throws {
         try Task.checkCancellation()
-        if coordinator.isClosing { throw CancellationError() }
+        if editor.coordinator.isClosing { throw CancellationError() }
     }
 
     /// Cache-link descriptor for a preview whose pictures are all drawn, so `previewWriter` links the exact file it
@@ -150,7 +207,7 @@ final class PreviewPipeline {
     }
 
     /// The book that a preview is of; nil when nobody has it.
-    private func book(of previewURL: String) -> PageBook? { RenderURL.revision(previewURL).flatMap(book.editing.pages.server.book) }
+    private func book(of previewURL: String) -> PageBook? { RenderURL.revision(previewURL).flatMap(editing.pages.server.book) }
 
     // MARK: - Preview passes
 
@@ -164,11 +221,11 @@ final class PreviewPipeline {
         let previous = previewTask
         previous?.cancel()
         previewPass = nil
-        previewTask = Task { @MainActor [weak self, weak book] in
+        previewTask = Task { @MainActor [weak self, weak host] in
             await previous?.value
-            guard let self, let book else { return }
+            guard let self, let host else { return }
             // The pass asks the window for something after every sheet.
-            defer { withExtendedLifetime(book) {} }
+            defer { withExtendedLifetime(host) {} }
             defer { if token == self.previewGeneration { self.previewTask = nil } }
             guard !Task.isCancelled else { return }
             do {
@@ -176,10 +233,10 @@ final class PreviewPipeline {
             } catch is CancellationError {
             } catch where self.changedBeforeShown && !Task.isCancelled {
                 // The book was loaded again meanwhile, and may draw now.
-                self.beginPreviewPass(self.previewURLs, first: book.requested)
+                self.beginPreviewPass(self.workspace.previewURLs, first: self.editor.requested)
             } catch {
                 let label = refreshing == nil ? "Previews failed" : "Preview refresh failed"
-                book.report("\(label): \(error.localizedDescription)")
+                host.report("\(label): \(error.localizedDescription)")
             }
         }
     }
@@ -193,8 +250,8 @@ final class PreviewPipeline {
     /// first (`drawPictures`). Only one with all its pictures is kept for the next launch.
     private func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         // A sidebar edit that finishes while the window is closing must not start another preview pass.
-        guard !coordinator.isClosing else { throw CancellationError() }
-        guard urls.indices.contains(first), case let source = book.editing.pages else {
+        guard !editor.coordinator.isClosing else { throw CancellationError() }
+        guard urls.indices.contains(first), case let source = editing.pages else {
             throw EditorError("The book has no previews.")
         }
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil, changes: changes)
@@ -209,7 +266,7 @@ final class PreviewPipeline {
             try Task.checkCancellation()
             // Nothing is drawn yet: from the start, with the book as it is now.
             if changedBeforeShown {
-                beginPreviewPass(previewURLs, first: book.requested)
+                beginPreviewPass(workspace.previewURLs, first: editor.requested)
                 throw CancellationError()
             }
             pass.completed = await loadCached(urls, first: first, identity: pass.identity)
@@ -222,7 +279,7 @@ final class PreviewPipeline {
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine = book.engine, bookWindow = book.bookWindow] in
+        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine, bookWindow] in
             try await engine.makePreviewRenderer(window: bookWindow, source: source)
         }
         let renderer = try await newRenderer()
@@ -263,19 +320,18 @@ final class PreviewPipeline {
         if preview.pictures == .drawing { pass.incomplete.insert(first) }
         let changed = changedBeforeShown
         changedBeforeShown = false
-        if !changed {
-            previewURLs = urls
-            book.currentRevision = RenderURL.revision(urls[first])
-        }
-        book.showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
-        note(preview.pictures, of: first)
+        if !changed { show(addresses: urls, first) }
+        host.showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
+        workspace.setLacksPictures(preview.pictures != .drawn, at: first)
         LaunchClock.note("first preview")
         fputs("First preview: sheet \(first + 1) in \(pass.milliseconds) ms (\(preview.times))\n", stderr)
-        book.select(first)
+        editor.select(first)
         pass.completed.insert(first)
-        if pass.incomplete.contains(first) { sidebar.previewOwed(first) } else if !changed { sidebar.previewReady(first) }
+        // Without the pictures that its template draws it is owed another one, by a pass that replaces this one too.
+        if pass.incomplete.contains(first) { workspace.setDirty(true, at: first) } else if !changed { workspace.setDirty(false, at: first) }
+        host.previewsChanged()
         // The other sheets are drawn as the book is now, by a pass that replaces this one, as is this one if it looks different.
-        if changed { book.drawOutdatedPreviews() }
+        if changed { drawOutdated() }
     }
 
     /// Draws sheets on `page`, or on one of its own, which is closed at the end.
@@ -291,11 +347,11 @@ final class PreviewPipeline {
     private func drawSheets(_ pass: PreviewPass, _ renderer: PreviewRenderer) async throws {
         while pass.completed.count < pass.urls.count {
             // Yield to the editor during a handoff and to the layout picker's tiles, and re-read the viewport after every capture.
-            while book.pending != nil || layoutPreviewBusy { try await changes.next() }
+            while editor.pending != nil || layoutPreviewBusy { try await changes.next() }
             try Task.checkCancellation()
             let document = canvas.document
             let lacking = Set(document.sheets.indices.filter { !document.sheets[$0].isReadable })
-            guard let index = nextPreviewIndex(excluding: pass.completed, selected: book.requested,
+            guard let index = nextPreviewIndex(excluding: pass.completed, selected: editor.requested,
                                                frames: document.sheetFrames, visible: document.visibleRect, lacking: lacking) else { break }
             pass.current.insert(index)
             defer { pass.current.remove(index) }
@@ -308,7 +364,7 @@ final class PreviewPipeline {
                 guard isCurrent(index, pass), needsPreview(index, pass) else { continue }
                 if preview.pictures == .drawing {
                     pass.incomplete.insert(index)
-                    sidebar.previewOwed(index)
+                    workspace.setDirty(true, at: index)
                     // The preview it has shows its pictures as they were: better than none until the next is done.
                     if document.sheets[index].isReadable { continue }
                 }
@@ -321,12 +377,12 @@ final class PreviewPipeline {
 
     /// A sheet may have left the editor meanwhile, and its picture is its preview then.
     private func needsPreview(_ index: Int, _ pass: PreviewPass) -> Bool {
-        pass.isRefresh || !canvas.document.sheets[index].isReadable || sidebar.isPreviewOwed(index)
+        pass.isRefresh || !canvas.document.sheets[index].isReadable || workspace.isDirty(at: index)
     }
 
     /// Whether the window still shows the sheet as `pass` draws it. Spreads can come and go while a sheet is drawn, before another pass replaces this one.
     private func isCurrent(_ index: Int, _ pass: PreviewPass) -> Bool {
-        pass.urls.indices.contains(index) && previewURLs.indices.contains(index) && canvas.document.sheets.indices.contains(index) && previewURLs[index] == pass.urls[index]
+        pass.urls.indices.contains(index) && canvas.document.sheets.indices.contains(index) && workspace.previewURL(at: index) == pass.urls[index]
     }
 
     /// The sheets that were still drawing their pictures, once these are done. They begin when every visible sheet has a
@@ -335,10 +391,10 @@ final class PreviewPipeline {
         var renderer: PreviewRenderer?
         do {
             while true {
-                while book.pending != nil || pass.lacksVisible(canvas.document) { try await changes.next() }
+                while editor.pending != nil || pass.lacksVisible(canvas.document) { try await changes.next() }
                 try Task.checkCancellation()
                 let document = canvas.document
-                guard let index = nextPreviewIndex(excluding: Set(0..<max(pass.urls.count, document.sheets.count)).subtracting(pass.incomplete), selected: book.requested,
+                guard let index = nextPreviewIndex(excluding: Set(0..<max(pass.urls.count, document.sheets.count)).subtracting(pass.incomplete), selected: editor.requested,
                                                    frames: document.sheetFrames, visible: document.visibleRect) else {
                     // One that is being drawn may have to give way, and is taken up again then.
                     if pass.isDrawn, pass.picturing == 0 {
@@ -395,11 +451,11 @@ final class PreviewPipeline {
     /// those of the other sheets, or a new one if it has an older book or has none left to draw.
     func drawOwedPictures(_ index: Int) {
         // The sheets an edit changed are drawn once the window has the book with it (`show`).
-        guard book.changesToShow.isEmpty else { return }
+        guard !hasChangesToDraw else { return }
         if let pass = previewPass, isCurrent(index, pass) {
             // A pass that has yet to come to the sheet finds out by itself, unless it has a preview by then.
             pass.incomplete.insert(index)
-        } else { book.drawOutdatedPreviews() }
+        } else { drawOutdated() }
     }
 
     /// `owesPictures`: the template still draws some, and a page that waits for them may have taken the sheet out of `incomplete` already.
@@ -416,33 +472,35 @@ final class PreviewPipeline {
         try Task.checkCancellation()
         guard isCurrent(index, pass), isInstallable(token) else { return }
         put(item, at: index)
-        note(preview.pictures, of: index)
-        if owesPictures || pass.incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
+        workspace.setLacksPictures(preview.pictures != .drawn, at: index)
+        workspace.setDirty(owesPictures || pass.incomplete.contains(index), at: index)
+        host.previewsChanged()
         // A format changed outside the app resizes the sheet under the live editor.
-        if index == book.active { book.placeBrowser() }
+        if index == editor.active { editor.placeBrowser() }
         details.update()
     }
 
     /// Whether nothing has replaced the file since. A capture that did says itself what the sheet is owed.
     private func isInstallable(_ token: PreviewWrites.Token) -> Bool {
         if writes.isLatest(token) { return true }
-        if writes.isCaptured(token.file) { sidebar.sync() }
+        if writes.isCaptured(token.file) { host.previewsChanged() }
         return false
     }
 
     /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the
     /// same in it. So the next launch shows them all, whichever edit came last.
     private func keepPreviews(_ pass: PreviewPass, _ identity: Task<PreviewCache.Identity?, Never>) {
-        guard book.changesToShow.isEmpty, let ids = sidebar.state?.ids, previewURLs == pass.urls, ids.count == canvas.document.sheets.count, ids.count == pass.urls.count else { return }
+        let states = workspace.sheetIDs.map(workspace.preview(of:)), shown = canvas.document.sheets
+        guard !hasChangesToDraw, states.map(\.url) == pass.urls, states.count == shown.count else { return }
         let cache = previewCache
-        let held = cache.hold(ids.indices.filter { canvas.document.sheets[$0].isReadable && !sidebar.dirtyIDs.contains(ids[$0]) && !lackingPreviews.contains(ids[$0]) }
+        let held = cache.hold(states.indices.filter { shown[$0].isReadable && !states[$0].isDirty && !states[$0].lacksPictures }
             .map { ($0, RenderURL.spread(pass.urls[$0]), previewFile($0)) })
         Task.detached(priority: .utility) { cache.keep(held, identity: await identity.value) }
     }
 
-    private func note(_ pictures: SheetPreview.Pictures, of index: Int) {
-        guard let ids = sidebar.state?.ids, ids.indices.contains(index) else { return }
-        if pictures == .drawn { lackingPreviews.remove(ids[index]) } else { lackingPreviews.insert(ids[index]) }
+    /// The sheets are those of a drawing of the book, which has them at these addresses.
+    private func show(addresses urls: [String], _ first: Int) {
+        workspace.show(previews: Dictionary(zip(workspace.sheetIDs, urls), uniquingKeysWith: { first, _ in first }), of: RenderURL.revision(urls[first]))
     }
 
     private func failed(_ index: Int, _ error: Error, _ pass: PreviewPass) throws {
@@ -457,7 +515,7 @@ final class PreviewPipeline {
         guard let identity else { return [] }
         let cache = previewCache
         let destinations = urls.indices.map { previewFile($0) }
-        let formatRatio: CGFloat? = book.shownSheets.flatMap { sheets in
+        let formatRatio: CGFloat? = workspace.shownSheets.flatMap { sheets in
             guard let width = sheets.info.sheetWidthMM, let height = sheets.info.sheetHeightMM, width > 0 else { return nil }
             return CGFloat(height / width)
         }
@@ -481,17 +539,16 @@ final class PreviewPipeline {
             let current = valid.intersection(found.keys), outdated = Set(found.keys).subtracting(current)
             return (found, current, outdated)
         }.value
-        guard !Task.isCancelled, !coordinator.isClosing else { return [] }
+        guard !Task.isCancelled, !editor.coordinator.isClosing else { return [] }
         LaunchClock.note("cached previews")
         fputs("Preview cache: \(current.count) of \(urls.count) sheets cached, \(outdated.count) as they were before\n", stderr)
         guard !cached.isEmpty else { return [] }
         let reference = cached[first] ?? cached.keys.sorted().compactMap { cached[$0] }.first
         let size = reference?.pixelSize ?? CGSize(width: PreviewCache.width, height: 1600)
-        previewURLs = urls
-        book.currentRevision = RenderURL.revision(urls[first])
-        book.showItems(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
-        if let ids = sidebar.state?.ids { sidebar.markDirty(Set(outdated.filter(ids.indices.contains).map { ids[$0] })) }
-        book.select(first)
+        show(addresses: urls, first)
+        host.showItems(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
+        workspace.markDirty(Set(outdated.compactMap(workspace.sheet(at:))))
+        editor.select(first)
         return current
     }
 
@@ -518,15 +575,15 @@ final class PreviewPipeline {
         layoutRenderTask?.cancel()
         // The batch this one replaces holds the previews up no more: this one may itself wait for them.
         layoutPreviewBusy = false
-        layoutRenderTask = Task { @MainActor [weak self, weak book] in
-            guard let self, let book else { return }
+        layoutRenderTask = Task { @MainActor [weak self, weak host] in
+            guard let self, let host else { return }
             defer {
                 if token == self.layoutRenderGeneration {
                     self.layoutRenderTask = nil
                     self.layoutPreviewBusy = false
                     self.renderingLayoutKey = nil
                 }
-                withExtendedLifetime(book) {}
+                withExtendedLifetime(host) {}
             }
             do {
                 let cache = LayoutPreviewCache.shared
@@ -544,7 +601,7 @@ final class PreviewPipeline {
                     try await self.drawLayoutPreviews(state, waitForPictures: true)
                 }
             } catch {
-                if !(error is CancellationError) && !Task.isCancelled && !self.coordinator.isClosing {
+                if !(error is CancellationError) && !Task.isCancelled && !self.editor.coordinator.isClosing {
                     fputs("Layout previews failed: \(error.localizedDescription)\n", stderr)
                 }
             }
@@ -557,7 +614,7 @@ final class PreviewPipeline {
         try Task.checkCancellation()
         tileClock?.mark("pictured")
         let images = LayoutPreviewCache.shared.storeImages(batch.images, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
-        book.inspector.layoutPicker.applyImages(images, for: state.previewKey)
+        host.show(tiles: images, for: state.previewKey)
         tileClock?.finish(cached: false, page: batch.times)
     }
 
@@ -568,8 +625,8 @@ final class PreviewPipeline {
         let settle: TimeInterval = !afterPreviews && layoutPreviewRenderer == nil ? 0.15 : 0.5
         while true {
             try checkOpen()
-            guard book.requested == sheet else { throw CancellationError() }
-            guard book.pending == nil, !(afterPreviews && previewTask != nil), book.active == sheet, book.editBarState.kind == .none else {
+            guard editor.requested == sheet else { throw CancellationError() }
+            guard editor.pending == nil, !(afterPreviews && previewTask != nil), editor.active == sheet, editor.editBarState.kind == .none else {
                 quietSince = nil
                 try await changes.next()
                 continue
@@ -585,20 +642,20 @@ final class PreviewPipeline {
     /// A shutdown between creation and use closes the fresh renderer instead of leaking it.
     private func renderLayoutBatch(_ url: String, waitForPictures: Bool) async throws -> PreviewBatchResult {
         try Task.checkCancellation()
-        guard !coordinator.isClosing else { throw CancellationError() }
+        guard !editor.coordinator.isClosing else { throw CancellationError() }
         if let renderer = layoutPreviewRenderer {
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
         }
-        let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
-        if Task.isCancelled || coordinator.isClosing {
+        let renderer = try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages)
+        if Task.isCancelled || editor.coordinator.isClosing {
             await renderer.close()
             throw CancellationError()
         }
         layoutPreviewRenderer = renderer
         // Picturing them takes the graphics process a tenth of a second, which the sheet that is being opened would wait for.
-        renderer.beforePictured = { [weak book, changes] in
+        renderer.beforePictured = { [weak editor, changes] in
             let end = ProcessInfo.processInfo.systemUptime + 0.4
-            while let book, book.pending != nil || book.active != book.requested, case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
+            while let editor, editor.pending != nil || editor.active != editor.requested, case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
                 do { try await changes.next(within: left) } catch { return }
             }
         }

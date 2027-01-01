@@ -22,14 +22,14 @@ final class LatePicturesAppTests: AppTestCase {
         let late = try sheet("late", book)
         try await wait(for: "a page that waits for the picture", within: 60) { book.previews.previewPass?.picturing == 1 }
         XCTAssertNotNil(book.previewTask, "The pass goes on")
-        XCTAssertTrue(book.sidebar.isPreviewOwed(late), "The sidebar says that more is to come")
+        XCTAssertTrue(book.workspace.isDirty(at: late), "The sidebar says that more is to come")
         XCTAssertFalse(shows(late, book), "The picture has not arrived")
         try await wait(for: "the previews of the others among those for the next launch") { try await self.kept(book) == ["first", "last"] }
 
         try await gate.open(book)
         try await wait(for: "the picture in the preview", within: 60) { self.shows(late, book) }
         try await finished(book)
-        XCTAssertFalse(book.sidebar.isPreviewOwed(late))
+        XCTAssertFalse(book.workspace.isDirty(at: late))
         try await wait(for: "every preview kept") { try await self.kept(book).count == 3 }
 
         // Its next window shows the picture, although it does not come again.
@@ -37,7 +37,7 @@ final class LatePicturesAppTests: AppTestCase {
         let next = try await open(folder)
         try await finished(next.book)
         XCTAssertTrue(shows(late, next.book))
-        XCTAssertFalse(next.book.sidebar.isPreviewOwed(late))
+        XCTAssertFalse(next.book.workspace.isDirty(at: late))
     }
 
     func testAPictureThatCannotBeDrawnIsNotKept() async throws {
@@ -73,7 +73,7 @@ final class LatePicturesAppTests: AppTestCase {
         try await select(last, book)
         try await wait(for: "the sheet as it was left") { book.canvas.document.sheets[late].id != before }
         XCTAssertFalse(shows(late, book))
-        XCTAssertTrue(book.sidebar.isPreviewOwed(late))
+        XCTAssertTrue(book.workspace.isDirty(at: late))
         try await Task.sleep(for: .milliseconds(500))
         let kept = try await kept(book)
         XCTAssertFalse(kept.contains("late"), "A picture of the live sheet that lacks one is not kept")
@@ -81,7 +81,7 @@ final class LatePicturesAppTests: AppTestCase {
         try await gate.open(book)
         try await wait(for: "the picture in the preview of the sheet that was left", within: 60) { self.shows(late, book) }
         try await finished(book)
-        XCTAssertFalse(book.sidebar.isPreviewOwed(late))
+        XCTAssertFalse(book.workspace.isDirty(at: late))
     }
 
     func testThePictureOfAVisibleSheetDoesNotWaitForThoseOutOfView() async throws {
@@ -108,7 +108,7 @@ private struct Gate {
 
     /// `isBroken`: the pages get something that is no picture.
     func open(_ book: BookWindowController, isBroken: Bool = false) async throws {
-        let url = try XCTUnwrap(book.previews.previewURLs.first), revision = try XCTUnwrap(RenderURL.revision(url))
+        let url = try XCTUnwrap(book.workspace.previewURLs.first), revision = try XCTUnwrap(RenderURL.revision(url))
         let upload = BookPageServer.Upload(type: isBroken ? "image/broken" : "image/png", body: try isBroken ? Data("x".utf8) : TestPicture.data(Self.color, width: 1600, height: 1600, as: .png))
         let answer = await book.editing.pages.server.answer(BookPageServer.origin + "/render/\(revision)/picture/\(name)", upload: upload)
         XCTAssertEqual(answer?.status, 204)
@@ -153,7 +153,7 @@ private extension LatePicturesAppTests {
         return folder
     }
 
-    func sheet(_ id: String, _ book: BookWindowController) throws -> Int { try XCTUnwrap(book.sidebar.state?.ids.firstIndex(of: id)) }
+    func sheet(_ id: String, _ book: BookWindowController) throws -> Int { try XCTUnwrap(book.workspace.sheets?.ids.firstIndex(of: id)) }
     func select(_ index: Int, _ book: BookWindowController, line: UInt = #line) async throws {
         book.select(index)
         try await wait(for: "sheet \(index) in the editor", within: 60, line: line) { book.active == index && book.pending == nil && book.browser?.alphaValue == 1 }
@@ -166,7 +166,7 @@ private extension LatePicturesAppTests {
         form.onChangeParameter?(field.target, .text(.init(shade)), form.basis)
         try await wait(for: "the edit in the book") {
             let isSaved = await !book.editing.session.current.hasUnsavedEdits
-            return isSaved && book.editing.undoLabel != nil && book.changesToShow.isEmpty
+            return isSaved && book.editing.undoLabel != nil && !book.previews.hasChangesToDraw
         }
     }
 
@@ -186,7 +186,7 @@ private extension LatePicturesAppTests {
     }
     /// The sheets whose previews are there for the next launch, as they are in the book now.
     func kept(_ book: BookWindowController) async throws -> [String] {
-        let cache = PreviewCache(engine: book.engine.name), urls = book.previews.previewURLs
+        let cache = PreviewCache(engine: book.engine.name), urls = book.workspace.previewURLs
         guard let revision = urls.first.flatMap(RenderURL.revision), let drawn = book.editing.pages.server.book(revision) else { return [] }
         let identity = await Task.detached { cache.identity(of: drawn) }.value
         return urls.indices.compactMap { index in RenderURL.spread(urls[index]).flatMap { cache.isValid(cache.url(index: index, spread: $0, identity: identity)) ? $0 : nil } }

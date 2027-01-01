@@ -154,7 +154,7 @@ final class CommandRulesAppTests: AppTestCase {
         XCTAssertEqual(book.workspace.sheets(for: .newSpread), ["details"])
 
         let opened = try XCTUnwrap(book.sidebar.list.contextMenu(forRow: try place("coast")))
-        book.editing.begin { await book.editing.edit([.moveSpread("details", after: "title")], label: "Moved elsewhere", basedOn: book.shownSheets?.revision, ifStale: .apply) }
+        book.editing.begin { await book.editing.edit([.moveSpread("details", after: "title")], label: "Moved elsewhere", basedOn: book.workspace.shownSheets?.revision, ifStale: .apply) }
         try await wait(for: "the other order") { self.ids(book) != before }
         let after = ids(book)
         XCTAssertEqual(book.workspace.sheets(for: .delete), after.filter(["coast", "details"].contains), "In the order of the book now")
@@ -270,7 +270,7 @@ final class CommandRulesAppTests: AppTestCase {
             press("undo", book)
             try await wait(for: "Undo of " + how) { try !document.hasUnsavedEdits && page() == before }
             XCTAssertFalse(document.editing.canUndo, how + " is one step of Undo")
-            try await wait(for: "the page after " + how) { book.editorShowsSheet && book.pending == nil && book.changesToShow.isEmpty }
+            try await wait(for: "the page after " + how) { book.editorShowsSheet && book.pending == nil && !book.previews.hasChangesToDraw }
             return after
         }
         try await select("details", book)
@@ -328,7 +328,7 @@ private extension CommandRulesAppTests {
         XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item), line: line)
     }
 
-    func ids(_ book: BookWindowController) -> [String] { book.sidebar.state?.ids ?? [] }
+    func ids(_ book: BookWindowController) -> [String] { book.workspace.sheets?.ids ?? [] }
     func sheetsShown(_ book: BookWindowController) async throws {
         try await wait(for: "the sheets on the canvas") { !book.canvas.document.sheetFrames.isEmpty && book.canvas.document.sheetFrames.count == self.ids(book).count }
     }

@@ -307,7 +307,7 @@ public final class FollowerBooks: AsyncSequence, AsyncIteratorProtocol, Sendable
         for step in update.steps ?? [] where !needsReload {
             needsReload = await FollowerBook.needsReload(step.paths, from: step.before, to: step.after, rules)
         }
-        return FollowerBook(update.snapshot, update.history, number: update.number, needsReload: needsReload)
+        return FollowerBook(update.snapshot, update.history, number: update.number, needsReload: needsReload, passed: update.steps?.dropLast().map(\.after))
     }
     public func makeAsyncIterator() -> FollowerBooks { self }
 }
