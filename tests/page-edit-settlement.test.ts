@@ -8,7 +8,7 @@ import { createEditQueue } from '../mac/web/sheet/edits';
 import { createHostEdits } from '../mac/web/sheet/hostEdits';
 import { createSheetLifecycle } from '../mac/web/sheet/lifecycle';
 import type { LifecycleView } from '../mac/web/sheet/lifecycle';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
 import { createPageChannel, encodePageMessage, isOutcomeUnknown, PageChannelError, pageProtocolVersion, splitPageMessage } from '../src/page-channel';
 import { appAsks, pageEvents } from '../src/page-protocol';
 

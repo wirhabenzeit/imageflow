@@ -2,15 +2,16 @@ import Foundation
 @testable import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
+import ImageFlowPageChannel
 import XCTest
 
 /// What is said of an export, from the findings of its pages.
 final class ExportReportTests: XCTestCase {
     private static let notRunning = "Lightroom Classic is not running."
     /// Findings as a page says them, each with a message.
-    private static func list(_ issues: [String: Any]...) -> [PrintPlan.Finding] { list(issues) }
-    private static func list(_ issues: [[String: Any]]) -> [PrintPlan.Finding] {
-        try! JSONDecoder().decode([PrintPlan.Finding].self, from: JSONSerialization.data(withJSONObject: issues.map { ["message": "m"].merging($0) { $1 } }))
+    private static func list(_ issues: [String: Any]...) -> [RenderFinding] { list(issues) }
+    private static func list(_ issues: [[String: Any]]) -> [RenderFinding] {
+        try! JSONDecoder().decode([RenderFinding].self, from: JSONSerialization.data(withJSONObject: issues.map { ["message": "m"].merging($0) { $1 } }))
     }
     private static func finished(_ errors: [[String: Any]], _ warnings: [[String: Any]] = []) -> PrintedBook.Finished { .init(warnings: list(warnings), errors: list(errors)) }
     private static func missing(_ more: [String: Any]) -> [String: Any] { ["code": "source-unavailable", "problem": notRunning].merging(more) { $1 } }
@@ -60,7 +61,7 @@ final class ExportReportTests: XCTestCase {
     func testAFindingKeepsAllThatThePageSays() throws {
         let given = Data(#"{"message":"M","code":"source-unavailable","spread":"a","where":"Page 1","cover":true,"box":"b","element":"e","source":"p","parameter":"q","page":"left","details":{"count":2,"size":"x"},"suggestion":"s","sourceKind":"photo","state":"offline","problem":"P","away":"catalog"}"#.utf8)
         func canonical(_ record: Record) throws -> [UInt8] { try CanonicalJSON.bytes(.record(record)) }
-        XCTAssertEqual(try canonical(Issue(JSONDecoder().decode(PrintPlan.Finding.self, from: given)).fields), try canonical(XCTUnwrap(Value(parsing: given).record)))
+        XCTAssertEqual(try canonical(Issue(JSONDecoder().decode(RenderFinding.self, from: given)).fields), try canonical(XCTUnwrap(Value(parsing: given).record)))
     }
 
     // MARK: The notice after

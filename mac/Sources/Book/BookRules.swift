@@ -23,7 +23,7 @@ public protocol BookRules: Sendable {
     func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange
 
     /// Takes back (`.undo`) or repeats (`.redo`) a step on a book that has moved on since. The store does both itself, byte
-    /// for byte, except in two cases, in which `ProjectSession.undo` in desktop/ says what must survive:
+    /// for byte, except in two cases, in which something of the later book must survive:
     /// - a change that is not undoable touched the step's files since (a linked photo located again, say);
     /// - Undo would take a photo or file out of the book's list, as after an import of files. It stays listed: its copy stays in
     ///   the book folder, and nothing else would ever show or remove it. Not so after a step with `takesSourcesBack`.

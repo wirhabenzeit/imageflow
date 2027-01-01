@@ -77,8 +77,7 @@ enum PictureState: Equatable, Sendable {
     }
 }
 
-/// Brings the facts and previews of pictures up to date with what their library reports: the rules of
-/// desktop/provided-photos.ts, with the digest rule above. It holds no state: the facts are the session's, the
+/// Brings the facts and previews of pictures up to date with what their library reports, with the digest rule above. It holds no state: the facts are the session's, the
 /// previews the store's.
 struct PictureFetch: Sendable {
     /// Compressing takes some 20 ms of a core; several at once keep up with any library.

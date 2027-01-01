@@ -97,7 +97,7 @@ private final class CEFHiddenPages: HiddenPageHost {
                   load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? {
         guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
               let rule = HiddenPageRule(url: url, network: network, sites: sites, storesPictures: true), IFStartCEF() == nil else { return nil }
-        // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
+        // A book's render asks once for each picture, as the check's and an export's do.
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
         guard make(id, page, url: url, viewport: viewport, scale: scale, load: load, answer: answer) else { return nil }
         return View(host: self, id: id, page: page, viewport: viewport)

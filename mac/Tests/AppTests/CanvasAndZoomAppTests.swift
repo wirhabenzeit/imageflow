@@ -564,19 +564,20 @@ final class ZoomAppTests: CanvasTestCase {
 
     /// As a map is without the network: the preview may be from a time when it could be drawn, and stays.
     func testASheetWhosePicturesFailIsNotLaidOverItsPreview() async throws {
-        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
-        try (String(contentsOf: template, encoding: .utf8) + """
-
-            if (typeof window !== 'undefined') {
-              Object.defineProperty(window, 'imageflowSheetPictures', { get: () => ({ drawing: () => false, settle: async () => 1 }), set() {} });
-            }
-
-            """).write(to: template, atomically: true, encoding: .utf8)
-        let book = try await settledBook(folder)
+        let folder = try starterBook { project in
+            var spreads = project["spreads"] as? [[String: Any]] ?? []
+            spreads[2] = ["id": "where", "definition": "map", "params": [String: Any](), "boxes": [String: Any]()]
+            project["spreads"] = spreads
+        }
+        let map = folder.appendingPathComponent("template/map.tsx"), code = try String(contentsOf: map, encoding: .utf8)
+        let broken = code.replacingOccurrences(of: "draw={(target) => drawMap(", with: "draw={(target) => target.signal && Promise.reject(new Error('no map')) || drawMap(")
+        XCTAssertNotEqual(broken, code)
+        try broken.write(to: map, atomically: true, encoding: .utf8)
+        let book = try await settledBook(folder), url = try book.workspace.previewURLs[XCTUnwrap(book.ids.firstIndex(of: "where"))]
         let renderer = book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
-        let preview = try await renderer.sheet(url: book.workspace.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
+        let preview = try await renderer.sheet(url: url, pixelWidth: 1200, waitForPictures: true)
         XCTAssertEqual(preview.pictures, .failed)
-        let detail = try await renderer.detail(url: book.workspace.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
+        let detail = try await renderer.detail(url: url, part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)
         XCTAssertNil(detail)
         await renderer.close()
     }

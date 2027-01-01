@@ -67,7 +67,7 @@ public enum SyncScheduleError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Decides when the app's books sync (desktop/sync-auto.ts, desktop/sync-service.ts), carries out what the user asks for, and says how all of it stands. The app has one, for as long
+/// Decides when the app's books sync, carries out what the user asks for, and says how all of it stands. The app has one, for as long
 /// as it runs. It draws nothing, answers nothing in the user's place, and knows neither AppKit nor CloudKit nor the network. docs/development/native/sync.md has the times and what the app has to do.
 ///
 /// - Opening and closing: `willOpen`, then `opened` or `failedToOpen`; `willClose`, then `closed` or `closeWasCancelled`. In this order, and awaited.

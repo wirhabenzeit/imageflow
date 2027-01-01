@@ -1,9 +1,15 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { isRenderOrigin, renderOrigin, renderTarget } from './desktop';
-import type { SheetMetadata } from './desktop';
-import type { CropPreview, EmptiedBox, InlineEditing } from './BookFrame';
-import type { RenderProject } from './project';
+import type { SheetMetadata } from './book-geometry';
+import { isRenderOrigin, renderOrigin, renderTarget } from './origins';
+import type { PageSide, RenderProject } from './project';
 import { canReuseRender } from './revision-reuse';
+
+/** The occurrence that an inline editor is drawn over, whose artwork the sheet hides while it edits. `page` names the page of a spread shown as pages (ADR 0009); without it, the spread's own layout. */
+export type InlineEditing = ({ spread: string; element: string } | { spread: string; edits: string; occurrence: number }) & { page?: PageSide };
+/** A photo box emptied by an edit that is saving. */
+export type EmptiedBox = { base: string; spread: string; box: string; page?: PageSide; saved?: boolean };
+/** The unsaved placement of a crop gesture on a photo box with a render callback. */
+export type CropPreview = { spread: string; box: string; page?: PageSide; placement: { centerX: number; centerY: number; zoom: number } };
 
 type FrameState = {
   url: string;
@@ -26,7 +32,7 @@ type FrameState = {
 type SheetState = { frames: Record<string, FrameState>; shownId?: string; targetId?: string };
 
 const sheetUrl = (revision: string, spread: string) =>
-  renderOrigin + '/render/' + revision + '?view=sheet&spread=' + encodeURIComponent(spread);
+  renderOrigin() + '/render/' + revision + '?view=sheet&spread=' + encodeURIComponent(spread);
 
 /**
  * Live single-spread iframe mounted inside a host CSS Grid sheet slot.
@@ -59,7 +65,7 @@ export function LiveSheetFrame({
   /** What a revision of the book is drawn with. */
   renderData: (revision: string) => Promise<RenderProject | null>;
 }) {
-  const origin = renderTarget;
+  const origin = renderTarget();
   const frameSeq = useRef(0);
   const nextFrameId = () => 'f' + (++frameSeq.current);
   const [initialId] = useState(() => nextFrameId());

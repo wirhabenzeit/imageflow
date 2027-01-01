@@ -46,11 +46,11 @@ public struct PageContent: Sendable {
     }
 }
 
-/// A book as its pages load it: `RenderProject` and `ProjectSummary` of src/desktop.ts. It never changes; an edit makes another one.
+/// A book as its pages load it: `RenderProject` of src/project.ts and `ProjectSummary` of src/book-summary.ts. It never changes; an edit makes another one.
 public final class PageBook: Sendable {
     /// Part of the address of its pages.
     public let id: String
-    /// What a page draws the book from (`renderData` of desktop/project.ts).
+    /// What a page draws the book from.
     public let data: Data
     /// What the editor knows of it (`projectSummary`); empty of a book for print or a check.
     public let summary: Data
@@ -86,6 +86,9 @@ public final class PageBook: Sendable {
         return BookPageServer.digest(contents + Data(JSONText.compact(.list(sources))))
     }
 
+    /// What a page is told of a photo's fact besides its size and what its provider says: a template may print it. When the file was last changed and the marks of its library (ADR 0014)
+    /// are not among it, so neither changes a preview.
+    private static let taken = ["captured", "location", "camera"]
     /// What the pages of this app do without (ADR 0016).
     private static let without = ["picker-components"]
 
@@ -102,21 +105,20 @@ public final class PageBook: Sendable {
         let origin = origins.render, base = origin + "/render/" + id, network = Value.list(content.network.map(Value.string))
 
         var drawn: [String: PictureSource] = [:], photos: [(String, Value)] = [], thumbs: [(String, Value)] = [], keys: [(String, Value)] = []
-        var dates: [(String, Value)] = [], sizes: [(String, Value)] = [], provided: [(String, Value)] = [], marks: [(String, Value)] = []
+        var taken: [(String, Value)] = [], sizes: [(String, Value)] = [], provided: [(String, Value)] = []
         for (photo, entry) in manifests.photos.fields {
             guard let picture = content.pictures[photo], let fact = picture.report.fact.flatMap({ try? Value(parsing: $0) })?.record else { continue }
             let given = fact["provided"]?.record
-            if let date = Self.date(fact, picture.report.modified) { dates.append((photo, date)) }
+            taken.append((photo, .record(Self.taken.compactMap { key in fact[key].map { (key, $0) } })))
             sizes.append((photo, .record(["width", "height"].compactMap { key in fact[key].map { (key, $0) } })))
             if let given { provided.append((photo, .record(given))) }
-            if let own = picture.marks.flatMap({ try? Value(parsing: $0) }) { marks.append((photo, own)) }
             let original = content.originals?[photo]
             guard picture.report.state != .pending, let source = original?.source ?? picture.preview else { continue }
             drawn[photo] = source
             var fields: [(String, Value)] = [("width", original.map { .number(Double($0.width)) } ?? fact["width"] ?? .null), ("height", original.map { .number(Double($0.height)) } ?? fact["height"] ?? .null)]
             // What the book itself says of it counts, also where that is nothing.
             for key in ["caption", "title", "credit", "altText"] { if let value = entry.record?[key] ?? given?[key] { fields.append((key, value)) } }
-            for key in ["captured", "location", "camera"] { if let value = fact[key] { fields.append((key, value)) } }
+            for key in Self.taken { if let value = fact[key] { fields.append((key, value)) } }
             let place = origin + "/render/photos/" + scope + "/\(content.epoch)-" + source.key
             fields.append(("src", .string((isForPrint ? base : place) + "/photo/" + photo)))
             photos.append((photo, .record(fields)))
@@ -136,23 +138,22 @@ public final class PageBook: Sendable {
             ("photos", shownPhotos), ("texts", texts), ("files", files), ("sources", statuses), ("template", shownTemplate),
         ] + (content.fixture.map { [("fixture", [UInt8]($0))] } ?? []))
         guard !isApart else { (summary, contents) = (Data(), Data()); return }
-        let index = Self.text(.record(told.photos)), shownDates = Self.text(.record(dates)), shownSizes = Self.text(.record(sizes)), shownSheets = Self.text(.list(content.sheets.map(Value.string)))
-        let shownFacts = Self.text(.record(provided)), shownMarks = Self.text(.record(marks))
+        let index = Self.text(.record(told.photos)), shownTaken = Self.text(.record(taken)), shownSizes = Self.text(.record(sizes)), shownSheets = Self.text(.list(content.sheets.map(Value.string)))
+        let shownFacts = Self.text(.record(provided))
         // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the user trusted the book are not the ones to show after.
         let sites = Self.text(.list(content.network.sorted().map(Value.string)))
-        contents = Data(SHA256.hash(data: Data([project, index, shownDates, shownSizes, texts, shownSheets, shownFacts, shownMarks, sites].joined(separator: [0]))))
+        contents = Data(SHA256.hash(data: Data([project, index, shownTaken, shownSizes, texts, shownSheets, shownFacts, sites].joined(separator: [0]))))
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
             ("photoIndex", index), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
-            ("photoDates", shownDates), ("photoSizes", shownSizes), ("texts", texts), ("sources", statuses),
+            ("photoSizes", shownSizes), ("texts", texts), ("sources", statuses),
             // What its pages draw besides the project. Of two books with the same project and the same of this, one is drawn like the other.
             ("looks", Self.text(.string(BookPageServer.digest(Data([shownPhotos, texts, files, shownTemplate, Self.text(network)].joined(separator: [0])))))),
-            ("handle", Self.text(.string(scope))), ("network", Self.text(network)), ("sheets", shownSheets),
+            ("network", Self.text(network)),
             ("history", Self.text(.record([("undo", content.undo), ("redo", content.redo)].compactMap { key, label in label.map { (key, .string($0)) } }))),
             ("followed", Self.text(.record([("revision", .string(book.revision.id)), ("order", .number(Double(content.number)))]))),
         ]
         if !provided.isEmpty { known.append(("photoProvided", shownFacts)) }
-        if !marks.isEmpty { known.append(("photoExtra", shownMarks)) }
         if let hash = content.template.hash { known.append(("templateHash", Self.text(.string(hash)))) }
         summary = Self.object(known)
     }
@@ -183,17 +184,6 @@ public final class PageBook: Sendable {
         return .record(fields)
     }
 
-    /// `photoDate`: when it was taken, else when its file was last changed.
-    private static func date(_ fact: Record, _ modified: Date?) -> Value? {
-        if let captured = fact["captured"]?.record, let time = captured.string("dateTime") { return .record([("captured", .string(time + (captured.string("offset") ?? "")))]) }
-        guard let modified else { return nil }
-        return .record([("captured", .string(iso(modified))), ("capturedEstimated", .bool(true))])
-    }
-    /// As JavaScript's `toISOString`.
-    private static func iso(_ date: Date) -> String {
-        let all = Int64((date.timeIntervalSince1970 * 1000).rounded()), thousandths = ((all % 1000) + 1000) % 1000
-        return Date(timeIntervalSince1970: Double((all - thousandths) / 1000)).formatted(.iso8601).dropLast() + String(format: ".%03dZ", thousandths)
-    }
     /// What the editor keeps the view of this book under.
     public static func viewKey(_ book: BookSnapshot) -> String {
         SHA256.hash(data: Data((book.bookID ?? book.folder.path).utf8)).map { String(format: "%02x", $0) }.joined()

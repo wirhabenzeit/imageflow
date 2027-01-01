@@ -10,16 +10,14 @@ public struct PagePicture: Equatable, Sendable {
     public let preview: PictureSource?
     /// Its file, if it is one and is there.
     public let original: URL?
-    /// The marks its library keeps of it (ADR 0014), as a JSON object; nil without any.
-    public let marks: Data?
 
-    init(report: PictureReport, digest: String?, preview: PictureSource?, original: URL?, marks: Data?) {
-        (self.report, self.digest, self.preview, self.original, self.marks) = (report, digest, preview, original, marks)
+    init(report: PictureReport, digest: String?, preview: PictureSource?, original: URL?) {
+        (self.report, self.digest, self.preview, self.original) = (report, digest, preview, original)
     }
     /// A file that is no photo of the book, but stands for one (`SyntheticPhotos`). Nil when it is not there.
     init?(standIn file: URL, width: Int, height: Int) {
         guard let source = PictureSource(original: file) else { return nil }
-        self.init(report: PictureReport(standInOf: width, height), digest: nil, preview: source, original: file, marks: nil)
+        self.init(report: PictureReport(standInOf: width, height), digest: nil, preview: source, original: file)
     }
 }
 
@@ -69,13 +67,11 @@ extension PictureLibraries {
 extension OpenBookPictures {
     /// Every picture as the pages of the book draw it.
     public func forPages() async -> [String: PagePicture] {
-        let reports = await reports(), originals = await originals(), providers = providers()
+        let reports = await reports(), originals = await originals()
         var all: [String: PagePicture] = [:]
         for (id, report) in reports {
             let fact = report.state == .pending ? nil : report.fact.flatMap { try? PictureJSON(parsing: $0) }.flatMap(PictureFact.init(json:))
-            let marks = providers[id].map { PictureFact.marks(fact?.facts.extra, $0) } ?? [:]
-            all[id] = PagePicture(report: report, digest: fact?.digest, preview: fact.flatMap { PictureRenditions.Source(preview: $0.digest, in: store) }.map(PictureSource.init),
-                                  original: originals[id], marks: marks.isEmpty ? nil : try? PictureJSON.object(marks).data())
+            all[id] = PagePicture(report: report, digest: fact?.digest, preview: fact.flatMap { PictureRenditions.Source(preview: $0.digest, in: store) }.map(PictureSource.init), original: originals[id])
         }
         return all
     }

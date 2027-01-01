@@ -71,10 +71,10 @@ package enum BookPath {
     package static let manifests: Set<String> = [project, photos]
     static let texts = "texts"
     static let resourceFolders = ["template", "photos", "files"]
-    /// The limits of desktop/persistence.ts and desktop/revisions.ts: Electron reads nothing larger.
+    /// In bytes. The Electron app reads nothing larger.
     package static func maximumSize(_ path: String) -> Int { manifests.contains(path) ? 16 << 20 : 5 << 20 }
 
-    /// `ignoredName` in desktop/revisions.ts: what is in a book folder without being part of the book. Besides, `._name`,
+    /// What is in a book folder without being part of the book. Besides, `._name`,
     /// in which macOS keeps the attributes of a file on volumes that have none (exFAT, some network shares).
     package static func ignores(_ name: String) -> Bool {
         name.hasPrefix("._") || name == PullSign.name || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)

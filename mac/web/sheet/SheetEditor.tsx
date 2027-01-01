@@ -11,7 +11,8 @@ import { LiveSheetFrame } from '../../../src/LiveSheetFrame';
 import { pageSelectionSide } from '../../../src/page-selection';
 import { coverInstance } from '../../../src/project';
 import type { PageSide, SpreadState } from '../../../src/project';
-import type { ContextMenuResult, SheetMetadata } from '../../../src/desktop';
+import type { SheetMetadata } from '../../../src/book-geometry';
+import type { ContextMenuResult } from '../../../src/commands';
 import { CropLayer } from './CropLayer';
 import { installEditBar } from './editBar';
 import { createEditQueue } from './edits';
@@ -24,7 +25,7 @@ import type { EditorRequest, LifecycleView } from './lifecycle';
 import { MoveLayer } from './MoveLayer';
 import { PopoverLayer } from './PopoverLayer';
 import { sheetMarks, tellNames, useCanvasInfoReport, useEditingReport, useMarksReport, useSelectionReport } from './report';
-import { sheetMenuItems, sheetMenuState, takeSheetMenu } from './sheetMenu';
+import { sheetCommands, sheetMenuItems, takeSheetMenu } from './sheetMenu';
 import { TemplateEditorLayer } from './TemplateEditorLayer';
 import { TextLayer } from './TextLayer';
 import { installTestHook } from './testHook';
@@ -165,12 +166,11 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
     if (!book || !template || !sheetState || !sheetId) return;
     const spreads = book.project.spreads;
     const at = spreads.findIndex(spread => spread.id === sheetId);
-    const state = sheetMenuState({ spreads, template, sequence: facts.sequence }, sheetState, true, sheetId === coverInstance);
-    state.editing = editors.isOpen;
-    const menu = sheetMenuItems(template, sheetId, sheetState, at, spreads.length, state, side);
+    const can = sheetCommands({ spreads, template, sequence: facts.sequence }, sheetState, { isCover: sheetId === coverInstance, isEditing: editors.isOpen });
+    const menu = sheetMenuItems(template, sheetId, sheetState, at, spreads.length, can, side);
     if (!menu) return;
     const revision = book.id;
-    const choice: ContextMenuResult | null = await host.showContextMenu(menu.items, state);
+    const choice: ContextMenuResult | null = await host.showContextMenu(menu.items, can);
     // A menu stays open as long as the user likes; the book may have changed under it.
     if (revision !== factsRef.current.summary?.id) return;
     takeSheetMenu(host, sheetId, menu.layouts, choice);
@@ -182,8 +182,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
     const { top } = located;
     if (top && top.type !== 'element' && template && sheetState) {
       open(top.spread, located.side);
-      await editors.menu({ spread: top.spread, page: top.page, box: top.id }, top.type === 'photo' ? 'photo' : 'text',
-        sheetMenuState({ spreads: book?.project.spreads ?? [], template, sequence: facts.sequence }, sheetState, true, sheetId === coverInstance));
+      await editors.menu({ spread: top.spread, page: top.page, box: top.id }, top.type === 'photo' ? 'photo' : 'text');
       return;
     }
     await sheetMenu(located.side);

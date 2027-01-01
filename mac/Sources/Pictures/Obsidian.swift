@@ -1,6 +1,6 @@
 import Foundation
 
-/// A folder of notes of Obsidian, which opens them itself (desktop/providers/file-apps/obsidian.ts).
+/// A folder of notes of Obsidian, which opens them itself.
 public enum Obsidian {
     /// Its address for a file in one of its vaults: a folder above has its settings. Only looks for those.
     /// Nil on an iPad, where an app cannot look into the folders above a file.

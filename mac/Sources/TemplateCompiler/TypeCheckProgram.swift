@@ -31,7 +31,7 @@ struct TypeDeclarations: Sendable {
     }
 }
 
-/// What the compiler is given of a template and how its findings are read: the rules of desktop/typecheck-worker.ts. The compiler sees a file system that
+/// What the compiler is given of a template and how its findings are read. The compiler sees a file system that
 /// consists of `files` and `links` and nothing else.
 struct TypeCheckProgram {
     /// Places that exist only in the program. The book's name is in none: the same template has the same report in every book.

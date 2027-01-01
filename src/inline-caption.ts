@@ -1,5 +1,5 @@
 import { captionEdit } from './CaptionField';
-import type { ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
 import type { SourceUsage } from './editing';
 import { editableSpread } from './page-editor';
 import type { Parameters } from './parameters';

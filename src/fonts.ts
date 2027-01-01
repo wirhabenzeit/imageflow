@@ -1,6 +1,6 @@
 // The template's bundled fonts, for `fonts` in templates and the Book check's font coverage. The faces come from the
 // @font-face rules of the template's stylesheet, as the page uses them; what each face can set comes from its font
-// file's character map, read by the app (desktop/fonts.ts), narrowed by the rule's unicode-range when it has one.
+// file's character map, read by the app (mac/Sources/BookPages/FontFile.swift), narrowed by the rule's unicode-range when it has one.
 
 export type FontStyle = 'normal' | 'italic';
 // `family` is one family, a CSS stack ("Field Sans, Field Cyrillic") or a list of families, as the browser falls back

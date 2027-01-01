@@ -7,13 +7,12 @@ public struct FileToCopy: Equatable, Sendable {
     public let isExact: Bool
     public init(original: String, path: String, isExact: Bool = false) { (self.original, self.path, self.isExact) = (original, path, isExact) }
 
-    /// Where a copy of an original goes that the book has linked until now (`managedCopy` of desktop/source-actions.ts): a folder of its own, as the ID in its name is listed already.
+    /// Where a copy of an original goes that the book has linked until now: a folder of its own, as the ID in its name is listed already.
     public static func path(in folder: String, of id: String, named name: String) -> String { folder + "/" + id + "-" + UUID().uuidString.lowercased().prefix(8) + "/" + name }
 }
 
 /// Copies on their way into a book. They are made beside it, whole and flushed, and then only renamed, so a save need not wait for them. Until the book on
-/// disk lists them, a record in the book's state says which they are: the next opening after a crash takes away those that no list names (Imports in
-/// desktop/persistence.ts, whose names these are).
+/// disk lists them, a record in the book's state says which they are: the next opening after a crash takes away those that no list names. The Electron app uses the same names.
 struct BookImport: Sendable {
     /// In the book's folder.
     private let staging: String

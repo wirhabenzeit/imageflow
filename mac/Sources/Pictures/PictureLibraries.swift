@@ -124,7 +124,7 @@ public final class PictureLibraries: Sendable {
         }
     }
 
-    /// The address at which Photos shows the first of these photos (desktop/photos-show.ts); it shows one at a time, which the words say. Throws why it cannot be shown. The identifier on this Mac is looked up
+    /// The address at which Photos shows the first of these photos; it shows one at a time, which the words say. Throws why it cannot be shown. The identifier on this Mac is looked up
     /// where the book has none, or one from before.
     public func showInPhotos(_ photos: [(cloud: String, local: String?)]) async throws -> (url: URL, words: String?) {
         func failure(_ text: String) -> SourceProblem { SourceProblem(text) }
@@ -210,7 +210,7 @@ final class PictureFactJournal: PictureFactStore {
             note(fact, id, in: &state)
         }
     }
-    /// The book has these pictures now. What was known of the others leaves its file (`prune` in desktop/asset-facts.ts), and is back there with the picture.
+    /// The book has these pictures now. What was known of the others leaves its file, and is back there with the picture.
     func keep(only ids: Set<String>) {
         state.withLock { state in
             for (id, fact) in state.facts where !ids.contains(id) {

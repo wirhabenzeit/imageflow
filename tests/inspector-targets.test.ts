@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectorTargets } from '../src/inspector-targets';
-import type { BookGeometry } from '../src/desktop';
+import type { BookGeometry } from '../src/book-geometry';
 const targets: BookGeometry['targets'] = [
   { spread: 'a', edits: ['title'], occurrence: 0, x: 20, y: 10, width: 100, height: 30 },
   { spread: 'a', edits: ['caption'], occurrence: 0, x: 20, y: 80, width: 100, height: 30 },

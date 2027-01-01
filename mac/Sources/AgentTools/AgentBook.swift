@@ -73,7 +73,7 @@ public actor AgentBook {
         if told.count > 8 { told.removeFirst() }
         return revision
     }
-    /// Refuses a change that was chosen against another book: `revisionConflict` of desktop/authoring-service.ts.
+    /// Refuses a change that was chosen against another book.
     func expect(_ expected: String, _ book: BookSnapshot) throws {
         let old = told.last { $0.revision == expected }?.book, book = book.listed, current = revision(of: book)
         guard current != expected else { return }
@@ -243,7 +243,7 @@ public actor AgentBook {
                                + "Make the folder and its ledger.jsonl readable and writable, then retry.")
         }
     }
-    /// The answer to a request that was carried out before the book was opened: `ledgerReplay` of desktop/authoring-service.ts.
+    /// The answer to a request that was carried out before the book was opened.
     private func replay<Request: BookWrite>(_ request: Request, _ save: SavedCheckpoints.Checkpoint) async -> Request.Answer {
         let now = await session.current
         var result = request.replay(save, in: now.snapshot)

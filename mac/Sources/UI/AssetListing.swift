@@ -24,7 +24,7 @@ public struct AssetState: Equatable, Sendable {
     public subscript(_ key: AssetKey) -> AssetItem? { items(key.kind).first { $0.source == key.id } }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the
-    /// book already holds files (Sources.tsx `hasAssets`).
+    /// book already holds files.
     public var offersFiles: Bool { !fileTypes.isEmpty || !files.isEmpty }
 }
 
@@ -119,8 +119,7 @@ struct AssetSearch {
 }
 
 /// The strip's list logic without AppKit: what a tab shows under a search, a filter and the View settings,
-/// in the order its tiles appear. The comparisons follow src/photo-view.ts `orderedPhotos` and
-/// src/source-items.ts `orderedTexts`.
+/// in the order its tiles appear.
 public enum AssetListing {
     public static func photos(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [AssetItem] {
         let search = AssetSearch(search)
@@ -190,8 +189,7 @@ public enum AssetListing {
         }
     }
 
-    /// Photos in strip order split by capture day, in order of first appearance, with the undated last
-    /// (photo-view.ts `photoGroups`).
+    /// Photos in strip order split by capture day, in order of first appearance, with the undated last.
     public static func groupedByDay(_ photos: [AssetItem]) -> [AssetPhotoGroup] {
         var days: [String] = []
         var byDay: [String: [AssetItem]] = [:]
@@ -208,7 +206,7 @@ public enum AssetListing {
     }
 
     /// Photos in strip order split where more than `minutes` passes between neighbours, each group named by
-    /// its day and start time, with the undated last (photo-view.ts `photoGroups` for `group: 'gap'`).
+    /// its day and start time, with the undated last.
     public static func groupedByGap(_ photos: [AssetItem], minutes: Int) -> [AssetPhotoGroup] {
         var starts: [String] = []
         var labels: [String: String] = [:]
@@ -278,7 +276,7 @@ public enum AssetListing {
         wallParser.date(from: day + "T12:00:00").map(dayFormatter.string(from:))
     }
 
-    /// "12 Aug, 14:05" for a tile, as photo-view.ts `captureLabel` reads.
+    /// "12 Aug, 14:05" for a tile.
     public static func captureLabel(_ captured: String?) -> String? {
         guard let captured, captured.count >= 19 else { return nil }
         return wallParser.date(from: String(captured.prefix(19))).map(timeFormatter.string(from:))

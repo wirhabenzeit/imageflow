@@ -8,7 +8,7 @@ public struct TemplateProblem: Error, Equatable, Sendable, LocalizedError {
     public var errorDescription: String? { message }
 }
 
-/// `.imageflow-template` files as desktop/template-archive.ts writes and reads them: a zip of the files of a template, and of the declarations its author's editor needs. The same template
+/// `.imageflow-template` files: a zip of the files of a template, and of the declarations its author's editor needs. The same template
 /// gives the same bytes each time.
 public enum TemplateArchive {
     public static let fileExtension = "imageflow-template"

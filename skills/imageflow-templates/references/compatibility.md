@@ -89,7 +89,7 @@ The entry is required on a cover box however the box is written, so a template w
 
 The editor renders the whole book for the canvas and again for thumbnails. Layout choices render independently and restart Markdown from the beginning; they are composition previews, not previews of the actual continuation fragment. Review the main book and exported proof for final flow. Large-book latency and memory use need separate measurement.
 
-The API is the in-process `imageflow` template module. There is no documented public REST or automation API. The messages between the app and its pages (`src/page-protocol.ts`, `src/desktop.ts`) are internal implementation details.
+The API is the in-process `imageflow` template module. There is no documented public REST or automation API. The messages between the app and its pages (`src/page-protocol.ts`, `src/render-protocol.ts`) are internal implementation details.
 
 ## Enum maps and scaled CSS lengths
 

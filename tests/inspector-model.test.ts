@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { matches, visibleControls } from '../src/controls';
 import type { ControlItem } from '../src/controls';
 import { withDefaultCover } from '../src/default-cover';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';

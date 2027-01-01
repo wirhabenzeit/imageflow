@@ -206,7 +206,7 @@ struct PictureFact: Equatable, Sendable {
         return mine != theirs
     }
 
-    /// The declared marks of `extra` (src/source-properties.ts), values outside the vocabulary left out.
+    /// The declared marks of `extra`, values outside the vocabulary left out.
     static func marks(_ extra: [String: PictureJSON]?, _ provider: PictureProviderKind) -> [String: PictureJSON] {
         var marks: [String: PictureJSON] = [:]
         guard let extra else { return marks }

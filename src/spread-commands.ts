@@ -1,5 +1,5 @@
-import { spreadCommands } from './desktop';
-import type { BookMenuState, SpreadCommand, TemplateInfo } from './desktop';
+import type { SpreadCommandState } from './commands';
+import type { TemplateInfo } from './template-info';
 import { editorLayoutsAt, firstEditorLayouts } from './editing';
 import { hasFacingPages, hasSingleEnds } from './format';
 import type { pageSequence } from './format';
@@ -7,10 +7,6 @@ import { layoutFootprint } from './layouts';
 import { canSwapPages } from './page-editor';
 import type { SpreadState } from './project';
 import { spreadSelectionOrder } from './spread-order';
-
-export function isSpreadCommand(id: string): id is SpreadCommand {
-  return (spreadCommands as readonly string[]).includes(id);
-}
 
 export function insertionAfter(item: SpreadState, list: SpreadState[], template: TemplateInfo) {
   const position = list.findIndex(entry => entry.id === item.id);
@@ -28,7 +24,7 @@ export function canSwapPagesOf({ spreads, template, sequence }: Book, id: string
 
 // The anchor determines where New Spread inserts. A selected asset leaves that insertion point in place,
 // but no spread is selected for deletion, duplication, moves or page swaps.
-export function spreadCommandState(book: Book, anchor: SpreadState | undefined, ids: string[], cover = false) {
+export function spreadCommandState(book: Book, anchor: SpreadState | undefined, ids: string[], cover = false): SpreadCommandState {
   const { spreads, template, sequence } = book;
   const selection = new Set(ids);
   const chosen = !cover && ids.length > 0 && spreads.filter(({ id }) => selection.has(id)).length === ids.length;
@@ -38,7 +34,7 @@ export function spreadCommandState(book: Book, anchor: SpreadState | undefined, 
     selection.has(id) && ['left', 'right'].includes(sequence?.spreads[i]?.span ?? ''));
   const movable = (direction: 'up' | 'down' | 'start' | 'end') =>
     chosen && !!template && !!spreadSelectionOrder(spreads, ids, direction, template);
-  const enabled: BookMenuState['enabled'] = {
+  return {
     'add-spread': !!layouts && layouts.length > 0,
     'duplicate-spread': chosen && !!template && !fixedEnd,
     'delete-spread': chosen,
@@ -48,5 +44,4 @@ export function spreadCommandState(book: Book, anchor: SpreadState | undefined, 
     'move-spread-end': movable('end'),
     'swap-pages': chosen && ids.length === 1 && canSwapPagesOf(book, ids[0]),
   };
-  return { enabled, selectionCount: chosen ? ids.length : 0 };
 }

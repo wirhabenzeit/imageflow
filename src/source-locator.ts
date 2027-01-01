@@ -3,7 +3,7 @@
  * Where a photo comes from, as its `photos.json` entry records it (ADR 0011, Source providers). A locator never becomes
  * a photo ID (ADR 0005). This is the pure half of the provider contract: the book-state revision, sync snapshots and
  * the renderer read locators through a `LocatorKind` and never touch a provider's own fields. Reading pixels, facts
- * and changes is the other half, `SourceProvider` in desktop/source-provider.ts, which runs in the main process only.
+ * and changes is the app's (mac/Sources/Photos).
  */
 export type Locator = { provider: string };
 
@@ -169,16 +169,6 @@ export type PhotoLocator = Locator;
 // The kinds this build reads, in the order they are asked. Method parameters are bivariant, so each kind stands in
 // this list for every locator; each function below hands a kind only the locator that kind itself read or that names it.
 const locatorKinds: LocatorKind<Locator>[] = [packageLocator, linkedLocator, lightroomLocator, photosLocator] as LocatorKind<Locator>[];
-/**
- * Adds a kind of locator this build reads, and returns a function that removes it again. The kinds this build ships
- * (Lightroom Classic, ADR 0011; Apple Photos, ADR 0013) are in the list above, so the renderer, sync and the MCP bridge read them too; tests
- * register a provider that exists in memory only.
- */
-export function registerLocatorKind<L extends Locator>(kind: LocatorKind<L>): () => void {
-  if (locatorKinds.some(({ provider }) => provider === kind.provider)) throw new Error('The locator kind ' + kind.provider + ' is registered already.');
-  locatorKinds.push(kind as unknown as LocatorKind<Locator>);
-  return () => { const index = locatorKinds.indexOf(kind as unknown as LocatorKind<Locator>); if (index >= 0) locatorKinds.splice(index, 1); };
-}
 const kindOf = (locator: Locator) => {
   const kind = locatorKinds.find(({ provider }) => provider === locator.provider);
   if (!kind) throw new Error('This photo names no source this version of ImageFlow can read.');

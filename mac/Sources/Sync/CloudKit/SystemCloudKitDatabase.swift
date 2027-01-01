@@ -3,7 +3,7 @@ import ImageFlowConcurrency
 import ImageFlowSync
 import Synchronization
 
-/// The private database of this app's iCloud container, with the operations of desktop/native/cloudkit.mm. The only file that uses CloudKit.
+/// The private database of this app's iCloud container. The only file that uses CloudKit.
 public final class SystemCloudKitDatabase: CloudKitDatabase {
     private let container: CKContainer
     /// The tests with the real iCloud delete their subscriptions by it.

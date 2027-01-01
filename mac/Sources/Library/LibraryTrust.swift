@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// The sites the user allowed every book made from one version of a library template (ADR 0006): `template-trust.json`, as desktop/template-trust.ts has it. Any change to the files of the template
+/// The sites the user allowed every book made from one version of a library template (ADR 0006): `template-trust.json`, which the Electron app has too. Any change to the files of the template
 /// gives it another hash, so a changed one asks again.
 public final class LibraryTrust: Sendable {
     public let file: URL

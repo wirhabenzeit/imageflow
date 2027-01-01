@@ -3,8 +3,7 @@ import ImageFlowBookPages
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 
-/// A book on the whole screen, without the editor around it: the presentation of the Electron app (desktop/presentation-windows.ts), whose page this is
-/// (src/Presentation.tsx). The page turns the spreads and follows the book; it cannot edit. The page and its window go when the presentation ends.
+/// A book on the whole screen, without the editor around it (src/Presentation.tsx). The page turns the spreads and follows the book; it cannot edit. The page and its window go when the presentation ends.
 ///
 /// The window covers its screen without a frame, and the menu bar and the Dock hide while it has the keys. It is not a full-screen window of macOS, which
 /// would move to a Space of its own with an animation, there and back, and take the display beside it along.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { measureStageSheets, projectStageGeometry } from '../src/canvas-geometry';
-import type { SheetMetadata } from '../src/desktop';
+import type { SheetMetadata } from '../src/book-geometry';
 
 test('projectStageGeometry projects normalized sheet metadata onto live stage rectangles', () => {
   const sheets = [
@@ -18,11 +18,10 @@ test('projectStageGeometry projects normalized sheet metadata onto live stage re
       setTargets: [{ spread: 'one', set: 'gallery', x: 0.5, y: 0.5, width: 0.4, height: 0.4 }],
     }],
   ]);
-  const geo = projectStageGeometry(864, 800, sheets, metadata, 0);
+  const geo = projectStageGeometry(864, 800, sheets, metadata);
   assert.ok(geo);
   assert.equal(geo.width, 864);
   assert.equal(geo.height, 800);
-  assert.equal(geo.columns, undefined);
   assert.equal(geo.sheets.length, 2);
   // 400mm at 96dpi is 400 * 96 / 25.4 ≈ 1511.81px, so 800px wide has zoom ≈ 0.529166...
   assert.ok(Math.abs(geo.sheets[1].zoom! - 800 / (400 * 96 / 25.4)) < 1e-6);
@@ -43,10 +42,10 @@ test('projectStageGeometry projects normalized sheet metadata onto live stage re
   );
 });
 
-test('projectStageGeometry preserves multi-column count and handles empty sheets', () => {
-  assert.equal(projectStageGeometry(0, 0, [], new Map(), 2), undefined);
-  const geo = projectStageGeometry(1000, 500, [{ spread: 'one', x: 10, y: 20, width: 400, height: 200, widthMm: 400, heightMm: 200 }], new Map(), 2);
-  assert.equal(geo?.columns, 2);
+test('projectStageGeometry has nothing to place without sheets, and only the sheet without metadata', () => {
+  assert.equal(projectStageGeometry(0, 0, [], new Map()), undefined);
+  const geo = projectStageGeometry(1000, 500, [{ spread: 'one', x: 10, y: 20, width: 400, height: 200, widthMm: 400, heightMm: 200 }], new Map());
+  assert.equal(geo?.sheets.length, 1);
   assert.equal(geo?.boxes.length, 0);
   assert.equal(geo?.targets.length, 0);
 });

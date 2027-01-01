@@ -51,7 +51,7 @@ struct BundleAssembly {
         return found
     }
 
-    /// desktop/picture-scopes.ts: a hash of each file that imports `imageflow` and of all it imports, styles left out.
+    /// A hash of each file that imports `imageflow` and of all it imports, styles left out.
     private func pictureScopes(_ metafile: Metafile) -> [String: String] {
         let inputs = metafile.inputs
         var hashes: [String: String] = [:]

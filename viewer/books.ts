@@ -3,19 +3,20 @@ import { providedFieldNames } from '../src/asset-facts';
 import { sourceLinked, sourcePath } from '../src/source-locations';
 import { readableFileName } from '../src/source-locator';
 import type { PhotoIndex, Project, ProjectFile, RenderProject } from '../src/project';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
 import { bookOf, type State } from './sync-format';
 import { assetTypes, buildTemplate, type BuiltTemplate } from './template-build';
+import { bundleRecord, readBundle, templateHash } from './template-bundle';
 import { bundledFontCoverage } from './font-coverage';
 import { renderAt } from './origins';
 import { renderId } from './policy';
 
 /*
- * A synced book made ready for the app's renderer, as `loadProject`, `renderData` and `projectSummary` make an open
- * book ready (desktop/project.ts): the state blob's manifests, its texts and files from content blobs, its template
+ * A synced book made ready for the app's renderer, as the app makes an
+ * open book ready (mac/Sources/BookPages/PageBook.swift): the state blob's manifests, its texts and files from content blobs, its template
  * compiled in the page, and its photos drawn from their 1400 px previews. The result goes to the render origin's Cache
  * Storage through the bridge (bridge.ts), and its service worker (public/sw.js) serves it below /render/<id>/, as
- * desktop/main.ts serves imageflow://render/render/<id>/.
+ * the app serves imageflow://render/render/<id>/.
  */
 
 export type Store = {
@@ -74,14 +75,14 @@ export async function compileBook(bookId: string, state: State, store: Store, re
     files[fileId] = { name: readableFileName(path), extension: /\.[^./]+$/.exec(path)?.[0].toLowerCase() ?? '', ...(text !== undefined ? { text } : {}) };
   }
 
-  // The template, compiled here.
+  // The template: as a Mac compiled it, else compiled here.
   const sources = new Map<string, Uint8Array>();
   for (const [path, digest] of Object.entries(content)) {
     const bytes = path.startsWith('template/') ? blob(digest) : undefined;
     if (bytes) sources.set(path.slice('template/'.length), bytes);
   }
-  const template = await buildTemplate(sources);
-  store.log(`template: ${sources.size} files compiled in ${template.ms} ms to ${template.files.size} files` + (template.warnings.length ? `, warnings: ${template.warnings.join('; ')}` : ''));
+  const template = await syncedTemplate(bookId, sources, store) ?? await buildTemplate(sources);
+  store.log(`template: ${sources.size} files ${template.ms === undefined ? 'came compiled' : `compiled in ${template.ms} ms`} to ${template.files.size} files` + (template.warnings.length ? `, warnings: ${template.warnings.join('; ')}` : ''));
   t = performance.now();
   const fonts = await bundledFontCoverage(template.files);
   store.log(`font coverage of ${Object.keys(fonts).length} fonts in ${Math.round(performance.now() - t)} ms`);
@@ -106,6 +107,17 @@ export async function compileBook(bookId: string, state: State, store: Store, re
   }
 
   return { bookId, revision, project, photoIndex, texts, files, template, fonts, photos, previews, records };
+}
+
+/** The compiled template that a Mac stored beside the book. One that is missing, damaged or cannot be had is made here. */
+async function syncedTemplate(bookId: string, sources: Map<string, Uint8Array>, store: Store): Promise<BuiltTemplate | undefined> {
+  try {
+    const hash = await templateHash(sources), name = hash && bundleRecord(hash);
+    const encoded = name && (await store.bytes(bookId, [name])).get(name);
+    return encoded ? await readBundle(encoded, hash!) : undefined;
+  } catch (error) {
+    store.log('compiled template: ' + (error instanceof Error ? error.message : String(error)));
+  }
 }
 
 /** Packages a compiled book for a render ID with `network` origins, producing entries and transferable buffers. */
@@ -147,9 +159,4 @@ export function packageBook(compiled: CompiledBook, network: string[] = []) {
     photoSizes: Object.fromEntries(Object.entries(photos).map(([photoId, { width, height }]) => [photoId, { width, height }])),
   };
   return { summary, entries, transfer, records: compiled.records };
-}
-
-/** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
-export async function prepareBook(bookId: string, state: State, store: Store, network: string[] = [], revision?: string) {
-  return packageBook(await compileBook(bookId, state, store, revision), network);
 }

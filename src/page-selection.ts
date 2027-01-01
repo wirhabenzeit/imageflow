@@ -1,4 +1,4 @@
-import type { Rect } from './desktop';
+import type { Rect } from './book-geometry';
 import type { UnitPages } from './format';
 import type { PageSide } from './project';
 

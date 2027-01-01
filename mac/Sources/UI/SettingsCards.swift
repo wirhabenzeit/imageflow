@@ -21,7 +21,7 @@ public struct SourceStatus: Equatable, Sendable {
     public init(_ tone: Tone, _ text: String, _ action: Action? = nil) { (self.tone, self.text, self.action) = (tone, text, action) }
 }
 
-/// Lightroom Classic and its plugin, as src/LightroomSettings.tsx puts them into words.
+/// Lightroom Classic and its plugin, and the words for them.
 public struct LightroomFacts: Equatable, Sendable {
     public enum Plugin: Sendable { case missing, linked, unknown, outdated, newer, current }
     public var isInstalled = false, isRunning = false
@@ -66,7 +66,7 @@ public struct LightroomFacts: Equatable, Sendable {
 }
 
 extension SourceStatus {
-    /// Of Apple Photos. `access`: as desktop/photos-library.ts names it.
+    /// Of Apple Photos. `access`: by its name in `PhotosAccess`.
     public init(photos access: String) { self.init(photos: access, on: .current) }
     init(photos access: String, on platform: PlatformCapabilities) {
         switch access {

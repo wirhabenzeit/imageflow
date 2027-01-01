@@ -7,13 +7,16 @@ import markURL from '../resources/brand/logo/imageflow-mark.svg';
 import { Presentation } from '../src/Presentation';
 import { compileBook, packageBook, type CompiledBook, type PreviewRecord } from './books';
 import { isNetworkOrigin } from './policy';
-import { renderAt } from './origins';
+import { setOrigins } from '../src/origins';
+import { renderAt, viewerAt } from './origins';
 import { mergeBookCache, type BookCache } from './sync-cache';
 import { isNewer, newerReason, readHeader, readState, type Header } from './sync-format';
 
+setOrigins({ editor: viewerAt, render: renderAt });
+
 /*
  * A read-only viewer of the books a user syncs to iCloud (#440), straight from the browser with CloudKit JS: no server.
- * It reads the layout of desktop/sync-store-cloudkit.ts: one zone per book (the zone name is the book ID), records of
+ * It reads the layout of mac/Sources/Sync/CloudKit/CloudKitSyncStore.swift: one zone per book (the zone name is the book ID), records of
  * type `Blob` named by the key below `books/<bookId>/`, with `size`, `sha256` and either `data` (inline bytes) or
  * `asset`. Nothing here writes.
  */

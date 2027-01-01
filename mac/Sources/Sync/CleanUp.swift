@@ -35,7 +35,7 @@ public struct CleanUpPlan: Sendable {
     public var objects: Int { books.reduce(0) { $0 + $1.objects.count } }
 }
 
-/// Clean Up (desktop/sync-sweep.ts, with stricter rules). It deletes originals, previews and covers, never a commit, a snapshot or other content, and only those that
+/// Clean Up. It deletes originals, previews and covers, never a commit, a snapshot or other content, and only those that
 ///
 /// 1. no commit of the book names, the oldest included. Every commit is a latest one or the past of one, so any version can be had back whole;
 /// 2. no snapshot names that was stored within the last week, also when its commit is not there (yet);

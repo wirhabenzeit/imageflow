@@ -6,7 +6,7 @@ import ImageFlowEditing
 import ImageFlowLocations
 import ImageFlowPictures
 
-/// A text of the book as the text editor reads and writes it (`openSource` of desktop/markdown-windows.ts). It is looked up by its ID each time: it may be renamed, located or copied into the book
+/// A text of the book as the text editor reads and writes it. It is looked up by its ID each time: it may be renamed, located or copied into the book
 /// while its window is open.
 @MainActor
 public final class BookText {

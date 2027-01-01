@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mm } from '../src/format';
-import type { BookGeometry } from '../src/desktop';
+import type { BookGeometry } from '../src/book-geometry';
 import { clickWithin, editedPlace, hiddenOccurrence, inlineFits, inlinePlacement, presentationFor } from '../src/inline-editors';
 import type { OpenEditor } from '../src/inline-editors';
 import { p } from '../src/parameters';

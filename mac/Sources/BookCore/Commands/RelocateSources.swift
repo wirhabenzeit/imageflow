@@ -1,4 +1,4 @@
-/// `relocate_sources`: says of photos, texts and files where their originals are now: each a linked file (`relocateSource` of desktop/source-actions.ts), of whose absolute path only the name
+/// `relocate_sources`: says of photos, texts and files where their originals are now: each a linked file, of whose absolute path only the name
 /// comes into the book, or, for a text or
 /// file that was renamed in the book's folder, a relative path there (`renameSource`). What else the book says of them stays. A photo of a library becomes the file that was chosen for it. The TypeScript rules have no such operation.
 ///

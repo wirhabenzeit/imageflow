@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PresentationHost, TextHost } from '../src/desktop';
+import type { PresentationHost, TextHost } from '../src/page-hosts';
 
 // The build checks these types (`tsc --noEmit`): a call that the page's host does not answer is an error, and an `@ts-expect-error` without one is, too.
 export const uncallable = (presentation: PresentationHost, text: TextHost) => {

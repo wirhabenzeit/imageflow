@@ -5,7 +5,7 @@
 import { measureStageSheets, projectStageGeometry } from '../../../src/canvas-geometry';
 import type { StageSheetRect } from '../../../src/canvas-geometry';
 import { pageSideAt } from '../../../src/page-selection';
-import type { BookGeometry, Rect, SheetMetadata } from '../../../src/desktop';
+import type { BookGeometry, Rect, SheetMetadata } from '../../../src/book-geometry';
 import type { UnitPages } from '../../../src/format';
 import type { PageSide } from '../../../src/project';
 
@@ -26,14 +26,14 @@ export function measureSheet(stage: HTMLElement | null, size: { widthMm: number;
  * open sits on it. What may be done there meanwhile is not said here (`interactive`). */
 export function projectSheet(metrics: SheetMetrics | undefined, meta: SheetMetadata | undefined, spread: string | undefined): BookGeometry | undefined {
   if (!metrics || !meta || spread === undefined || meta.spread !== spread) return undefined;
-  return projectStageGeometry(metrics.width, metrics.height, metrics.sheets, new Map([[spread, meta]]), 0);
+  return projectStageGeometry(metrics.width, metrics.height, metrics.sheets, new Map([[spread, meta]]));
 }
 
 /** What a pointer is on: the sheet, the page of it, and the box, element or marked node, in the order the canvas picks them. */
 export type Located = {
   sheet?: string;
   side?: PageSide;
-  /** The box or element drawn on top, which its own editor opens on (App.tsx, `top`). */
+  /** The box or element drawn on top, which its own editor opens on. */
   top?: BookGeometry['boxes'][number];
   /** The smallest marked node under the pointer, which a popover opens on. */
   target?: BookGeometry['targets'][number];

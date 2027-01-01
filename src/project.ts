@@ -6,7 +6,6 @@ import { captureFields } from './photo-metadata';
 import type { CaptureMetadata } from './photo-metadata';
 import type { HostSurface } from './runtime-exports';
 import { namesFile, readLocator } from './source-locator';
-import { newerBookMessage } from './newer-format';
 
 export const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'Use letters, digits, underscores, or hyphens.')
   .refine((id) => !Object.hasOwn(Object.prototype, id), 'This identifier is reserved.');
@@ -55,8 +54,7 @@ const box = object({
   'A box holds one assignment, and only photos have a crop.');
 
 // The book formats this app reads and writes (`project.json` → `schemaVersion`). A book saved by a newer app with a
-// higher number is refused and left as it is: with a request to update ImageFlow where this Mac can run that app, and
-// otherwise with the reason why it cannot (`newerBookMessage`, src/newer-format.ts). Format 2 adds page states (ADR
+// higher number is refused and left as it is (`newerBookMessage`). Format 2 adds page states (ADR
 // 0009), format 3 adds saved exterior covers, and format 4 adds photos that are not files (ADR 0011): a `photos.json`
 // entry without a `path`, read through a source provider. A book is written in the lowest format that holds all its
 // data, so the format follows `photos.json` as well as `project.json`. Format 5 adds photos turned or mirrored in
@@ -66,6 +64,9 @@ const box = object({
 // adds photo sets (issue 423): a spread or page state with `sets`, whose items a build that predates them would report
 // as content no box shows.
 export const bookFormatVersion = 7;
+/** Why a book of a later format is not opened. */
+const newerBookMessage = (version: number) => 'This book was saved by a newer version of ImageFlow (book format ' + version + '). ' +
+  'Update ImageFlow to open it. The book was not changed.';
 // Release gates (ADR 0009). Format 2 is defined before this version can handle what it stores, so a book that uses
 // it is refused with a request to update rather than opened with parts the app does not yet see:
 // - Stored page states and replaced content (`pages`, `displaced`) hold references to photos, texts and files. Every
@@ -270,7 +271,7 @@ export type RenderProject = {
   sources?: Record<string, SourceStatus>;
   // `fonts`: the code points each bundled font file covers, as [first, last] ranges, by its file name under template/.
   // `hash` identifies the template files as loaded. `pictureScopes`: the picture cache scope of each template file that
-  // places drawn pictures, by its path in template/ (desktop/picture-scopes.ts).
+  // places drawn pictures, by its path in template/ (mac/Sources/TemplateCompiler/BundleAssembly.swift).
   template: { script: string; css?: string; assets: Record<string, string>; warnings?: string[]; fonts?: Record<string, [number, number][]>; hash?: string;
     pictureScopes?: Record<string, string> };
   mode: 'edit' | 'export';
@@ -288,16 +289,12 @@ export type RenderProject = {
   network?: string[];
   // False in the standalone web viewer, which has no desktop /picture/ cache and sizes drawn pictures to the screen.
   pictureCache?: boolean;
-  // The host surfaces this host lacks (`hostSurfaces`), so the template's `capabilities` omit them: the native Mac app's,
-  // or the desktop app's in the test run without template frames (`IMAGEFLOW_NO_TEMPLATE_FRAMES=1`). Absent: it has all.
+  // The host surfaces this host lacks (`hostSurfaces`), so the template's `capabilities` omit them: the Mac app's.
+  // Absent: it has all.
   without?: HostSurface[];
 };
-// `'canvas'` is the interactive book in the editor; thumbnails and layout previews are edit-mode renders nobody clicks.
+// `'canvas'` is the interactive sheet in the editor, and the picture of it. A layout preview is an edit-mode render nobody clicks, as is a thumbnail, which no page of this version draws.
 export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
-// The book frame's `?view=` decides which edit-mode render is the canvas. Only the book view itself is; an unknown
-// frame counts as a preview, so a new frame never shows editing scaffolding by accident.
-export const frameView = (view: string | null): Exclude<RenderView, 'export'> =>
-  view === 'book' || view === 'canvas' || view === 'sheet' || view === 'book-status' ? 'canvas' : view === 'layouts' ? 'layout-preview' : 'thumbnail';
 export const renderView = (book: Pick<RenderProject, 'mode' | 'view'>): RenderView =>
   book.mode === 'export' ? 'export' : book.view ?? 'canvas';
 export type FixtureMarking = { banner: string; labels: Record<string, string>; coverPages?: number };

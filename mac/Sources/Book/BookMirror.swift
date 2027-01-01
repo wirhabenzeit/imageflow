@@ -22,7 +22,7 @@ public struct MirrorCopy: Sendable {
 }
 
 /// The copies a book keeps of its linked texts and parameter files, for a Mac without the originals (docs/decisions/0015): `mirror/texts/<id>.md`,
-/// `mirror/files/<id><ext>` and the index `mirror.json`. The rules and the bytes are those of src/mirror.ts and desktop/mirror.ts. Like
+/// `mirror/files/<id><ext>` and the index `mirror.json`. The Electron app writes the same bytes. Like
 /// `assets-meta.json` they are derived: no document of the book, no edit and no step of Undo.
 public enum BookMirror {
     static let index = "mirror.json", folder = "mirror", version = 1

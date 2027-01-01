@@ -17,7 +17,7 @@ public struct AgentPicture: Sendable {
     public init(fact: Data?, file: URL?, thumbnail: URL?, problem: String?) { (self.fact, self.file, self.thumbnail, self.problem) = (fact, file, thumbnail, problem) }
 }
 
-/// `inspect_book`, but for elements: the part of desktop/authoring-service.ts that looks at the saved book and its declarations.
+/// `inspect_book`, but for elements: what can be said from the saved book and its declarations, without a page that draws it.
 struct BookInspector: Sendable {
     let asked: InspectBookArguments, reading: BookReading, pictures: [String: AgentPicture], locations: SourceLocations
     private var inspection: BookInspection { reading.inspection }

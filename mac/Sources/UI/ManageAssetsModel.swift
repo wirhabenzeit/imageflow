@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The window with every asset of the book in one list (src/AssetsWindow.tsx), and the files that the book does not use any more.
+/// The window with every asset of the book in one list, and the files that the book does not use any more.
 @MainActor @Observable
 public final class ManageAssetsModel {
     /// A file of the book's folder that nothing in the book names.

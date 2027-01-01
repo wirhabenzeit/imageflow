@@ -1,8 +1,7 @@
 #if os(macOS)
 import Foundation
 
-/// Lightroom Classic as a program on this Mac: opening it, and putting the ImageFlow plugin where it loads it from (ADR 0011, section 5), as
-/// desktop/lightroom/launch.ts and plugin-install.ts do.
+/// Lightroom Classic as a program on this Mac: opening it, and putting the ImageFlow plugin where it loads it from (ADR 0011, section 5).
 public struct LightroomApp: Sendable {
     static let name = "Adobe Lightroom Classic"
     /// Where its installer puts it, in a folder of applications.

@@ -18,7 +18,7 @@ extension SheetPlaces {
         return try? JSONDecoder().decode(SheetPlaces.self, from: data)
     }
 
-    /// The one that takes a source of one of these kinds (`photo`, `markdown`) at a point, in parts of the sheet: `locate` of src/App.tsx. The one drawn last is on
+    /// The one that takes a source of one of these kinds (`photo`, `markdown`) at a point, in parts of the sheet. The one drawn last is on
     /// top, and a photo set takes what no smaller box over it does.
     public func place(at point: CGPoint, for kinds: Set<String>) -> SheetPlace? {
         let box = places.last { kinds.contains($0.kind) && $0.rect.contains(point) }

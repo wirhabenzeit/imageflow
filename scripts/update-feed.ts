@@ -77,8 +77,8 @@ export function buildDownloads(releases: PublishedRelease[], feeds: { stable: Up
 
 /*
  * The feed of the native app (mac/, docs/development/native-release.md, The macOS cut-off). It has paths of its own, with the same layout below them: every Electron
- * release up to now compares only versions, so on macOS 13 and 14 it would take whatever is in its feed. mac/Sources/Updates is the Swift side of what is here;
- * mac/Tests/UpdatesTests/Fixtures/update-feed.json holds both to the same answers.
+ * release up to now compares only versions, so on macOS 13 and 14 it would take whatever is in its feed. tests/native-update-feed.json
+ * has the answers it must give.
  */
 export const nativeAppUpdateBaseURL = updateBaseURL + '/native';
 /** `build`: CFBundleVersion. `edSignature`: of the ZIP, by the key whose public half is in the app. */

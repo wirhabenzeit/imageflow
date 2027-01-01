@@ -4,8 +4,7 @@ import ImageIO
 import Synchronization
 
 /// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
-/// previews, made by ImageIO. The folder, file names, keys and sizes are those of desktop/photos.ts and
-/// desktop/rendition-cache.ts (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
+/// previews, made by ImageIO. The folder, file names, keys and sizes are those of the Electron app (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
 /// app is there at once. Those for print have a name of their own (`-print`, `PrintRendition`): earlier versions wrote `-export` with halved colours.
 final class PictureRenditions: Sendable {
     static let maximumBytes = 512 * 1024 * 1024
@@ -44,7 +43,7 @@ final class PictureRenditions: Sendable {
             key = Self.key(preview: digest, identity: identity)
         }
 
-        // The keys of desktop/project.ts and desktop/photos.ts. Another one makes every rendition anew.
+        // The Electron app has the same keys. Another one makes every rendition anew.
         static func key(preview digest: String, identity: String) -> String { PictureHash.sha256("\(digest):proxy-v1:\(identity)") }
         static func key(original path: String, stamp: String) -> String { PictureHash.sha256("\(path):\(stamp):rendition-3") }
         static func key(stored digest: String) -> String { PictureHash.sha256(digest + ":rendition-3") }
@@ -218,7 +217,7 @@ final class PictureRenditions: Sendable {
         return file
     }
 
-    /// In sRGB, mirrored and turned; an opaque one on white. As `writeRendition` of desktop/native/photos.mm.
+    /// In sRGB, mirrored and turned; an opaque one on white.
     private static func drawn(_ image: CGImage, _ turn: Turn, transparent: Bool) throws -> CGImage {
         let width = image.width, height = image.height, quarter = turn.rotation % 180 != 0
         let size = CGSize(width: quarter ? height : width, height: quarter ? width : height)

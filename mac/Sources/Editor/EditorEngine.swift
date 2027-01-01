@@ -108,9 +108,7 @@ enum LiveSheetSnapshot {
           }
           style.textContent = `
             .inline-text-editor, .inline-editor-bar, .crop-editor, .crop-toolbar, .edit-popover,
-            .item-controls.editing-bar, .element-editor, .guides, .cover-guides,
-            .sheet-selection, .facing-page-selection, .active-spread-page,
-            .canvas-sheet-hover, .sheet-hover { visibility: hidden !important; }
+            .item-controls.editing-bar, .element-editor, .sheet-hover { visibility: hidden !important; }
             html, body, iframe.canvas-live-frame { caret-color: transparent !important; }
           `;
           // The frame has another origin, so it is asked. One that does not answer in time may still be drawing.

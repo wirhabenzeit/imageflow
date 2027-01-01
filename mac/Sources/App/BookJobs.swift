@@ -5,6 +5,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowOpenBook
+import ImageFlowPageChannel
 import ImageFlowUI
 import Observation
 import SwiftUI
@@ -157,7 +158,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     var asksInChecks = false
 
     /// Asks the user whether to save a PDF with these errors.
-    private func mayExport(_ errors: [PrintPlan.Finding]) async -> Bool {
+    private func mayExport(_ errors: [RenderFinding]) async -> Bool {
         phase = .reviewing
         progress = nil
         return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)

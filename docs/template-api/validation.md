@@ -85,7 +85,6 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `photo-resolution-low` | A placed photo prints below the format's minimum resolution. |
 | `photo-missing` | The assigned photo ID is missing from the book. |
 | `photo-decode-failed` | A photo image could not be decoded. |
-| `photo-render-failed` | A `PhotoBox` render callback threw. |
 | `photo-preview-loading` | A photo preview is still loading from its source. |
 | `rendered-image-failed` | A `<RenderedImage>` threw, rejected or timed out. |
 | `rendered-image-raster` | An undeclared `<RenderedImage>` returned pixels instead of SVG vectors. |

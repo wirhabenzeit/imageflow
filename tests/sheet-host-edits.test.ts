@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
 import { createHostEdits, patchProject } from '../mac/web/sheet/hostEdits';
 import { appAsks } from '../src/page-protocol';
 import type { Project } from '../src/project';

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A source of a book that its copy has as a file of its own (`reference` and `copyProvided` of desktop/source-actions.ts).
+/// A source of a book that its copy has as a file of its own.
 public struct CollectedSource: Equatable, Sendable {
     public enum Kind: String, Sendable { case photo, text, file }
     public let kind: Kind, id: String

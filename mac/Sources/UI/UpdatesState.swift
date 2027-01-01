@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Which releases the user gets (`UpdateChannel` in src/update-feed.ts).
+/// Which releases the user gets.
 public enum UpdateChannel: String, CaseIterable, Sendable {
     case stable, beta
     public var title: String { rawValue.capitalized }

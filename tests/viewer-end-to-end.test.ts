@@ -5,10 +5,13 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import test from 'node:test';
+import { build as esbuild } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import { projectSchema } from '../src/project';
 import { readHeader, readState } from '../viewer/sync-format';
+import { bundleTemplate } from '../viewer/template-build';
+import { bundleRecord, templateHash } from '../viewer/template-bundle';
 import worker from '../viewer/worker';
 
 /*
@@ -27,7 +30,7 @@ const dist = join(root, '.build/viewer-end-to-end');
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const cloudKitJS = 'https://cdn.apple-cloudkit.com/ck/2/cloudkit.js';
 const downloads = 'https://cvws.icloud-content.com/';
-// From a click on a book to its first sheet, the template is compiled in the page: a few seconds, more on a busy runner.
+// From a click on a book to its first sheet, a template may be compiled in the page: a few seconds, more on a busy runner.
 const patience = 60_000;
 
 // ---- The fake iCloud: zones of records, as the apps sync a book (src/sync-snapshot.ts, viewer/books.ts)
@@ -38,7 +41,7 @@ const mirrored = 'Read from the mirror of a linked text.';
 /**
  * The starter book as a zone of records: content blobs of its template, texts and files, the state blob, and one
  * commit header. `linked` makes it a book of format 8 in version 3 of the sync format, as the native app writes one,
- * with a linked text that is read from its mirror; otherwise it is a book as ImageFlow 1.1 syncs it, in version 2.
+ * with a linked text that is read from its mirror and the template that a Mac compiled; otherwise it is a book as ImageFlow 1.1 syncs it, in version 2.
  */
 function bookZone(bookId: string, title: string, linked: boolean): Zone {
   const zone: Zone = new Map();
@@ -81,11 +84,24 @@ function bookZone(bookId: string, title: string, linked: boolean): Zone {
   return zone;
 }
 
+/** The sample's template as the app compiles and stores it (`TemplateBundle.encoded`). */
+async function compiledTemplate(): Promise<[string, Buffer]> {
+  const folder = join(sample, 'template');
+  const sources = new Map<string, Uint8Array>(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name)).map((file) => [file.slice(folder.length + 1).replaceAll('\\', '/'), readFileSync(file)]));
+  const hash = (await templateHash(sources))!, { files: made, urls } = await bundleTemplate(esbuild, sources);
+  const files = [...made].map(([name, contents]) => ({ name, contents }));
+  const about = { templateHash: hash, files: files.map(({ name, contents }) => ({ name, size: contents.length })), urls, pictureScopes: {}, warnings: [] };
+  const body = Buffer.concat([Buffer.from(JSON.stringify(about) + '\n'), ...files.map(({ contents }) => contents)]);
+  return [bundleRecord(hash), Buffer.concat([Buffer.from(sha256(body) + '\n'), body])];
+}
+
 const books = [
   { bookId: '3f1c2a9e-5b7d-4c61-9a0e-2d4b6f8a1c35', title: 'Along the coast', linked: false, text: 'We reached the coast in the last light of the afternoon.' },
   { bookId: '8d2b4c6e-1a3f-4e5d-9b7c-0f1e2d3c4b5a', title: 'Along the coast, native', linked: true, text: mirrored },
 ];
 const zones = new Map(books.map(({ bookId, title, linked }) => [bookId, bookZone(bookId, title, linked)]));
+for (const { bookId, linked } of books) if (linked) zones.get(bookId)!.set(...await compiledTemplate());
 
 type FakeRecord = { size: number; sha256: string; data?: string };
 /**
@@ -206,7 +222,7 @@ test('the web viewer lists the books of an iCloud account and shows each one', {
           return false;
         });
         try {
-          await page.goto(viewer + '/');
+          await page.goto(viewer + '/?debug');
           const titles = page.locator('.vw-book-card:not(.loading) .vw-book-title');
           await until('The library does not list the books', async () => await titles.count() === books.length);
           assert.deepEqual((await titles.allTextContents()).sort(), books.map(({ title }) => title).sort());
@@ -216,6 +232,8 @@ test('the web viewer lists the books of an iCloud account and shows each one', {
           // Read in one step: between a count and a text of its own the book may open, and the text of what is gone is waited for in vain.
           await until(`“${book.title}” is still opening`, async () => { const said = await opening.allInnerTexts(); return !said.length || said.some((text) => /could not be opened/.test(text)); });
           assert.equal(await opening.count(), 0, 'The book could not be opened: ' + await opening.allInnerTexts());
+          // What a Mac compiled is used, and a template is compiled here only without it.
+          assert.match(await page.locator('#log').innerText(), book.linked ? /template: \d+ files came compiled/ : /template: \d+ files compiled in/);
           // The book opens at its cover, which the sample leaves empty. Page 1 is the sheet `title`, with a heading from
           // project.json and a photo, whose preview the frame gets from iCloud through the service worker and the viewer.
           await turnTo(1, 'A week on Senja in March');

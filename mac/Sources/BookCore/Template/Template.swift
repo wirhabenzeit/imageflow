@@ -189,7 +189,7 @@ public struct Layout: Sendable {
     static let blankPage = Layout(blankPage: "Blank page")
 }
 
-/// What a template declares, as the page it runs in reports it (`TemplateInfo`, src/desktop.ts). Its functions stay there.
+/// What a template declares, as the page it runs in reports it (`TemplateInfo`, src/template-info.ts). Its functions stay there.
 public struct Template: Sendable {
     /// The template it was made from.
     public struct Origin: Equatable, Sendable { public let id: String, version: String }

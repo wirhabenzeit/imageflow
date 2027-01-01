@@ -112,9 +112,10 @@ saves, previews, checks and exports a book, and nothing runs but the app and mac
 
 The Book check and the print come from the page that drew the book:
 
-- `window.imageflowRenderStatus` is what a page found, as it found it. `PageReport` (`Sources/BookCheck`) makes the report and the rows of the panel from it, and the agents' tools word their findings with the same code.
+- The app asks such a page through `window.imageflowRender` (`src/render-protocol.ts`): `status`, `sheet`, `layouts`, `print`, `declarations` and `stop`. The Swift types of what is asked and answered are generated, like those of the editor's channel. The page has no channel to the app, so the call is evaluated in it (`RenderAsk.script`, `Sources/Protocol/RenderPage.swift`).
+- The `report` of `status` is what a page found, as it found it. `PageReport` (`Sources/BookCheck`) makes the report and the rows of the panel from it, and the agents' tools word their findings with the same code.
   The line of the template that a layout threw at comes from the bundle's source map (`SourceMapResolver`).
-- `window.imageflowPreparePrint()` (`src/print-plan.ts`) marks the pages with unavailable originals and says what the PDF has to be. `PrintedBook.finish` then checks the pages'
+- `print` (`src/print-plan.ts`) marks the pages with unavailable originals and says what the PDF has to be. `PrintedBook.finish` then checks the pages'
   number and size, the fonts and the transparency, and sets the boxes; `PrintedBook.save` puts the PDF in place in one step. The mark is
   a picture without transparency, so that it brings neither a font nor anything a format forbids.
 - PDFKit writes the PDF. It keeps every stream of a Chromium PDF byte for byte (photos, fonts, contents), and leaves out a crop or bleed box that is the whole page, which is what a

@@ -3,8 +3,8 @@ import Foundation
 import Synchronization
 
 /// The offset of a capture time that has none, from the place the picture was taken (API-020): a drone's, read through
-/// Lightroom Classic. The rules of desktop/place-zones.ts: a zone is asked once per cell of about 10 km, a failed lookup
-/// is not kept, and after one none is asked for five minutes. Unlike there, nothing waits for a lookup: `placed` uses what
+/// Lightroom Classic. A zone is asked once per cell of about 10 km, a failed lookup
+/// is not kept, and after one none is asked for five minutes. Nothing waits for a lookup: `placed` uses what
 /// is known, and `look` asks for the rest.
 final class PlaceZones: Sendable {
     enum Answer: Sendable { case zone(TimeZone), none, unknown }

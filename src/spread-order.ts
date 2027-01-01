@@ -1,7 +1,7 @@
 import { layoutFootprint } from './layouts';
 import { spanAllowedAt } from './format';
 import type { PrintFormat } from './format';
-import type { TemplateInfo } from './desktop';
+import type { TemplateInfo } from './template-info';
 import type { SpreadState } from './project';
 
 type Book = { spreads: TemplateInfo['spreads']; format: Pick<PrintFormat, 'structure'> };

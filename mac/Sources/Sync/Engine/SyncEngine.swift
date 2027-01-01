@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowConcurrency
 
-/// Syncs one open book with a remote (`decideAndSync` of desktop/sync-engine.ts), whenever it is asked to: who asks, and when, is not its business.
+/// Syncs one open book with a remote, whenever it is asked to: who asks, and when, is not its business.
 ///
 /// It goes in steps. Each looks at the saved book and at the commits of the remote anew, decides (`SyncDecision`), and does one thing: sends a version, takes one in, or
 /// joins two. So whatever happens between two steps, an edit or a push of another Mac, the next one sees it, and a sync that was cut off anywhere is gone on with by

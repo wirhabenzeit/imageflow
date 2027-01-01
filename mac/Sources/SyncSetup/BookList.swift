@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowSync
 import ImageFlowSyncSchedule
 
-/// One line of Synced Books (src/sync-rows.ts): a book of this Mac that syncs or did, or one that only the storage has.
+/// One line of Synced Books: a book of this Mac that syncs or did, or one that only the storage has.
 public struct SyncedBookRow: Identifiable, Equatable, Sendable {
     public enum Action: String, Sendable {
         case open = "Open", showInFinder = "Show in Finder", download = "Download…", cancelDownload = "Cancel Download"
@@ -114,7 +114,7 @@ public enum BookList {
     public static func day(_ time: String) -> String { SyncTime.date(time)?.formatted(date: .abbreviated, time: .omitted) ?? "" }
 }
 
-/// What books take up on the storage, and what Clean Up would free, in words (src/sync-storage-text.ts).
+/// What books take up on the storage, and what Clean Up would free, in words.
 public enum StorageWords {
     /// As the Finder and iCloud show it: decimal units, one decimal from MB on.
     public static func size(_ bytes: Int) -> String {

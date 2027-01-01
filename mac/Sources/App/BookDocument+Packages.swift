@@ -1,7 +1,7 @@
 import AppKit
 import ImageFlowTemplateCompiler
 
-/// Book → Template → Rebuild Template Dependencies: as in the Electron app (`rebuildBookDependencies` in desktop/main.ts), with the same words.
+/// Book → Template → Rebuild Template Dependencies: as in the Electron app, with the same words.
 extension BookDocument {
     @objc func rebuildTemplateDependencies(_ sender: Any?) {
         guard !isRebuildingPackages, let book else { return QuietChecks.beep() }

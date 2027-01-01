@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { TemplateInfo } from './desktop';
+import type { TemplateInfo } from './template-info';
 import { inspectorModel } from './inspector-model';
 import type { InspectorModel, InspectorOptions, InspectorSelection } from './inspector-model';
 import type { Project } from './project';

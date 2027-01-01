@@ -4,8 +4,8 @@
 import { useRef } from 'react';
 import { CropEditor } from '../../../src/CropEditor';
 import { declaresCaptionBoxes, printsCaption } from '../../../src/CaptionField';
-import { photoPreviewUrl } from '../../../src/desktop';
-import type { Rect } from '../../../src/desktop';
+import type { Rect } from '../../../src/book-geometry';
+import { photoPreviewUrl } from '../../../src/book-summary';
 import type { SourceUsage } from '../../../src/editing';
 import { printedCaption } from '../../../src/inline-caption';
 import { attachedEditPaths } from '../../../src/inspector-model';
@@ -31,7 +31,7 @@ function printOf({ facts, template }: SheetView, spread: string) {
   return cover && { width: cover.sheet.width, resolution: cover.output.resolution };
 }
 
-/** Whether the box prints its photo's caption, as far as the template says so (App.tsx, `captionPrinted`). */
+/** Whether the box prints its photo's caption, as far as the template says so. */
 export const captionPrinted = (view: SheetView, { spread, page, box }: BoxAt) =>
   view.geometry?.targets.some((target) => target.caption === box && target.spread === spread && target.page === page)
     || printsCaption(declaresCaptionBoxes(view.template), declarationOf(view, { spread, page, box }, true)?.parameters);

@@ -28,7 +28,7 @@ public struct DraggedPhoto: Codable, Equatable, Sendable {
     #endif
 }
 
-/// Files that were dropped or chosen and are pictures inside a Photos library (desktop/photos-drop.ts). They are small copies that Photos keeps for itself, so they are never imported:
+/// Files that were dropped or chosen and are pictures inside a Photos library. They are small copies that Photos keeps for itself, so they are never imported:
 /// the drag names the photos themselves, and the book gets those.
 public enum PhotosDrop {
     struct Refused: LocalizedError, Equatable { let errorDescription: String? }

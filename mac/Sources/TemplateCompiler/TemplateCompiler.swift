@@ -11,13 +11,13 @@ public protocol TemplateCompiler: Sendable {
     var fingerprint: String { get }
 }
 
-/// What a compiled template consists of: the same as `bundleTemplate` in desktop/project.ts answers.
+/// What a compiled template consists of.
 public struct TemplateBundle: Equatable, Sendable {
     /// By name: `template.js`, `template.js.map`, `template.css` if there are styles, and the pictures and fonts.
     public var files: [String: Data]
     /// The name in `files` of each file in the template's `assets/`, by its path in the template.
     public var urls: [String: String]
-    /// What the pictures a template file draws depend on, by that file (desktop/picture-scopes.ts).
+    /// What the pictures a template file draws depend on, by that file.
     public var pictureScopes: [String: String]
     public var warnings: [String]
 

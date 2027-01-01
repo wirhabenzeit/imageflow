@@ -16,7 +16,7 @@ struct EsbuildBuild: Sendable {
 
     private static let plugin = "project-template"
 
-    /// The options of `bundleTemplate` (desktop/project.ts), as esbuild's own Node module writes them.
+    /// The options of every build, as esbuild's own Node module writes them.
     static let flags: [String] = {
         let root = TemplateResolver.root
         return ["--log-level=silent", "--log-limit=0", "--sources-content=false", "--format=esm", "--tsconfig-raw={}", "--jsx=automatic",

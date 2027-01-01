@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { declarationWarnings } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { formatSchema, hasSingleEnds, mm, pageCountShortfall, pageLabel, pageSequence, pagesText, printFormat, resolveFormat, sheetPages, spanAllowedAt, trimBox } from '../src/format';

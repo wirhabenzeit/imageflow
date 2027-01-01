@@ -1,7 +1,7 @@
 import ImageFlowBookCore
 import SwiftUI
 
-/// The window in which a text of the book is edited (src/MarkdownWindow.tsx). `Source` is the platform's text view, with its own Find, spelling and Undo.
+/// The window in which a text of the book is edited. `Source` is the platform's text view, with its own Find, spelling and Undo.
 public struct MarkdownEditorView<Source: View>: View {
     @Bindable private var model: MarkdownEditorModel
     private let source: Source

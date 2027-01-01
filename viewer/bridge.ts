@@ -73,7 +73,7 @@ const ask = (request: { book: string; photo: string }) => new Promise<{ bytes?: 
 });
 
 /**
- * Mirrored left to right first, then turned clockwise, as desktop/photos.ts does with sharp (`flop`, then `rotate`).
+ * Mirrored left to right first, then turned clockwise, as the app does.
  * Done here in a normal window context with <img> + <canvas> rather than OffscreenCanvas inside the service worker,
  * which fails on iOS Safari.
  */

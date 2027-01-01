@@ -5,7 +5,7 @@ import ImageFlowSyncSetup
 import ImageFlowUI
 import SwiftUI
 
-/// Synced Books (src/SyncWindow.tsx): hosts the cross-platform SwiftUI `SyncedBooksContentView` in a macOS window.
+/// Synced Books: hosts the cross-platform SwiftUI `SyncedBooksContentView` in a macOS window.
 @MainActor
 final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
     let books: SyncedBooks

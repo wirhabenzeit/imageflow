@@ -3,7 +3,7 @@ import Foundation
 /// The clones that the iCloud store uploads instead of the files themselves, beside each of them (`.imageflow-upload-<uuid>.tmp`). It removes each after its upload. What a crash leaves nobody
 /// else removes, and it takes room once the original is changed or deleted.
 enum UploadClones {
-    /// The same name in the Electron app: `uploadClonePrefix` of desktop/sync-store.ts.
+    /// The same name in the Electron app.
     private static let name = #"^\.imageflow-upload-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$"#
 
     /// How old one has to be. The Electron app, or another Mac that has the same folder, may be uploading a younger one now.

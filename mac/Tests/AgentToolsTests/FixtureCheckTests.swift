@@ -255,9 +255,9 @@ final class FixtureCheckTests: AgentToolsTestCase {
         let written = String(decoding: Value.record(template).data, as: UTF8.self)
         let page = TestPage { drawn in
             let spreads = (drawn.project["spreads"]?.list ?? []).compactMap { $0.record?.string("id") }
-            if drawn.fixture != nil, let failure = fail(spreads) { return CheckDrawing(status: Data(failure.utf8)) }
-            let preview = drawn.page.request.map { _ in Data(#"{"state":"ready","metadata":{"width":10,"height":10}}"#.utf8) }
-            return CheckDrawing(status: Data(#"{"state":"ready","template":\#(written),"units":[],"errors":[],"warnings":[],"flow":{},"anchors":[]}"#.utf8), preview: preview, image: preview == nil ? nil : Data("picture".utf8))
+            if drawn.fixture != nil, let failure = fail(spreads) { return CheckDrawing(status: try! Value(parsing: failure)) }
+            let preview = drawn.page.request.map { _ in try! Value(parsing: #"{"state":"ready","metadata":{"width":10,"height":10}}"#) }
+            return CheckDrawing(status: try! Value(parsing: #"{"state":"ready","template":\#(written),"units":[],"errors":[],"warnings":[],"flow":{},"anchors":[]}"#), preview: preview, image: preview == nil ? nil : Data("picture".utf8))
         }
         let open = try await open()
         open.window.page = page

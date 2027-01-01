@@ -1,5 +1,4 @@
-/// `add_sources`: puts photos, texts and files on the book's lists, in no box, as an import does (`importIntoProject` and `addProvided` of
-/// desktop/project.ts). The TypeScript rules have no such operation.
+/// `add_sources`: puts photos, texts and files on the book's lists, in no box, as an import does. The TypeScript rules have no such operation.
 ///
 /// `sources` are photos of Lightroom Classic or Apple Photos. One that the book has, by what names it in its library, is not added again. `files` are files that
 /// whoever imports has checked, copied into the book or approved, and compared with those the book has; only it can look at them. So it also says what became of
@@ -71,7 +70,7 @@ struct AddSources: BookCommand {
     }
 }
 
-/// What an import did not add (`ImportCounts` of src/desktop.ts): what the book had, what is of no type it takes, and what is
+/// What an import did not add: what the book had, what is of no type it takes, and what is
 /// unreadable or damaged. Every Mac this app runs on reads HEIC, which Electron counts by itself.
 private struct PassedOver {
     static let names = ["existing", "skipped", "failed"]
@@ -82,7 +81,7 @@ private struct PassedOver {
         (existing, skipped, failed) = (count("existing"), count("skipped"), count("failed"))
     }
 
-    /// `importFeedback` of src/import-feedback.ts
+    /// What the user is told of an import that left something out.
     func words(photos: Int, texts: Int, files: Int) -> String {
         func amount(_ count: Int, _ singular: String) -> String { "\(count) " + singular + (count == 1 ? "" : "s") }
         let left = (skipped > 0 ? [amount(skipped, "unsupported file") + " skipped."] : []) + (failed > 0 ? [amount(failed, "unreadable or invalid file") + " skipped."] : [])

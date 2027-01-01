@@ -1,4 +1,4 @@
-/// What the app asks before Copy into Book, and which assets it would take (`confirmCopy` of desktop/main.ts).
+/// What the app asks before Copy into Book, and which assets it would take.
 public struct CopyQuestion: Sendable {
     /// What is not in the book yet.
     public let keys: [String]

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { PresentationHost, ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
+import type { PresentationHost } from './page-hosts';
 import { Presentation } from './Presentation';
 
 export function PresentationWindow({ api }: { api?: PresentationHost }) {

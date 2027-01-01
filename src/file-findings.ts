@@ -1,4 +1,4 @@
-import type { Issue } from './desktop';
+import type { Issue } from './render-status';
 import { resolveValue } from './parameters';
 import type { ListItem, Parameter, Parameters } from './parameters';
 import type { RenderProject, Values } from './project';

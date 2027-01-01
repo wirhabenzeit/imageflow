@@ -9,7 +9,7 @@ struct Npm: Equatable, Sendable {
     var command: URL
     var path: String
 
-    /// Where it is looked for: as `findNpm` in desktop/dependency-install.ts does, but without an interactive shell. What the user's `.zshrc` does would be done in the
+    /// Where it is looked for: where installers put it, and where a login shell finds it, which is not an interactive one. What the user's `.zshrc` does would be done in the
     /// name of this app, whose permissions macOS then asks for, and may wait for an answer. nvm and fnm are mostly set up there, so their folders are looked in directly.
     struct Search: Sendable {
         var environment = ProcessInfo.processInfo.environment
@@ -56,7 +56,7 @@ struct Npm: Equatable, Sendable {
     }
 }
 
-/// Installs the packages of templates outside their books, as `installTemplateDependencies` in desktop/dependency-install.ts does: into a folder of the app's
+/// Installs the packages of templates outside their books: into a folder of the app's
 /// cache for each `package.json` and lockfile. Install scripts do not run. One installation of the same packages at a time; it goes on when whoever asked
 /// has closed the book.
 actor NpmInstaller {

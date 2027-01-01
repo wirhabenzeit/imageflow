@@ -122,7 +122,6 @@ struct CheckText {
         "cover-text-near-fold": CheckText("Cover text near a fold"),
         "rendered-image-failed": CheckText("Picture not drawn"),
         "rendered-image-raster": CheckText("Picture prints as pixels"),
-        "photo-render-failed": CheckText("Photo box failed"),
         "photo-decode-failed": CheckText("Photo can’t be shown", fix: "Replace its file, or choose another photo."),
         "photo-decode": CheckText("Photo can’t be shown", fix: "Replace its file, or choose another photo."),
         "layout-render-failed": CheckText("Layout failed"),

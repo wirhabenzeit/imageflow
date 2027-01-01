@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowSync
 import ImageFlowSyncSchedule
 
-/// How the sync of a book is shown in its window (src/SyncStatus.tsx): the words, what they stand for, and what a click does.
+/// How the sync of a book is shown in its window: the words, what they stand for, and what a click does.
 public struct SyncWords: Equatable, Sendable {
     public enum Tone: Sendable {
         case quiet

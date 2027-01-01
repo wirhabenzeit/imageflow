@@ -13,10 +13,8 @@ import Photos
 import Synchronization
 import UniformTypeIdentifiers
 
-// The Photos library on this Mac or iPad through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,
-// ADR 0013). Read only: nothing here makes a change
-// request. A port to Swift of desktop/native/photos.mm, which is written against Node's addon API and so could not be
-// compiled into the app; its behaviour is kept, section by section (the comments name the parts).
+// The Photos library on this Mac or iPad through PhotoKit, for the Apple Photos source provider (ADR 0013). Read only: nothing here makes a change
+// request.
 //
 // Pictures are written as 8-bit sRGB JPEGs: PhotoKit hands most of them over in Display P3, some at 16 bit.
 //

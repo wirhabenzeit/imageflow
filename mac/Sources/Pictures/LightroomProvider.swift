@@ -23,8 +23,7 @@ final class AbsentLightroom: PictureProvider {
 }
 
 #if os(macOS)
-/// Pictures in a Lightroom Classic catalog (ADR 0011), read through the plugin over the `LightroomListener`: the jobs and
-/// rules of desktop/providers/lightroom.ts and desktop/lightroom/protocol.ts.
+/// Pictures in a Lightroom Classic catalog (ADR 0011), read through the plugin over the `LightroomListener`.
 ///
 /// - The revision is the plugin's; the content revision is the hash of the develop settings, which the plugin reads only
 ///   for a photo whose revision is not the one named with it (`known`).

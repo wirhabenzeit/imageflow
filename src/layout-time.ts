@@ -1,4 +1,4 @@
-import type { Issue } from './desktop';
+import type { Issue } from './render-status';
 import type { PageSide } from './project';
 
 // How long each layout of the book's template takes to render, for the Book check's `layout-slow` warning. The time is

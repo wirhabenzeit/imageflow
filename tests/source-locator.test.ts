@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDocument, photoIndexSchema, projectSchema } from '../src/project';
 import { sourceEntries } from '../src/source-locations';
-import { lightroomLocator, linkedLocator, locatorOf, packageLocator, photosLocator, registerLocatorKind } from '../src/source-locator';
+import { lightroomLocator, linkedLocator, locatorOf, packageLocator, photosLocator } from '../src/source-locator';
 import type { LocatorFields, LocatorKind, Reach } from '../src/source-locator';
 
 // The `package` and `linked` locators must describe today's photos.json entries exactly as the code that reads `path` and `linked`

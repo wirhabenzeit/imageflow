@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// A picture as a printed page takes it (`photoFile` of desktop/photos.ts, rendition `export`): turned, in sRGB, and with no more pixels than the page has use for.
+/// A picture as a printed page takes it: turned, in sRGB, and with no more pixels than the page has use for.
 enum PrintRendition {
     /// As sharp writes these for the Electron app, on libjpeg's scale and with the colours at full resolution (`FullColorJPEG`).
     static let quality = 95

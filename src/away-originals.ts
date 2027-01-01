@@ -1,4 +1,4 @@
-import type { Issue } from './desktop';
+import type { Issue } from './render-status';
 import type { SourceAway, SourceKind, SourceStatus } from './source-locations';
 import { isUnavailableSource } from './source-diagnostics';
 import { mirrorDay } from './mirror';

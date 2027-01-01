@@ -37,7 +37,7 @@ public final class PhotoTable: Sendable {
     }
     public subscript(id: ExactString) -> Record? { record[id]?.record }
 
-    /// The photos of an earlier state in a book that has `now` today, as `ProjectSession.undo` puts them together: photos
+    /// The photos of an earlier state in a book that has `now` today, which is what Undo puts back: photos
     /// added since stay, and every photo is where it is now. Of `membership`, only those of the earlier state stay.
     ///
     /// Where a photo is gets written anew, so this can differ from the earlier state even if no photo changed since: the

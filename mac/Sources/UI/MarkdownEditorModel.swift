@@ -3,7 +3,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import Observation
 
-/// A text of the book that is being edited in a window of its own (desktop/markdown-buffer.ts): what is typed, what is saved, and a version from outside that does not fit.
+/// A text of the book that is being edited in a window of its own: what is typed, what is saved, and a version from outside that does not fit.
 ///
 /// The model alone decides what is written: only what the user typed, over the text that they saw. If the file holds something else by then, nothing is written until the user has chosen a version.
 @MainActor

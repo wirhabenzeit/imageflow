@@ -40,14 +40,7 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
   gap: var(--if-gap);
   padding: var(--if-pad);
 }
-.if-view-thumbs, .if-view-layouts { padding-bottom: var(--if-gap); }
-/* Grid mode follows book order across each row and grows vertically. Each column fits the frame width. */
-.if-book.if-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--if-columns), minmax(0, 1fr));
-  justify-items: center;
-  align-items: start;
-}
+.if-view-layouts { padding-bottom: var(--if-gap); }
 .if-view-layouts {
   display: grid;
   grid-template-columns: repeat(var(--if-columns), minmax(0, 1fr));
@@ -62,10 +55,7 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
   flex: none;
   box-shadow: 0 6px 28px #0004;
 }
-:is(.if-view-thumbs, .if-view-layouts) .if-spread-container { box-shadow: 0 1px 3px #0005; }
-/* The previous revision's frame, kept beneath the new one for a moment: the new frame draws the shadows and empty cover (BookFrame). */
-html.if-retiring .if-spread-container { box-shadow: none; }
-html.if-retiring .if-cover-sheet.if-cover-unset { visibility: hidden; }
+.if-view-layouts .if-spread-container { box-shadow: 0 1px 3px #0005; }
 .if-book .if-sheet, .if-book .if-cover-sheet {
   position: absolute;
   left: 0;
@@ -77,11 +67,6 @@ html.if-retiring .if-cover-sheet.if-cover-unset { visibility: hidden; }
 html:has(.if-view-sheet), html:has(.if-view-sheet) body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 .if-view-sheet { display: block; position: relative; width: 100%; height: 100%; padding: 0; overflow: hidden; }
 .if-view-sheet .if-spread-container { position: relative; width: 100%; height: 100%; box-shadow: none; }
-/* A spread a frame has not laid out yet, such as one just added, appears with the layout, not at its default scale. */
-/* The cover, the first sheet, has the first row of a grid to itself: it is not one of the facing pairs. */
-.if-book.if-grid .if-spread-container[data-spread=".cover"] { grid-column: 1 / -1; }
-/* A cover hidden from the canvas is drawn to be checked, and takes no place. */
-.if-book .if-spread-container.if-cover-hidden { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
 /* A cover without a layout yet: an empty place for one, not a sheet of paper. */
 .if-book .if-spread-container:has(> .if-cover-unset) { box-shadow: none; }
 .if-cover-sheet.if-cover-unset { background: #ffffff59; box-shadow: inset 0 0 0 .6mm #0000001f; border-radius: 1.5mm; }
@@ -183,13 +168,6 @@ html:has(.if-artwork), html:has(.if-print-page), .if-sheet { color-scheme: only 
 /* Preview-frame gutters stay transparent so the host's selection and label layers remain visible. */
 html:has(.if-book) { color-scheme: light dark; }
 html:has(.if-book), html:has(.if-book) body { background: transparent; }
-/* The book view sits below all canvas overlays (App: canvas-artwork-clip), so painting the canvas backdrop inside it
-   lets a replacement frame occlude the retiring frame beneath atomically on its first paint — no double drop shadows
-   or cover-placeholder brightening while the retiring frame catches up or waits to unmount. Matches --canvas-surface. */
-html:has(.if-view-book), html:has(.if-view-book) body { background: #dedede; }
-@media (prefers-color-scheme: dark) {
-  html:has(.if-view-book), html:has(.if-view-book) body { background: #1e1e1e; }
-}
 /* An empty ctx.Text or ctx.Caption in the editor: the placeholder takes the template's own type, dimmed. */
 .if-text-placeholder { opacity: .45; }
 /* The text editor uses a full template spread with only its activated occurrence visible. */

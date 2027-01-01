@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyMenuState } from '../src/commands';
 import { commandItems, createHostWindow, createPageMenus } from '../mac/web/page-menus';
 
 /** A channel whose app answers a menu with the entry of that label. */
@@ -11,9 +10,9 @@ function app(choose?: string) {
   return { asked, menus: createPageMenus({ request } as any) };
 }
 
-test('a context menu says what its commands do, and leaves out what the app cannot do for the page', async () => {
+test('a context menu says what its commands do, and the app is told of a sheet', async () => {
   const { items, results } = commandItems([{ type: 'separator' }, { command: 'box-reset-crop', enabled: false }, 'box-rotate-left',
-    { type: 'separator' }, 'book-check', { type: 'separator' }, 'box-remove-photo']);
+    { type: 'separator' }, { type: 'separator' }, 'box-remove-photo']);
   assert.deepEqual(items, [{ label: 'Reset Crop', enabled: false, id: '0' }, { label: 'Rotate Left', enabled: true, id: '1' }, {}, { label: 'Remove Photo', enabled: true, id: '2' }]);
   assert.deepEqual(results.map(({ command }) => command), ['box-reset-crop', 'box-rotate-left', 'box-remove-photo']);
   const layouts = { command: 'change-layout' as const, items: [{ command: 'change-layout' as const, value: 'one', label: 'One', checked: true }, { command: 'change-layout' as const, value: 'two', label: 'Two' }] };
@@ -21,11 +20,11 @@ test('a context menu says what its commands do, and leaves out what the app cann
   assert.equal(await app().menus.showContextMenu([layouts]), null);
   assert.equal(await createPageMenus({ request: async () => { throw new Error('closed'); } } as any).showContextMenu([layouts]), null);
   const sheet = app('Two');
-  await sheet.menus.showContextMenu([layouts, 'delete-spread'], { ...emptyMenuState, writable: true });
+  await sheet.menus.showContextMenu([layouts, 'delete-spread']);
   assert.equal(sheet.asked[0].params.sheet, true, 'the app adds to the menu of a sheet');
   // Nothing to choose from is no menu.
   const { asked, menus } = app();
-  assert.equal(await menus.showContextMenu(['book-check', { type: 'separator' }]), null);
+  assert.equal(await menus.showContextMenu([{ type: 'separator' }]), null);
   assert.equal(asked.length, 0);
 });
 

@@ -7,6 +7,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
+import ImageFlowPageChannel
 import XCTest
 
 /// `check_book` and what the other tools say of the drawn book, with pages that a test answers for.
@@ -29,7 +30,7 @@ final class CheckBookTests: AgentToolsTestCase {
             } ?? ""
             let status = #"{"state":"ready","template":\#(calls.template),"pages":\#(spreads.count * 2),"units":[\#(units)],"errors":[],"warnings":[\#(warnings())],\#(inspection)"flow":{},"anchors":[]}"#
             let preview = drawn.page.request.map { _ in #"{"state":"ready","metadata":{"width":1000,"height":500,"spread":"coast","side":"spread","page":{"left":4,"right":5},"widthMm":580,"heightMm":290,"bounds":"trim"}}"# }
-            return CheckDrawing(status: Data(status.utf8), preview: preview.map { Data($0.utf8) }, image: preview == nil ? nil : Data("picture".utf8))
+            return CheckDrawing(status: try! Value(parsing: status), preview: preview.map { try! Value(parsing: $0) }, image: preview == nil ? nil : Data("picture".utf8))
         }
     }
     private func check(_ book: Open, _ arguments: String = "{}") async throws -> Result<CheckBookResult, Error> {
@@ -475,7 +476,7 @@ final class CheckBookTests: AgentToolsTestCase {
         func missing(_ source: String, _ spread: String, _ problem: String, _ more: String = "") -> String {
             #"{"message":"m","code":"source-unavailable","source":"\#(source)","spread":"\#(spread)","problem":"\#(problem)","where":"Pages 2–3"\#(more)}"#
         }
-        func findings(_ all: String...) throws -> [PrintPlan.Finding] { try JSONDecoder().decode([PrintPlan.Finding].self, from: Data(("[" + all.joined(separator: ",") + "]").utf8)) }
+        func findings(_ all: String...) throws -> [RenderFinding] { try JSONDecoder().decode([RenderFinding].self, from: Data(("[" + all.joined(separator: ",") + "]").utf8)) }
         let errors = try findings(missing("a", "one", "Lightroom Classic is not running."), missing("a", "two", "Lightroom Classic is not running."), missing("b", "two", "Lightroom Classic is not running."),
                                    missing("c", "two", "The file is gone."), #"{"message":"Text overflows.","code":"text-overflow","where":"Pages 2–3"}"#)
         let list = ExportReport.exportErrors(errors)

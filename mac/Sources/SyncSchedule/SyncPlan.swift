@@ -16,7 +16,7 @@ public struct SyncClock: Sendable {
     }()
 }
 
-/// When books are synced (`autoSyncTiming` of desktop/sync-auto.ts), in seconds.
+/// When books are synced, in seconds.
 public struct SyncTiming: Sendable {
     /// How long a book rests after a save before it is sent, and how long that is put off at most while saves follow each other.
     public var idle: TimeInterval = 8, longestIdle: TimeInterval = 60

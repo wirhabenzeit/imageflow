@@ -1,7 +1,7 @@
 import Compression
 import Foundation
 
-/// The little that is read of a font file of a template: what it can set, and what it is called (desktop/fonts.ts). CoreText is not asked: it would have to
+/// The little that is read of a font file of a template: what it can set, and what it is called. CoreText is not asked: it would have to
 /// activate the font, and takes no WOFF2 on some systems.
 struct FontFile {
     private let bytes: [UInt8]

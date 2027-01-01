@@ -6,7 +6,7 @@ import type { ComponentPropsWithRef } from 'react';
 import { CropPhotoPanel } from './BoxContent';
 import type { BoxPhoto } from './BoxContent';
 import { CaptionPanel } from './CaptionField';
-import type { ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
 import { cropBar, idsOf, resolveEditBarAction } from './edit-bar';
 import type { CropBarInput, EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';

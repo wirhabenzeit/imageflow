@@ -6,7 +6,7 @@ import ImageFlowUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// New Book (src/StarterPicker.tsx): a window with the templates, then the panel that asks for the name and the place. The book is written whole and opened as any other.
+/// New Book: a window with the templates, then the panel that asks for the name and the place. The book is written whole and opened as any other.
 @MainActor
 final class NewBookWindow: NSWindowController, NSWindowDelegate {
     let state = NewBookState()

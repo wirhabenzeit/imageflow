@@ -195,7 +195,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     // MARK: - Lightroom Classic
 
     /// Import Selected from Lightroom Classic…: the plugin answers with the catalog's selection; the dialogs
-    /// match the Electron app's (desktop/main.ts importFromLightroom), minus its Settings window.
+    /// match the Electron app's, minus its Settings window.
     func importSelectedFromLightroom() {
         guard book.acceptsEdits else { return }
         importFromLightroom()

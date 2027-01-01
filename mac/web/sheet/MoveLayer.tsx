@@ -1,5 +1,5 @@
 // What is being dragged out of a box, at the pointer, and an outline around where it would land.
-import type { ProjectSummary } from '../../../src/desktop';
+import type { ProjectSummary } from '../../../src/book-summary';
 import { sourceTitle } from '../../../src/source-items';
 import type { Move } from './useMove';
 

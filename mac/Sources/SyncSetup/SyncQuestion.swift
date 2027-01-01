@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowSync
 import ImageFlowSyncSchedule
 
-/// What the user is asked before something happens to a book's sync, in the words of the Electron app (desktop/main.ts, desktop/sync-library.ts). The last button changes nothing.
+/// What the user is asked before something happens to a book's sync, in the words of the Electron app. The last button changes nothing.
 public struct SyncQuestion: Equatable, Sendable {
     public let message: String, detail: String, buttons: [String]
     /// The button that cannot be taken back, and that Return does not press.

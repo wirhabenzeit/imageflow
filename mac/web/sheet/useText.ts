@@ -2,8 +2,9 @@
 // (src/InlineTextEditor.tsx). The editor holds what it opened with. A change of the book that leaves its field alone
 // does not disturb it, and one of the field itself pauses it, with what was typed kept.
 import { useCallback, useRef, useState } from 'react';
-import type { InlineEditing } from '../../../src/BookFrame';
-import type { EditOperations, TemplateInfo } from '../../../src/desktop';
+import type { InlineEditing } from '../../../src/LiveSheetFrame';
+import type { EditOperations } from '../../../src/edit-operations';
+import type { TemplateInfo } from '../../../src/template-info';
 import { targetKey } from '../../../src/edit-targets';
 import { readEdit, resolveEditPath } from '../../../src/editing';
 import type { FinishRef } from '../../../src/editor-session';

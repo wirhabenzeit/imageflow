@@ -3,7 +3,7 @@ import { controlTree } from './controls';
 import type { Condition, ControlTree } from './controls';
 import { sheetTemplate } from './cover-sheet';
 import { withDefaultCover } from './default-cover';
-import type { SpreadDefinition, TemplateInfo } from './desktop';
+import type { SpreadDefinition, TemplateInfo } from './template-info';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget } from './editing';
 import { editorOwnedDocument } from './editor-session';

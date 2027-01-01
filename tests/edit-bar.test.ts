@@ -8,7 +8,7 @@ import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { compactParameter, splitCompact } from '../src/compact-controls';
 import { visibleControls } from '../src/controls';
-import type { TemplateInfo } from '../src/desktop';
+import type { TemplateInfo } from '../src/template-info';
 import { cropBar, editBarActionSchema, editBarSchema, editBarSignature, elementBar, popoverBar, resolveEditBarAction, settingsRow, textBar, textSourceMenu } from '../src/edit-bar';
 import type { EditBar, EditBarAction, EditBarItem, EditBarParameter } from '../src/edit-bar';
 import { CompactRow } from '../src/Fields';

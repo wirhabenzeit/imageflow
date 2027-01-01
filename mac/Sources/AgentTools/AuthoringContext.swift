@@ -6,7 +6,7 @@ import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowTemplateCompiler
 
-/// `get_authoring_context`: what an agent has to know before it edits a template (desktop/authoring-service.ts).
+/// `get_authoring_context`: what an agent has to know before it edits a template.
 struct AuthoringContext: Sendable {
     let asked: GetAuthoringContextArguments, reference: AgentReference
 

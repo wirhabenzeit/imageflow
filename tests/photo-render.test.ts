@@ -7,7 +7,7 @@ import { mm, resolveFormat } from '../src/format';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
 import { getCrop } from '../src/spread';
-import { box, chooseFormat, currentPhotoRenderFailures, photoRender, PhotoRenderBoundary, runtime, setLivePlacement, SpreadView, templateSchema } from '../src/template';
+import { box, chooseFormat, photoRender, runtime, setLivePlacement, SpreadView, templateSchema } from '../src/template';
 import type { PhotoBoxState, PhotoRender, RenderContext } from '../src/template';
 
 const format = { label: 'F', trim: { width: mm(200), height: mm(100) },
@@ -20,7 +20,7 @@ const photos = {
 };
 type Received = { photo: PhotoRender; box: PhotoBoxState };
 
-function renderBox(options: { mode?: 'edit' | 'export'; assigned?: string; crops?: object; callback?: unknown; rect?: boolean; lazy?: boolean } = {}) {
+function renderBox(options: { mode?: 'edit' | 'export'; assigned?: string; crops?: object; callback?: unknown; rect?: boolean } = {}) {
   const received: Received[] = [];
   const { mode = 'export', assigned = 'wide', crops, rect = true } = options;
   const callback = 'callback' in options ? options.callback : (photo: PhotoRender, state: PhotoBoxState): ReactNode => {
@@ -35,7 +35,7 @@ function renderBox(options: { mode?: 'edit' | 'export'; assigned?: string; crops
     spreads: [{ id: 'one', definition: 'main', boxes: { hero: { ...(assigned ? { photo: assigned } : {}), ...(crops ? { crops } : {}), params: { tilt: -4 } } } }] });
   const book = { project, photos: structuredClone(photos), texts: {}, files: {}, mode, template: { script: '', assets: {} } } as RenderProject;
   const html = renderToStaticMarkup(createElement(SpreadView, { book, template, format: resolveFormat(template.format), spread: project.spreads[0],
-    page: { left: 1, right: 2 }, index: { pages: 2, anchors: [] }, positions: {}, renderPhotos: true, lazyPhotos: !!options.lazy }));
+    page: { left: 1, right: 2 }, index: { pages: 2, anchors: [] }, positions: {}, renderPhotos: true }));
   return { html, received };
 }
 
@@ -79,7 +79,7 @@ test('the default PhotoBox and the callback share one crop; edit mode uses the p
   assert.doesNotMatch(plain.html, /data-photo-render/);
 });
 
-test('empty, missing, unmeasured and lazy boxes do not call the callback and keep platform placeholders', () => {
+test('empty, missing and unmeasured boxes do not call the callback and keep platform placeholders', () => {
   const empty = renderBox({ mode: 'edit', assigned: '' });
   assert.equal(empty.received.length, 0);
   assert.match(empty.html, /Drop a photo/);
@@ -90,10 +90,6 @@ test('empty, missing, unmeasured and lazy boxes do not call the callback and kee
   const unmeasured = renderBox({ rect: false });
   assert.equal(unmeasured.received.length, 0);
   assert.match(unmeasured.html, /data-pending=""/);
-  // The lazy book view draws the photo once the spread comes near the screen.
-  const lazy = renderBox({ mode: 'edit', lazy: true });
-  assert.equal(lazy.received.length, 0);
-  assert.match(lazy.html, /data-pending=""/);
 });
 
 test('crop gestures reach the callback in the editor only, and a non-function child is a clear error', () => {
@@ -107,25 +103,4 @@ test('crop gestures reach the callback in the editor only, and a non-function ch
   }
   assert.deepEqual(renderBox({ mode: 'edit' }).received[0].photo.placement, { centerX: .5, centerY: .5, zoom: 1 });
   assert.throws(() => renderBox({ callback: 'not a function' }), /PhotoBox hero: children must be a render function/);
-});
-
-test('in the editor book view a throwing callback fails its box, reports it, and draws again on the next change', () => {
-  const props = { spread: 'one', box: 'hero', reset: 'a', children: null };
-  const boundary = new PhotoRenderBoundary(props);
-  boundary.setState = (state) => { Object.assign(boundary.state, state); };
-  assert.deepEqual(PhotoRenderBoundary.getDerivedStateFromError(), { failed: true });
-  boundary.state.failed = true;
-  boundary.componentDidCatch(new Error('tilt is undefined'));
-  assert.deepEqual(currentPhotoRenderFailures(), [{ spread: 'one', box: 'hero', message: 'tilt is undefined' }]);
-  assert.match(renderToStaticMarkup(boundary.render() as never), /data-photo-render-failed/);
-  // The same inputs keep the failure; a new crop or parameter value clears it and draws again.
-  boundary.componentDidUpdate(props);
-  assert.equal(currentPhotoRenderFailures().length, 1);
-  (boundary as { props: typeof props }).props = { ...props, reset: 'b' };
-  boundary.componentDidUpdate(props);
-  assert.equal(boundary.state.failed, false);
-  assert.deepEqual(currentPhotoRenderFailures(), []);
-  boundary.componentDidCatch(new Error('again'));
-  boundary.componentWillUnmount();
-  assert.deepEqual(currentPhotoRenderFailures(), []);
 });

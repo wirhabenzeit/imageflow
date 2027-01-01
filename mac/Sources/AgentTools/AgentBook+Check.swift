@@ -5,7 +5,7 @@ import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowEditing
 
-/// `check_book`, and what the other tools say of the drawn book (`check_book` in desktop/authoring-service.ts, desktop/check.ts).
+/// `check_book`, and what the other tools say of the drawn book.
 extension AgentBook {
     /// What a check of the whole book as it is saved found, while that and what else its pages show stay the same.
     struct Baseline { let revision: String, looks: Int, report: Record, checks: AgentChecks, findings: [AgentDiagnostic] }

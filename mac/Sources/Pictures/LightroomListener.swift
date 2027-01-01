@@ -5,8 +5,7 @@ import ImageFlowConcurrency
 import Network
 import Synchronization
 
-// The loopback bridge to the ImageFlow plugin in Lightroom Classic (ADR 0011, section 5), as desktop/lightroom/bridge.ts
-// serves it: the plugin can only make requests, so it is the client. It reads the port and token from a file only this
+// The loopback bridge to the ImageFlow plugin in Lightroom Classic (ADR 0011, section 5): the plugin can only make requests, so it is the client. It reads the port and token from a file only this
 // user can read, says hello with its catalog, long-polls for jobs, posts their results, and posts photos that changed and
 // photos the user sends. The protocol is the installed plugin's and does not change.
 //

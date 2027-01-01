@@ -7,22 +7,11 @@
 // is what it trusts. This file is not part of the page (only its types are), so the page carries no schema library.
 import { z } from 'zod';
 import { editBarSchema } from './edit-bar';
+import { asks, boolean, done, int, jsonValue, named, number, page, sheetPlaces, string, types } from './protocol-schema';
+import type { Asks, AskTypes } from './protocol-schema';
+import { renderAsks } from './render-protocol';
 import { maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs } from './page-channel';
 
-const types = z.registry<{ id: string }>();
-function named<T extends z.ZodType>(id: string, schema: T): T {
-  types.add(schema, { id });
-  return schema;
-}
-
-const string = z.string();
-const boolean = z.boolean();
-const number = z.number();
-const int = z.int();
-const page = z.enum(['left', 'right']);
-
-/** Any JSON, `Value` of BookCore in Swift. What it means is a matter of what declares the parameter it is a value of. */
-const jsonValue = named('Value', z.unknown());
 /** One operation of `apply_book_changes`, or one that only the app's own editors ask for: a `Record` of BookCore in Swift, which `EditOperation` reads. mac/Sources/Agents/CommandSchemas.swift
  * says what the fields of each are; the rules check them, and refuse one in words. */
 const editOperation = named('EditOperation', z.looseObject({ op: string }));
@@ -68,7 +57,6 @@ const editBarReport = named('EditBarReport', z.object({
   bar: editBar.optional(),
 }));
 
-const done = named('PageActionResult', z.object({ ok: boolean }));
 const ping = () => z.object({
   text: string,
   /** The answer waits this long. */
@@ -96,14 +84,6 @@ const pageMarks = named('PageMarks', z.object({ spread: string, places: z.array(
     owner: named('PageMarkOwner', z.object({ type: string, id: string })).optional(),
   }))),
 }))) }));
-
-/** Where a drop on a sheet can land, in parts of the sheet's size: its boxes and the drop targets of its photo sets, in the order they are drawn. */
-const sheetPlaces = named('SheetPlaces', z.object({ spread: string, places: z.array(named('SheetPlace', z.object({
-  kind: z.enum(['photo', 'markdown', 'set']), id: string, page: page.optional(), x: number, y: number, width: number, height: number,
-}))) }));
-
-type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
-const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
 /** What an edit of the page is meant for (`EditRequest.Expectation` of mac/Sources/Editing): the layout of a sheet, or of one of
  * its pages, and what the user saw there. The app carries the edit out if that is still so in the book as it is by then, and
@@ -151,7 +131,7 @@ export const appAsks = {
   /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
    * (mac/web/sheet/canvasGuides.ts). Sent when it changes. */
   canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
-  /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
+  /** One of `spreadCommands` (src/commands.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
   /** A layout chosen on the page for this spread, or for one of its pages, as a choice of the window's Layouts panel: the app works out what it changes.
@@ -205,7 +185,7 @@ export const pageAsks = {
   selectPage: asks({ spread: string, page }, done),
   /** Outlines the box of the Book check finding that is looked at, on its sheet (the cover is `.cover`); without one, nothing any more. */
   showFinding: asks({ spread: string.optional(), box: string.optional(), page: page.optional() }, done),
-  /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
+  /** Of the page of a presentation: one of the zoom commands of the View menu (src/commands.ts), whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;
 
@@ -272,7 +252,6 @@ export const pageErrorCodes = [
 ] as const;
 export type PageErrorCode = (typeof pageErrorCodes)[number];
 
-type AskTypes<T extends Asks> = { [K in keyof T]: { params: z.infer<T[K]['params']>; result: z.infer<T[K]['result']> } };
 type EventTypes<T extends Record<string, z.ZodType>> = { [K in keyof T]: z.infer<T[K]> };
 export type AppAsks = AskTypes<typeof appAsks>;
 export type PageAsks = AskTypes<typeof pageAsks>;
@@ -282,12 +261,12 @@ export type EditBarReport = z.infer<typeof editBarReport>;
 
 /** What the Swift types are written from (scripts/page-protocol-swift.mjs). */
 export function pageProtocolDocument() {
-  const requests = (side: 'App' | 'Page', table: Asks) => Object.entries(table).map(([kind, { params, result }]) => {
+  const requests = (side: 'App' | 'Page' | 'Render', table: Asks) => Object.entries(table).map(([kind, { params, result }]) => {
     const name = side + 'Asks' + kind[0].toUpperCase() + kind.slice(1);
     if (!types.has(params)) types.add(params, { id: name });
     return { kind, name, result: types.get(result)!.id };
   });
-  const asked = { appAsks: requests('App', appAsks), pageAsks: requests('Page', pageAsks) };
+  const asked = { appAsks: requests('App', appAsks), pageAsks: requests('Page', pageAsks), renderAsks: requests('Render', renderAsks) };
   const events = (table: Record<string, z.ZodType>) => Object.entries(table).map(([kind, state]) => ({ kind, state: types.get(state)!.id }));
   const { schemas } = z.toJSONSchema(types, { uri: (id) => id });
   return { version: pageProtocolVersion, maxMessage: maxPageMessage, maxRequests: maxPageRequests, timeoutMs: pageRequestTimeoutMs,

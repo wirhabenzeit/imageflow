@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assetUsage } from '../src/asset-usage';
-import type { ProjectSummary } from '../src/desktop';
+import type { ProjectSummary } from '../src/book-summary';
 import type { SourceUsage } from '../src/editing';
 import { coverInstance, projectSchema } from '../src/project';
 

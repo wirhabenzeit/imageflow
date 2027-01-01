@@ -147,8 +147,8 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
             let remaining = max(500, Int((deadline - now) * 1000))
             let timeoutMs = min(remaining, 30000)
             let picturesMs = min(max(0, Int((picturesDeadline - now) * 1000)), timeoutMs / 2, picturesStep)
-            let reply = await view.evaluate(Self.readyScript(url: shown.url, timeoutMs: timeoutMs, picturesMs: picturesMs, reusing: isReusing),
-                                            timeout: .milliseconds(timeoutMs + Self.grace))
+            let ask = RenderAsksSheet(address: shown.url, reusing: isReusing, timeoutMs: timeoutMs, picturesMs: picturesMs)
+            let reply = await view.evaluate(try ask.script(programMs: timeoutMs), timeout: .milliseconds(timeoutMs + Self.grace))
             let wasReusing = isReusing
             isReusing = false
             if let failure = reply.failure {
@@ -159,23 +159,19 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
                     view = shown.view
                     continue
                 }
-            } else if let object = reply.value.flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }),
-                      let state = object["state"] as? String {
-                if state == "error" { throw EditorError(object["message"] as? String ?? "The sheet failed to render.") }
-                if state == "navigate", wasReusing {
+            } else if let text = reply.value, let answer = try? RenderAsksSheet.reply(text) ?? RenderedSheetReply(state: "error", message: "Timed out waiting for the renderer.") {
+                if answer.state == "error" { throw EditorError(answer.message ?? "The sheet failed to render.") }
+                if answer.state == "navigate", wasReusing {
                     shown = try await show(url, side: minSide, scale: scale)
                     view = shown.view
                     continue
                 }
-                if state == "ready" {
+                if let sheet = answer.sheet {
                     page?.batches += 1
-                    guard let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
-                          let width = (object["width"] as? NSNumber)?.doubleValue,
-                          let height = (object["height"] as? NSNumber)?.doubleValue, width >= 1, height >= 1 else {
-                        throw EditorError("The renderer reported invalid sheet bounds.")
-                    }
+                    let (x, y, width, height) = (sheet.x, sheet.y, sheet.width, sheet.height)
+                    guard width >= 1, height >= 1 else { throw EditorError("The renderer reported invalid sheet bounds.") }
                     note("ready")
-                    let pictures = (object["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawn
+                    let pictures = SheetPreview.Pictures(rawValue: sheet.pictures) ?? .drawn
                     if pictures == .drawing, ProcessInfo.processInfo.systemUptime < picturesDeadline {
                         problem = "its pictures are still being drawn"
                         continue
@@ -196,14 +192,13 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
                         let png = try await take(view, rect)
                         sheetShown = (url, shown.url, pictures == .drawn ? rect : nil)
                         note("pictured")
-                        let places = object["places"].flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(SheetPlaces.self, from: $0) }
-                        return SheetPreview(png: png, pictures: pictures, times: times.joined(separator: ", ") + "; script: " + (object["times"] as? String ?? ""), places: places)
+                        return SheetPreview(png: png, pictures: pictures, times: times.joined(separator: ", ") + "; script: " + (answer.times ?? ""), places: sheet.places)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
                     }
                 } else {
-                    problem = state == "navigate" ? "navigation did not commit" : "unexpected renderer state \(state)"
+                    problem = answer.state == "navigate" ? "navigation did not commit" : "unexpected renderer state \(answer.state)"
                 }
             } else {
                 problem = "unreadable renderer response"
@@ -228,7 +223,7 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
         let scale = scale(), begun = ProcessInfo.processInfo.systemUptime
         var times: [String] = []
         func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
-        let side = PreviewBatch.viewportWidth(tilePixelWidth: tilePixelWidth, backingScale: scale)
+        let side = Self.viewportWidth(tilePixelWidth: tilePixelWidth, backingScale: scale)
         sheetShown = nil
         let sentinel = PreviewSentinel(), address = sentinel.address(url, restoredOnly: !waitForPictures)
         var reused = try await reusable(address, side: side, scale: scale)
@@ -247,7 +242,7 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
             }
             let view = shown.view, remaining = max(500, Int((deadline - ProcessInfo.processInfo.systemUptime) * 1000))
             let timeoutMs = isReusing ? remaining : min(remaining, 30000)
-            let script = PreviewBatch.readyScript(url: shown.url, timeoutMs: timeoutMs, reusing: isReusing, isPainted: true)
+            let script = try RenderAsksLayouts(address: shown.url, reusing: isReusing, timeoutMs: timeoutMs).script(programMs: timeoutMs)
             let reply = await withTaskCancellationHandler {
                 await Task { await view.evaluate(script, timeout: .milliseconds(timeoutMs + Self.grace)) }.value
             } onCancel: {
@@ -263,12 +258,13 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
                 // It may not have begun.
                 if wasReusing { reused = nil }
             } else {
-                switch PreviewBatch.answer(reply.value) {
-                case .failed(let message):
+                let answer = reply.value.flatMap { try? RenderAsksLayouts.reply($0) }
+                if answer?.state == "error" {
                     // What a batch that failed leaves on the page is not drawn over.
                     discard()
-                    throw EditorError(message)
-                case .ready(let tiles, let drawn):
+                    throw EditorError(answer?.message ?? "The layout previews failed to render.")
+                }
+                if let drawn = answer?.layouts {
                     page?.batches += 1
                     note("drawn")
                     try requireOpen()
@@ -276,7 +272,7 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
                     // the view until every tile is inside it. Growth does not move the grid — nothing in the
                     // batch page observes resizes — it only reveals more of it, but the tiles are measured
                     // again anyway so the capture always matches what is drawn now.
-                    let content = tiles.reduce(CGRect(origin: .zero, size: drawn.size)) { $0.union($1.rect) }
+                    let content = drawn.tiles.reduce(CGRect(x: 0, y: 0, width: drawn.width, height: drawn.height)) { $0.union($1.rect) }
                     if Self.grow(view, toFitWidth: content.maxX, height: content.maxY + PreviewSentinel.height) {
                         try await Task.sleep(for: .milliseconds(20))
                         continue
@@ -284,14 +280,14 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
                     await beforePictured?()
                     try requireOpen()
                     do {
-                        let images = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
+                        let images = try await captureTiles(drawn.tiles, above: drawn.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
-                        return PreviewBatchResult(images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
+                        return PreviewBatchResult(images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + (answer?.times ?? ""))
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
                     }
-                case .rendering:
+                } else {
                     problem = "the layout previews are still rendering"
                     // The page cannot draw this one, whose template is another: it is loaded again.
                     if wasReusing { reused = nil; continue }
@@ -300,6 +296,13 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw EditorError("Timed out preparing the layout previews: \(problem)")
+    }
+
+    /// The viewport width a batch starts at. The page lays its previews out in a grid of four columns (`previewColumns` of src/render.tsx), so this width draws
+    /// each one-page tile about `tilePixelWidth` device pixels wide; growth aside, a capture is a mild resample at worst.
+    private static func viewportWidth(tilePixelWidth: Int, backingScale: Double) -> CGFloat {
+        let column = CGFloat(max(1, tilePixelWidth)) / max(1, CGFloat(backingScale))
+        return max(640, (column * 4 + 64).rounded())
     }
 
     /// The page as the last batch left it, if it can draw another one, and the batch's address there.
@@ -324,7 +327,8 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
         guard let page, page.view === view else { return }
         // Loading, it would not hear.
         if page.batches == 0 { return discard() }
-        _ = await view.evaluate("window.imageflowStopPanelBatch?.()", timeout: .seconds(5))
+        guard let script = try? RenderAsksStop().script(programMs: 0) else { return }
+        _ = await view.evaluate(script, timeout: .seconds(5))
     }
 
     /// The tallest part of the page that is pictured at once, in points: a surface has at most 16384 pixels.
@@ -333,9 +337,9 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
     /// Pictures the grid, in one piece unless it is very tall, and cuts out each measured tile as a PNG `tilePixelWidth` wide, keyed by the choice it
     /// renders (its layout ID, or `"__blank__"`). Picturing each tile by itself takes some three frames of the page for each. `bottom`: where the tiles end and the strip
     /// is, without which the picture is older than the tiles.
-    private func captureTiles(_ tiles: [PreviewTile], above bottom: CGFloat, _ sentinel: PreviewSentinel, in view: HiddenView, scale: Double,
+    private func captureTiles(_ tiles: [RenderedTile], above bottom: CGFloat, _ sentinel: PreviewSentinel, in view: HiddenView, scale: Double,
                               tilePixelWidth: Int) async throws -> [String: CGImage] {
-        var parts: [(rect: CGRect, tiles: [PreviewTile])] = []
+        var parts: [(rect: CGRect, tiles: [RenderedTile])] = []
         for tile in tiles.sorted(by: { $0.rect.minY < $1.rect.minY }) {
             if let last = parts.last, tile.rect.maxY - last.rect.minY <= Self.maxCaptureHeight { parts[parts.count - 1] = (last.rect.union(tile.rect), last.tiles + [tile]) }
             else { parts.append((tile.rect, [tile])) }
@@ -363,7 +367,7 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
     }
 
     /// Off the main thread. Nil when the strip is not in the image.
-    nonisolated private static func tiles(_ tiles: [PreviewTile], in png: Data, of rect: CGRect, _ strip: CGRect?, _ sentinel: PreviewSentinel,
+    nonisolated private static func tiles(_ tiles: [RenderedTile], in png: Data, of rect: CGRect, _ strip: CGRect?, _ sentinel: PreviewSentinel,
                                           pixelWidth: Int) async throws -> [String: CGImage]? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
@@ -456,85 +460,8 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
         if let size = PreviewImage.pngDimensions(png), Int(size.width) == pixelWidth { return png }
         return try await offMain { try PreviewImage.png(png, pixelWidth: pixelWidth) }
     }
+}
 
-    /// Waits until the page shows `url`'s sheet with fonts and images decoded, and up to `picturesMs` for the pictures its
-    /// template draws, and returns its bounds and what became of those pictures.
-    private static func readyScript(url: String, timeoutMs: Int, picturesMs: Int, reusing: Bool = false) -> String {
-        """
-        (async () => {
-          const expected = new URL(\(PreviewImage.jsonLiteral(url)));
-          if (\(reusing)) {
-            const run = window.imageflowRunSheetPreview;
-            if (!run || location.origin !== expected.origin || location.pathname !== expected.pathname ||
-                expected.searchParams.get('view') !== 'sheet') {
-              return JSON.stringify({ state: 'navigate', href: location.href });
-            }
-            const ok = await run(expected.search);
-            if (!ok) return JSON.stringify({ state: 'navigate', href: location.href });
-          }
-          const here = new URL(location.href);
-          if (here.origin !== expected.origin || here.pathname !== expected.pathname ||
-              here.searchParams.get('view') !== expected.searchParams.get('view') ||
-              here.searchParams.get('spread') !== expected.searchParams.get('spread')) {
-            return JSON.stringify({ state: 'navigate', href: here.href });
-          }
-          const deadline = Date.now() + \(timeoutMs);
-          const times = [];
-          const note = (step) => times.push(step + ' ' + Math.round(performance.now()));
-          let rawStatus;
-          let ready = false;
-          const visibleSheet = () => [...document.querySelectorAll('.if-view-sheet .if-sheet, .if-view-sheet .if-cover-sheet')]
-            .find((node) => !node.closest('[hidden]') && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
-          while (Date.now() < deadline) {
-            const status = window.imageflowRenderStatus;
-            if (status) {
-              rawStatus = status;
-              if (status.state === 'error') return JSON.stringify({ state: 'error', message: String(status.message ?? 'unknown render error') });
-              if (status.state === 'ready' && visibleSheet()) { ready = true; break; }
-            }
-            // The render says when it is done; it may begin again, and is asked again then.
-            const wait = new Promise((resolve) => setTimeout(resolve, 10));
-            await (status || !window.imageflowRenderReady ? wait : Promise.race([wait, window.imageflowRenderReady]));
-          }
-          if (!rawStatus) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the renderer.' });
-          if (!ready) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the sheet artwork.' });
-          for (const step of ['data', 'template']) for (const mark of performance.getEntriesByName('tiles.' + step)) times.push(step + ' ' + Math.round(mark.startTime));
-          note('ready');
-          const drawn = window.imageflowSheetPictures;
-          let failures = 0;
-          if (drawn && \(picturesMs) > 0) {
-            let timer;
-            failures = await Promise.race([drawn.settle(), new Promise((resolve) => { timer = setTimeout(() => resolve(0), \(picturesMs)); })]);
-            clearTimeout(timer);
-          }
-          note('drawn');
-          await document.fonts.ready;
-          const images = [...document.images];
-          await Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
-            image.addEventListener('load', resolve, { once: true });
-            image.addEventListener('error', resolve, { once: true });
-          })));
-          await Promise.all(images.map((image) => typeof image.decode === 'function' ? image.decode().catch(() => {}) : Promise.resolve()));
-          note('decoded');
-          await new Promise((resolve) => {
-            let settled = false;
-            const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
-            const timer = setTimeout(finish, 250);
-            requestAnimationFrame(() => requestAnimationFrame(finish));
-          });
-          note('painted');
-          const sheet = visibleSheet();
-          if (!sheet) return JSON.stringify({ state: 'error', message: 'The rendered sheet is not visible.' });
-          const rect = sheet.getBoundingClientRect();
-          // None of them drawing: settle() answers at once, with the failures.
-          const pictures = !drawn ? 'drawn' : drawn.drawing() ? 'drawing' : (failures || await drawn.settle()) ? 'failed' : 'drawn';
-          const metadata = window.imageflowSheetMetadata?.find(({ spread }) => spread === expected.searchParams.get('spread'));
-          const at = ({ page, x, y, width, height }) => ({ ...(page ? { page } : {}), x, y, width, height });
-          const places = metadata && { spread: metadata.spread, places: [
-            ...metadata.boxes.filter(({ type }) => type === 'photo' || type === 'markdown').map((box) => ({ kind: box.type, id: box.id, ...at(box) })),
-            ...(metadata.setTargets ?? []).map((target) => ({ kind: 'set', id: target.set, ...at(target) }))] };
-          return JSON.stringify({ state: 'ready', places, pictures, times: times.join(', '), x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-        })()
-        """
-    }
+extension RenderedTile {
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }

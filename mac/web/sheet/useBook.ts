@@ -3,7 +3,8 @@
 // a change brings what a patch cannot (a new picture, text or template). The template is read apart, at an address of
 // the page's own; it can arrive after the book, and after a book that brings another one.
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { ProjectSummary, TemplateInfo } from '../../../src/desktop';
+import type { ProjectSummary } from '../../../src/book-summary';
+import type { TemplateInfo } from '../../../src/template-info';
 import type { SheetHost } from './host';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

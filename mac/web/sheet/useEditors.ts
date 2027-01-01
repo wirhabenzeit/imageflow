@@ -15,7 +15,6 @@ import type { Located } from './geometry';
 import type { SheetHost } from './host';
 import { nextNode, ownerDeclaration, textOwnerOf } from './owner';
 import type { Owner as BoxOwner } from './owner';
-import type { sheetMenuState } from './sheetMenu';
 import { cropBlocked, useCrop } from './useCrop';
 import { usePopover } from './usePopover';
 import { useTemplateEditor } from './useTemplateEditor';
@@ -159,11 +158,11 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
   const latest = useRef({ openPhoto, view });
   latest.current = { openPhoto, view };
   /** The menu of a photo or text box, shown by the app where the click was. */
-  async function menu(at: BoxAt, kind: 'photo' | 'text', state: ReturnType<typeof sheetMenuState>) {
+  async function menu(at: BoxAt, kind: 'photo' | 'text') {
     const { summary } = view.facts, layout = stateOf(view, at.spread, at.page)?.definition;
     if (!summary || layout === undefined) return;
     const source = sourceOf(view, at)?.id;
-    const choice = await host.showContextMenu(boxMenuItems(summary, kind, source, !cropBlocked(view, at)), state);
+    const choice = await host.showContextMenu(boxMenuItems(summary, kind, source, !cropBlocked(view, at)));
     if (!choice || summary.id !== latest.current.view.facts.summary?.id) return;
     if (takeWindowEntry(host, choice, { ...at, kind }, source) || source === undefined) return;
     if (choice.command === 'box-adjust-crop' || choice.command === 'box-edit-caption') {

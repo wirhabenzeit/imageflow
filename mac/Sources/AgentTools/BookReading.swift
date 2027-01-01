@@ -49,7 +49,7 @@ struct BookReading: Sendable {
         self.findings = findings
     }
 
-    /// A file that could not be read, as a finding: `unavailable` of desktop/authoring-service.ts.
+    /// A file that could not be read, as a finding.
     static func unavailable(_ path: String, _ error: Error) -> AgentDiagnostic {
         AgentDiagnostic(code: "context-input-unavailable", stage: .project, severity: .error, message: (error as? AgentFailure)?.message ?? error.localizedDescription, location: .init(path: path))
     }

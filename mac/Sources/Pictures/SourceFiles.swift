@@ -81,7 +81,7 @@ public struct FileSource: Hashable, Sendable {
         static func == (a: Found, b: Found) -> Bool { a.file == b.file && a.stamp == b.stamp && a.modified == b.modified && a.created == b.created }
     }
 
-    /// The file and its state, without reading it: `originalPath` and `observeFile` of desktop/providers/files.ts, with their words. A place outside the
+    /// The file and its state, without reading it. A place outside the
     /// book that is not approved is not looked at. One that is, is where its bookmark leads.
     func find(in folder: String, _ locations: SourceLocations) -> Result<Found, PictureProblem> {
         func failure(_ state: PictureUnavailable, _ text: String) -> Result<Found, PictureProblem> { .failure(PictureProblem(state: state, text: text)) }
@@ -150,7 +150,7 @@ extension FileSource {
     }
 
     /// Where a linked file went that is not at its path any more: another name in the same folder, as apps give a note's file when its title changes, or a name that differs only in case, which a volume
-    /// may still find at the old path (desktop/renamed-originals.ts). It is known by its inode, which `stamp`, as it was last read, begins with. Some volumes give the number of a file
+    /// may still find at the old path. It is known by its inode, which `stamp`, as it was last read, begins with. Some volumes give the number of a file
     /// that is gone to a new one: so it must have been created when that one was, or, where that is not known (`created` is 0), have its size and date. nil if there is none, or several.
     func renamed(_ stamp: String, created: Int64) -> String? {
         let known = stamp.split(separator: ":")

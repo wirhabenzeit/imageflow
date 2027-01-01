@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { panPresentation, presentationFit, presentationMaxZoom, presentationUnits, presentationPage, presentationPhotoSource, presentationPicturePixelRatio, presentsCover, swipeDirection, zoomPresentationAt } from '../src/presentation-model';
-import { commandState, emptyMenuState } from '../src/commands';
 import { mm, printFormat } from '../src/format';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 const base = { label: 'F', trim: { width: mm(100), height: mm(120) }, bleed: mm(3), safe: mm(5), pageCount: { min: 2, max: 100, step: 2 as const } };
@@ -29,25 +28,13 @@ test('standalone presentation picture pixel ratio fits the screen and stays with
 const template = (format: ReturnType<typeof printFormat>) => templateInfo(chooseFormat(templateSchema.parse({ id: 't', version: '1', contract: 1, format,
   spreads: { full: { label: 'Full', span: 'spread', render: () => null }, cover: { label: 'Cover', span: 'page', sides: ['right'], render: () => null }, back: { label: 'Back', span: 'page', sides: ['left'], render: () => null }, page: { label: 'Page', span: 'page', render: () => null } } })));
 
-test('presentation is available read-only and its typing shortcuts are not registered globally', () => {
-  for (const id of ['presentation', 'presentation-start'] as const) {
-    const state = commandState(id, { ...emptyMenuState, document: true, writable: false });
-    assert.equal(state.enabled, true);
-    assert.equal(state.registerAccelerator, false);
-  }
-  assert.equal(commandState('delete-spread', emptyMenuState).registerAccelerator, false);
-});
-
-test('the cover opens the presentation once it has a layout of the format, also from the Cover view', () => {
+test('the cover opens the presentation once it has a layout of the format', () => {
   const info = { formatId: 'square', coverFormats: { square: {} as never }, coverLayouts: { wrap: { formats: ['square'] }, other: { formats: ['a3'] } } as never };
   const cover = { definition: 'wrap', params: {}, boxes: {}, elements: {} };
   assert.equal(presentsCover(cover, info), true);
   assert.equal(presentsCover(undefined, info), false);
   assert.equal(presentsCover({ ...cover, definition: 'other' }, info), false, 'a layout of another format');
   assert.equal(presentsCover(cover, { ...info, coverFormats: {} }), false, 'a format without an exterior cover');
-  for (const id of ['presentation', 'presentation-start'] as const) {
-    assert.equal(commandState(id, { ...emptyMenuState, document: true, view: 'cover' }).enabled, true);
-  }
 });
 
 test('presentation zoom keeps the pinched point in place, clamps to 1x-8x and pans within the screen', () => {

@@ -3,6 +3,7 @@
 // the output resolution and a cancellation signal, limits how many run at once, and waits for all of them, with a
 // timeout, before a Book check or an export page is final. The result is an image owned by the frame: rendering
 // never changes the book's saved content. The book view and thumbnails reuse pictures from their book window's cache.
+import { noteProgress } from './render-page';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { onPage, pageOf } from './page-scope';
 import type { PageSide } from './project';
@@ -90,12 +91,6 @@ export function pauseRenderedImages(hold: boolean) {
 }
 /** Whether picture starts are currently held by one or more overlapping two-pass renders. */
 export const renderedImagesPaused = () => pauseCount > 0;
-/** Lets every picture draw, after a frame drew only those of some spreads first (`activeSpreads`). */
-export function activateAllRenderedImages() {
-  if (!settings.activeSpreads) return;
-  settings = { ...settings, activeSpreads: undefined };
-  for (const listener of activationListeners) listener();
-}
 // Presentation draws pictures only for the current spread and its neighbours. Checks and exports draw all.
 export function activateRenderedImageSpreads(spreads: string[]) {
   if (!settings.activeSpreads) return;
@@ -128,11 +123,6 @@ export function watchRenderedImages(listener: () => void) {
   watchers.add(listener);
   return () => { watchers.delete(listener); };
 }
-/** The pictures still drawing and the failures on the page now, without waiting. */
-export function renderedImageState() {
-  return { pending: pending.size, failures: [...failures].filter(([node]) => node.isConnected).map(([, failure]) => failure) };
-}
-
 /** Whether a picture is being drawn now; the purity guards allow the declared rendering work meanwhile. */
 export const renderingImages = () => running > 0;
 
@@ -160,7 +150,7 @@ export async function settleRenderedImages(): Promise<RenderedImageFailure[]> {
 /** The notes of the pictures on the page now, for the Book check. */
 export const renderedImageNotes = () => [...notes].filter(([node]) => node.isConnected).flatMap(([, list]) => list);
 
-// A replacement book or thumbnail frame must restore cached pictures before it becomes visible. Cache misses still draw
+// A page that replaces another or is pictured must restore cached pictures before it becomes visible. Cache misses still draw
 // progressively: a slow new map must not delay every other page.
 export async function settleRestoredImages() {
   while (restoring.size) await Promise.allSettled([...restoring]);
@@ -173,15 +163,12 @@ function restorePicture() {
   return () => { restoring.delete(restored); done(); };
 }
 
-// When a picture last started or finished drawing; jobs waiting for this frame wait while it moves (render-budget).
-const progress = () => { (globalThis as { imageflowRenderActivity?: number }).imageflowRenderActivity = Date.now(); };
-
 async function slot<T>(work: () => Promise<T>) {
   if (running >= settings.concurrency) await new Promise<void>((resolve) => queue.push(resolve));
   running++;
-  progress();
+  noteProgress();
   try { return await work(); }
-  finally { running--; progress(); queue.shift()?.(); }
+  finally { running--; noteProgress(); queue.shift()?.(); }
 }
 
 export const svgType = 'image/svg+xml';
@@ -337,11 +324,11 @@ function boxSize(node: HTMLElement): [width: number, height: number] {
  * ready the box shows a quiet placeholder; a failure shows on the page and is a Book check error, so a missing
  * picture never becomes an incomplete print silently.
  */
-// `pictureModule`: the template file that places the picture, set by the bundle (desktop/picture-scopes.ts); not API.
+// `pictureModule`: the template file that places the picture, set by the bundle (mac/Sources/TemplateCompiler/HostModules.swift); not API.
 export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '', className, style, layoutPreview, standIn, pictureModule }:
   RenderedImageProps & { pictureModule?: string }) {
   const [standing, setStanding] = useState(false);
-  // Pictures are cached by their source file and its imports (picture-scopes.ts), so other template edits keep them.
+  // Pictures are cached by their source file and its imports (`pictureScopes`), so other template edits keep them.
   const scope = (pictureModule !== undefined ? settings.pictureScopes?.[pictureModule] : undefined) ?? settings.templateHash ?? '';
   const wrapper = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);

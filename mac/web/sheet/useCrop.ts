@@ -2,7 +2,7 @@
 // gesture is an edit of its own, asked of the app as it ends. When the selection ends, its overlay stays (`leaving`)
 // until the edits are answered and the sheet is drawn as the book then is, so the old crop does not show in between.
 import { useEffect, useRef, useState } from 'react';
-import type { CropPreview, EmptiedBox } from '../../../src/BookFrame';
+import type { CropPreview, EmptiedBox } from '../../../src/LiveSheetFrame';
 import type { FinishRef } from '../../../src/editor-session';
 import { orientedSize, placementIn } from '../../../src/spread';
 import type { Placement, Turn } from '../../../src/spread';

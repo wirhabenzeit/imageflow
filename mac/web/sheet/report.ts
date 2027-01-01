@@ -4,7 +4,8 @@
 import { useEffect } from 'react';
 import { coverGuides, spreadGuides } from './canvasGuides';
 import { inspectorTargets } from '../../../src/inspector-targets';
-import type { BookGeometry, ProjectSummary } from '../../../src/desktop';
+import type { BookGeometry } from '../../../src/book-geometry';
+import type { ProjectSummary } from '../../../src/book-summary';
 import type { PageChannel } from '../../../src/page-channel';
 import type { PageEvents } from '../../../src/page-protocol';
 import type { SpreadState } from '../../../src/project';

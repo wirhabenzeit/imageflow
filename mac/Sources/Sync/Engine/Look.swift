@@ -16,7 +16,7 @@ public enum SyncLook: Sendable {
 struct WouldWrite: Error { let look: SyncLook }
 
 extension SyncEngine {
-    /// Compares the saved book with the remote (`previewSyncConflicts` of desktop/sync-engine.ts). A divergence that it finds is the one that a sync would find, and can be decided with `resolve` or
+    /// Compares the saved book with the remote. A divergence that it finds is the one that a sync would find, and can be decided with `resolve` or
     /// `keepBoth` like that.
     ///
     /// Nothing is sent, not even the identity of a new remote, and no version is taken in: one that is only partly in place stays so (`stuck`). What the user has edited and not saved yet is saved, as with any

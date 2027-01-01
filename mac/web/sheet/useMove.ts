@@ -2,7 +2,7 @@
 // picture, and where it would land is outlined. The app is told what is carried (event `carrying`): it takes the drag
 // over where it leaves the page, and ends the page's own by letting go far outside, which lands nowhere.
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { BookGeometry, Rect } from '../../../src/desktop';
+import type { BookGeometry, Rect } from '../../../src/book-geometry';
 import type { PageSide } from '../../../src/project';
 import { dropSet } from '../../../src/source-placement';
 import { sourceTitle } from '../../../src/source-items';

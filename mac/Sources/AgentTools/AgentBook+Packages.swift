@@ -6,7 +6,7 @@ import ImageFlowTemplateCompiler
 
 /// `rebuild_dependencies`
 extension AgentBook {
-    /// npm may take longer than a call may: then the next one waits for the same. `limit` is that of desktop/document-session.ts.
+    /// npm may take longer than a call may: then the next one waits for the same. `limit` is how long one call waits.
     public func rebuildPackages(_ asked: RebuildDependenciesArguments, limit: Duration = .seconds(100)) async throws -> RebuildDependenciesResult {
         let book = await session.current.snapshot
         guard book.bookID != nil else { throw AgentFailure.readOnly }

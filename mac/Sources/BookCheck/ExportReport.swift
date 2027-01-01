@@ -1,8 +1,9 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowBookPages
+import ImageFlowPageChannel
 
-/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves (src/export-errors.ts).
+/// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves.
 public enum ExportReport {
     /// The question names the first few errors; Book check lists them all.
     private static let mostErrors = 8
@@ -13,7 +14,7 @@ public enum ExportReport {
 
     /// What the question before an export lists. Originals that cannot be had are summed up by their cause, with one line for all the photos of a Lightroom Classic that is not
     /// running, say; the other errors are listed as they are.
-    public static func exportErrors(_ errors: [PrintPlan.Finding]) -> String {
+    public static func exportErrors(_ errors: [RenderFinding]) -> String {
         var causes: [(cause: ExactString, issues: [Issue])] = [], other: [Issue] = []
         for issue in errors.map(Issue.init) {
             guard issue.code == "source-unavailable" else { other.append(issue); continue }
@@ -55,17 +56,5 @@ public enum ExportReport {
 
 extension Issue {
     /// One of a page that drew the book for print, with all that it says.
-    init(_ finding: PrintPlan.Finding) {
-        func text(_ value: String?) -> Value? { value.map(Value.string) }
-        let details = finding.details.map { Record($0.map { key, detail in
-            switch detail {
-            case .text(let text): return (ExactString(key), .string(text))
-            case .number(let number): return (ExactString(key), .number(number))
-            }
-        }) }
-        self.init(Record(["message": .string(finding.message), "code": text(finding.code), "spread": text(finding.spread), "where": text(finding.where), "cover": finding.cover.map(Value.bool),
-                          "box": text(finding.box), "element": text(finding.element), "source": text(finding.source), "parameter": text(finding.parameter), "page": text(finding.page),
-                          "details": details.map(Value.record), "suggestion": text(finding.suggestion), "sourceKind": text(finding.sourceKind), "state": text(finding.state),
-                          "problem": text(finding.problem), "away": text(finding.away)]))
-    }
+    init(_ finding: RenderFinding) { self.init((try? Value(encoding: finding))?.record ?? Record()) }
 }

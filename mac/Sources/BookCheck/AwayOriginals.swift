@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowBookCore
 
-/// A finding as a page says it (`Issue` of src/desktop.ts).
+/// A finding as a page says it (`Issue` of src/render-status.ts).
 package struct Issue {
     package let fields: Record
     package init(_ fields: Record) { self.fields = fields }

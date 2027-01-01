@@ -5,7 +5,7 @@ import ImageFlowBookCore
 /// What taking in a synced version does to the book folder, written down before the first file changes.
 ///
 /// Two files in `<state>/sync/` make the record, and one in the book folder says that there is one (`PullSign`):
-/// - `sync.json` gets the member `pull`, exactly as Electron writes it (`syncStateSchema`, desktop/sync-pull.ts). It is **the marker**: from the instant it
+/// - `sync.json` gets the member `pull`, exactly as Electron writes it. It is **the marker**: from the instant it
 ///   is there the pull is only ever finished, never taken back.
 /// - `pull-plan.json`, this value, lies there before the marker. It names the marker by its SHA-256 (as `sync-marks.json` names its record), so a plan
 ///   left by an attempt that never got to its marker counts for nothing, and neither does it for a marker that Electron wrote.
@@ -198,7 +198,7 @@ extension BookPath {
     }
 }
 
-/// The files that a snapshot of the book counts, as they are on disk at one time (`captureBookState`, desktop/revisions.ts).
+/// The files that a snapshot of the book counts, as they are on disk at one time.
 package struct BookContent: Sendable {
     /// By path: the texts and files that the book has in its folder, and every file of the template.
     package private(set) var files: [String: FileReading] = [:], template: [String: FileReading] = [:]
@@ -260,7 +260,7 @@ package struct BookContent: Sendable {
         do { return .digest(try digest(of: actual)) } catch where !BookFiles.isTransient(error) && !BookFiles.isMissing(error) { return .unreadable }
     }
 
-    /// `ownedFileLimits` of desktop/revisions.ts: a book with a larger one does not sync.
+    /// In bytes: a book with a larger one does not sync.
     static func maximumSize(_ path: String) -> Int64 {
         if path.hasPrefix("files/") { return 20 << 20 }
         return BookPath.isDocument(path) ? Int64(BookPath.maximumSize(path)) : .max

@@ -1,4 +1,4 @@
-/// Merges two versions of a book function by function as src/sync-merge.ts of the Electron app did. Records are shared between the versions
+/// Merges two versions of a book. Records are shared between the versions
 /// and the result, and `stripDeletedReferences` changes them in place: `mergeBooks` hands copies over.
 final class Merger {
     let prefer: MergeSide

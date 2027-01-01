@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { selectHandover } from '../scripts/update-feed';
+import { runsNativeApp, selectHandover } from '../scripts/update-feed';
 import type { UpdateChannel } from '../scripts/update-feed';
 
 // The last Electron releases hand over to the native app (docs/development/native-release.md, The macOS cut-off).
@@ -37,4 +37,12 @@ test('an empty or malformed native feed names nothing, and does not throw', () =
   const values = [undefined, null, '', 'text', 1, [], {}, feed('stable', null), { ...feed('stable', native('1.2.0')), schemaVersion: 2 }, feed('stable', {}), feed('stable', electron('1.2.0')),
     feed('stable', native('1.2')), feed('stable', native('1.2.0', { minimumSystemVersion: undefined })), feed('stable', native('1.2.0', { url: 'http://example.invalid/a.zip' })), feed('stable', native('1.2.0', { url: 'none' }))];
   for (const value of values) assert.equal(chosen(value), undefined, JSON.stringify(value));
+});
+
+test('the Macs that are pointed to the update are the ones the hand-over reaches', () => {
+  // `runsNativeApp` is the rule of the hand-over, which 1.1 asked of its own platform and macOS.
+  for (const [platform, system, runs] of [['darwin-arm64', '15.0', true], ['darwin-arm64', '26.1', true], ['darwin-arm64', '14.7.2', false],
+    ['darwin-arm64', '13.6', false], ['darwin-x64', '15.3', false], ['darwin-x64', '13.0', false]] as const) {
+    assert.equal(runsNativeApp(platform, system), runs, platform + ' on macOS ' + system);
+  }
 });

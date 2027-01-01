@@ -1,7 +1,8 @@
 // What the sheet editor has of the app: the book and its template, read at addresses of the page's own (mac/Sources/BookPages/EditorPage.swift), and everything else
 // over the page's message channel (src/page-protocol.ts). Nothing here knows what the editor shows.
 import type { PageChannel } from '../../../src/page-channel';
-import type { ProjectChange, ProjectSummary, TemplateInfo } from '../../../src/desktop';
+import type { ProjectChange, ProjectSummary } from '../../../src/book-summary';
+import type { TemplateInfo } from '../../../src/template-info';
 import type { RenderProject } from '../../../src/project';
 import { createHostEdits } from './hostEdits';
 import { createHostWindow, createPageMenus } from '../page-menus';

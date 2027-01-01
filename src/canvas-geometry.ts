@@ -1,4 +1,4 @@
-import type { BookGeometry, Rect, SheetMetadata } from './desktop';
+import type { BookGeometry, Rect, SheetMetadata } from './book-geometry';
 
 export type StageSheetRect = Rect & { spread: string; widthMm: number; heightMm: number };
 
@@ -67,14 +67,13 @@ export function measureStageSheets(stage: HTMLElement | null, defaultWidthMm: nu
 
 /**
  * Projects sheet-relative normalized (0..1) `SheetMetadata` onto live stage sheet rectangles to produce the
- * `BookGeometry` shape consumed by canvas hit testing, hover, view anchoring and floating editors.
+ * `BookGeometry` shape consumed by canvas hit testing, hover and floating editors.
  */
 export function projectStageGeometry(
   stageWidth: number,
   stageHeight: number,
   stageSheets: readonly StageSheetRect[],
   metadata: ReadonlyMap<string, SheetMetadata>,
-  columns: number,
 ): BookGeometry | undefined {
   if (!stageSheets.length) return undefined;
   const project = <T extends Rect>(sheet: StageSheetRect, item: T): T => ({
@@ -102,8 +101,6 @@ export function projectStageGeometry(
     type: 'geometry',
     width: Math.ceil(stageWidth),
     height: Math.ceil(stageHeight),
-    ...(columns ? { columns } : {}),
-    fitWidth: Math.ceil(stageWidth),
     sheets,
     boxes,
     targets,

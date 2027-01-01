@@ -16,7 +16,7 @@ public struct NativeTypeChecker: TemplateTypeChecker {
     /// For tests: the child's process ID, once it runs.
     var started: (@Sendable (pid_t) -> Void)?
 
-    /// The time is that of desktop/typecheck.ts, in seconds; the memory is in bytes.
+    /// The time is in seconds; the memory is in bytes.
     public init(executable: URL, imageflow: URL, react: URL, csstype: URL, lib: URL, timeLimit: Double = 15, memoryLimit: UInt64 = 1 << 30) {
         // As the compiler finds itself. Foundation would leave out `/private`, where macOS runs an app that was not moved out of its download.
         self.executable = TemplateSnapshot.realPath(executable.path).map { URL(fileURLWithPath: $0) } ?? executable

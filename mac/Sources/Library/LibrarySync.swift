@@ -29,7 +29,7 @@ public struct LibrarySyncStatus: Equatable, Sendable {
     public init() {}
 }
 
-/// When the library syncs: `TemplateLibrarySyncController` of desktop/template-library-sync-controller.ts. It needs no open book.
+/// When the library syncs. It needs no open book.
 ///
 /// One pass runs at a time. Whatever comes while one does leads to one more after it, as that may have looked before.
 public actor LibrarySync {

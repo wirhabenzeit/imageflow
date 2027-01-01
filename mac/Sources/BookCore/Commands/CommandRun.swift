@@ -230,7 +230,7 @@ struct CommandRun {
         func isSame(_ a: Sheet?, _ b: Sheet?) -> Bool { a === b || JSON.equal((a?.record.object).map { .object($0) }, (b?.record.object).map { .object($0) }) }
         if !isSame(cover, startCover) && !isSame(cover, book.context.completed(start.cover)) { book.cover = cover }
     }
-    /// Refuses a reserved key where `updateProject` of desktop/project.ts finds it: in the book the whole batch ends with, so
+    /// Refuses a reserved key only in the book the whole batch ends with, so
     /// one that a later operation took away again does not matter. A template can declare such a name (`prototype`). What
     /// the batch left as it was has been checked before.
     private func checkReservedKeys() throws {

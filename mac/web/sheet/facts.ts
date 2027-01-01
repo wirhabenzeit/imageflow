@@ -8,7 +8,8 @@ import { pageSequence, resolveFormat } from '../../../src/format';
 import type { ResolvedFormat, UnitPages } from '../../../src/format';
 import { layoutFootprint } from '../../../src/layouts';
 import { coverInstance, coverSheet, emptyCoverSheet } from '../../../src/project';
-import type { ProjectSummary, TemplateInfo } from '../../../src/desktop';
+import type { ProjectSummary } from '../../../src/book-summary';
+import type { TemplateInfo } from '../../../src/template-info';
 import type { SpreadState } from '../../../src/project';
 
 export type BookFacts = {
@@ -37,7 +38,7 @@ function formatOf(template: TemplateInfo | undefined) {
   }
 }
 
-/** The cover's geometry, as the canvas draws it (App.tsx, `coverGeometry`): undefined without a cover. */
+/** The cover's geometry, as the canvas draws it: undefined without a cover. */
 export function coverGeometryOf(template: TemplateInfo | undefined, sequence: ReturnType<typeof pageSequence> | undefined,
   projectFormat: string | undefined): Exclude<CoverResolution, { status: 'unavailable' }> | undefined {
   if (!template || !sequence || !Object.keys(coverLayoutsFor(template.coverLayouts, template.formatId)).length) return undefined;
@@ -49,7 +50,7 @@ export function coverGeometryOf(template: TemplateInfo | undefined, sequence: Re
   return geometry.status === 'unavailable' ? undefined : geometry;
 }
 
-/** What the window's canvas calls the cover, guides and all (App.tsx, `coverLabel`). */
+/** What the window's canvas calls the cover, guides and all. */
 export function coverLabelOf(coverGeometry: BookFacts['coverGeometry'], coverDefinition: BookFacts['coverDefinition']): string {
   if (!coverGeometry) return 'Cover';
   const size = [coverGeometry.geometry.sheet.width, coverGeometry.geometry.sheet.height].map((mm) => Number(mm.toFixed(1))).join(' × ');
@@ -89,7 +90,7 @@ export function sheetInPlace(facts: BookFacts, place: number): string | undefine
  * What follows from the saved book and the template. `saved` is adopted as it comes; the template may arrive after
  * the book. The book as the app shows it has the cover its format completes it to (withDefaultCover), possibly with
  * nothing in it yet, so the cover is a sheet and has a layout before anything is saved of it; the saved book keeps
- * what it has (App.tsx, `summary`).
+ * what it has.
  */
 export function bookFacts(saved: ProjectSummary | undefined, template: TemplateInfo | undefined): BookFacts {
   const format = formatOf(template);

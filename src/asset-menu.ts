@@ -1,4 +1,4 @@
-import type { ProjectSummary } from './desktop';
+import type { ProjectSummary } from './book-summary';
 import { sourceProvider } from './source-locations';
 import type { SourceEntry } from './source-locations';
 
