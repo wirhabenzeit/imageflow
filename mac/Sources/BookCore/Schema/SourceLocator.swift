@@ -66,14 +66,26 @@ enum SourceLocator {
         return name.isEmpty ? nil : name
     }
 
-    /// `/^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/`
-    static func lightroomID(_ value: Value?) -> String? { id(value, 8...64, "-") }
-    /// `/^[A-Za-z0-9][A-Za-z0-9:/+=_.-]{7,199}$/`
-    static func photosID(_ value: Value?) -> String? { id(value, 8...200, ":/+=_.-") }
-    private static func id(_ value: Value?, _ length: ClosedRange<Int>, _ others: String) -> String? {
-        guard let id = value?.string, length.contains(id.utf8.count), let first = id.utf8.first, isLetterOrDigit(first),
-              id.utf8.allSatisfy({ isLetterOrDigit($0) || others.utf8.contains($0) }) else { return nil }
-        return id
+    /// An ID of a library: letters, digits and `others`, beginning with a letter or digit.
+    struct LibraryID: Sendable {
+        let length: ClosedRange<Int>, others: String
+        func read(_ value: Value?) -> String? {
+            guard let id = value?.string, length.contains(id.utf8.count), let first = id.utf8.first, isLetterOrDigit(first),
+                  id.utf8.allSatisfy({ isLetterOrDigit($0) || others.utf8.contains($0) }) else { return nil }
+            return id
+        }
+        var says: Value { Says.only("string", [("minLength", .number(Double(length.lowerBound))), ("maxLength", .number(Double(length.upperBound))), ("is", .string("letters, digits and " + others))]) }
+    }
+    static let lightroomForm = LibraryID(length: 8...64, others: "-"), photosForm = LibraryID(length: 8...200, others: ":/+=_.-")
+    static func lightroomID(_ value: Value?) -> String? { lightroomForm.read(value) }
+    static func photosID(_ value: Value?) -> String? { photosForm.read(value) }
+
+    /// What `init` needs of an entry, for `DescribedShape`: one of these. A name that is not one is as none.
+    static let says = Says.either([says("linked", []), says("path", []), saysLightroom, says("photos", [("cloud", photosForm.says, "refused"), saysName])])
+    static let saysLightroom = says("lightroom", [("catalog", lightroomForm.says, "refused"), ("uuid", lightroomForm.says, "refused"), saysName])
+    static let saysName = (key: "name", says: Says.text("name of a source"), missing: "left out")
+    static func says(_ key: String, _ fields: [(key: String, says: Value, missing: String)]) -> Value {
+        .record([(key, fields.isEmpty ? .string("as above") : Says.object(fields, unknown: "kept"))])
     }
     /// One line without separators, of at most 255 UTF-16 units; empty is none.
     static func name(_ value: Value?) -> String? {

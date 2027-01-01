@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { z } from 'zod';
 import catalog from '../../mac/Tests/AgentsTests/Fixtures/mcp-catalog.json';
-import { bookFormatVersion, photoIndexSchema, projectSchema } from '../../src/project';
+import formats from '../../mac/Tests/BookCoreTests/Fixtures/saved-formats.json';
 import { capabilities, contract1Capabilities, runtimeExports } from '../../src/runtime-exports';
 
 // The surfaces that existing books, templates and agents depend on, as plain JSON for tests/compat/api-snapshot.json.
@@ -19,8 +18,6 @@ function withoutDescriptions(value: unknown): Json {
   }
   return value as Json;
 }
-
-const schema = (type: z.ZodType) => withoutDescriptions(z.toJSONSchema(type, { io: 'input', unrepresentable: 'any' }));
 
 // Each top-level declaration of a shipped .d.ts file, printed without comments, keyed by its name.
 function declarations(path: string) {
@@ -39,11 +36,9 @@ function declarations(path: string) {
 
 export function apiSurface(root: string) {
   return {
-    bookFormat: {
-      schemaVersion: bookFormatVersion,
-      'project.json': schema(projectSchema),
-      'photos.json': schema(photoIndexSchema),
-    },
+    // What the app reads and writes as a book and in sync (mac/Sources/BookCore): a Swift test fails while the file is not that.
+    bookFormat: formats.bookFormat as unknown as Json,
+    syncFormat: formats.syncFormat as unknown as Json,
     templateApi: {
       runtimeExports: [...runtimeExports],
       contract1Capabilities: [...contract1Capabilities],

@@ -1,0 +1,3373 @@
+{
+  "bookFormat": {
+    "8": {
+      "project.json": {
+        "type": "object",
+        "fields": {
+          "schemaVersion": {
+            "value": {
+              "enum": [
+                8
+              ]
+            },
+            "missing": "refused"
+          },
+          "title": {
+            "value": {
+              "type": "string",
+              "is": "trimmed, not empty"
+            },
+            "missing": "refused"
+          },
+          "bookId": {
+            "value": {
+              "type": "string",
+              "is": "UUID"
+            },
+            "missing": "left out"
+          },
+          "importMode": {
+            "value": {
+              "type": "string",
+              "enum": [
+                "copy",
+                "link"
+              ]
+            },
+            "missing": "left out"
+          },
+          "template": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "id": {
+                  "value": {
+                    "type": "string",
+                    "is": "identifier"
+                  },
+                  "missing": "refused"
+                },
+                "version": {
+                  "value": {
+                    "type": "string",
+                    "is": "trimmed, not empty"
+                  },
+                  "missing": "refused"
+                },
+                "hash": {
+                  "value": {
+                    "type": "string",
+                    "is": "SHA-256"
+                  },
+                  "missing": "left out"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "refused"
+          },
+          "format": {
+            "value": {
+              "type": "string",
+              "is": "identifier"
+            },
+            "missing": "left out"
+          },
+          "params": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": "a text, a number, a boolean, or a list of records of these"
+            },
+            "missing": "{}"
+          },
+          "texts": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "is": "path in the book"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "linked": {
+                        "value": {
+                          "type": "object",
+                          "fields": {
+                            "name": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "missing": "left out"
+                            }
+                          },
+                          "unknownFields": "kept"
+                        },
+                        "missing": "refused"
+                      },
+                      "dialect": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "path": {
+                        "value": {
+                          "type": "string",
+                          "is": "path in the book"
+                        },
+                        "missing": "refused"
+                      },
+                      "dialect": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "missing": "refused"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                ]
+              }
+            },
+            "missing": "{}"
+          },
+          "files": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "is": "path in the book"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "linked": {
+                        "value": {
+                          "type": "object",
+                          "fields": {
+                            "name": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "missing": "left out"
+                            }
+                          },
+                          "unknownFields": "kept"
+                        },
+                        "missing": "refused"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                ]
+              }
+            },
+            "missing": "{}"
+          },
+          "cover": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "definition": {
+                  "value": {
+                    "type": "string",
+                    "is": "identifier"
+                  },
+                  "missing": "refused"
+                },
+                "params": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": "a text, a number, a boolean, or a list of records of these"
+                  },
+                  "missing": "{}"
+                },
+                "boxes": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "photo": {
+                          "value": {
+                            "type": "string",
+                            "is": "identifier"
+                          },
+                          "missing": "left out"
+                        },
+                        "text": {
+                          "value": {
+                            "type": "string",
+                            "is": "identifier"
+                          },
+                          "missing": "left out"
+                        },
+                        "crops": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": {
+                              "type": "object",
+                              "fields": {
+                                "centerX": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "centerY": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "zoom": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 1,
+                                    "maximum": 20
+                                  },
+                                  "missing": "refused"
+                                }
+                              },
+                              "unknownFields": "kept"
+                            }
+                          },
+                          "missing": "left out"
+                        },
+                        "focus": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "centerX": {
+                                "value": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "missing": "refused"
+                              },
+                              "centerY": {
+                                "value": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "rotation": {
+                          "value": {
+                            "enum": [
+                              90,
+                              180,
+                              270
+                            ]
+                          },
+                          "missing": "left out"
+                        },
+                        "mirror": {
+                          "value": {
+                            "const": true
+                          },
+                          "missing": "left out"
+                        },
+                        "params": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": "a text, a number, a boolean, or a list of records of these"
+                          },
+                          "missing": "{}"
+                        }
+                      },
+                      "unknownFields": "kept",
+                      "rules": [
+                        "holds a photo or a text, not both",
+                        "crops, focus, rotation and mirror only with a photo"
+                      ]
+                    }
+                  },
+                  "missing": "{}"
+                },
+                "elements": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "params": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": "a text, a number, a boolean, or a list of records of these"
+                          },
+                          "missing": "{}"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    }
+                  },
+                  "missing": "{}"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "left out"
+          },
+          "spreads": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "fields": {
+                  "id": {
+                    "value": {
+                      "type": "string",
+                      "is": "identifier"
+                    },
+                    "missing": "refused"
+                  },
+                  "definition": {
+                    "value": {
+                      "type": "string",
+                      "is": "identifier"
+                    },
+                    "missing": "refused"
+                  },
+                  "params": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": "a text, a number, a boolean, or a list of records of these"
+                    },
+                    "missing": "{}"
+                  },
+                  "boxes": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "object",
+                        "fields": {
+                          "photo": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "left out"
+                          },
+                          "text": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "left out"
+                          },
+                          "crops": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": {
+                                "type": "object",
+                                "fields": {
+                                  "centerX": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    "missing": "refused"
+                                  },
+                                  "centerY": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    "missing": "refused"
+                                  },
+                                  "zoom": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 1,
+                                      "maximum": 20
+                                    },
+                                    "missing": "refused"
+                                  }
+                                },
+                                "unknownFields": "kept"
+                              }
+                            },
+                            "missing": "left out"
+                          },
+                          "focus": {
+                            "value": {
+                              "type": "object",
+                              "fields": {
+                                "centerX": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "centerY": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                }
+                              },
+                              "unknownFields": "kept"
+                            },
+                            "missing": "left out"
+                          },
+                          "rotation": {
+                            "value": {
+                              "enum": [
+                                90,
+                                180,
+                                270
+                              ]
+                            },
+                            "missing": "left out"
+                          },
+                          "mirror": {
+                            "value": {
+                              "const": true
+                            },
+                            "missing": "left out"
+                          },
+                          "params": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": "a text, a number, a boolean, or a list of records of these"
+                            },
+                            "missing": "{}"
+                          }
+                        },
+                        "unknownFields": "kept",
+                        "rules": [
+                          "holds a photo or a text, not both",
+                          "crops, focus, rotation and mirror only with a photo"
+                        ]
+                      }
+                    },
+                    "missing": "{}"
+                  },
+                  "elements": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "object",
+                        "fields": {
+                          "params": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": "a text, a number, a boolean, or a list of records of these"
+                            },
+                            "missing": "{}"
+                          }
+                        },
+                        "unknownFields": "kept"
+                      }
+                    },
+                    "missing": "{}"
+                  },
+                  "sets": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "is": "identifier"
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "missing": "left out"
+                  },
+                  "pages": {
+                    "value": {
+                      "type": "object",
+                      "fields": {
+                        "left": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "definition": {
+                                "value": {
+                                  "type": "string",
+                                  "is": "identifier"
+                                },
+                                "missing": "left out"
+                              },
+                              "params": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": "a text, a number, a boolean, or a list of records of these"
+                                },
+                                "missing": "{}"
+                              },
+                              "boxes": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "photo": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "text": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "crops": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": {
+                                            "type": "object",
+                                            "fields": {
+                                              "centerX": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "centerY": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "zoom": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 1,
+                                                  "maximum": 20
+                                                },
+                                                "missing": "refused"
+                                              }
+                                            },
+                                            "unknownFields": "kept"
+                                          }
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "focus": {
+                                        "value": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "rotation": {
+                                        "value": {
+                                          "enum": [
+                                            90,
+                                            180,
+                                            270
+                                          ]
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "mirror": {
+                                        "value": {
+                                          "const": true
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept",
+                                    "rules": [
+                                      "holds a photo or a text, not both",
+                                      "crops, focus, rotation and mirror only with a photo"
+                                    ]
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "elements": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept"
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "sets": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "is": "identifier"
+                                    },
+                                    "minItems": 1
+                                  }
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept",
+                            "rules": [
+                              "each item of a set is a box with a photo, of one set"
+                            ]
+                          },
+                          "missing": "left out"
+                        },
+                        "right": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "definition": {
+                                "value": {
+                                  "type": "string",
+                                  "is": "identifier"
+                                },
+                                "missing": "left out"
+                              },
+                              "params": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": "a text, a number, a boolean, or a list of records of these"
+                                },
+                                "missing": "{}"
+                              },
+                              "boxes": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "photo": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "text": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "crops": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": {
+                                            "type": "object",
+                                            "fields": {
+                                              "centerX": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "centerY": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "zoom": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 1,
+                                                  "maximum": 20
+                                                },
+                                                "missing": "refused"
+                                              }
+                                            },
+                                            "unknownFields": "kept"
+                                          }
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "focus": {
+                                        "value": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "rotation": {
+                                        "value": {
+                                          "enum": [
+                                            90,
+                                            180,
+                                            270
+                                          ]
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "mirror": {
+                                        "value": {
+                                          "const": true
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept",
+                                    "rules": [
+                                      "holds a photo or a text, not both",
+                                      "crops, focus, rotation and mirror only with a photo"
+                                    ]
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "elements": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept"
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "sets": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "is": "identifier"
+                                    },
+                                    "minItems": 1
+                                  }
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept",
+                            "rules": [
+                              "each item of a set is a box with a photo, of one set"
+                            ]
+                          },
+                          "missing": "left out"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    },
+                    "missing": "left out"
+                  },
+                  "split": {
+                    "value": {
+                      "const": true
+                    },
+                    "missing": "left out"
+                  },
+                  "displaced": {
+                    "value": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "fields": {
+                          "from": {
+                            "value": {
+                              "type": "string",
+                              "enum": [
+                                "spread",
+                                "left",
+                                "right"
+                              ]
+                            },
+                            "missing": "refused"
+                          },
+                          "box": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "refused"
+                          },
+                          "state": {
+                            "value": {
+                              "allOf": [
+                                {
+                                  "type": "object",
+                                  "fields": {
+                                    "photo": {
+                                      "value": {
+                                        "type": "string",
+                                        "is": "identifier"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "text": {
+                                      "value": {
+                                        "type": "string",
+                                        "is": "identifier"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "crops": {
+                                      "value": {
+                                        "type": "object",
+                                        "keys": "identifier",
+                                        "values": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "zoom": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 1,
+                                                "maximum": 20
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        }
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "focus": {
+                                      "value": {
+                                        "type": "object",
+                                        "fields": {
+                                          "centerX": {
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "missing": "refused"
+                                          },
+                                          "centerY": {
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "missing": "refused"
+                                          }
+                                        },
+                                        "unknownFields": "kept"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "rotation": {
+                                      "value": {
+                                        "enum": [
+                                          90,
+                                          180,
+                                          270
+                                        ]
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "mirror": {
+                                      "value": {
+                                        "const": true
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "params": {
+                                      "value": {
+                                        "type": "object",
+                                        "keys": "identifier",
+                                        "values": "a text, a number, a boolean, or a list of records of these"
+                                      },
+                                      "missing": "{}"
+                                    }
+                                  },
+                                  "unknownFields": "kept",
+                                  "rules": [
+                                    "holds a photo or a text, not both",
+                                    "crops, focus, rotation and mirror only with a photo"
+                                  ]
+                                },
+                                "with a photo or a text"
+                              ]
+                            },
+                            "missing": "refused"
+                          }
+                        },
+                        "unknownFields": "kept"
+                      }
+                    },
+                    "missing": "left out"
+                  }
+                },
+                "unknownFields": "kept",
+                "rules": [
+                  "each item of a set is a box with a photo, of one set",
+                  "split only with the state of a page"
+                ]
+              }
+            },
+            "missing": "refused"
+          }
+        },
+        "unknownFields": "kept",
+        "rules": [
+          "the IDs of spreads are unique",
+          "requires, if there, names only known features"
+        ]
+      },
+      "knownFeatures": [],
+      "photos.json": {
+        "type": "object",
+        "keys": "identifier",
+        "values": {
+          "allOf": [
+            {
+              "type": "object",
+              "fields": {
+                "path": {
+                  "value": {
+                    "type": "string",
+                    "is": "path in the book"
+                  },
+                  "missing": "left out"
+                },
+                "linked": {
+                  "value": {
+                    "type": "object",
+                    "fields": {
+                      "name": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  },
+                  "missing": "left out"
+                },
+                "caption": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "title": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "credit": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "altText": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "captured": {
+                  "value": "refused",
+                  "missing": "left out"
+                },
+                "location": {
+                  "value": "refused",
+                  "missing": "left out"
+                },
+                "camera": {
+                  "value": "refused",
+                  "missing": "left out"
+                }
+              },
+              "unknownFields": "kept",
+              "rules": [
+                "linked without a path",
+                "photos without local"
+              ]
+            },
+            {
+              "anyOf": [
+                {
+                  "linked": "as above"
+                },
+                {
+                  "path": "as above"
+                },
+                {
+                  "lightroom": {
+                    "type": "object",
+                    "fields": {
+                      "catalog": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 64,
+                          "is": "letters, digits and -"
+                        },
+                        "missing": "refused"
+                      },
+                      "uuid": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 64,
+                          "is": "letters, digits and -"
+                        },
+                        "missing": "refused"
+                      },
+                      "name": {
+                        "value": {
+                          "type": "string",
+                          "is": "name of a source"
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                },
+                {
+                  "photos": {
+                    "type": "object",
+                    "fields": {
+                      "cloud": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 200,
+                          "is": "letters, digits and :/+=_.-"
+                        },
+                        "missing": "refused"
+                      },
+                      "name": {
+                        "value": {
+                          "type": "string",
+                          "is": "name of a source"
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "newest": 8,
+    "1-7": {
+      "project.json": {
+        "type": "object",
+        "fields": {
+          "schemaVersion": {
+            "value": {
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ]
+            },
+            "missing": "refused"
+          },
+          "title": {
+            "value": {
+              "type": "string",
+              "is": "trimmed, not empty"
+            },
+            "missing": "refused"
+          },
+          "bookId": {
+            "value": {
+              "type": "string",
+              "is": "UUID"
+            },
+            "missing": "left out"
+          },
+          "importMode": {
+            "value": {
+              "type": "string",
+              "enum": [
+                "copy",
+                "link"
+              ]
+            },
+            "missing": "left out"
+          },
+          "template": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "id": {
+                  "value": {
+                    "type": "string",
+                    "is": "identifier"
+                  },
+                  "missing": "refused"
+                },
+                "version": {
+                  "value": {
+                    "type": "string",
+                    "is": "trimmed, not empty"
+                  },
+                  "missing": "refused"
+                },
+                "hash": {
+                  "value": {
+                    "type": "string",
+                    "is": "SHA-256"
+                  },
+                  "missing": "left out"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "refused"
+          },
+          "format": {
+            "value": {
+              "type": "string",
+              "is": "identifier"
+            },
+            "missing": "left out"
+          },
+          "params": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": "a text, a number, a boolean, or a list of records of these"
+            },
+            "missing": "{}"
+          },
+          "texts": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "path": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "missing": "refused"
+                      },
+                      "linked": {
+                        "value": {
+                          "const": true
+                        },
+                        "missing": "refused"
+                      },
+                      "dialect": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "path": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "missing": "refused"
+                      },
+                      "dialect": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "missing": "refused"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                ]
+              }
+            },
+            "missing": "{}"
+          },
+          "files": {
+            "value": {
+              "type": "object",
+              "keys": "identifier",
+              "values": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "fields": {
+                      "path": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "missing": "refused"
+                      },
+                      "linked": {
+                        "value": {
+                          "const": true
+                        },
+                        "missing": "refused"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                ]
+              }
+            },
+            "missing": "{}"
+          },
+          "cover": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "definition": {
+                  "value": {
+                    "type": "string",
+                    "is": "identifier"
+                  },
+                  "missing": "refused"
+                },
+                "params": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": "a text, a number, a boolean, or a list of records of these"
+                  },
+                  "missing": "{}"
+                },
+                "boxes": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "photo": {
+                          "value": {
+                            "type": "string",
+                            "is": "identifier"
+                          },
+                          "missing": "left out"
+                        },
+                        "text": {
+                          "value": {
+                            "type": "string",
+                            "is": "identifier"
+                          },
+                          "missing": "left out"
+                        },
+                        "crops": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": {
+                              "type": "object",
+                              "fields": {
+                                "centerX": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "centerY": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "zoom": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 1,
+                                    "maximum": 20
+                                  },
+                                  "missing": "refused"
+                                }
+                              },
+                              "unknownFields": "kept"
+                            }
+                          },
+                          "missing": "left out"
+                        },
+                        "focus": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "centerX": {
+                                "value": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "missing": "refused"
+                              },
+                              "centerY": {
+                                "value": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "rotation": {
+                          "value": {
+                            "enum": [
+                              90,
+                              180,
+                              270
+                            ]
+                          },
+                          "missing": "left out"
+                        },
+                        "mirror": {
+                          "value": {
+                            "const": true
+                          },
+                          "missing": "left out"
+                        },
+                        "params": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": "a text, a number, a boolean, or a list of records of these"
+                          },
+                          "missing": "{}"
+                        }
+                      },
+                      "unknownFields": "kept",
+                      "rules": [
+                        "holds a photo or a text, not both",
+                        "crops, focus, rotation and mirror only with a photo"
+                      ]
+                    }
+                  },
+                  "missing": "{}"
+                },
+                "elements": {
+                  "value": {
+                    "type": "object",
+                    "keys": "identifier",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "params": {
+                          "value": {
+                            "type": "object",
+                            "keys": "identifier",
+                            "values": "a text, a number, a boolean, or a list of records of these"
+                          },
+                          "missing": "{}"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    }
+                  },
+                  "missing": "{}"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "left out"
+          },
+          "spreads": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "fields": {
+                  "id": {
+                    "value": {
+                      "type": "string",
+                      "is": "identifier"
+                    },
+                    "missing": "refused"
+                  },
+                  "definition": {
+                    "value": {
+                      "type": "string",
+                      "is": "identifier"
+                    },
+                    "missing": "refused"
+                  },
+                  "params": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": "a text, a number, a boolean, or a list of records of these"
+                    },
+                    "missing": "{}"
+                  },
+                  "boxes": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "object",
+                        "fields": {
+                          "photo": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "left out"
+                          },
+                          "text": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "left out"
+                          },
+                          "crops": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": {
+                                "type": "object",
+                                "fields": {
+                                  "centerX": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    "missing": "refused"
+                                  },
+                                  "centerY": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    "missing": "refused"
+                                  },
+                                  "zoom": {
+                                    "value": {
+                                      "type": "number",
+                                      "minimum": 1,
+                                      "maximum": 20
+                                    },
+                                    "missing": "refused"
+                                  }
+                                },
+                                "unknownFields": "kept"
+                              }
+                            },
+                            "missing": "left out"
+                          },
+                          "focus": {
+                            "value": {
+                              "type": "object",
+                              "fields": {
+                                "centerX": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                },
+                                "centerY": {
+                                  "value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "missing": "refused"
+                                }
+                              },
+                              "unknownFields": "kept"
+                            },
+                            "missing": "left out"
+                          },
+                          "rotation": {
+                            "value": {
+                              "enum": [
+                                90,
+                                180,
+                                270
+                              ]
+                            },
+                            "missing": "left out"
+                          },
+                          "mirror": {
+                            "value": {
+                              "const": true
+                            },
+                            "missing": "left out"
+                          },
+                          "params": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": "a text, a number, a boolean, or a list of records of these"
+                            },
+                            "missing": "{}"
+                          }
+                        },
+                        "unknownFields": "kept",
+                        "rules": [
+                          "holds a photo or a text, not both",
+                          "crops, focus, rotation and mirror only with a photo"
+                        ]
+                      }
+                    },
+                    "missing": "{}"
+                  },
+                  "elements": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "object",
+                        "fields": {
+                          "params": {
+                            "value": {
+                              "type": "object",
+                              "keys": "identifier",
+                              "values": "a text, a number, a boolean, or a list of records of these"
+                            },
+                            "missing": "{}"
+                          }
+                        },
+                        "unknownFields": "kept"
+                      }
+                    },
+                    "missing": "{}"
+                  },
+                  "sets": {
+                    "value": {
+                      "type": "object",
+                      "keys": "identifier",
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "is": "identifier"
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "missing": "left out"
+                  },
+                  "pages": {
+                    "value": {
+                      "type": "object",
+                      "fields": {
+                        "left": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "definition": {
+                                "value": {
+                                  "type": "string",
+                                  "is": "identifier"
+                                },
+                                "missing": "left out"
+                              },
+                              "params": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": "a text, a number, a boolean, or a list of records of these"
+                                },
+                                "missing": "{}"
+                              },
+                              "boxes": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "photo": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "text": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "crops": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": {
+                                            "type": "object",
+                                            "fields": {
+                                              "centerX": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "centerY": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "zoom": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 1,
+                                                  "maximum": 20
+                                                },
+                                                "missing": "refused"
+                                              }
+                                            },
+                                            "unknownFields": "kept"
+                                          }
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "focus": {
+                                        "value": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "rotation": {
+                                        "value": {
+                                          "enum": [
+                                            90,
+                                            180,
+                                            270
+                                          ]
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "mirror": {
+                                        "value": {
+                                          "const": true
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept",
+                                    "rules": [
+                                      "holds a photo or a text, not both",
+                                      "crops, focus, rotation and mirror only with a photo"
+                                    ]
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "elements": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept"
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "sets": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "is": "identifier"
+                                    },
+                                    "minItems": 1
+                                  }
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept",
+                            "rules": [
+                              "each item of a set is a box with a photo, of one set"
+                            ]
+                          },
+                          "missing": "left out"
+                        },
+                        "right": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "definition": {
+                                "value": {
+                                  "type": "string",
+                                  "is": "identifier"
+                                },
+                                "missing": "left out"
+                              },
+                              "params": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": "a text, a number, a boolean, or a list of records of these"
+                                },
+                                "missing": "{}"
+                              },
+                              "boxes": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "photo": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "text": {
+                                        "value": {
+                                          "type": "string",
+                                          "is": "identifier"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "crops": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": {
+                                            "type": "object",
+                                            "fields": {
+                                              "centerX": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "centerY": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                },
+                                                "missing": "refused"
+                                              },
+                                              "zoom": {
+                                                "value": {
+                                                  "type": "number",
+                                                  "minimum": 1,
+                                                  "maximum": 20
+                                                },
+                                                "missing": "refused"
+                                              }
+                                            },
+                                            "unknownFields": "kept"
+                                          }
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "focus": {
+                                        "value": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "rotation": {
+                                        "value": {
+                                          "enum": [
+                                            90,
+                                            180,
+                                            270
+                                          ]
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "mirror": {
+                                        "value": {
+                                          "const": true
+                                        },
+                                        "missing": "left out"
+                                      },
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept",
+                                    "rules": [
+                                      "holds a photo or a text, not both",
+                                      "crops, focus, rotation and mirror only with a photo"
+                                    ]
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "elements": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "object",
+                                    "fields": {
+                                      "params": {
+                                        "value": {
+                                          "type": "object",
+                                          "keys": "identifier",
+                                          "values": "a text, a number, a boolean, or a list of records of these"
+                                        },
+                                        "missing": "{}"
+                                      }
+                                    },
+                                    "unknownFields": "kept"
+                                  }
+                                },
+                                "missing": "{}"
+                              },
+                              "sets": {
+                                "value": {
+                                  "type": "object",
+                                  "keys": "identifier",
+                                  "values": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "is": "identifier"
+                                    },
+                                    "minItems": 1
+                                  }
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept",
+                            "rules": [
+                              "each item of a set is a box with a photo, of one set"
+                            ]
+                          },
+                          "missing": "left out"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    },
+                    "missing": "left out"
+                  },
+                  "split": {
+                    "value": {
+                      "const": true
+                    },
+                    "missing": "left out"
+                  },
+                  "displaced": {
+                    "value": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "fields": {
+                          "from": {
+                            "value": {
+                              "type": "string",
+                              "enum": [
+                                "spread",
+                                "left",
+                                "right"
+                              ]
+                            },
+                            "missing": "refused"
+                          },
+                          "box": {
+                            "value": {
+                              "type": "string",
+                              "is": "identifier"
+                            },
+                            "missing": "refused"
+                          },
+                          "state": {
+                            "value": {
+                              "allOf": [
+                                {
+                                  "type": "object",
+                                  "fields": {
+                                    "photo": {
+                                      "value": {
+                                        "type": "string",
+                                        "is": "identifier"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "text": {
+                                      "value": {
+                                        "type": "string",
+                                        "is": "identifier"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "crops": {
+                                      "value": {
+                                        "type": "object",
+                                        "keys": "identifier",
+                                        "values": {
+                                          "type": "object",
+                                          "fields": {
+                                            "centerX": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "centerY": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              },
+                                              "missing": "refused"
+                                            },
+                                            "zoom": {
+                                              "value": {
+                                                "type": "number",
+                                                "minimum": 1,
+                                                "maximum": 20
+                                              },
+                                              "missing": "refused"
+                                            }
+                                          },
+                                          "unknownFields": "kept"
+                                        }
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "focus": {
+                                      "value": {
+                                        "type": "object",
+                                        "fields": {
+                                          "centerX": {
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "missing": "refused"
+                                          },
+                                          "centerY": {
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1
+                                            },
+                                            "missing": "refused"
+                                          }
+                                        },
+                                        "unknownFields": "kept"
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "rotation": {
+                                      "value": {
+                                        "enum": [
+                                          90,
+                                          180,
+                                          270
+                                        ]
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "mirror": {
+                                      "value": {
+                                        "const": true
+                                      },
+                                      "missing": "left out"
+                                    },
+                                    "params": {
+                                      "value": {
+                                        "type": "object",
+                                        "keys": "identifier",
+                                        "values": "a text, a number, a boolean, or a list of records of these"
+                                      },
+                                      "missing": "{}"
+                                    }
+                                  },
+                                  "unknownFields": "kept",
+                                  "rules": [
+                                    "holds a photo or a text, not both",
+                                    "crops, focus, rotation and mirror only with a photo"
+                                  ]
+                                },
+                                "with a photo or a text"
+                              ]
+                            },
+                            "missing": "refused"
+                          }
+                        },
+                        "unknownFields": "kept"
+                      }
+                    },
+                    "missing": "left out"
+                  }
+                },
+                "unknownFields": "kept",
+                "rules": [
+                  "each item of a set is a box with a photo, of one set",
+                  "split only with the state of a page"
+                ]
+              }
+            },
+            "missing": "refused"
+          }
+        },
+        "unknownFields": "kept",
+        "rules": [
+          "the IDs of spreads are unique"
+        ]
+      },
+      "photos.json": {
+        "type": "object",
+        "keys": "identifier",
+        "values": {
+          "allOf": [
+            {
+              "type": "object",
+              "fields": {
+                "path": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "linked": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "missing": "left out"
+                },
+                "caption": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "title": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "credit": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "altText": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "missing": "left out"
+                },
+                "captured": {
+                  "value": "refused",
+                  "missing": "left out"
+                },
+                "location": {
+                  "value": "refused",
+                  "missing": "left out"
+                },
+                "camera": {
+                  "value": "refused",
+                  "missing": "left out"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            {
+              "anyOf": [
+                {
+                  "path": "as above"
+                },
+                {
+                  "lightroom": {
+                    "type": "object",
+                    "fields": {
+                      "catalog": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 64,
+                          "is": "letters, digits and -"
+                        },
+                        "missing": "refused"
+                      },
+                      "uuid": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 64,
+                          "is": "letters, digits and -"
+                        },
+                        "missing": "refused"
+                      },
+                      "name": {
+                        "value": {
+                          "type": "string",
+                          "is": "name of a source"
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                },
+                {
+                  "photos": {
+                    "type": "object",
+                    "fields": {
+                      "cloud": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 200,
+                          "is": "letters, digits and :/+=_.-"
+                        },
+                        "missing": "refused"
+                      },
+                      "local": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 8,
+                          "maxLength": 200,
+                          "is": "letters, digits and :/+=_.-"
+                        },
+                        "missing": "left out"
+                      },
+                      "name": {
+                        "value": {
+                          "type": "string",
+                          "is": "name of a source"
+                        },
+                        "missing": "left out"
+                      }
+                    },
+                    "unknownFields": "kept"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "syncFormat": {
+    "2": {
+      "commit": {
+        "type": "object",
+        "fields": {
+          "version": {
+            "value": {
+              "const": 2
+            },
+            "missing": "refused"
+          },
+          "commitId": {
+            "value": {
+              "type": "string",
+              "is": "a UUID"
+            },
+            "missing": "refused"
+          },
+          "bookId": {
+            "value": {
+              "type": "string",
+              "is": "a UUID"
+            },
+            "missing": "refused"
+          },
+          "parents": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "is": "a UUID"
+              },
+              "maxItems": 16
+            },
+            "missing": "refused"
+          },
+          "bookStateRevision": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "refused"
+          },
+          "createdAt": {
+            "value": {
+              "type": "string",
+              "is": "an ISO instant"
+            },
+            "missing": "refused"
+          },
+          "title": {
+            "value": {
+              "type": "string",
+              "is": "at most 400 characters"
+            },
+            "missing": "refused"
+          },
+          "stateDigest": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "refused"
+          },
+          "coverDigest": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "left out"
+          }
+        },
+        "unknownFields": "refused"
+      },
+      "state": {
+        "type": "object",
+        "fields": {
+          "version": {
+            "value": {
+              "const": 1
+            },
+            "missing": "refused"
+          },
+          "project": {
+            "value": {
+              "type": "object",
+              "values": "anything"
+            },
+            "missing": "refused"
+          },
+          "photos": {
+            "value": {
+              "type": "object",
+              "values": "anything"
+            },
+            "missing": "refused"
+          },
+          "assetsMeta": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "version": {
+                  "value": {
+                    "const": 1
+                  },
+                  "missing": "refused"
+                },
+                "assets": {
+                  "value": {
+                    "type": "object",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "digest": {
+                          "value": {
+                            "type": "string",
+                            "is": "a SHA-256"
+                          },
+                          "missing": "refused"
+                        },
+                        "width": {
+                          "value": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "missing": "refused"
+                        },
+                        "height": {
+                          "value": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "missing": "refused"
+                        },
+                        "captured": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "dateTime": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "refused"
+                              },
+                              "offset": {
+                                "value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "location": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "latitude": {
+                                "value": {
+                                  "type": "number"
+                                },
+                                "missing": "refused"
+                              },
+                              "longitude": {
+                                "value": {
+                                  "type": "number"
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "camera": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "make": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "model": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "verified": {
+                          "value": {
+                            "type": "string",
+                            "is": "an ISO instant"
+                          },
+                          "missing": "refused"
+                        },
+                        "revisions": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "revision": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "refused"
+                              },
+                              "contentRevision": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "provided": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "title": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "caption": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "credit": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "altText": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "extra": {
+                          "value": {
+                            "type": "object",
+                            "values": "anything"
+                          },
+                          "missing": "left out"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    }
+                  },
+                  "missing": "refused"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "refused"
+          },
+          "content": {
+            "value": {
+              "type": "object",
+              "keys": "path in texts, files or template",
+              "values": {
+                "type": "string",
+                "is": "a SHA-256"
+              }
+            },
+            "missing": "refused"
+          },
+          "originals": {
+            "value": {
+              "type": "object",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": "a file extension"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "refused"
+          },
+          "named": {
+            "value": {
+              "type": "object",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "at": {
+                    "value": {
+                      "type": "string",
+                      "is": "an ISO instant"
+                    },
+                    "missing": "refused"
+                  },
+                  "by": {
+                    "value": {
+                      "type": "string",
+                      "is": "at most 100 characters"
+                    },
+                    "missing": "left out"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "left out"
+          },
+          "proxies": {
+            "value": {
+              "type": "object",
+              "keys": "SHA-256",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "sha256": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": ".jpg or .png"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "refused"
+          },
+          "mirror": {
+            "value": {
+              "type": "object",
+              "keys": "markdown or file, and an ID",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": "a file extension, or empty"
+                    },
+                    "missing": "refused"
+                  },
+                  "observed": {
+                    "value": {
+                      "type": "string",
+                      "is": "an ISO instant"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "kept"
+              }
+            },
+            "missing": "left out"
+          }
+        },
+        "unknownFields": "refused"
+      }
+    },
+    "3": {
+      "commit": {
+        "type": "object",
+        "fields": {
+          "version": {
+            "value": {
+              "const": 3
+            },
+            "missing": "refused"
+          },
+          "commitId": {
+            "value": {
+              "type": "string",
+              "is": "a UUID in lower case"
+            },
+            "missing": "refused"
+          },
+          "bookId": {
+            "value": {
+              "type": "string",
+              "is": "a UUID in lower case"
+            },
+            "missing": "refused"
+          },
+          "parents": {
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "is": "a UUID in lower case"
+              },
+              "maxItems": 16
+            },
+            "missing": "refused"
+          },
+          "bookStateRevision": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "refused"
+          },
+          "createdAt": {
+            "value": {
+              "type": "string",
+              "is": "an ISO instant with milliseconds"
+            },
+            "missing": "refused"
+          },
+          "title": {
+            "value": {
+              "type": "string",
+              "is": "at most 400 characters"
+            },
+            "missing": "refused"
+          },
+          "stateDigest": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "refused"
+          },
+          "coverDigest": {
+            "value": {
+              "type": "string",
+              "is": "a SHA-256"
+            },
+            "missing": "left out"
+          },
+          "bookFormat": {
+            "value": {
+              "type": "integer",
+              "minimum": 8
+            },
+            "missing": "refused"
+          }
+        },
+        "unknownFields": "refused"
+      },
+      "state": {
+        "type": "object",
+        "fields": {
+          "version": {
+            "value": {
+              "const": 2
+            },
+            "missing": "refused"
+          },
+          "project": {
+            "value": {
+              "type": "object",
+              "values": "anything"
+            },
+            "missing": "refused"
+          },
+          "photos": {
+            "value": {
+              "type": "object",
+              "values": "anything"
+            },
+            "missing": "refused"
+          },
+          "assetsMeta": {
+            "value": {
+              "type": "object",
+              "fields": {
+                "version": {
+                  "value": {
+                    "const": 1
+                  },
+                  "missing": "refused"
+                },
+                "assets": {
+                  "value": {
+                    "type": "object",
+                    "values": {
+                      "type": "object",
+                      "fields": {
+                        "digest": {
+                          "value": {
+                            "type": "string",
+                            "is": "a SHA-256"
+                          },
+                          "missing": "refused"
+                        },
+                        "width": {
+                          "value": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "missing": "refused"
+                        },
+                        "height": {
+                          "value": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "missing": "refused"
+                        },
+                        "captured": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "dateTime": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "refused"
+                              },
+                              "offset": {
+                                "value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "location": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "latitude": {
+                                "value": {
+                                  "type": "number"
+                                },
+                                "missing": "refused"
+                              },
+                              "longitude": {
+                                "value": {
+                                  "type": "number"
+                                },
+                                "missing": "refused"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "camera": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "make": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "model": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "dropped"
+                          },
+                          "missing": "left out"
+                        },
+                        "verified": {
+                          "value": {
+                            "type": "string",
+                            "is": "an ISO instant"
+                          },
+                          "missing": "refused"
+                        },
+                        "revisions": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "revision": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "refused"
+                              },
+                              "contentRevision": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "provided": {
+                          "value": {
+                            "type": "object",
+                            "fields": {
+                              "title": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "caption": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "credit": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              },
+                              "altText": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "missing": "left out"
+                              }
+                            },
+                            "unknownFields": "kept"
+                          },
+                          "missing": "left out"
+                        },
+                        "extra": {
+                          "value": {
+                            "type": "object",
+                            "values": "anything"
+                          },
+                          "missing": "left out"
+                        }
+                      },
+                      "unknownFields": "kept"
+                    }
+                  },
+                  "missing": "refused"
+                }
+              },
+              "unknownFields": "kept"
+            },
+            "missing": "refused"
+          },
+          "content": {
+            "value": {
+              "type": "object",
+              "keys": "path in texts, files or template",
+              "values": {
+                "type": "string",
+                "is": "a SHA-256"
+              }
+            },
+            "missing": "refused"
+          },
+          "originals": {
+            "value": {
+              "type": "object",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": "a file extension"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "refused"
+          },
+          "named": {
+            "value": {
+              "type": "object",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "at": {
+                    "value": {
+                      "type": "string",
+                      "is": "an ISO instant"
+                    },
+                    "missing": "refused"
+                  },
+                  "by": {
+                    "value": {
+                      "type": "string",
+                      "is": "at most 100 characters"
+                    },
+                    "missing": "left out"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "refused"
+          },
+          "proxies": {
+            "value": {
+              "type": "object",
+              "keys": "SHA-256",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "sha256": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": ".jpg or .png"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            },
+            "missing": "refused"
+          },
+          "mirror": {
+            "value": {
+              "type": "object",
+              "keys": "markdown or file, and an ID",
+              "values": {
+                "type": "object",
+                "fields": {
+                  "digest": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "ext": {
+                    "value": {
+                      "type": "string",
+                      "is": "a file extension, or empty"
+                    },
+                    "missing": "refused"
+                  },
+                  "observed": {
+                    "value": {
+                      "type": "string",
+                      "is": "an ISO instant"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "kept"
+              }
+            },
+            "missing": "refused"
+          }
+        },
+        "unknownFields": "refused"
+      }
+    },
+    "newest": 3,
+    "remote.json": {
+      "type": "object",
+      "fields": {
+        "version": {
+          "value": {
+            "const": 1
+          },
+          "missing": "refused"
+        },
+        "remoteId": {
+          "value": {
+            "type": "string",
+            "is": "a UUID"
+          },
+          "missing": "refused"
+        }
+      },
+      "unknownFields": "refused"
+    },
+    "deleted.json": {
+      "type": "object",
+      "fields": {
+        "version": {
+          "value": {
+            "const": 1
+          },
+          "missing": "refused"
+        },
+        "bookId": {
+          "value": {
+            "type": "string",
+            "is": "a UUID"
+          },
+          "missing": "refused"
+        },
+        "deletedAt": {
+          "value": {
+            "type": "string",
+            "is": "an ISO instant"
+          },
+          "missing": "refused"
+        }
+      },
+      "unknownFields": "refused"
+    },
+    "templateOperation": {
+      "type": "object",
+      "fields": {
+        "version": {
+          "value": {
+            "const": 1
+          },
+          "missing": "refused"
+        },
+        "operationId": {
+          "value": {
+            "type": "string",
+            "is": "a UUID"
+          },
+          "missing": "refused"
+        },
+        "templateId": {
+          "value": {
+            "type": "string",
+            "is": "the ID of a template"
+          },
+          "missing": "refused"
+        },
+        "revision": {
+          "value": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "missing": "refused"
+        },
+        "state": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "object",
+                "fields": {
+                  "hash": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  },
+                  "archive": {
+                    "value": {
+                      "type": "string",
+                      "is": "a SHA-256"
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              },
+              {
+                "type": "object",
+                "fields": {
+                  "deleted": {
+                    "value": {
+                      "const": true
+                    },
+                    "missing": "refused"
+                  }
+                },
+                "unknownFields": "refused"
+              }
+            ]
+          },
+          "missing": "refused"
+        }
+      },
+      "unknownFields": "refused"
+    }
+  }
+}

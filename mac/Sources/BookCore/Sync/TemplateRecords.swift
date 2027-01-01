@@ -98,22 +98,22 @@ public struct TemplateSyncRecord: Equatable, Sendable {
 
 extension SyncSchema {
     static let largest = 9_007_199_254_740_991
-    private static let isTrue: SyncShape = { value in
+    private static let isTrue = SyncShape(Says.constant(.bool(true))) { value in
         guard value.bool == true else { throw DocumentError("Invalid input: expected true") }
         return value
     }
-    private static let revision = SyncField("revision", { value in
+    private static let revision = SyncField("revision", SyncShape(Says.only("integer", [("minimum", .number(1))])) { value in
         guard let number = value.number, number >= 1, number <= Double(largest), number == number.rounded() else { throw DocumentError("Invalid input: expected a positive integer") }
         return value
     })
-    private static func either(_ one: @escaping SyncShape, _ other: @escaping SyncShape) -> SyncShape { { value in try (try? one(value)) ?? other(value) } }
-    private static let templateID = text("expected the ID of a template", TemplateOperation.isTemplateID)
+    private static func either(_ one: SyncShape, _ other: SyncShape) -> SyncShape { SyncShape(Says.either([one.says, other.says])) { value in try (try? one(value)) ?? other(value) } }
+    private static let templateID = text("the ID of a template", TemplateOperation.isTemplateID)
 
     static let templateOperation: [SyncField] = [
         SyncField("version", version(TemplateOperation.version)), SyncField("operationId", uuid), SyncField("templateId", templateID), revision,
         SyncField("state", either(object(.refused, [SyncField("hash", digest), SyncField("archive", digest)]), object(.refused, [SyncField("deleted", isTrue)])))]
     static let templateSync: [SyncField] = [
         SyncField("version", version(1)),
-        SyncField("remotes", record(keys: isUUID, record(keys: TemplateOperation.isTemplateID, either(object(.refused, [SyncField("hash", digest), revision]), object(.refused, [SyncField("deleted", isTrue), revision]))))),
+        SyncField("remotes", record(keys: "a UUID", isUUID, record(keys: "the ID of a template", TemplateOperation.isTemplateID, either(object(.refused, [SyncField("hash", digest), revision]), object(.refused, [SyncField("deleted", isTrue), revision]))))),
         .optional("lastRemoteId", uuid)]
 }

@@ -3,21 +3,21 @@ import Foundation
 /// Which records a remote may hold: for version 2 of the sync format the zod schemas of src/sync-snapshot.ts, src/asset-facts.ts and src/mirror.ts. A
 /// `SyncShape` throws where the schema fails, and otherwise returns what the parse makes of the value, which differs from
 /// it only by the keys the schema strips.
-typealias SyncShape = @Sendable (Value) throws -> Value
+typealias SyncShape = DescribedShape<Value>
 
 struct SyncField: Sendable {
     let key: String, shape: SyncShape, isOptional: Bool
-    init(_ key: String, _ shape: @escaping SyncShape) { self.key = key; self.shape = shape; isOptional = false }
-    private init(optional key: String, _ shape: @escaping SyncShape) { self.key = key; self.shape = shape; isOptional = true }
-    static func optional(_ key: String, _ shape: @escaping SyncShape) -> SyncField { SyncField(optional: key, shape) }
+    init(_ key: String, _ shape: SyncShape) { self.key = key; self.shape = shape; isOptional = false }
+    private init(optional key: String, _ shape: SyncShape) { self.key = key; self.shape = shape; isOptional = true }
+    static func optional(_ key: String, _ shape: SyncShape) -> SyncField { SyncField(optional: key, shape) }
 }
 
 enum SyncSchema {
     /// What an object does with a key it does not know.
-    enum Unknown { case refused, kept, dropped }
+    enum Unknown: String { case refused, kept, dropped }
 
     static func object(_ unknown: Unknown, _ fields: [SyncField]) -> SyncShape {
-        { value in
+        SyncShape(Says.object(fields.map { ($0.key, $0.shape.says, $0.isOptional ? "left out" : "refused") }, unknown: unknown.rawValue)) { value in
             guard let input = value.record else { throw DocumentError("Invalid input: expected object") }
             var output = Record()
             for field in fields {
@@ -32,8 +32,10 @@ enum SyncSchema {
             return .record(output)
         }
     }
-    static func record(keys accepts: @escaping @Sendable (String) -> Bool = { _ in true }, _ item: @escaping SyncShape) -> SyncShape {
-        { value in
+    static func record(_ item: SyncShape) -> SyncShape { record(keys: nil, { _ in true }, item) }
+    /// `keys`: what a key has to be, by name.
+    static func record(keys: String?, _ accepts: @escaping @Sendable (String) -> Bool, _ item: SyncShape) -> SyncShape {
+        SyncShape(Says.record(keys: keys, item.says)) { value in
             guard let input = value.record else { throw DocumentError("Invalid input: expected record") }
             var output = Record()
             for (key, value) in input.fields where !isPrototype(key) {
@@ -46,36 +48,37 @@ enum SyncSchema {
     /// zod leaves `__proto__` out of every object and record it makes, though not out of a value it only passes on.
     private static func isPrototype(_ key: String) -> Bool { sameBytes(key, "__proto__") }
 
-    private static func only(_ expected: String, _ test: @escaping @Sendable (Value) -> Bool) -> SyncShape {
-        { value in
+    private static func only(_ says: Value, _ expected: String, _ test: @escaping @Sendable (Value) -> Bool) -> SyncShape {
+        SyncShape(says) { value in
             guard test(value) else { throw DocumentError(expected) }
             return value
         }
     }
-    static func text(_ expected: String = "expected string", _ test: @escaping @Sendable (String) -> Bool = { _ in true }) -> SyncShape { only("Invalid input: " + expected) { $0.string.map(test) ?? false } }
-    static func version(_ version: Int) -> SyncShape { only("Invalid input: expected \(version)") { $0.number == Double(version) } }
-    static let any: SyncShape = { $0 }
-    static let digest = text("expected a SHA-256", isHash)
-    static let uuid = text("expected a UUID", isUUID)
-    static let instant = text("expected an ISO instant", isInstant)
-    private static let finite = only("Invalid input: expected number") { $0.number?.isFinite ?? false }
+    /// `rule`: what the text has to be, by name.
+    static func text(_ rule: String? = nil, _ test: @escaping @Sendable (String) -> Bool = { _ in true }) -> SyncShape { only(rule.map(Says.text) ?? Says.only("string"), "Invalid input: expected " + (rule ?? "string")) { $0.string.map(test) ?? false } }
+    static func version(_ version: Int) -> SyncShape { only(Says.constant(.number(Double(version))), "Invalid input: expected \(version)") { $0.number == Double(version) } }
+    static let any = SyncShape(.string("anything")) { $0 }
+    static let digest = text("a SHA-256", isHash)
+    static let uuid = text("a UUID", isUUID)
+    static let instant = text("an ISO instant", isInstant)
+    private static let finite = only(Says.only("number"), "Invalid input: expected number") { $0.number?.isFinite ?? false }
     /// `z.number().int().positive()`, which ends where doubles stop counting.
-    private static let size = only("Invalid input: expected a positive integer") { $0.number.map { $0 > 0 && $0 <= 9_007_199_254_740_991 && $0 == $0.rounded() } ?? false }
+    private static let size = only(Says.only("integer", [("minimum", .number(1))]), "Invalid input: expected a positive integer") { $0.number.map { $0 > 0 && $0 <= 9_007_199_254_740_991 && $0 == $0.rounded() } ?? false }
 
     // MARK: Records of a remote
 
     static func commitHeader(_ version: SyncVersion) -> [SyncField] { version == .two ? headerOfVersion2 : headerOfVersion3 }
     private static let headerOfVersion2 = header(2, uuid, instant)
-    private static let headerOfVersion3 = header(3, text("expected a UUID in lower case") { isUUID($0) && !$0.utf8.contains { $0 >= 0x41 && $0 <= 0x5A } },
-                                                 text("expected an ISO instant with milliseconds") { isInstant($0) && $0.utf8.count == 24 })
-        + [SyncField("bookFormat", only("Invalid input: expected the format of a book") { BookSchema.isFormat($0, newerThan: LegacySchema.newestFormat) })]
-    private static func header(_ version: Int, _ uuid: @escaping SyncShape, _ instant: @escaping SyncShape) -> [SyncField] { [
+    private static let headerOfVersion3 = header(3, text("a UUID in lower case") { isUUID($0) && !$0.utf8.contains { $0 >= 0x41 && $0 <= 0x5A } },
+                                                 text("an ISO instant with milliseconds") { isInstant($0) && $0.utf8.count == 24 })
+        + [SyncField("bookFormat", only(Says.only("integer", [("minimum", .number(Double(LegacySchema.newestFormat + 1)))]), "Invalid input: expected the format of a book") { BookSchema.isFormat($0, newerThan: LegacySchema.newestFormat) })]
+    private static func header(_ version: Int, _ uuid: SyncShape, _ instant: SyncShape) -> [SyncField] { [
         SyncField("version", self.version(version)), SyncField("commitId", uuid), SyncField("bookId", uuid),
-        SyncField("parents", { value in
+        SyncField("parents", SyncShape(Says.only("array", [("items", uuid.says), ("maxItems", .number(16))])) { value in
             guard let parents = value.list, parents.count <= 16 else { throw DocumentError("Invalid input: expected at most 16 parents") }
-            return .list(try parents.map(uuid))
+            return .list(try parents.map { try uuid($0) })
         }),
-        SyncField("bookStateRevision", digest), SyncField("createdAt", instant), SyncField("title", text("expected at most 400 characters") { $0.unicodeScalars.count <= 400 }),
+        SyncField("bookStateRevision", digest), SyncField("createdAt", instant), SyncField("title", text("at most 400 characters") { $0.unicodeScalars.count <= 400 }),
         SyncField("stateDigest", digest), .optional("coverDigest", digest)] }
     static let remoteIdentity = [SyncField("version", version(1)), SyncField("remoteId", uuid)]
     static let tombstone = [SyncField("version", version(1)), SyncField("bookId", uuid), SyncField("deletedAt", instant)]
@@ -84,18 +87,18 @@ enum SyncSchema {
     private static let blobOfVersion1 = blob(1) { .optional($0, $1) }
     /// What a book may be without is there all the same, and empty.
     private static let blobOfVersion2 = blob(2) { SyncField($0, $1) }
-    private static func blob(_ version: Int, _ maybe: (String, @escaping SyncShape) -> SyncField) -> [SyncField] { [
+    private static func blob(_ version: Int, _ maybe: (String, SyncShape) -> SyncField) -> [SyncField] { [
         SyncField("version", self.version(version)), SyncField("project", record(any)), SyncField("photos", record(any)), SyncField("assetsMeta", assetsMeta),
-        SyncField("content", record(keys: isContentPath, digest)),
-        SyncField("originals", record(object(.refused, [SyncField("digest", digest), SyncField("ext", text("expected a file extension", isExtension))]))),
-        maybe("named", record(object(.refused, [SyncField("digest", digest), SyncField("at", instant), .optional("by", text("expected at most 100 characters") { $0.unicodeScalars.count <= 100 })]))),
-        SyncField("proxies", record(keys: isHash, object(.refused, [SyncField("sha256", digest), SyncField("ext", text("expected .jpg or .png") { PreviewType(rawValue: $0) != nil })]))),
-        maybe("mirror", record(keys: isMirrorKey, object(.kept, [SyncField("digest", digest), SyncField("ext", text("expected a file extension") { $0.isEmpty || isExtension($0) }), SyncField("observed", instant)])))] }
+        SyncField("content", record(keys: "path in texts, files or template", isContentPath, digest)),
+        SyncField("originals", record(object(.refused, [SyncField("digest", digest), SyncField("ext", text("a file extension", isExtension))]))),
+        maybe("named", record(object(.refused, [SyncField("digest", digest), SyncField("at", instant), .optional("by", text("at most 100 characters") { $0.unicodeScalars.count <= 100 })]))),
+        SyncField("proxies", record(keys: "SHA-256", isHash, object(.refused, [SyncField("sha256", digest), SyncField("ext", text(".jpg or .png") { PreviewType(rawValue: $0) != nil })]))),
+        maybe("mirror", record(keys: "markdown or file, and an ID", isMirrorKey, object(.kept, [SyncField("digest", digest), SyncField("ext", text("a file extension, or empty") { $0.isEmpty || isExtension($0) }), SyncField("observed", instant)])))] }
 
     /// `assetsMetaSchema`: facts keep what a newer version adds to them, but for the time, the place and the camera.
     static let assetsMeta = object(.kept, [SyncField("version", version(1)), SyncField("assets", record(object(.kept, [
         SyncField("digest", digest), SyncField("width", size), SyncField("height", size),
-        .optional("captured", object(.dropped, [SyncField("dateTime", text()), SyncField("offset", only("Invalid input: expected string or null") { $0.isNull || $0.string != nil })])),
+        .optional("captured", object(.dropped, [SyncField("dateTime", text()), SyncField("offset", only(Says.either([Says.only("string"), Says.only("null")]), "Invalid input: expected string or null") { $0.isNull || $0.string != nil })])),
         .optional("location", object(.dropped, [SyncField("latitude", finite), SyncField("longitude", finite)])),
         .optional("camera", object(.dropped, [.optional("make", text()), .optional("model", text())])),
         SyncField("verified", instant),

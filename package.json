@@ -30,6 +30,7 @@
     "generate:authoring": "node scripts/generate-authoring.mjs",
     "generate:protocol": "node scripts/generate-page-protocol.mjs",
     "generate:agent-contract": "IMAGEFLOW_WRITE_AGENT_CONTRACT=1 swift test --package-path mac --filter ContractTests/testTheFilesAreWhatTheSchemasSay",
+    "generate:saved-formats": "IMAGEFLOW_WRITE_SAVED_FORMATS=1 swift test --package-path mac --filter SavedFormatsTests",
     "generate:docs": "node scripts/generate-docs.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "compat:report": "node scripts/compat-api.mjs",

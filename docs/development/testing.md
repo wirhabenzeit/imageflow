@@ -53,7 +53,7 @@ Keep these tests quick: a slow one is skipped there and runs at night (`IMAGEFLO
 
 ## Continuous integration
 
-The **CI** workflow (`ci.yml`) runs on every pull request and every push to `main`. It has one job, **check**, on Linux: build, app/template/API type checks and unit tests (`npm run test:unit`), and `npm run compat:report`, which lists changes to the book format, the template API and the MCP tool shapes against `tests/compat/api-snapshot.json` and fails for one that breaks it ([`tests/compat/README.md`](../../tests/compat/README.md)). No pull request and no ordinary merge takes a hosted Mac: [the tests that need one](#before-a-pull-request-the-tests-on-a-mac) are run on yours. The last step of `check` warns if their result is missing on a pull request, and never fails.
+The **CI** workflow (`ci.yml`) runs on every pull request and every push to `main`. It has one job, **check**, on Linux: build, app/template/API type checks and unit tests (`npm run test:unit`), and `npm run compat:report`, which lists changes to the book and sync formats, the template API and the MCP tool shapes against `tests/compat/api-snapshot.json` and fails for one that breaks it ([`tests/compat/README.md`](../../tests/compat/README.md)). No pull request and no ordinary merge takes a hosted Mac: [the tests that need one](#before-a-pull-request-the-tests-on-a-mac) are run on yours. The last step of `check` warns if their result is missing on a pull request, and never fails.
 
 Other workflows:
 

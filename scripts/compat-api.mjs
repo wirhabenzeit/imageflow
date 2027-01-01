@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 // Reports changes to the surfaces that existing books, templates and agents rely on: the book format (project.json,
-// photos.json), the template API (runtime exports, contract-1 capabilities, shipped declarations) and the MCP tools'
+// photos.json), what sync stores, the template API (runtime exports, contract-1 capabilities, shipped declarations) and the MCP tools'
 // argument and result shapes. They are compared with tests/compat/api-snapshot.json.
 //
 // The surface is frozen at v1.0.0 (#77, docs/releasing.md "1.0 freeze"): a removed or changed entry breaks books,
@@ -36,7 +36,7 @@ if (process.argv.includes('--write')) {
 
 const snapshot = JSON.parse(await readFile(snapshotPath, 'utf8'));
 const changes = compareSurfaces(snapshot, surface);
-const titles = { bookFormat: 'Book format', templateApi: 'Template API', mcp: 'MCP tools' };
+const titles = { bookFormat: 'Book format', syncFormat: 'Sync format', templateApi: 'Template API', mcp: 'MCP tools' };
 if (!changes.length) {
   console.log('Compatibility surface matches tests/compat/api-snapshot.json.');
   process.exit(0);
