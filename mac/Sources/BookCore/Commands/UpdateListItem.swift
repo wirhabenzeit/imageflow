@@ -1,14 +1,14 @@
 /// `update_list_item`: changes fields of one item of a list parameter; the others keep their values.
-struct UpdateListItem: BookCommand {
-    static let name = "update_list_item"
+struct UpdateListItem: OperationCommand {
     static let shape = OperationShape(ParameterTarget.fields + [
         OperationShape.required("id", .id), OperationShape.required("values", .itemValues)], rule: ParameterTarget.problem)
 
     private let target: ParameterTarget, id: String, values: JObject
-    init(_ fields: OperationFields) throws {
-        target = try ParameterTarget(fields)
-        id = try fields.text("id")
-        values = fields.itemValues("values")
+    init(_ id: ExactString, in list: ParameterAddress, _ values: Record) throws {
+        target = try ParameterTarget(list)
+        self.id = try Check.id.take(id)
+        self.values = try Check.takeItemValues(values)
+        try target.checkPlace()
     }
 
     func run(in run: inout CommandRun) throws {

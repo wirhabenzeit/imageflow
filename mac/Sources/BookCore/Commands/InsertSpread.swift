@@ -1,12 +1,12 @@
 /// `insert_spread`: adds a spread with a layout and, if given, its first contents.
-struct InsertSpread: BookCommand {
-    static let name = "insert_spread"
+struct InsertSpread: OperationCommand {
     static let shape = OperationShape([OperationShape.required("definition", .id)] + SpreadInsertion.fields + InitialContent.fields)
 
     private let content: InitialContent, insertion: SpreadInsertion
-    init(_ fields: OperationFields) throws {
-        content = InitialContent(definition: try fields.text("definition"), fields)
-        insertion = SpreadInsertion(fields)
+    init(_ layout: ExactString, _ content: NewContent, at place: NewSpreadPlace) throws {
+        let definition = try Check.id.take(layout)
+        insertion = try SpreadInsertion(place)
+        self.content = try InitialContent(definition: definition, content)
     }
 
     func run(in run: inout CommandRun) throws {

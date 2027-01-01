@@ -223,7 +223,7 @@ public struct Template: Sendable {
     /// Those of all formats.
     public let coverLayouts: OrderedMap<Layout>
     /// The operations that put the template's opening spreads into an empty book, in their order.
-    let openingSpreads: [Record]
+    let openingSpreads: [EditOperation]
     /// All of it as it was reported, in the format it was read for.
     private let reported: Record
 

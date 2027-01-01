@@ -3,18 +3,17 @@
 ///
 /// What comes from outside a set joins it at its end, dropped on the set or on one of its items. An item dropped on its
 /// own set moves to the end of the order. Everything else is a swap.
-struct DragContent: BookCommand {
-    static let name = "drag_content"
+struct DragContent: OperationCommand {
     static let shape = OperationShape([OperationShape.required("from", OperationShape.box.check), OperationShape.required("to", dropTarget.check)])
     private static let dropTarget = OperationShape(OperationShape.addressFields + [OperationShape.optional("box", .id), OperationShape.optional("set", .id)]) { object in
         OperationShape.addressProblem(object) ?? (object.has("box") == object.has("set") ? "Name a box or a set." : nil)
     }
 
     private let from: BoxAddress, to: StateAddress, box: String?, set: String?
-    init(_ fields: OperationFields) throws {
-        from = try BoxAddress(fields.fields("from"))
-        let target = try fields.fields("to")
-        (to, box, set) = (try target.state(), target.optionalText("box"), target.optionalText("set"))
+    init(_ from: BoxPlace, to place: DropPlace) throws {
+        self.from = try BoxAddress(from)
+        let target = try BoxAddress(place.target)
+        (to, box, set) = (target.state, place.isSet ? nil : target.box, place.isSet ? target.box : nil)
     }
 
     func run(in run: inout CommandRun) throws {

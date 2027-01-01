@@ -1,7 +1,6 @@
-import ImageFlowBookCore
-
 /// One operation of `apply_book_changes`, or one that only the app itself asks for (`addSources`, `relocateSources`, `moveSpreads`, `dragContent`, `setImportMode`,
-/// `setTextDialect`). A page and an agent send it as a record: `EditOperation+Record.swift` reads and writes that form, and the rules take it.
+/// `setTextDialect`). The app makes them as they are here, and the rules carry them out as they are (`EditOperation.command`). A page and an agent send records, which are read where they
+/// arrive (`EditOperation+Record.swift`).
 ///
 /// A sheet is a spread, by its id or by the name that an earlier operation of the batch gave it (`$name`), or the cover (`coverID`), which has no pages.
 public enum EditOperation: Equatable, Sendable {

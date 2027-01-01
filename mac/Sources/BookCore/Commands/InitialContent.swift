@@ -16,20 +16,30 @@ struct InitialContent {
     /// Each empty if it was left out.
     private let parameters: JObject, boxes: JObject, elements: JObject
 
-    init(definition: String, _ fields: OperationFields) {
+    init(definition: String, _ content: NewContent) throws {
         self.definition = definition
-        parameters = fields.parameterValues("params")
-        boxes = fields.records("boxes") { box in
+        let given = [content.parameters, content.boxes, content.elements].map { Value.record($0).written }
+        for (field, value) in zip(Self.fields, given) { try field.check.take(value) }
+        parameters = Self.parameterValues(given[0])
+        boxes = Self.records(given[1]) { box in
             // In the order of the operation's schema, which counts for reserved keys (`CommandRun.checked`).
-            let read = JObject(), given = OperationFields(box)
+            let read = JObject()
             for key in ["photo", "text"] { read[key] = box[key] }
-            read["params"] = .object(given.parameterValues("params"))
-            if box.has("crops") { read["crops"] = .object(given.records("crops") { $0 }) }
+            read["params"] = .object(Self.parameterValues(box["params"]))
+            if box.has("crops") { read["crops"] = .object(Self.records(box["crops"]) { $0 }) }
             read["focus"] = box["focus"]
             return read
         }
-        elements = fields.records("elements") { .init([("params", .object(OperationFields($0).parameterValues("params")))]) }
+        elements = Self.records(given[2]) { .init([("params", .object(Self.parameterValues($0["params"])))]) }
     }
+    /// Records by ID as the TypeScript rules get them from the schema, each read by `read`; none if they were left out.
+    private static func records(_ given: JSON?, _ read: (JObject) -> JObject) -> JObject { entries(given) { value in value.object.map { .object(read($0)) } ?? value } }
+    /// Values by the ID of their parameter.
+    private static func parameterValues(_ given: JSON?) -> JObject { entries(given, Check.readParameterValue) }
+    private static func entries(_ given: JSON?, _ read: (JSON) -> JSON) -> JObject {
+        JObject((given?.object?.entries ?? []).filter { !sameBytes($0.key, Check.droppedKey) }.map { ($0.key, read($0.value)) })
+    }
+    var isEmpty: Bool { parameters.isEmpty && boxes.isEmpty && elements.isEmpty }
     /// As a state of a spread.
     var state: JObject { JObject([("definition", .string(definition)), ("params", .object(parameters)), ("boxes", .object(boxes)), ("elements", .object(elements))]) }
 

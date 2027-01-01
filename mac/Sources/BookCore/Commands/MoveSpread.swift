@@ -1,12 +1,11 @@
 /// `move_spread`: puts a spread after another one, or first.
-struct MoveSpread: BookCommand {
-    static let name = "move_spread"
+struct MoveSpread: OperationCommand {
     static let shape = OperationShape([OperationShape.required("spread", .spread), OperationShape.required("after", .nullable(.spread))])
 
     private let spread: String, after: String?
-    init(_ fields: OperationFields) throws {
-        spread = try fields.text("spread")
-        after = fields.optionalText("after")
+    init(_ spread: ExactString, after other: ExactString?) throws {
+        self.spread = try Check.spread.take(spread)
+        after = try other.map(Check.spread.take)
     }
 
     func run(in run: inout CommandRun) throws {

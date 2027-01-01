@@ -11,10 +11,14 @@ struct SpreadInsertion {
     let name: String?
     let place: Place
 
-    /// `last`: where it goes when `after` is left out.
-    init(_ fields: OperationFields, otherwise last: Place = .last) {
-        name = fields.optionalText("ref")
-        if let spread = fields.optionalText("after") { place = .after(spread) } else { place = fields.has("after") ? .first : last }
+    /// `last`: where it goes if the operation does not say.
+    init(_ given: NewSpreadPlace, otherwise last: Place = .last) throws {
+        name = try given.name.map(Check.id.take)
+        switch given.place {
+        case nil: place = last
+        case .first: place = .first
+        case .after(let spread): place = .after(try Check.spread.take(spread))
+        }
     }
 
     /// `insertionPosition` and `checkInsertion`: the position, or why a spread of this kind cannot go there.

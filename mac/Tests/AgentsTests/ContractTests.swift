@@ -68,6 +68,10 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(contract.instructions.contains("list_books"))
         for tool in tools { XCTAssertEqual(tool.record?.entries.map(\.key.text), ["name", "title", "description", "inputSchema", "annotations", "outputSchema"]) }
     }
+    /// One list of what there is to ask for: an operation that is new to the book is offered here, or said not to be.
+    func testAgentsAreOfferedEveryOperationThatIsForThem() {
+        XCTAssertEqual(AgentSchema.commandNames.sorted(), OperationName.offered.map(\.rawValue).sorted())
+    }
     /// Nothing but Foundation and the core, so an iPad app can have it (docs/decisions/0018-native-app-swift-session.md).
     func testTheLibraryRunsWithoutTheMac() throws {
         for file in try FileManager.default.contentsOfDirectory(at: Self.sources, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {

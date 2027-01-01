@@ -1,11 +1,10 @@
 /// `replace_source`: one photo takes the place of another in every box, shown or not. A crop stays if both have the same
 /// shape, which only their originals tell (`PhotoOriginal`); without those it is reset.
-struct ReplaceSource: BookCommand {
-    static let name = "replace_source"
+struct ReplaceSource: OperationCommand {
     static let shape = OperationShape([OperationShape.required("source", .id), OperationShape.required("with", .id)])
 
     private let old: String, new: String
-    init(_ fields: OperationFields) throws { old = try fields.text("source"); new = try fields.text("with") }
+    init(_ source: ExactString, with other: ExactString) throws { (old, new) = (try Check.id.take(source), try Check.id.take(other)) }
 
     func run(in run: inout CommandRun) throws {
         try run.requireSource(.photo, old)

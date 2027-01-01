@@ -4,8 +4,8 @@ import ImageFlowBookCore
 /// What the rules are asked to do to a book.
 public struct BookEdit: Equatable, Sendable {
     public enum Change: Equatable, Sendable {
-        /// Operations of `apply_book_changes`. They may be a page's or an agent's, so the core checks their form in any case.
-        case operations([Record])
+        /// One batch. What a page or an agent sent and is none has no typed form (`EditOperation.unread`), and the core refuses it.
+        case operations([EditOperation])
         /// New contents for a text, by its id.
         case text(ExactString, contents: ExactString)
     }

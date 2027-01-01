@@ -64,66 +64,66 @@ extension AgentSchema {
     private static let elements = record(object(["params": standardValues]), key: id).standard(.record(Record())).says("Initial element parameters by ID.").shared
     private static let initialPage = object(["definition": layout.optional, "params": standardValues, "boxes": boxes, "elements": elements]).shared
 
-    private static func named(_ op: String) -> Fields { ["op": constant(op)] }
+    private static func named(_ op: OperationName) -> Fields { ["op": constant(op.rawValue)] }
     private static let text = string.nullable.optional
 
-    /// New ones go last: agents that were told the list before are told the same one and more.
+    /// Those of `OperationName.offered`. New ones go last: agents that were told the list before are told the same one and more. What one of them may say is in the shape of its command, too (`OperationCommand`).
     static let command = commands([
-        "set_title": object(named("set_title") + ["title": string.checked(.trim).length(1...).says("The book title.")]).says("Rename the book."),
-        "select_format": object(named("select_format") + ["format": id.says("Format ID from template.formats.")]).says("Choose one of the template's print formats."),
-        "set_parameter": object(named("set_parameter") + parameter + ["value": value]).rule(.parameterTarget, parameterMessage).says("Set a document, spread, box or element parameter."),
-        "reset_parameter": object(named("reset_parameter") + parameter).rule(.parameterTarget, parameterMessage).says("Remove a saved parameter value, including one the template no longer declares."),
-        "insert_list_item": object(named("insert_list_item") + parameter + [
+        .setTitle: object(named(.setTitle) + ["title": string.checked(.trim).length(1...).says("The book title.")]).says("Rename the book."),
+        .selectFormat: object(named(.selectFormat) + ["format": id.says("Format ID from template.formats.")]).says("Choose one of the template's print formats."),
+        .setParameter: object(named(.setParameter) + parameter + ["value": value]).rule(.parameterTarget, parameterMessage).says("Set a document, spread, box or element parameter."),
+        .resetParameter: object(named(.resetParameter) + parameter).rule(.parameterTarget, parameterMessage).says("Remove a saved parameter value, including one the template no longer declares."),
+        .insertListItem: object(named(.insertListItem) + parameter + [
             "item": itemValues.says("Field values; missing fields take their defaults. An id is generated unless given."),
             "after": id.nullable.optional.says("Item id to insert after, null for the start; omitted appends."),
         ]).rule(.parameterTarget, parameterMessage).says("Add an item to a list parameter."),
-        "update_list_item": object(named("update_list_item") + parameter + ["id": item, "values": itemValues.says("Field values to change; other fields keep their values.")])
+        .updateListItem: object(named(.updateListItem) + parameter + ["id": item, "values": itemValues.says("Field values to change; other fields keep their values.")])
             .rule(.parameterTarget, parameterMessage).says("Change fields of one list item."),
-        "remove_list_item": object(named("remove_list_item") + parameter + ["id": item]).rule(.parameterTarget, parameterMessage).says("Remove one list item."),
-        "move_list_item": object(named("move_list_item") + parameter + ["id": item, "after": id.nullable.says("Item id to move after, or null to move to the start.")])
+        .removeListItem: object(named(.removeListItem) + parameter + ["id": item]).rule(.parameterTarget, parameterMessage).says("Remove one list item."),
+        .moveListItem: object(named(.moveListItem) + parameter + ["id": item, "after": id.nullable.says("Item id to move after, or null to move to the start.")])
             .rule(.parameterTarget, parameterMessage).says("Move one list item."),
-        "insert_spread": object(named("insert_spread") + ["definition": layout, "ref": reference, "after": after, "params": standardValues, "boxes": boxes, "elements": elements])
+        .insertSpread: object(named(.insertSpread) + ["definition": layout, "ref": reference, "after": after, "params": standardValues, "boxes": boxes, "elements": elements])
             .says("Add a spread with the given layout."),
-        "insert_page_pair": object(named("insert_page_pair") + ["ref": reference, "after": after, "pages": object([
+        .insertPagePair: object(named(.insertPagePair) + ["ref": reference, "after": after, "pages": object([
             "left": initialPage.optional.says("Left page; omitted is blank."), "right": initialPage.optional.says("Right page; omitted is blank."),
         ]).rule(.somePage, "Declare at least one page; use an empty object for a blank page.").says("Facing page layouts and initial contents. A page without a layout is blank.")])
             .says("Insert a full facing sheet with independent page layouts. An omitted side is blank."),
-        "clear_page": object(named("clear_page") + ["spread": spread, "page": oneOf("left", "right").says("Page to clear.")])
+        .clearPage: object(named(.clearPage) + ["spread": spread, "page": oneOf("left", "right").says("Page to clear.")])
             .says("Show a blank page on one side of a full facing sheet, keeping its content for recovery."),
-        "swap_pages": object(named("swap_pages") + ["spread": spread]).says("Exchange the complete left and right page states of a split sheet."),
-        "duplicate_spread": object(named("duplicate_spread") + ["spread": spread, "ref": reference, "after": after]).says("Copy a spread with its contents. after defaults to directly after the original."),
-        "move_spread": object(named("move_spread") + ["spread": spread,
+        .swapPages: object(named(.swapPages) + ["spread": spread]).says("Exchange the complete left and right page states of a split sheet."),
+        .duplicateSpread: object(named(.duplicateSpread) + ["spread": spread, "ref": reference, "after": after]).says("Copy a spread with its contents. after defaults to directly after the original."),
+        .moveSpread: object(named(.moveSpread) + ["spread": spread,
             "after": spreadReference.nullable.says("Required destination. Use null to move to the start, or an existing spread ID or $alias to move immediately after it.")]).says("Move a spread."),
-        "remove_spread": object(named("remove_spread") + ["spread": spread]).says("Remove a spread."),
-        "switch_layout": object(named("switch_layout") + address + ["definition": layout]).rule(.address, addressMessage)
+        .removeSpread: object(named(.removeSpread) + ["spread": spread]).says("Remove a spread."),
+        .switchLayout: object(named(.switchLayout) + address + ["definition": layout]).rule(.address, addressMessage)
             .says("Change a spread to another layout with the same page footprint, carrying over content with matching IDs. Also switches layout family variants."),
-        "assign_source": object(named("assign_source") + boxAddress + [
+        .assignSource: object(named(.assignSource) + boxAddress + [
             "kind": oneOf("photo", "text").says("photo for photo boxes, text for Markdown boxes."), "source": id.says("Source ID from inspect_book sources or import_sources."),
         ]).rule(.address, addressMessage).says("Put a photo or Markdown text into a box."),
-        "replace_source": object(named("replace_source") + ["source": id.says("Photo to replace."), "with": id.says("Photo that takes its place.")])
+        .replaceSource: object(named(.replaceSource) + ["source": id.says("Photo to replace."), "with": id.says("Photo that takes its place.")])
             .says("Swap a photo for another in every box, set aside or not. Crops stay if the shapes match; the change names each box with crop kept, crop reset or no crop saved."),
-        "remove_sources": object(named("remove_sources") + ["kind": oneOf("photo", "text", "file").says("Kind of all of them."), "sources": array(id).length(1...1000).says("Source IDs.")])
+        .removeSources: object(named(.removeSources) + ["kind": oneOf("photo", "text", "file").says("Kind of all of them."), "sources": array(id).length(1...1000).says("Source IDs.")])
             .says("Remove sources from the book and clear every use. Their files stay; dryRun counts the uses."),
-        "clear_box": object(named("clear_box") + boxAddress).rule(.address, addressMessage).says("Remove the content of a box."),
-        "place_kept": object(named("place_kept") + kept + [
+        .clearBox: object(named(.clearBox) + boxAddress).rule(.address, addressMessage).says("Remove the content of a box."),
+        .placeKept: object(named(.placeKept) + kept + [
             "to": object(["page": page, "box": box]).says("Box of the same spread, or of the cover, that a shown layout declares."),
             "swap": onlyTrue.optional.says("Exchange it with what the box holds, which is set aside instead. Without it a box with content is refused."),
         ]).rule(.address, addressMessage).rule(.coverWithoutPages, "The cover has no pages.").says("Put a photo or text that a layout change set aside into an empty box of its spread."),
-        "discard_kept": object(named("discard_kept") + kept).rule(.address, addressMessage)
+        .discardKept: object(named(.discardKept) + kept).rule(.address, addressMessage)
             .says("Remove content set aside by a layout change from its spread. The photo or text stays in the book."),
-        "swap_content": object(named("swap_content") + ["from": target.says("First box."), "to": target.says("Second box.")])
+        .swapContent: object(named(.swapContent) + ["from": target.says("First box."), "to": target.says("Second box.")])
             .says("Exchange the contents of two boxes, on the same or different spreads."),
-        "set_crop": object(named("set_crop") + boxAddress + placement + orientation).rule(.address, addressMessage)
+        .setCrop: object(named(.setCrop) + boxAddress + placement + orientation).rule(.address, addressMessage)
             .says("Set the crop of the photo in a box for the spread's current layout, measured on the photo as turned. A turn applies in every layout."),
-        "add_set_items": object(named("add_set_items") + set + ["sources": array(id).length(1...100).says("Photo IDs, each a new item."), "before": setItem.optional.says("Insert before this item; omitted appends.")])
+        .addSetItems: object(named(.addSetItems) + set + ["sources": array(id).length(1...100).says("Photo IDs, each a new item."), "before": setItem.optional.says("Insert before this item; omitted appends.")])
             .says("Add photos to a photo set, within its max."),
-        "remove_set_item": object(named("remove_set_item") + set + ["item": setItem]).says("Remove an item from a photo set."),
-        "move_set_item": object(named("move_set_item") + set + ["item": setItem, "before": setItem.nullable.says("Move before this item; null moves to the end.")]).says("Move an item of a photo set."),
-        "set_photo_metadata": object(named("set_photo_metadata") + ["photo": id.says("Photo source ID."), "values": object([
+        .removeSetItem: object(named(.removeSetItem) + set + ["item": setItem]).says("Remove an item from a photo set."),
+        .moveSetItem: object(named(.moveSetItem) + set + ["item": setItem, "before": setItem.nullable.says("Move before this item; null moves to the end.")]).says("Move an item of a photo set."),
+        .setPhotoMetadata: object(named(.setPhotoMetadata) + ["photo": id.says("Photo source ID."), "values": object([
             "title": text.says("Short title of the photo."), "caption": text.says("Caption text that templates may print with the photo."),
             "credit": text.says("Photographer or source credit."), "altText": text.says("Description of the photo for accessibility."),
         ]).says("Fields to change; null clears a field or reverts it to its source, omitted fields stay.")]).says("Change the title, caption, credit or alt text saved with a photo."),
-        "turn_photo": object(named("turn_photo") + boxAddress + ["by": oneOf("left", "right", "flip-horizontal", "flip-vertical").says("A quarter turn, or a flip.")]).rule(.address, addressMessage)
+        .turnPhoto: object(named(.turnPhoto) + boxAddress + ["by": oneOf("left", "right", "flip-horizontal", "flip-vertical").says("A quarter turn, or a flip.")]).rule(.address, addressMessage)
             .says("Turn or flip the photo in a box from how it stands now; its crops keep their part of the picture."),
     ])
     private static let target = object(boxAddress).rule(.address, addressMessage).shared

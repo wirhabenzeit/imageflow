@@ -65,14 +65,13 @@ struct KeptAddress {
     let sheet: StateAddress
     let location: StateLocation, box: String, source: String, displaced: Int?
 
-    init(_ fields: OperationFields) throws {
-        sheet = try fields.state()
-        let item = try fields.fields("item"), name = try item.text("location")
-        guard let location = StateLocation(name: name) else { throw CommandError(invalid: "The field location is no location.") }
-        self.location = location
-        box = try item.text("box")
-        source = try item.text("source")
-        displaced = try item.has("displaced") ? item.value("displaced").number.map { Int($0) } : nil
+    init(_ kept: KeptPlace, of sheet: ExactString) throws {
+        self.sheet = try StateAddress(sheet, page: nil)
+        location = kept.page.map { .page($0) } ?? .spread
+        box = try Check.id.take(kept.box)
+        source = try Check.id.take(kept.source)
+        if let index = kept.displaced { try Check.index.take(.number(Double(index))) }
+        displaced = kept.displaced
     }
 
     /// The content, with a copy of its sheet that can be changed in place.

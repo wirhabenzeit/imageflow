@@ -1,22 +1,20 @@
 /// `place_kept`: puts a photo or text that a layout change set aside into a box that its spread shows. A box that holds something is refused, unless the
 /// two are to be exchanged: then what the box held is set aside in the other's place.
-struct PlaceKept: BookCommand {
-    static let name = "place_kept"
+struct PlaceKept: OperationCommand {
     static let shape = OperationShape(KeptAddress.fields + [
         OperationShape.required("to", OperationShape([OperationShape.optional("page", .oneOf("left", "right")), OperationShape.required("box", .id)]).check),
         OperationShape.optional("swap", .onlyTrue),
     ]) { object in
-        OperationShape.addressProblem(object) ?? (object.has("cover") && object.object("to")?.has("page") == true ? "The cover has no pages." : nil)
+        OperationShape.addressProblem(object) ?? (object.has("cover") && object.object("to")?.has("page") == true ? pageOfCover : nil)
     }
+    private static let pageOfCover = "The cover has no pages."
 
     private let from: KeptAddress, to: BoxAddress, swaps: Bool
-    init(_ fields: OperationFields) throws {
-        from = try KeptAddress(fields)
-        let target = try fields.fields("to"), page = target.optionalText("page").flatMap(PageSide.init)
-        var state = from.sheet
-        if case .spread(let id, _) = state { state = .spread(id, page: page) }
-        to = BoxAddress(state: state, box: try target.text("box"))
-        swaps = fields.has("swap")
+    init(_ kept: KeptPlace, to place: BoxPlace, swapping swaps: Bool) throws {
+        from = try KeptAddress(kept, of: place.sheet)
+        to = try BoxAddress(place)
+        if place.sheet == coverID && place.page != nil { throw CommandError(invalid: Self.pageOfCover) }
+        self.swaps = swaps
     }
 
     func run(in run: inout CommandRun) throws {

@@ -1,12 +1,13 @@
 /// `insert_page_pair`: adds a spread shown as two pages, each with a layout and first contents of its own. A page that is
 /// left out is blank, and so is one without a layout; both may be.
-struct InsertPagePair: BookCommand {
-    static let name = "insert_page_pair"
+struct InsertPagePair: OperationCommand {
     static let shape = OperationShape(SpreadInsertion.fields + [OperationShape.required("pages", pagesShape)])
     private static let pageShape = OperationShape([OperationShape.optional("definition", .id)] + InitialContent.fields).check
     private static let pagesShape = OperationShape([OperationShape.optional("left", pageShape), OperationShape.optional("right", pageShape)]) { pages in
-        PageSide.allCases.contains { pages.has($0.rawValue) } ? nil : "Declare at least one page; use an empty object for a blank page."
+        PageSide.allCases.contains { pages.has($0.rawValue) } ? nil : noPage
     }.check
+
+    private static let noPage = "Declare at least one page; use an empty object for a blank page."
 
     private enum Page {
         case laidOut(InitialContent)
@@ -15,15 +16,14 @@ struct InsertPagePair: BookCommand {
     }
     private let pages: [(side: PageSide, page: Page)], insertion: SpreadInsertion
 
-    init(_ fields: OperationFields) throws {
-        insertion = SpreadInsertion(fields)
-        let given = try fields.fields("pages")
-        pages = try PageSide.allCases.filter { given.has($0.rawValue) }.map { side in (side, InsertPagePair.read(try given.fields(side.rawValue))) }
+    init(left: NewPage?, right: NewPage?, at place: NewSpreadPlace) throws {
+        insertion = try SpreadInsertion(place)
+        pages = try [(PageSide.left, left), (.right, right)].compactMap { side, page in try page.map { (side, try InsertPagePair.read($0)) } }
+        if pages.isEmpty { throw CommandError(invalid: Self.noPage) }
     }
-    private static func read(_ page: OperationFields) -> Page {
-        if let definition = page.optionalText("definition") { return .laidOut(InitialContent(definition: definition, page)) }
-        let isEmpty = page.parameterValues("params").isEmpty && page.records("boxes") { $0 }.isEmpty && page.records("elements") { $0 }.isEmpty
-        return .blank(hasContent: !isEmpty)
+    private static func read(_ page: NewPage) throws -> Page {
+        let definition = try page.layout.map(Check.id.take), content = try InitialContent(definition: definition ?? "", page.content)
+        return definition == nil ? .blank(hasContent: !content.isEmpty) : .laidOut(content)
     }
 
     func run(in run: inout CommandRun) throws {

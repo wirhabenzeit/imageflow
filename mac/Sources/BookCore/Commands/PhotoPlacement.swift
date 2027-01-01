@@ -1,9 +1,6 @@
 // How a box shows its photo: its crop for each layout and how it is turned. Both change the box in place.
 
-/// The part of a photo a box shows: its centre, and how far it is zoomed in from filling the box.
-struct PhotoPlacement {
-    let centerX: Double, centerY: Double, zoom: Double
-
+extension Crop {
     /// `setPlacement` of src/spread.ts: saves the crop for one layout. Its centre becomes the focus that layouts without a crop go by. A centred
     /// fill is what a box shows without either, so it is not saved.
     func save(in box: JObject, for layout: String) {
@@ -47,9 +44,8 @@ struct PhotoOrientation: Equatable {
         box["mirror"] = isMirrored ? .bool(true) : nil
     }
 
-    /// One step from how the photo of a box stands now (`turn`): a quarter turn, or a flip.
-    enum Turn: String, CaseIterable { case left, right, flipHorizontal = "flip-horizontal", flipVertical = "flip-vertical" }
-    static func turn(_ box: JObject, _ by: Turn) {
+    /// One step from how the photo of a box stands now: a quarter turn, or a flip.
+    static func turn(_ box: JObject, _ by: PhotoTurn) {
         let now = PhotoOrientation(of: box), rotation: Int, isMirrored: Bool
         switch by {
         case .right: (rotation, isMirrored) = ((now.rotation + 90) % 360, now.isMirrored); moveCentres(of: box) { x, y in (1 - y, x) }

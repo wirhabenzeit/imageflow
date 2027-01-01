@@ -1,46 +1,51 @@
-/// One of the operations a batch consists of. Each has a file of its own in this folder and a line in `bookCommands`.
+/// What carries out an operation of a batch. It is made of an `EditOperation` (`EditOperation.command`), and refuses there, as a `CommandError`, what the values of the
+/// operation have wrong by themselves.
 ///
 /// What it may do to the book, and how it reports it, is what `CommandRun` offers. It throws a `CommandError` with the
 /// code and message of the TypeScript rules when it refuses.
-protocol BookCommand: SendableMetatype {
-    /// The operation's `op`.
-    static var name: String { get }
-    /// Its other fields.
-    static var shape: OperationShape { get }
-    /// Reads the fields; their form was checked against `shape`.
-    init(_ fields: OperationFields) throws
+protocol BookCommand {
     func run(in run: inout CommandRun) throws
 }
 
-/// The commands there are, in four groups that can grow side by side. A new one is added to the
-/// list of its group, in the file the list is in.
-let bookCommands: [any BookCommand.Type] = spreadCommands + valueCommands + boxCommands + sourceCommands
+/// The command of an operation that has a name. Each has a file of its own in this folder, and its place in the two lists of `EditOperation+Command.swift`.
+protocol OperationCommand: BookCommand {
+    /// The fields of a record that asks for it, without `op`.
+    static var shape: OperationShape { get }
+}
 
-/// All operations, in the order in which the message lists them: that of `CommandSchemas.swift` of the agent contract.
-private let operationNames = [
-    "set_title", "select_format", "set_parameter", "reset_parameter", "insert_list_item", "update_list_item", "remove_list_item",
-    "move_list_item", "insert_spread", "insert_page_pair", "clear_page", "swap_pages", "duplicate_spread", "move_spread", "remove_spread",
-    "switch_layout", "assign_source", "replace_source", "remove_sources", "clear_box", "place_kept", "discard_kept", "swap_content", "set_crop", "turn_photo", "add_set_items",
-    "remove_set_item", "move_set_item", "set_photo_metadata"]
+/// What the operations are called in the records of pages and agents. This is the list of them: the reader of records and the contract of the agents go by it.
+public enum OperationName: String, CaseIterable, Sendable {
+    // In the order in which a refusal lists them.
+    case setTitle = "set_title", selectFormat = "select_format", setParameter = "set_parameter", resetParameter = "reset_parameter"
+    case insertListItem = "insert_list_item", updateListItem = "update_list_item", removeListItem = "remove_list_item", moveListItem = "move_list_item"
+    case insertSpread = "insert_spread", insertPagePair = "insert_page_pair", clearPage = "clear_page", swapPages = "swap_pages", duplicateSpread = "duplicate_spread"
+    case moveSpread = "move_spread", removeSpread = "remove_spread", switchLayout = "switch_layout", assignSource = "assign_source", replaceSource = "replace_source"
+    case removeSources = "remove_sources", clearBox = "clear_box", placeKept = "place_kept", discardKept = "discard_kept", swapContent = "swap_content", setCrop = "set_crop", turnPhoto = "turn_photo"
+    case addSetItems = "add_set_items", removeSetItem = "remove_set_item", moveSetItem = "move_set_item", setPhotoMetadata = "set_photo_metadata"
+    // Only the app and its pages ask for these.
+    case addSources = "add_sources", relocateSources = "relocate_sources", moveSpreads = "move_spreads", dragContent = "drag_content", setImportMode = "set_import_mode"
+    case setTextDialect = "set_text_dialect"
 
-/// Checks a whole batch and reads its operations . An operation that
-/// has none among `known`, the Swift commands, is refused as `UNSUPPORTED_OPERATION`.
-func readOperations(_ operations: JSON, limit: Int?, known: [any BookCommand.Type] = bookCommands) throws -> [any BookCommand] {
-    guard let items = operations.array?.items else { throw CommandError(invalid: Check.expected("array", operations)) }
-    // Before the operations themselves are looked at, as zod does.
-    if let limit, items.count > limit { throw CommandError(invalid: "Too big: expected array to have <=\(limit) items") }
-    if items.isEmpty { throw CommandError(invalid: "Too small: expected array to have >=1 items") }
-    return try items.enumerated().map { index, item -> any BookCommand in
-        guard let object = item.object else { throw CommandError(invalid: Check.expected("object", item), operationIndex: index) }
-        let name = object.string("op") ?? ""
-        guard let command = known.first(where: { sameBytes($0.name, name) }) else {
-            if operationNames.contains(where: { sameBytes($0, name) }) {
-                throw CommandError("UNSUPPORTED_OPERATION", "The operation " + name + " is not available here yet.", operationIndex: index)
-            }
-            throw CommandError(invalid: "Invalid discriminator value. Expected " + operationNames.map { "'" + $0 + "'" }.joined(separator: " | "), operationIndex: index)
+    /// Whether `apply_book_changes` takes it.
+    public var isOffered: Bool {
+        switch self {
+        case .addSources, .relocateSources, .moveSpreads, .dragContent, .setImportMode, .setTextDialect: false
+        default: true
         }
-        let shape = OperationShape([OperationShape.required("op", .anything)] + command.shape.fields, rule: command.shape.rule)
-        if let problem = shape.check.problem(item) { throw CommandError(invalid: problem, operationIndex: index) }
-        return try command.init(OperationFields(object))
+    }
+    /// The operations of `apply_book_changes`.
+    public static let offered = allCases.filter(\.isOffered)
+}
+
+/// Makes the commands of a whole batch. The first operation that is refused counts.
+func commands(_ operations: [EditOperation], limit: Int?) throws -> [any BookCommand] {
+    // Before the operations themselves are looked at, as zod does.
+    if let limit, operations.count > limit { throw CommandError(invalid: "Too big: expected array to have <=\(limit) items") }
+    if operations.isEmpty { throw CommandError(invalid: "Too small: expected array to have >=1 items") }
+    return try operations.enumerated().map { index, operation in
+        do { return try operation.command() } catch var error as CommandError {
+            error.operationIndex = index
+            throw error
+        }
     }
 }

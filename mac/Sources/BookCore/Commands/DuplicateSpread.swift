@@ -1,13 +1,12 @@
 /// `duplicate_spread`: adds a copy of a spread with all it holds, also what it does not show. It goes behind the original
 /// unless the operation says where.
-struct DuplicateSpread: BookCommand {
-    static let name = "duplicate_spread"
+struct DuplicateSpread: OperationCommand {
     static let shape = OperationShape([OperationShape.required("spread", .spread)] + SpreadInsertion.fields)
 
     private let spread: String, insertion: SpreadInsertion
-    init(_ fields: OperationFields) throws {
-        spread = try fields.text("spread")
-        insertion = SpreadInsertion(fields, otherwise: .after(spread))
+    init(_ spread: ExactString, at place: NewSpreadPlace) throws {
+        self.spread = try Check.spread.take(spread)
+        insertion = try SpreadInsertion(place, otherwise: .after(spread.text))
     }
 
     func run(in run: inout CommandRun) throws {

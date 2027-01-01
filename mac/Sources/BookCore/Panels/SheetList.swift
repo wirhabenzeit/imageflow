@@ -83,7 +83,7 @@ public struct SpreadSelections: Equatable, Sendable {
     public func actions(for selected: Set<String>) -> SheetList.Actions {
         let chosen = Set(ids.indices.filter { selected.contains(ids[$0].text) })
         guard !chosen.isEmpty, chosen.count == selected.count else { return .init() }
-        func canMove(_ direction: MoveSpreads.Direction) -> Bool { MoveSpreads.order(footprints, selected: chosen, direction, rule) != nil }
+        func canMove(_ direction: SpreadDirection) -> Bool { MoveSpreads.order(footprints, selected: chosen, direction, rule) != nil }
         // The book has one opening and one closing page.
         let isFixed = rule.hasSingleEnds && chosen.contains { if case .end = rule.position($0, of: ids.count) { return true }; return false }
         return .init(add: false, duplicate: !isFixed, delete: true, up: canMove(.up), down: canMove(.down), start: canMove(.start), end: canMove(.end))

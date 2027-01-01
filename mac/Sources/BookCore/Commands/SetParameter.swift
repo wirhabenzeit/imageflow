@@ -1,12 +1,14 @@
 /// `set_parameter`: saves the value of one parameter of the document, a layout, a box or an element.
-struct SetParameter: BookCommand {
-    static let name = "set_parameter"
+struct SetParameter: OperationCommand {
     static let shape = OperationShape(ParameterTarget.fields + [OperationShape.required("value", .parameterValue)], rule: ParameterTarget.problem)
 
     private let target: ParameterTarget, value: JSON
-    init(_ fields: OperationFields) throws {
-        target = try ParameterTarget(fields)
-        value = Check.readParameterValue(try fields.value("value"))
+    init(_ address: ParameterAddress, to value: Value) throws {
+        target = try ParameterTarget(address)
+        let value = value.written
+        try Check.parameterValue.take(value)
+        try target.checkPlace()
+        self.value = Check.readParameterValue(value)
     }
 
     func run(in run: inout CommandRun) throws {
@@ -32,17 +34,26 @@ struct ParameterTarget {
     let owner: ParameterAddress.Owner
     /// nil for a parameter of the whole document.
     private let state: StateAddress?
+    private let isPlace: Bool
 
-    init(_ fields: OperationFields) throws {
-        key = try fields.text("key")
-        switch try fields.text("scope") {
-        case "document": (owner, path, state) = (.layout, "document." + key, nil)
-        case "cover": (owner, path, state) = (.layout, key, .cover)
-        case "box": (owner, path, state) = (.box(ExactString(try fields.text("owner"))), "boxes." + (try fields.text("owner")) + "." + key, try fields.state())
-        case "element": (owner, path, state) = (.element(ExactString(try fields.text("owner"))), "elements." + (try fields.text("owner")) + "." + key, try fields.state())
-        default: (owner, path, state) = (.layout, key, try fields.state())
+    init(_ address: ParameterAddress) throws {
+        let isOfDocument = address.sheet == nil
+        state = try address.sheet.map { try StateAddress($0, page: address.page) }
+        switch address.owner {
+        case .layout:
+            key = try Check.id.take(address.key)
+            (path, isPlace) = (isOfDocument ? "document." + key : key, !isOfDocument || address.page == nil)
+        case .box(let id):
+            path = "boxes." + (try Check.id.take(id)) + "." + address.key.text
+            (key, isPlace) = (try Check.id.take(address.key), !isOfDocument)
+        case .element(let id):
+            path = "elements." + (try Check.id.take(id)) + "." + address.key.text
+            (key, isPlace) = (try Check.id.take(address.key), !isOfDocument)
         }
+        owner = address.owner
     }
+    /// Refuses an address that says a page or a box, but not on which sheet. After what else an operation says, as with a record.
+    func checkPlace() throws { if !isPlace { throw CommandError(invalid: Self.wrongPlace) } }
     /// `validParameterTarget`
     static func problem(_ object: JObject) -> String? {
         let isValid: Bool
@@ -52,8 +63,9 @@ struct ParameterTarget {
         case "spread": isValid = object.has("spread") && !object.has("cover") && !object.has("owner")
         default: isValid = OperationShape.addressProblem(object) == nil && object.has("owner")
         }
-        return isValid ? nil : "Use document or cover for layout-wide settings, spread with a spread ID, or box/element with an owner and a spread or cover target."
+        return isValid ? nil : wrongPlace
     }
+    private static let wrongPlace = "Use document or cover for layout-wide settings, spread with a spread ID, or box/element with an owner and a spread or cover target."
 
     /// `parameterTarget`: its declaration, and the state its value is saved in.
     func find(in run: CommandRun) throws -> (Parameter, CommandRun.Located?) {

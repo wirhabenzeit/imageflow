@@ -1,10 +1,9 @@
 /// `set_title`: renames the book.
-struct SetTitle: BookCommand {
-    static let name = "set_title"
+struct SetTitle: OperationCommand {
     static let shape = OperationShape([OperationShape.required("title", .title)])
 
     private let title: ExactString
-    init(_ fields: OperationFields) throws { title = ExactString(trimmed(try fields.text("title"))) }
+    init(_ title: ExactString) throws { self.title = ExactString(trimmed(try Check.title.take(title))) }
 
     func run(in run: inout CommandRun) throws {
         if run.book.title == title { return }

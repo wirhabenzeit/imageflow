@@ -1,8 +1,10 @@
 import Foundation
 
-/// `JSON.stringify`: the same bytes the Electron app writes.
+/// How the files of a book are written: UTF-8, two spaces for each level, an empty list or record as `[]` or `{}`, the keys in the order in which the book has them, and a line feed
+/// at the end. Numbers and texts have one spelling each, that of ECMAScript's `JSON.stringify`. So the same book is the same bytes, whichever version of the app wrote it
+/// (docs/development/native/document-core.md, "The files of a book").
 public enum JSONText {
-    /// A file as the app saves it: `JSON.stringify(value, null, 2) + '\n'`.
+    /// A whole file.
     public static func file(_ record: Record) -> [UInt8] {
         var out: [UInt8] = []
         write(record, indent: 0, to: &out)

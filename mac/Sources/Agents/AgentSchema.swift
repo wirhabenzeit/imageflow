@@ -118,7 +118,7 @@ extension AgentSchema {
     static func open(_ fields: Fields) -> AgentSchema { AgentSchema(.object(fields, isOpen: true)) }
     /// Values of a few plain types, which have no names: in Swift they stay JSON, or are a `String` if they all are texts.
     static func either(_ options: AgentSchema..., message: String? = nil) -> AgentSchema { AgentSchema(.union(options.map { ("", $0) }), message: message) }
-    static func commands(_ options: KeyValuePairs<String, AgentSchema>) -> AgentSchema { AgentSchema(.command(options.map { ($0.key, $0.value) })) }
+    static func commands(_ options: KeyValuePairs<OperationName, AgentSchema>) -> AgentSchema { AgentSchema(.command(options.map { ($0.key.rawValue, $0.value) })) }
     static func union(_ options: KeyValuePairs<String, AgentSchema>) -> AgentSchema { AgentSchema(.union(options.map { ($0.key, $0.value) })) }
 
     var optional: AgentSchema { AgentSchema(.optional(self)) }

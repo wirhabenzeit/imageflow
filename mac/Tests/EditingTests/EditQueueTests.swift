@@ -72,99 +72,25 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
-    func testARepeatedRequestGetsTheFirstAnswer() async throws {
-        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
-        let id = OperationID()
-        func send(_ value: Double) -> EditAnswer { book.queue.submit(EditRequest(operationID: id, basedOn: start, edit: .operations([count(value)]))) }
-        let first = send(1)
-        _ = await gate.begun(1)
-        // While the first is carried out, and after it.
-        let second = send(1)
-        await gate.letGo()
-        let answers = [await first.value, await second.value, await send(1).value].compactMap(\.edit?.revision)
-        let now = await book.session.current
-        XCTAssertEqual(answers, Array(repeating: now.snapshot.revision, count: 3))
-        // It was one step. (A second one would wait at the gate for ever.)
-        _ = await book.ask(.undo)
-        let history = await book.session.current.history
-        XCTAssertFalse(history.canUndo)
-        let again = await send(1).value.edit?.revision
-        XCTAssertEqual(again, answers.first, "still the first answer, though it was taken back")
-        await book.session.abandon()
-    }
-
-    func testARepeatedUndoTakesBackOneStep() async throws {
-        let book = try await open(EditGolden("everything"))
-        for n in 1...3 { _ = await book.ask(count(Double(n)), label: "Edit \(n)") }
-        let undo = EditRequest(basedOn: await book.revision, edit: .undo)
-        for _ in 0..<3 {
+    /// Whoever asks here has the answer: an edit leaves nothing behind but the book, however many there are. The same request once more is another edit.
+    func testALongSessionLeavesNothingBehind() async throws {
+        let book = try await open(EditGolden("everything")), start = await book.revision
+        for n in 1...300 {
+            let edit = await book.ask(count(Double(n % 5 + 1)), label: "Edit \(n)")
+            XCTAssertNotNil(edit.edit, "\(n): \(edit)")
+        }
+        XCTAssertFalse(book.queue.keepsLast)
+        XCTAssertEqual(book.queue.waiting, 0)
+        XCTAssertEqual(book.queue.knownBooks, 16)
+        let undo = EditRequest(basedOn: start, edit: .undo, ifStale: .apply)
+        for n in [299, 298, 297] {
             let history = await book.queue.request(undo).edit?.history
-            XCTAssertEqual(history, BookHistoryState(undo: "Edit 2", redo: "Edit 3"))
+            XCTAssertEqual(history?.undo, "Edit \(n)")
         }
-        let history = await book.session.current.history
-        XCTAssertEqual(history.undo, "Edit 2")
         await book.session.abandon()
     }
 
-    /// A page that counts its requests from 1 again after it was loaded anew.
-    func testAnIDThatWasUsedForAnotherEdit() async throws {
-        let book = try await open(EditGolden("everything")), id = OperationID("1"), start = await book.revision
-        let first = EditRequest(operationID: id, basedOn: start, edit: .operations([count(8)]))
-        _ = await book.queue.request(first)
-        let now = await book.revision
-        for other in [EditRequest(operationID: id, basedOn: start, edit: .operations([title])), EditRequest(operationID: id, basedOn: start, edit: .undo),
-                      EditRequest(operationID: id, basedOn: now, edit: .operations([count(8)]))] {
-            let refusal = await book.queue.request(other).refusal
-            XCTAssertEqual(refusal?.code, EditRefusal.reused)
-            XCTAssertEqual(refusal?.message, "ImageFlow could not carry out this change. The book was not changed.")
-        }
-        let same = await book.queue.request(first).edit?.revision, after = await book.revision
-        XCTAssertEqual([same, after], [now, now])
-        await book.session.abandon()
-    }
-
-    /// The page had no answer, has sent other edits since, and asks what became of the first (`answerOnly` of src/page-protocol.ts).
-    func testTheAnswerToAnEditThatMayNotHaveCome() async throws {
-        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
-        let came = EditRequest(basedOn: start, edit: .operations([count(1)])), lost = EditRequest(basedOn: start, edit: .operations([count(2)]), ifStale: .apply)
-        let first = book.queue.submit(came)
-        _ = await gate.begun(1)
-        // While it is carried out, and after it.
-        let asked = book.queue.answer(to: came.operationID)
-        await gate.letGo()
-        let made = try await applied(first).revision
-        for answer in [asked, book.queue.answer(to: came.operationID)] {
-            let revision = try await applied(answer).revision
-            XCTAssertEqual(revision, made)
-        }
-        // One that did not come is not made when it comes after all. (It would wait at the gate for ever.)
-        for answer in [book.queue.answer(to: lost.operationID), book.queue.submit(lost), book.queue.answer(to: lost.operationID)] {
-            let outcome = try await soon("the refusal") { await answer.value }
-            XCTAssertEqual(outcome.refusal?.code, EditRefusal.notMade)
-        }
-        let now = await book.session.current
-        XCTAssertEqual(now.snapshot.revision, made)
-        _ = await book.ask(.undo)
-        let history = await book.session.current.history
-        XCTAssertFalse(history.canUndo, "it was one step")
-        await book.session.abandon()
-    }
-
-    /// The answers of an edit long ago are given up, but not that it was made.
-    func testTheAnswerToAnEditOfLongAgo() async throws {
-        let book = try await open(EditGolden("everything")), queue = EditQueue(book.session, rules: book.queue.rules, maximumAnswers: 1), start = await book.revision
-        let old = EditRequest(basedOn: start, edit: .operations([count(1)]))
-        _ = await queue.request(old)
-        _ = await queue.request(EditRequest(basedOn: start, edit: .operations([count(2)]), ifStale: .apply))
-        let now = await book.revision
-        for outcome in [await queue.answer(to: old.operationID).value, await queue.request(old)] { XCTAssertEqual(outcome.refusal?.code, EditRefusal.answered) }
-        let after = await book.revision
-        XCTAssertEqual(after, now)
-        await book.session.abandon()
-    }
-
-    /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
-    /// Electron's editor writes the file itself; here it is an edit like the others.
+    /// An edit like the others.
     func testTheContentsOfAText() async throws {
         let book = try await open(EditGolden("everything")), before = await book.session.current.snapshot
         let texts = try await book.queue.rules.loaded(before).textFiles
@@ -200,15 +126,16 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
     func testASenderThatGivesUp() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }
-        let request = EditRequest(basedOn: await book.revision, edit: .operations([count(8)]))
-        let one = Task { await book.queue.request(request) }, other = book.queue.submit(request)
+        let answer = book.queue.submit(EditRequest(basedOn: await book.revision, edit: .operations([count(8)])))
+        let one = Task { await answer.value }
         _ = await gate.begun(1)
         one.cancel()
         await gate.letGo()
-        let edit = try await applied(other), again = await book.queue.request(request).edit?.revision
-        XCTAssertEqual(again, edit.revision)
+        let edit = try await applied(answer), now = await book.revision
+        XCTAssertEqual(edit.revision, now)
         await book.session.abandon()
     }
 
@@ -303,7 +230,7 @@ final class EditQueueTests: EditingTestCase {
             _ = try await applied(first)
             if edit == .redo { _ = await book.ask(.undo) }
             let start = await book.revision, session = book.session
-            let other = Task { try await session.apply(BookEdit(.operations([Record(["op": .text("set_title"), "title": .text("By another way")])]), label: "other"), basedOn: start) }
+            let other = Task { try await session.apply(BookEdit(.operations([.setTitle("By another way")]), label: "other"), basedOn: start) }
             _ = await gate.begun(2)
             let step = book.queue.submit(EditRequest(basedOn: start, edit: edit, ifStale: .refuse))
             try await soon("the step's wait for its turn") { while await session.waiting.edits == 0 { await Task.yield() } }

@@ -1,14 +1,14 @@
 /// `add_set_items`: new items for a photo set, one for each photo, at its end or before an item. More than the set takes
 /// are refused as a whole.
-struct AddSetItems: BookCommand {
-    static let name = "add_set_items"
+struct AddSetItems: OperationCommand {
     static let shape = OperationShape(OperationShape.setFields + [OperationShape.required("sources", .photoIDs), OperationShape.optional("before", .id)])
 
     private let target: BoxAddress, sources: [String], before: String?
-    init(_ fields: OperationFields) throws {
-        target = try BoxAddress(fields)
-        sources = try fields.value("sources").array?.strings ?? []
-        before = fields.optionalText("before")
+    init(_ sources: [ExactString], to place: BoxPlace, before: ExactString?) throws {
+        target = try BoxAddress(ofSet: place)
+        try Check.photoIDs.take(.list(sources.map { .string($0.text) }))
+        self.sources = sources.map(\.text)
+        self.before = try before.map(Check.id.take)
     }
 
     func run(in run: inout CommandRun) throws {

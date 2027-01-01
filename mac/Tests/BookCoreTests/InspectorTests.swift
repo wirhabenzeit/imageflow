@@ -156,7 +156,7 @@ final class InspectorTests: XCTestCase {
                 let operation = try XCTUnwrap(target(field.target).object?.clone())
                 operation["op"] = .string("set_parameter")
                 operation["value"] = field.value.json
-                XCTAssertNoThrow(try SetParameter(OperationFields(operation)))
+                XCTAssertNoThrow(try EditOperation(Record(operation)).command())
             }
             let wanted = node.shallowCopy()
             wanted["param"] = nil

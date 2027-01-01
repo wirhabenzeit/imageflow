@@ -4,16 +4,13 @@ extension LiveBook {
     /// A new, empty spread behind this one that continues it (`continuedSpread` of src/editing.ts): the same spread layout, or on a sheet shown as
     /// two pages the same page layouts. Otherwise the first layout that fits there, rather one of a whole spread. Behind the closing page
     /// there is no place, so there it goes before that page. nil if there is no such spread, or no layout fits.
-    public func newSpread(behind anchor: ExactString) -> Record? {
+    public func newSpread(behind anchor: ExactString) -> EditOperation? {
         guard let at = position(of: anchor) else { return nil }
         let template = context.template, format = template.format
         let index = insertionIndex(behind: at), place = format.position(index, of: spreads.count + 1)
         let layouts = template.layouts.entries.filter { Self.fits($0.value, place) }
-        guard let content = continued(spreads[at], place) ?? (layouts.first { $0.value.span == .spread } ?? layouts.first).map({ Self.empty($0.key, $0.value, place) })
-        else { return nil }
-        var operation = content
-        operation.set("after", index == 0 ? .null : .text(spreads[index - 1].id))
-        return operation
+        let target = NewSpreadPlace(index == 0 ? .first : .after(spreads[index - 1].id))
+        return continued(spreads[at], place, at: target) ?? (layouts.first { $0.value.span == .spread } ?? layouts.first).map { Self.empty($0.key, $0.value, place, at: target) }
     }
 
     /// `insertionAfter` of src/spread-commands.ts: behind the closing page there is no place, so a new spread goes before it.
@@ -28,14 +25,15 @@ extension LiveBook {
         return context.template.layouts.entries.filter { Self.fits($0.value, place) }.map { ($0.key, $0.value.label) }
     }
     /// The first spread of an empty book, with one of `firstLayouts`; nil for another layout.
-    public func firstSpread(_ id: String) -> Record? {
+    public func firstSpread(_ id: String) -> EditOperation? {
         let place = context.template.format.position(0, of: 2)
         return context.template.layouts[id].flatMap { Self.fits($0, place) ? Self.empty(id, $0, place) : nil }
     }
     /// What a new book of this template starts with (`openingSpreadStates`), as one batch. Empty if the template declares none.
-    public var openingSpreads: [Record] { context.template.openingSpreads }
+    public var openingSpreads: [EditOperation] { context.template.openingSpreads }
 
-    static func opening(_ entry: JObject) -> Record {
+    /// Reads what the template declares as any other record: of what has another form, the rules say so when it is asked for.
+    static func opening(_ entry: JObject) -> EditOperation {
         func content(_ entry: JObject) -> Record {
             var content = Record()
             if let layout = entry.string("layout") { content.set("definition", .string(layout)) }
@@ -44,12 +42,12 @@ extension LiveBook {
         }
         guard let pages = entry.object("pages") else {
             var operation = content(entry)
-            operation.set("op", .text("insert_spread"))
-            return operation
+            operation.set("op", .string(OperationName.insertSpread.rawValue))
+            return EditOperation(operation)
         }
         var record = Record()
         for side in PageSide.allCases { if let page = pages.object(side.rawValue) { record.set(ExactString(side.rawValue), .record(content(page))) } }
-        return insertion("insert_page_pair", "pages", .record(record))
+        return EditOperation(Record(["op": .string(OperationName.insertPagePair.rawValue), "pages": .record(record)]))
     }
 
     /// `editorLayoutsAt`: where a whole spread has to stand, a page layout can too, beside a blank page.
@@ -61,38 +59,25 @@ extension LiveBook {
         }
     }
     /// `newEditorSpread`, for a layout that fits.
-    private static func empty(_ id: String, _ layout: Layout, _ place: Position) -> Record {
-        guard place == .spread, layout.span == .page else { return insertion("insert_spread", "definition", .string(id)) }
-        return pair([(layout.sides?.contains(.left) != false ? .left : .right, id)])
+    private static func empty(_ id: String, _ layout: Layout, _ place: Position, at target: NewSpreadPlace = NewSpreadPlace()) -> EditOperation {
+        guard place == .spread, layout.span == .page else { return .insertSpread(ExactString(id), at: target) }
+        let page = NewPage(ExactString(id))
+        return layout.sides?.contains(.left) != false ? .insertPagePair(left: page, right: nil, at: target) : .insertPagePair(left: nil, right: page, at: target)
     }
-    private func continued(_ previous: Sheet, _ place: Position) -> Record? {
+    private func continued(_ previous: Sheet, _ place: Position, at target: NewSpreadPlace) -> EditOperation? {
         let layouts = context.template.layouts
         guard previous.isSplit else {
             guard let id = previous.state(nil)?["definition"]?.text?.text, let layout = layouts[id], Self.fits(layout, place) else { return nil }
             // A single end page is not repeated in the middle of the book.
             if place == .spread, layout.span == .page { return nil }
-            return Self.empty(id, layout, place)
+            return Self.empty(id, layout, place, at: target)
         }
         guard place == .spread else { return nil }
-        let pages = PageSide.allCases.compactMap { side -> (PageSide, String)? in
-            guard let id = previous.state(side)?["definition"]?.text?.text, let layout = layouts[id], layout.span == .page, layout.sides?.contains(side) != false else { return nil }
-            return (side, id)
+        func page(_ side: PageSide) -> NewPage? {
+            guard let id = previous.state(side)?["definition"]?.text, let layout = layouts[id.text], layout.span == .page, layout.sides?.contains(side) != false else { return nil }
+            return NewPage(id)
         }
-        return pages.isEmpty ? nil : Self.pair(pages)
-    }
-    private static func pair(_ pages: [(PageSide, String)]) -> Record {
-        var record = Record()
-        for (side, id) in pages {
-            var page = Record()
-            page.set("definition", .string(id))
-            record.set(ExactString(side.rawValue), .record(page))
-        }
-        return insertion("insert_page_pair", "pages", .record(record))
-    }
-    private static func insertion(_ name: ExactString, _ key: ExactString, _ value: Value) -> Record {
-        var record = Record()
-        record.set("op", .text(name))
-        record.set(key, value)
-        return record
+        let left = page(.left), right = page(.right)
+        return left == nil && right == nil ? nil : .insertPagePair(left: left, right: right, at: target)
     }
 }

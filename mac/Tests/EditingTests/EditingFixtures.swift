@@ -42,7 +42,7 @@ class EditingTestCase: XCTestCase {
     }
 
     /// Nothing is saved until the test asks. `wrap` puts other rules around those of the core.
-    func open(_ golden: EditGolden, random: RandomBytes = .system, maximumAnswers: Int = 100, wrap: (SwiftBookRules) -> any BookRules = { $0 }) async throws -> Open {
+    func open(_ golden: EditGolden, random: RandomBytes = .system, wrap: (SwiftBookRules) -> any BookRules = { $0 }) async throws -> Open {
         let folder = work.appendingPathComponent(UUID().uuidString + ".imageflow", isDirectory: true)
         var files = ["project.json": golden.project, "photos.json": golden.photos, "template/index.tsx": Data("export default {};\n".utf8)]
         for path in try golden.texts { files[path] = Data("A text.\n".utf8) }
@@ -52,14 +52,14 @@ class EditingTestCase: XCTestCase {
             try bytes.write(to: file)
         }
         let rules = SwiftBookRules(template: golden.declarations, random: random)
-        return try await open(folder, rules, maximumAnswers: maximumAnswers, wrap: wrap)
+        return try await open(folder, rules, wrap: wrap)
     }
     /// Each book has a place of its own for the state on this Mac: opened beside another one, a copy of a book gets a new id.
-    func open(_ folder: URL, _ rules: SwiftBookRules, maximumAnswers: Int = 100, wrap: (SwiftBookRules) -> any BookRules = { $0 }) async throws -> Open {
+    func open(_ folder: URL, _ rules: SwiftBookRules, wrap: (SwiftBookRules) -> any BookRules = { $0 }) async throws -> Open {
         let locations = BookLocations(books: work.appendingPathComponent("state-of-" + folder.lastPathComponent, isDirectory: true))
         let session = try await BookSession.open(folder, locations: locations, rules: wrap(rules), outsideChanges: .reportedByHost, saving: .onRequest)
         sessions.append(session)
-        return Open(folder: folder, session: session, queue: EditQueue(session, rules: rules, maximumAnswers: maximumAnswers), rules: rules)
+        return Open(folder: folder, session: session, queue: EditQueue(session, rules: rules), rules: rules)
     }
 }
 
@@ -142,7 +142,7 @@ struct TestRules: BookRules {
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { nil }
     func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         if let gate { await gate.pass(edit.label ?? "") }
-        guard case .operations(let operations) = edit.change, let test = operations.first, test.string("op") == "test" else {
+        guard case .operations(let operations) = edit.change, case .unread(let test)? = operations.first, test.string("op") == "test" else {
             return try await rules.apply(edit, to: book, context: context)
         }
         if test.has("fail") { throw Broken() }

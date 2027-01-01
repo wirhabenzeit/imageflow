@@ -1,22 +1,18 @@
 /// `set_crop`: which part of its photo a box shows in the layout the state has now, and how the photo is turned. A turn
 /// holds for every layout, so the crops saved for the others turn with it.
-struct SetCrop: BookCommand {
-    static let name = "set_crop"
+struct SetCrop: OperationCommand {
     static let shape = OperationShape(OperationShape.box.fields + OperationShape.placementFields + [
         OperationShape.optional("rotation", .rotation), OperationShape.optional("mirror", .flag)], rule: OperationShape.addressProblem)
 
-    private let target: BoxAddress, placement: PhotoPlacement
+    private let target: BoxAddress, crop: Crop
     /// nil leaves the photo as it is.
     private let rotation: Int?, mirror: Bool?
-    init(_ fields: OperationFields) throws {
-        target = try BoxAddress(fields)
-        func number(_ key: String) throws -> Double {
-            guard let number = try fields.value(key).number else { throw CommandError(invalid: "The field " + key + " is no number.") }
-            return number
-        }
-        placement = PhotoPlacement(centerX: try number("centerX"), centerY: try number("centerY"), zoom: try number("zoom"))
-        rotation = fields.has("rotation") ? Int(try number("rotation")) : nil
-        mirror = fields.has("mirror") ? try fields.value("mirror").bool : nil
+    init(_ place: BoxPlace, _ crop: Crop, rotation: Int?, mirror: Bool?) throws {
+        target = try BoxAddress(place)
+        let centre = Check.number(0...1)
+        self.crop = Crop(centerX: try centre.take(crop.centerX), centerY: try centre.take(crop.centerY), zoom: try Check.number(1...20).take(crop.zoom))
+        if let rotation { try Check.rotation.take(.number(Double(rotation))) }
+        (self.rotation, self.mirror) = (rotation, mirror)
     }
 
     func run(in run: inout CommandRun) throws {
@@ -32,7 +28,7 @@ struct SetCrop: BookCommand {
             if let mirror { orientation.isMirrored = mirror }
             orientation.apply(to: box)
         }
-        placement.save(in: box, for: place.definition)
+        crop.save(in: box, for: place.definition)
         // The order of the crops counts, as it is saved.
         if Record(box) == before { return }
         try copy.save(in: &run)

@@ -143,3 +143,23 @@ func countedBytes(from start: Int) -> RandomBytes {
         (0..<count).map { _ in defer { counter.next += 1 }; return UInt8(truncatingIfNeeded: (UInt32(truncatingIfNeeded: counter.next) &* 0x9e37_79b1) >> 16) }
     }
 }
+
+/// The operations of a batch as a page or an agent sends it.
+func operations(_ batch: JSON) throws -> [EditOperation] {
+    guard let items = batch.array?.items, case let records = items.compactMap(\.object), records.count == items.count else { throw NoRecords() }
+    return records.map { EditOperation(Record($0)) }
+}
+/// It is no list of records, and nothing the rules can be given: who decodes a message refuses it.
+struct NoRecords: Error {}
+extension LiveBook {
+    func applying(_ batch: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+        try applying(operations(batch), limit: limit, random: random, originals: originals, makeID: makeID)
+    }
+}
+extension LiveSession {
+    @discardableResult
+    mutating func apply(_ batch: JSON, label: String = "Book edit", limit: Int? = LiveBook.agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
+                        makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+        try apply(operations(batch), label: label, limit: limit, random: random, originals: originals, makeID: makeID)
+    }
+}
