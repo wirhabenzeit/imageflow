@@ -2,13 +2,12 @@ import XCTest
 import Foundation
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-import ImageFlowBookRules
 @testable import ImageFlowEditing
 
 final class EditQueueTests: EditingTestCase {
-    private let title = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string("Another title"))])))
-    private func test(_ what: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data((#"{"op":"test","# + what + "}").utf8)).object))) }
-    private func operation(_ text: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data(text.utf8)).object))) }
+    private let title = EditOperation.setTitle("Another title")
+    private func test(_ what: String) throws -> EditOperation { EditOperation(try XCTUnwrap(Value(parsing: Data((#"{"op":"test","# + what + "}").utf8)).record)) }
+    private func operation(_ text: String) throws -> EditOperation { EditOperation(try XCTUnwrap(Value(parsing: Data(text.utf8)).record)) }
     private func count(_ value: Double) -> EditOperation { .setParameter(ParameterAddress(sheet: "every", key: "count"), to: .number(value)) }
 
     private func applied(_ answer: EditAnswer) async throws -> AppliedEdit {
@@ -228,7 +227,7 @@ final class EditQueueTests: EditingTestCase {
         XCTAssertEqual(unchanged, now)
 
         let applied = await book.queue.request(EditRequest(basedOn: start, edit: .operations([count(1)]), ifStale: .apply))
-        let project = try JSONParser.parse(try XCTUnwrap(applied.edit).follower.project).object
+        let project = try Value(parsing: try XCTUnwrap(applied.edit).follower.project).record
         XCTAssertEqual(project?.string("title"), "Another title", "it is an edit of the book as it is now")
         let current = await book.queue.request(EditRequest(basedOn: try XCTUnwrap(applied.edit).revision, edit: .operations([count(2)]), ifStale: .refuse))
         XCTAssertNotNil(current.edit)
@@ -366,7 +365,7 @@ final class EditQueueTests: EditingTestCase {
 
     func testWhenTheServiceHasToReadTheFolder() async throws {
         let golden = try EditGolden("everything"), book = try await open(golden) { TestRules(rules: $0) }
-        let photo = try XCTUnwrap(JSONParser.parse(golden.photos).object?.keys.first)
+        let photo = try XCTUnwrap(Value(parsing: golden.photos).record?.keys.first).text
         func check(_ operation: EditOperation, _ wanted: Bool, undo: Bool, redo: Bool, _ what: String) async throws {
             for (edit, wanted) in [(EditRequest.Edit.operations([operation]), wanted), (.undo, undo), (.redo, redo), (.undo, undo)] {
                 let outcome = await book.ask(edit)
@@ -427,17 +426,17 @@ final class EditQueueTests: EditingTestCase {
         let first = [heading("coast", "The coast")], same = heading("coast", "The coast"), more = count(7)
         try await beside(first, agents, [same, more], stale, "one that says the old value beside another")
         try await beside(first, agents, [same], stale, "one that only says the old value")
-        let photo = try XCTUnwrap(JSONParser.parse(EditGolden("everything").photos).object?.keys.first)
-        try await beside([clear], .placePhoto(ExactString(photo), in: "hero", of: "coast", page: nil), [clear], stale, "a box that was empty")
+        let photo = try XCTUnwrap(Value(parsing: EditGolden("everything").photos).record?.keys.first).text
+        try await beside([clear], .placePhoto(photo, in: "hero", of: "coast", page: nil), [clear], stale, "a box that was empty")
         try await beside(first, agents, [count(7)], nil, "another sheet")
     }
 
     func testNothingGoesInAcrossAnotherFormatOrTemplate() async throws {
         let stale = EditRefusal.stale, format = EditOperation.selectFormat("landscape"), jacket = EditOperation.selectFormat("blurbJacket"), square = EditOperation.selectFormat("square")
-        let photo = try XCTUnwrap(JSONParser.parse(EditGolden("everything").photos).object?.keys.first)
+        let photo = try XCTUnwrap(Value(parsing: EditGolden("everything").photos).record?.keys.first).text
         let crop = try operation(#"{"op":"set_crop","spread":"coast","box":"hero","centerX":0.25,"centerY":0.5,"zoom":1.5}"#)
         let cover = try operation(#"{"op":"set_crop","cover":true,"box":"hero","centerX":0.25,"centerY":0.5,"zoom":1.5}"#)
-        let place = EditOperation.placePhoto(ExactString(photo), in: "hero", of: coverID, page: nil), onCoast = EditOperation.placePhoto(ExactString(photo), in: "hero", of: "coast", page: nil)
+        let place = EditOperation.placePhoto(photo, in: "hero", of: coverID.text, page: nil), onCoast = EditOperation.placePhoto(photo, in: "hero", of: "coast", page: nil)
         try await beside([onCoast], format, [crop], stale, "a crop on a spread")
         try await beside([jacket, place], square, [cover], stale, "a crop on the jacket")
         try await beside([], format, [title], stale, "the title")
@@ -464,10 +463,10 @@ final class EditQueueTests: EditingTestCase {
 
     // MARK: The follower
 
-    private func title(_ project: Data) throws -> String? { try JSONParser.parse(project).object?.string("title") }
+    private func title(_ project: Data) throws -> String? { try Value(parsing: project).record?.string("title") }
     private func setTitle(_ title: String) throws -> EditOperation { try operation(#"{"op":"set_title","title":"\#(title)"}"#) }
     private func writeTitle(_ title: String, _ book: Open) throws {
-        let project = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
+        var project = try XCTUnwrap(Value(parsing: book.file("project.json")).record)
         project["title"] = .string(title)
         try Data(JSONText.file(project)).write(to: book.folder.appendingPathComponent("project.json"))
     }
@@ -657,12 +656,12 @@ final class EditQueueTests: EditingTestCase {
     /// What a layout change set aside is placed and discarded from a list that may be of an older book.
     func testContentSetAside() async throws {
         let book = try await open(EditGolden("starter"))
-        func list(_ sheet: ExactString = "frames") async throws -> (content: KeptContent, revision: BookRevision) { let list = try await book.queue.keptContent(of: sheet); return try XCTUnwrap(list) }
+        func list(_ sheet: String = "frames") async throws -> (content: KeptContent, revision: BookRevision) { let list = try await book.queue.keptContent(of: sheet); return try XCTUnwrap(list) }
         func place(_ item: KeptContent.Item, _ target: KeptContent.Target, seen: BookRevision) async -> EditOutcome {
-            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.placeKept(item, of: "frames", in: target, swapping: target.holds != nil)]), ifStale: .applyIf(.init(target, of: "frames"))))
+            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.placeKept(KeptPlace(item), to: BoxPlace(target.box, of: "frames", page: target.page), swapping: target.holds != nil)]), ifStale: .applyIf(.init(target, of: "frames"))))
         }
         func discard(_ item: KeptContent.Item, seen: BookRevision) async -> EditOutcome {
-            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.discardKept(item, of: "frames")]), ifStale: .apply))
+            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.discardKept(KeptPlace(item), of: "frames")]), ifStale: .apply))
         }
         let none = try await book.queue.keptContent(of: "gone"), nothing = try await list()
         XCTAssertNil(none)
@@ -705,7 +704,7 @@ final class EditQueueTests: EditingTestCase {
         guard case .applied = await ask(.removeSpread("coast")) else { return XCTFail("not removed") }
         let gone = try await book.queue.newSpread(behind: "coast")
         XCTAssertNil(gone)
-        let chosen = try await book.queue.newSpread(behind: ExactString(closing)), new = try XCTUnwrap(chosen)
+        let chosen = try await book.queue.newSpread(behind: closing), new = try XCTUnwrap(chosen)
         guard case .applied = await ask(new) else { return XCTFail("not added") }
         guard case .applied = await ask(.duplicateSpread("arriving")) else { return XCTFail("not duplicated") }
         guard case .applied = await ask(.swapPages("arriving")) else { return XCTFail("not swapped") }

@@ -24,7 +24,7 @@ public actor AgentSync {
 
     /// `sync` of a book for an answer. Whoever sends that says so with `wasShown`, as only then the agent knows the conflicts.
     public struct State: Sendable {
-        public let value: AgentValue
+        public let value: Value
         fileprivate let divergence: SyncDivergence?
     }
     /// nil for a book that does not sync on this Mac. Asks nothing of the storage, and saves nothing.
@@ -51,12 +51,12 @@ public actor AgentSync {
     /// this fetches nothing: `SyncScheduler` takes such changes as soon as it hears of them.
     public func noticeForWrite() async -> String? { await standing()?.noticeForWrite }
     /// The answer of a write that began with this notice.
-    public func told(_ notice: String, in answer: AgentValue, to client: AgentCaller) async -> AgentValue {
-        guard var fields = answer.value.record, fields["state"]?.text != "error", let now = await state(), var sync = now.value.value.record else { return answer }
-        sync.set("notice", .text(ExactString(notice)))
+    public func told(_ notice: String, in answer: Value, to client: AgentCaller) async -> Value {
+        guard var fields = answer.record, fields["state"]?.text != "error", let now = await state(), var sync = now.value.record else { return answer }
+        sync.set("notice", .string(notice))
         fields.set("sync", .record(sync))
         wasShown(now, to: client)
-        return AgentValue(.record(fields))
+        return Value.record(fields)
     }
 
     // MARK: resolve_sync_conflicts
@@ -268,7 +268,7 @@ public actor AgentSync {
         guard !unknown.isEmpty else { return }
         let available = known.isEmpty ? "There are currently no merge conflicts." : "Current conflicts: " + known.joined(separator: ", ") + "."
         throw AgentFailure("INVALID_TOOL_ARGUMENTS", "Unknown conflict ID " + unknown.map(\.text).joined(separator: ", ") + ". " + available,
-                           ["unknownIds": AgentValue(.list(unknown.map { .text($0) })), "currentIds": AgentValue(.list(known.map { .text(ExactString($0)) }))])
+                           ["unknownIds": .list(unknown.map { .text($0) }), "currentIds": .list(known.map { .string($0) })])
     }
 
     /// `wrapError` of desktop/document-session.ts.

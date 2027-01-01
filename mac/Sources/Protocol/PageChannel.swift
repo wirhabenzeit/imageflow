@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// One request's parameters; the generated types (src/page-protocol.ts) say what it is called and what answers it.
 public protocol PageMessageRequest: Codable, Equatable, Sendable {
@@ -279,7 +280,7 @@ public final class PageChannel {
                 completion(.failure(failure))
                 self?.onFailure?(kind, failure)
             case .success(let data):
-                do { completion(.success(try JSONDecoder().decode(R.Reply.self, from: data))) }
+                do { completion(.success(try Self.decode(R.Reply.self, data))) }
                 catch { completion(.failure(PageFailure(code: .badPayload, message: "The answer to \(kind) cannot be read."))) }
             }
         }
@@ -351,14 +352,14 @@ public final class PageChannel {
     public func answer<R: AppAsk>(_ request: R.Type, _ handler: @escaping @MainActor (R) async throws -> R.Reply) {
         answers[R.operation] = { data in
             let params: R
-            do { params = try JSONDecoder().decode(R.self, from: data) }
+            do { params = try Self.decode(R.self, data) }
             catch { throw PageFailure(code: .badPayload, message: "The payload of \(R.operation) is not what it takes.") }
             return try Self.encode(try await handler(params))
         }
     }
 
     public func observe<E: PageEvent>(_ event: E.Type, _ handler: @escaping @MainActor (E.State) -> Void) {
-        observers[E.operation] = { data in handler(try JSONDecoder().decode(E.State.self, from: data)) }
+        observers[E.operation] = { data in handler(try Self.decode(E.State.self, data)) }
     }
 
     /// Takes one text: its UTF-8 and how many UTF-16 units it has. `sender` is who the engine says sent it; 0 is someone it
@@ -510,9 +511,9 @@ public final class PageChannel {
         return (header, { Data(text[text.index(after: end)...]) })
     }
 
-    nonisolated private static func encode(_ value: some Encodable) throws -> String {
-        String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
-    }
+    /// A payload, whose records keep the order of their keys: Foundation's coders lose it, and the book saves what the page sends in that order.
+    nonisolated private static func encode(_ value: some Encodable) throws -> String { try Value(encoding: value).jsonText }
+    nonisolated private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T { try Value(parsing: data).decoded() }
 
     /// The header is short; it is counted so that no message of any kind is over the limit.
     private static func fits(_ body: String) -> Bool { body.utf16.count + 512 <= PageProtocol.maxMessage }

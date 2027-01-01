@@ -1,5 +1,5 @@
 {
- "about": "Read by tests/native-update-feed.test.ts and mac/Tests/UpdatesTests, so that src/update-feed.ts, mac/identity.mjs and mac/Sources/Updates answer alike. `release` is the head of the feed, unless a choice changes something of it or of the feed around it. `electron`: what the Electron app answers to the same feed, where it is another answer.",
+ "about": "Read by tests/native-update-feed.test.ts and mac/Tests/UpdatesTests, so that scripts/update-feed.ts, mac/identity.mjs and mac/Sources/Updates answer alike. `release` is the head of the feed, unless a choice changes something of it or of the feed around it. `electron`: what the Electron app answers to the same feed, where it is another answer.",
  "paths": {
   "base": "https://example.invalid/updates",
   "feed": "https://example.invalid/updates/beta/darwin-arm64/RELEASES.json",

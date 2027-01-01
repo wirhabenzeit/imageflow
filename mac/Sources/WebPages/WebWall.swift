@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import ImageFlowPageChannel
+import ImageFlowOpenBook
 import WebKit
 
 /// What a web view may load over the network: nothing but the sites that the template may reach. WebKit asks the app only for the app's own schemes, and has neither a request filter

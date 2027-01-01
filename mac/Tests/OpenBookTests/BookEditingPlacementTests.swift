@@ -2,11 +2,9 @@ import CoreGraphics
 import Foundation
 @testable import ImageFlowBook
 import ImageFlowBookCore
-@testable import ImageFlowBookRules
-import ImageFlowBookTemplate
+import ImageFlowBookPages
 import ImageFlowEditing
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 @testable import ImageFlowTemplateCompiler
 import XCTest
 
@@ -280,10 +278,10 @@ final class BookEditingPlacementTests: OpenBookTestCase {
 
     /// A concurrent 90-degree rotation, mirror, or crop edit landing during settlement must not be silently discarded by replacement.
     func testPlacementDuringSettlementDoesNotDiscardConcurrentPhotoRotationOrCrop() async throws {
-        for (name, op) in [
-            ("rotation", EditOperation(Record(JObject([("op", .string("turn_photo")), ("spread", .string("full")), ("box", .string("hero")), ("by", .string("right"))])))),
-            ("mirror", EditOperation(Record(JObject([("op", .string("turn_photo")), ("spread", .string("full")), ("box", .string("hero")), ("by", .string("flip-horizontal"))])))),
-            ("crop", EditOperation(Record(JObject([("op", .string("set_crop")), ("spread", .string("full")), ("box", .string("hero")), ("centerX", .number(0.35)), ("centerY", .number(0.65)), ("zoom", .number(1.5))])))),
+        for (name, op): (String, EditOperation) in [
+            ("rotation", .turnPhoto(BoxPlace("hero", of: "full"), .right)),
+            ("mirror", .turnPhoto(BoxPlace("hero", of: "full"), .flipHorizontal)),
+            ("crop", .setCrop(BoxPlace("hero", of: "full"), Crop(centerX: 0.35, centerY: 0.65, zoom: 1.5))),
         ] {
             let editing = try await open()
             let before = try await book(editing).boxContent(of: "hero", on: "full", page: nil)
@@ -314,7 +312,7 @@ final class BookEditingPlacementTests: OpenBookTestCase {
     /// A concurrent insertion into a two-place photo set must reject a pending two-photo drop instead of committing into the remaining slot.
     func testTwoPhotoDropIntoPhotoSetRejectsConcurrentInsertion() async throws {
         let strip = PlacementDestination(spread: "empty", box: .init("strip", .set))
-        let concurrentInsert = EditOperation(Record(JObject([("op", .string("add_set_items")), ("spread", .string("empty")), ("box", .string("strip")), ("sources", .list([.string("segla")]))])))
+        let concurrentInsert = EditOperation.addSetItems(["segla"], to: BoxPlace("strip", of: "empty"))
 
         // Case 1: Concurrent insertion lands during settlement.
         do {

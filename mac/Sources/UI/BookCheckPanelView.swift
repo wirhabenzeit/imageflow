@@ -1,4 +1,4 @@
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import SwiftUI
 
 /// The Book check's panel: one row per problem, with its places as pictures, and ‹ › through every place.

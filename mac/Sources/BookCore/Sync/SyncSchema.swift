@@ -3,7 +3,7 @@ import Foundation
 /// Which records a remote may hold: for version 2 of the sync format the zod schemas of src/sync-snapshot.ts, src/asset-facts.ts and src/mirror.ts. A
 /// `SyncShape` throws where the schema fails, and otherwise returns what the parse makes of the value, which differs from
 /// it only by the keys the schema strips.
-typealias SyncShape = @Sendable (JSON) throws -> JSON
+typealias SyncShape = @Sendable (Value) throws -> Value
 
 struct SyncField: Sendable {
     let key: String, shape: SyncShape, isOptional: Bool
@@ -18,35 +18,35 @@ enum SyncSchema {
 
     static func object(_ unknown: Unknown, _ fields: [SyncField]) -> SyncShape {
         { value in
-            guard let input = value.object else { throw DocumentError("Invalid input: expected object") }
-            let output = JObject()
+            guard let input = value.record else { throw DocumentError("Invalid input: expected object") }
+            var output = Record()
             for field in fields {
                 if let present = input[field.key] { output[field.key] = try inside(field.key) { try field.shape(present) } }
                 else if !field.isOptional { throw DocumentError("It is missing.", at: [field.key]) }
             }
-            if unknown == .dropped { return .object(output) }
-            for (key, item) in input.entries where !fields.contains(where: { sameBytes($0.key, key) }) {
+            if unknown == .dropped { return .record(output) }
+            for (key, item) in input.fields where !fields.contains(where: { sameBytes($0.key, key) }) {
                 if unknown == .refused { throw DocumentError("Unrecognized key", at: [key]) }
                 if !isPrototype(key) { output[key] = item }
             }
-            return .object(output)
+            return .record(output)
         }
     }
     static func record(keys accepts: @escaping @Sendable (String) -> Bool = { _ in true }, _ item: @escaping SyncShape) -> SyncShape {
         { value in
-            guard let input = value.object else { throw DocumentError("Invalid input: expected record") }
-            let output = JObject()
-            for (key, value) in input.entries where !isPrototype(key) {
+            guard let input = value.record else { throw DocumentError("Invalid input: expected record") }
+            var output = Record()
+            for (key, value) in input.fields where !isPrototype(key) {
                 guard accepts(key) else { throw DocumentError("Invalid key in record", at: [key]) }
                 output[key] = try inside(key) { try item(value) }
             }
-            return .object(output)
+            return .record(output)
         }
     }
     /// zod leaves `__proto__` out of every object and record it makes, though not out of a value it only passes on.
     private static func isPrototype(_ key: String) -> Bool { sameBytes(key, "__proto__") }
 
-    private static func only(_ expected: String, _ test: @escaping @Sendable (JSON) -> Bool) -> SyncShape {
+    private static func only(_ expected: String, _ test: @escaping @Sendable (Value) -> Bool) -> SyncShape {
         { value in
             guard test(value) else { throw DocumentError(expected) }
             return value
@@ -72,8 +72,8 @@ enum SyncSchema {
     private static func header(_ version: Int, _ uuid: @escaping SyncShape, _ instant: @escaping SyncShape) -> [SyncField] { [
         SyncField("version", self.version(version)), SyncField("commitId", uuid), SyncField("bookId", uuid),
         SyncField("parents", { value in
-            guard let parents = value.array, parents.items.count <= 16 else { throw DocumentError("Invalid input: expected at most 16 parents") }
-            return .list(try parents.items.map(uuid))
+            guard let parents = value.list, parents.count <= 16 else { throw DocumentError("Invalid input: expected at most 16 parents") }
+            return .list(try parents.map(uuid))
         }),
         SyncField("bookStateRevision", digest), SyncField("createdAt", instant), SyncField("title", text("expected at most 400 characters") { $0.unicodeScalars.count <= 400 }),
         SyncField("stateDigest", digest), .optional("coverDigest", digest)] }
@@ -105,14 +105,14 @@ enum SyncSchema {
 
     /// `newer`: whether a record that this version refuses was written by a newer one, which has everything this one needs
     /// and more, or says so by its version.
-    static func isNewer(_ value: JSON, _ fields: [SyncField], than current: Int) -> Bool {
-        guard let version = value.object?.number("version") else { return false }
+    static func isNewer(_ value: Value, _ fields: [SyncField], than current: Int) -> Bool {
+        guard let version = value.record?.number("version") else { return false }
         if version > Double(current) { return true }
         return version == Double(current) && (try? object(.kept, fields)(value)) != nil
     }
     /// A record as it is stored: nil for one that is not whole. Throws for a newer one.
-    static func read(_ value: JSON, _ fields: [SyncField], version: Int) throws -> JObject? {
-        if let read = try? object(.refused, fields)(value) { return read.object }
+    static func read(_ value: Value, _ fields: [SyncField], version: Int) throws -> Record? {
+        if let read = try? object(.refused, fields)(value) { return read.record }
         if isNewer(value, fields, than: version) { throw SyncFormatError.newer }
         return nil
     }

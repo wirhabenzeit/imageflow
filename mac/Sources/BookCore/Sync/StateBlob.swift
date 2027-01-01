@@ -21,25 +21,25 @@ public struct PreviewBlob: Equatable, Sendable {
 /// newest format, and version 1 with an older one (`SyncVersion`).
 public struct StateBlob {
     /// project.json and photos.json. In the newest format they are those of the book; in an older one they are without what is this Mac's own (`PortableManifests`), and not validated as a book.
-    public let project: JObject, photos: JObject
+    public let project: Record, photos: Record
     /// The digest of each text, file and template file, by its path in the book.
-    public let content: JObject
+    public let content: Record
     /// assets-meta.json, with what this version does not know of it.
-    public let assetsMeta: JObject
+    public let assetsMeta: Record
     /// By photo ID.
     public let originals: OrderedMap<OriginalBlob>, named: OrderedMap<NamedOriginal>?
     /// By the digest of the original.
     public let previews: OrderedMap<PreviewBlob>
     /// The `sources` of mirror.json, by source key; nil for a book that never had any. Version 2 has an empty record for that, as for `named`.
-    public let mirror: JObject?
+    public let mirror: Record?
 
-    public init(project: JObject, photos: JObject, content: JObject, assetsMeta: JObject = StateBlob.noFacts, originals: OrderedMap<OriginalBlob> = OrderedMap(),
-                named: OrderedMap<NamedOriginal>? = nil, previews: OrderedMap<PreviewBlob> = OrderedMap(), mirror: JObject? = nil) {
+    public init(project: Record, photos: Record, content: Record, assetsMeta: Record = StateBlob.noFacts, originals: OrderedMap<OriginalBlob> = OrderedMap(),
+                named: OrderedMap<NamedOriginal>? = nil, previews: OrderedMap<PreviewBlob> = OrderedMap(), mirror: Record? = nil) {
         self.project = project; self.photos = photos; self.content = content; self.assetsMeta = assetsMeta
         self.originals = originals; self.named = named; self.previews = previews; self.mirror = mirror
     }
     /// An assets-meta.json that knows no photo.
-    public static var noFacts: JObject { JObject([("version", .number(1)), ("assets", .record())]) }
+    public static var noFacts: Record { Record([("version", .number(1)), ("assets", .record(Record()))]) }
 
     var version: SyncVersion { SyncVersion(ofBook: project) }
     /// What the header of its commit says of the format of the book: nothing for formats 1 to 7.
@@ -47,7 +47,7 @@ public struct StateBlob {
     /// The state as the merge takes it.
     public var book: BookVersion { BookVersion(project: project, photos: photos, content: content) }
     /// The facts of the photos, by photo ID.
-    public var facts: JObject { assetsMeta.object("assets") ?? JObject() }
+    public var facts: Record { assetsMeta["assets"]?.record ?? Record() }
 
     // MARK: Bytes
 
@@ -56,55 +56,55 @@ public struct StateBlob {
         let bytes = try CanonicalJSON.bytes(SyncSchema.object(.refused, SyncSchema.stateBlob(version))(json))
         return (bytes, ContentDigest.of(bytes))
     }
-    private var json: JSON {
-        func record<T>(_ map: OrderedMap<T>, _ fields: (T) -> [(String, String?)]) -> JSON {
+    private var json: Value {
+        func record<T>(_ map: OrderedMap<T>, _ fields: (T) -> [(String, String?)]) -> Value {
             .record(map.entries.map { key, value in (key, .record(fields(value).compactMap { name, text in text.map { (name, .string($0)) } })) })
         }
-        let blob = JObject([("version", .number(Double(version.blob))), ("project", .object(project)), ("photos", .object(photos)), ("assetsMeta", .object(assetsMeta)), ("content", .object(content)),
+        var blob = Record([("version", .number(Double(version.blob))), ("project", .record(project)), ("photos", .record(photos)), ("assetsMeta", .record(assetsMeta)), ("content", .record(content)),
                             ("originals", record(originals) { [("digest", $0.digest), ("ext", $0.ext)] }), ("proxies", record(previews) { [("sha256", $0.sha256), ("ext", $0.type.rawValue)] })])
         if let named = named ?? (version == .two ? nil : OrderedMap()) { blob["named"] = record(named) { [("digest", $0.digest), ("at", $0.at), ("by", $0.by?.text)] } }
-        if let mirror = mirror ?? (version == .two ? nil : JObject()) { blob["mirror"] = .object(mirror) }
-        return .object(blob)
+        if let mirror = mirror ?? (version == .two ? nil : Record()) { blob["mirror"] = .record(mirror) }
+        return .record(blob)
     }
 
     /// The state a remote stored under `digest`. It is not compared with its commit (`revision(for:)`).
     public static func read(_ bytes: [UInt8], digest: String) throws -> StateBlob {
         guard sameBytes(ContentDigest.of(bytes), digest) else { throw SyncFormatError.incomplete }
-        let value: JSON
-        do { value = try JSONParser.parse(bytes) } catch let error as JSONError {
+        let value: Value
+        do { value = try Value(parsing: bytes) } catch let error as JSONError {
             // Half a character, or values nested very deeply: whole, but more than a Swift string or this parser holds.
             if case .invalid = error.reason { throw SyncFormatError.incomplete }
             throw SyncFormatError.unreadable
         }
         // The book in it is written just as it is, so nothing in it may be read in two ways.
-        if value.object?.number("version") == 2, (try? CanonicalJSON.bytes(value)) != bytes { throw SyncFormatError.unreadable }
+        if value.record?.number("version") == 2, (try? CanonicalJSON.bytes(value)) != bytes { throw SyncFormatError.unreadable }
         return try read(value)
     }
-    static func read(_ value: JSON) throws -> StateBlob {
-        let version = value.object?.number("version").map { $0 < 2 } ?? true ? SyncVersion.two : .three
+    static func read(_ value: Value) throws -> StateBlob {
+        let version = value.record?.number("version").map { $0 < 2 } ?? true ? SyncVersion.two : .three
         guard let blob = try SyncSchema.read(value, SyncSchema.stateBlob(version), version: version.blob) else { throw SyncFormatError.unreadable }
-        let project = blob.object("project") ?? JObject()
+        let project = blob["project"]?.record ?? Record()
         // A book in a format of a newer version asks for an update too.
         if BookSchema.isFormat(project["schemaVersion"], newerThan: BookSchema.newestFormat) { throw SyncFormatError.newer }
         guard SyncVersion(ofBook: project) == version else { throw SyncFormatError.notItsCommit }
         if version == .three {
-            do { _ = (try BookSchema.parseProject(.object(project)), try BookSchema.parsePhotos(.object(blob.object("photos") ?? JObject()))) } catch let error as DocumentError {
+            do { _ = (try BookSchema.parseProject(project), try BookSchema.parsePhotos(blob["photos"]?.record ?? Record())) } catch let error as DocumentError {
                 if case .unknownFeature = error.reason { throw SyncFormatError.newer }
                 throw SyncFormatError.unreadable
             }
         }
-        func map<T>(_ key: String, _ item: (JObject) -> T?) -> OrderedMap<T>? {
-            blob.object(key).map { record in
+        func map<T>(_ key: String, _ item: (Record) -> T?) -> OrderedMap<T>? {
+            blob[key]?.record.map { record in
                 var map = OrderedMap<T>()
-                for (key, value) in record.entries { map[key] = value.object.flatMap(item) }
+                for (key, value) in record.fields { map[key] = value.record.flatMap(item) }
                 return map
             }
         }
-        return StateBlob(project: project, photos: blob.object("photos") ?? JObject(), content: blob.object("content") ?? JObject(), assetsMeta: blob.object("assetsMeta") ?? noFacts,
+        return StateBlob(project: project, photos: blob["photos"]?.record ?? Record(), content: blob["content"]?.record ?? Record(), assetsMeta: blob["assetsMeta"]?.record ?? noFacts,
                          originals: map("originals") { OriginalBlob(digest: $0.string("digest") ?? "", ext: $0.string("ext") ?? "") } ?? OrderedMap(),
                          named: map("named") { NamedOriginal(digest: $0.string("digest") ?? "", at: $0.string("at") ?? "", by: $0.string("by").map(ExactString.init)) },
                          previews: map("proxies") { entry in entry.string("ext").flatMap(PreviewType.init).map { PreviewBlob(sha256: entry.string("sha256") ?? "", type: $0) } } ?? OrderedMap(),
-                         mirror: blob.object("mirror"))
+                         mirror: blob["mirror"]?.record)
     }
 
     // MARK: The book in it
@@ -126,7 +126,7 @@ public struct StateBlob {
     /// `missingOwnedContent`: the texts and files in the book that its snapshot was made without, because they were missing
     /// on that Mac. They are unknown there, not removed: a Mac that has one keeps it.
     public var missingContent: [String] { Self.missingContent(of: project, in: content) }
-    static func missingContent(of project: JObject, in content: JObject) -> [String] {
+    static func missingContent(of project: Record, in content: Record) -> [String] {
         SyncState.ownedFiles(of: project).filter { !content.has($0) }.sorted(by: precedes)
     }
 }

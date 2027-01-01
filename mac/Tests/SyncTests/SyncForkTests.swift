@@ -22,7 +22,7 @@ class SyncForkTests: EngineTestCase {
         for tip in try await tips() {
             let bytes = try await store.get("books/\(Self.bookID)/content/" + tip.stateDigest)
             let blob = try StateBlob.read(Array(XCTUnwrap(bytes)), digest: tip.stateDigest)
-            if !tip.parents.isEmpty, tip.title.text != "Theirs" || tip.parents.count > 1 { XCTAssertEqual(blob.photos.object("segla")?.string("caption"), "Only mine", line: line) }
+            if !tip.parents.isEmpty, tip.title.text != "Theirs" || tip.parents.count > 1 { XCTAssertEqual(blob.photos["segla"]?.record?.string("caption"), "Only mine", line: line) }
         }
     }
 

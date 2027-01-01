@@ -10,7 +10,7 @@ final class RefusalTests: XCTestCase {
 
     /// What is said of a call, or nil if it is taken.
     private func refusal(_ tool: String, _ arguments: String) throws -> String? {
-        do { _ = try contract.call(tool, try JSONParser.parse(Data(arguments.utf8))); return nil } catch let error as ArgumentError { return error.message }
+        do { _ = try contract.call(tool, try Value(parsing: Data(arguments.utf8))); return nil } catch let error as ArgumentError { return error.message }
     }
 
     func testARefusalSaysWhatToChange() throws {
@@ -80,7 +80,7 @@ final class RefusalTests: XCTestCase {
         let page = try String(contentsOf: Self.repository.appendingPathComponent("docs/template-api/project-commands.md"), encoding: .utf8)
         let examples = page.matches(of: /`(\{"op":.*?\})`/).map { String($0.1) }
         XCTAssertNil(try refusal("[" + examples.joined(separator: ",") + "]"))
-        let named = try examples.map { try XCTUnwrap(JSONParser.parse(Data($0.utf8)).object?.string("op")) }
+        let named = try examples.map { try XCTUnwrap(Value(parsing: Data($0.utf8)).record?.string("op")) }
         XCTAssertEqual(named.sorted(), AgentSchema.commandNames.sorted())
     }
 
@@ -94,12 +94,12 @@ final class RefusalTests: XCTestCase {
             guard case .object(let fields, true) = tool.result.kind else { XCTFail(tool.name); continue }
             XCTAssertFalse(fields.list.isEmpty, tool.name)
             let listed = try XCTUnwrap(tool.listed.record)
-            told += tool.title.utf16.count + tool.description.utf16.count + AgentValue(try XCTUnwrap(listed["inputSchema"])).text.utf16.count
-            answers += AgentValue(try XCTUnwrap(listed["outputSchema"])).text.utf16.count
+            told += tool.title.utf16.count + tool.description.utf16.count + (try XCTUnwrap(listed["inputSchema"])).jsonText.utf16.count
+            answers += (try XCTUnwrap(listed["outputSchema"])).jsonText.utf16.count
         }
         XCTAssertLessThanOrEqual(told, 63_000)
         XCTAssertLessThanOrEqual(answers, 35_500)
-        let topics = try JSONParser.parse(Data(contentsOf: Self.repository.appendingPathComponent("docs/template-api/topics.json"))).array?.items.compactMap { $0.object?.string("id") }
+        let topics = try Value(parsing: Data(contentsOf: Self.repository.appendingPathComponent("docs/template-api/topics.json"))).list?.compactMap { $0.record?.string("id") }
         XCTAssertEqual(AgentSchema.topics, topics)
     }
     /// The fields, at any depth, of which an agent is not told what they mean.

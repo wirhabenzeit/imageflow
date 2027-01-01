@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowConcurrency
 
 /// Syncs one open book with a remote (`decideAndSync` of desktop/sync-engine.ts), whenever it is asked to: who asks, and when, is not its business.
@@ -410,7 +409,7 @@ public actor SyncEngine {
     }
     /// A template whose folder is gone was moved or not copied, rather than deleted file by file; on every other Mac it would go, too.
     private func checkTemplate(_ local: LocalBook, _ synced: SyncedRecord?) async throws {
-        func hasTemplate(_ content: JObject) -> Bool { content.keys.contains { $0.hasPrefix("template/") } }
+        func hasTemplate(_ content: Record) -> Bool { content.keys.contains { $0.text.hasPrefix("template/") } }
         guard let synced, !hasTemplate(local.state.content), hasTemplate(try await snapshot(synced.stateDigest, of: local.id).content) else { return }
         throw SyncEngineError.templateMissing
     }

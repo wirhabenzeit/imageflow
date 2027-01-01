@@ -1,9 +1,9 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookPages
-import ImageFlowBookTemplate
 import ImageFlowEditing
 import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 

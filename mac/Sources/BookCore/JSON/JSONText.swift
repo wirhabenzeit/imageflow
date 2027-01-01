@@ -9,7 +9,7 @@ public enum JSONText {
         out.append(0x0A)
         return out
     }
-    public static func file(_ object: JObject) -> [UInt8] { file(Record(object)) }
+    static func file(_ object: JObject) -> [UInt8] { file(Record(object)) }
 
     /// `JSON.stringify(value)`: no white space.
     public static func compact(_ value: Value) -> [UInt8] {

@@ -6,7 +6,7 @@ package enum RenderFindings {
 
     /// One finding of a page.
     static func finding(_ issue: Issue, _ severity: Severity) -> Value {
-        let location = Record.of((["spread", "cover", "box", "element", "page", "source", "parameter", "where"] as [ExactString]).compactMap { key in
+        let location = Record((["spread", "cover", "box", "element", "page", "source", "parameter", "where"] as [ExactString]).compactMap { key in
             issue[key].flatMap { $0 == .text("") ? nil : (key, $0) }
         })
         return .record(Record(["code": issue["code"] ?? .string("layout-" + severity.rawValue), "stage": .text("render"), "severity": .string(severity.rawValue), "message": issue["message"],

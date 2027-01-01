@@ -7,7 +7,7 @@ import ImageFlowTemplateCompiler
 
 /// Pages that say of a book what a test tells them to. They are given it as those of a window are, by `PageBook`: `project` is what the code of the pages reads.
 final class TestPage: @unchecked Sendable {
-    struct Drawn { let page: CheckPage, project: JObject, fixture: JObject? }
+    struct Drawn { let page: CheckPage, project: Record, fixture: Record? }
     private let lock = NSLock()
     private var all: [Drawn] = []
     /// What was drawn, in order.
@@ -29,8 +29,8 @@ final class TestPage: @unchecked Sendable {
             let template = PageTemplate(TemplateBundle(files: ["template.js": Data()], urls: [:], pictureScopes: [:], warnings: []), hash: nil)
             var content = PageContent(book: book, pictures: [:], linked: [:], template: template, network: [], sheets: [], number: 0)
             (content.isForCheck, content.fixture) = (true, fixture)
-            let told = try JSONParser.parse(PageBook(content, id: "check", scope: "test", files: OwnFiles()).data).object!
-            let drawn = Drawn(page: page, project: told.object("project")!, fixture: told.object("fixture"))
+            let told = try Value(parsing: PageBook(content, id: "check", scope: "test", files: OwnFiles()).data).record!
+            let drawn = Drawn(page: page, project: told["project"]!.record!, fixture: told["fixture"]?.record)
             host.lock.withLock { host.all.append(drawn) }
             return try host.answer(drawn)
         }

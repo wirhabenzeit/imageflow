@@ -1,4 +1,4 @@
-/// `closestIds` of src/closest-ids.ts: the IDs most like one that does not exist, best first.
+/// `closestIds`: the IDs most like one that does not exist, best first.
 public func closestIDs(to id: String, among known: [String], limit: Int = 5) -> [String] {
     let wanted = Array(id.lowercased().utf16)
     let close = known.enumerated().compactMap { place, candidate -> (id: String, edits: Int, place: Int)? in

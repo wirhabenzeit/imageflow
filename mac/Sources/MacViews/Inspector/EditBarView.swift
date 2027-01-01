@@ -1,6 +1,5 @@
 import AppKit
 import ImageFlowBookCore
-import ImageFlowPageChannel
 import ImageFlowUI
 import SwiftUI
 

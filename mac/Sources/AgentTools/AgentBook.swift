@@ -3,7 +3,6 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
@@ -86,17 +85,17 @@ public actor AgentBook {
         }
         var named = changed.prefix(5).joined(separator: ", ")
         if changed.count > 5 { named += " and \(changed.count - 5) more" }
-        var details: [(String, AgentValue)] = [("currentRevision", AgentValue(.text(ExactString(current))))]
-        if !changed.isEmpty { details.append(("changed", AgentValue(.list(changed.prefix(50).map { .text(ExactString($0)) })))) }
+        var details: [(String, Value)] = [("currentRevision", .string(current))]
+        if !changed.isEmpty { details.append(("changed", .list(changed.prefix(50).map { .string($0) }))) }
         throw AgentFailure("REVISION_CONFLICT", (changed.isEmpty ? "Inputs changed." : "Changed since that revision: \(named).") + " Inspect or check the book again before editing.", AgentMap(details))
     }
 
     /// Beside `writable`, which is about the folder: the format of the book, and why it cannot be edited as it is, if so. For `list_books` and the summary of `inspect_book`, where `format` is the
     /// print format.
-    public func format() async -> [(String, AgentValue)] {
-        let number: [(String, AgentValue)] = [("bookFormat", AgentValue(.number(Double(await session.bookFormat))))]
+    public func format() async -> [(String, Value)] {
+        let number: [(String, Value)] = [("bookFormat", .number(Double(await session.bookFormat)))]
         guard let question = try? await session.bookToConvert(), !question.isAccepted else { return number }
-        return number + [("editable", AgentValue(.bool(false))), ("notEditable", AgentValue(.text(question.isDeclined ? "CONVERSION_DECLINED" : "CONVERSION_REQUIRED")))]
+        return number + [("editable", .bool(false)), ("notEditable", .text(question.isDeclined ? "CONVERSION_DECLINED" : "CONVERSION_REQUIRED"))]
     }
 
     // MARK: Reading
@@ -220,14 +219,14 @@ public actor AgentBook {
                 return result
             } catch is Discarded {}
         }
-        let arguments = try AgentValue(encoding: request).value
+        let arguments = try Value(encoding: request)
         let record = RequestRecord(Request.tool, key: request.idempotencyKey, arguments, client)
         // Before the revision, which the request itself changed if it was carried out.
         if let earlier = try await savedRequest(request.idempotencyKey) {
             let tool = earlier.mcp?["tool"]?.text?.text ?? ""
             let isKnown = tool == record.tool.rawValue || tool == Request.formerTool
             guard isKnown, earlier.mcp?["requestFingerprint"]?.text?.text == RequestRecord.fingerprint(tool, arguments) else {
-                throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request in this book.", ["checkpointId": AgentValue(.text(ExactString(earlier.id)))])
+                throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request in this book.", ["checkpointId": .string(earlier.id)])
             }
             return await replay(request, earlier)
         }
@@ -258,7 +257,7 @@ public actor AgentBook {
         var answer = answer
         answer.revision = revision(of: book)
         answer.shorten(for: book)
-        answer.tell("project", AgentValue(.text(ExactString(handle))))
+        answer.tell("project", .string(handle))
         if let history { answer.tell(AgentHistory(undo: history.undo, redo: history.redo)) }
         return answer
     }
@@ -335,8 +334,8 @@ public actor AgentBook {
         guard let answer = request.conversion else {
             throw AgentFailure("CONVERSION_REQUIRED", "This book is in a format of ImageFlow 1.1 (book format \(question.format)). Editing it saves it in format \(question.writes), which ImageFlow 1.1 can no longer open or sync. "
                                    + "Ask the user, then repeat the call with convert: \"in-place\" or convert: \"keep-copy\".",
-                               ["format": AgentValue(.number(Double(question.format))), "writes": AgentValue(.number(Double(question.writes))),
-                                "options": AgentValue(.list([.text("in-place"), .text("keep-copy")])), "copy": AgentValue(.text(ExactString(question.copy.path)))])
+                               ["format": .number(Double(question.format)), "writes": .number(Double(question.writes)),
+                                "options": .list([.text("in-place"), .text("keep-copy")]), "copy": .string(question.copy.path)])
         }
         do { try await session.convert(answer) } catch BookError.closed { throw AgentFailure.closed } catch {
             throw AgentFailure("AUTHORING_FAILED", "The book could not be converted, so no changes were made. " + error.localizedDescription)
@@ -360,7 +359,7 @@ public actor AgentBook {
     private func pause(for what: String, until end: ContinuousClock.Instant) async throws {
         guard ContinuousClock.now < end else {
             throw AgentFailure("EDIT_IN_PROGRESS", "ImageFlow is still busy with \(what) after \(patience.components.seconds) s. Retry when it finishes. No changes were made.",
-                               ["busy": AgentValue(.text(ExactString(what)))])
+                               ["busy": .string(what)])
         }
         try? await Task.sleep(for: min(patience / 4, .milliseconds(250)))
     }
@@ -394,8 +393,8 @@ public actor AgentBook {
             let message = "The change was made in ImageFlow but is not saved yet: \(error.localizedDescription) ImageFlow keeps trying. Send the same request with the same idempotencyKey to find out whether it is saved."
             var pending = Request.Answer.of(.error, .pending)
             (pending.checkpointId, pending.requestFingerprint) = (result.checkpointId, result.requestFingerprint)
-            pending.tell("project", AgentValue(.text(ExactString(handle))))
-            pending.tell("error", AgentValue(AgentFailure("SAVE_RECOVERY_REQUIRED", message).error))
+            pending.tell("project", .string(handle))
+            pending.tell("error", AgentFailure("SAVE_RECOVERY_REQUIRED", message).error)
             receipts[request.idempotencyKey] = Receipt(request: request, result: pending, pending: made)
             return pending
         }
@@ -418,7 +417,7 @@ public actor AgentBook {
                 let (report, book) = try await queue.plan(completed.edit) { [window] in await completed.facts($0, window) }
                 try wish.check()
                 var result = complete(ApplyBookChangesResult(report, isDryRun: true), book, nil)
-                if try await session.bookToConvert() != nil { result.tell("wouldConvert", AgentValue(.bool(true))) }
+                if try await session.bookToConvert() != nil { result.tell("wouldConvert", .bool(true)) }
                 if let current = result.revision, current != request.expectedRevision {
                     (result.revisionMoved, result.notice) = Self.moved(from: request.expectedRevision, to: current)
                 }

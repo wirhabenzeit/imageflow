@@ -32,7 +32,7 @@ final class InspectorKept {
         asked += 1
         let number = asked
         Task { [weak self] in
-            let answer = try? await editing.queue.keptContent(of: ExactString(sheet))
+            let answer = try? await editing.queue.keptContent(of: sheet)
             guard let self, number == self.asked else { return }
             self.shown = answer.map { (sheet, $0.content, $0.revision) }
             self.refresh()
@@ -84,13 +84,13 @@ final class InspectorKept {
         guard let shown, shown.content.targets.indices.contains(index) else { return }
         let target = shown.content.targets[index], sheet = ExactString(shown.sheet)
         let label = name(item) + " placed in " + target.label + (target.holds.map { "; " + title(of: $0, isPhoto: target.isPhoto) + " is set aside" } ?? "")
-        send(.placeKept(item, of: sheet, in: target, swapping: target.holds != nil), label, .applyIf(.init(target, of: sheet)))
+        send(.placeKept(KeptPlace(item), to: BoxPlace(target.box, of: sheet, page: target.page), swapping: target.holds != nil), label, .applyIf(.init(target, of: sheet)))
     }
     /// It says which photo or text it is about, and is refused if that is gone.
     private func discard(_ item: KeptContent.Item) {
         guard let shown else { return }
         let from = shown.sheet == coverID.text ? "the cover" : "this spread", label = item.photosInSet == nil ? name(item) : item.boxLabel ?? item.box.text
-        send(.discardKept(item, of: ExactString(shown.sheet)), label + (item.displaced != nil ? " discarded" : " removed from " + from), .apply)
+        send(.discardKept(KeptPlace(item), of: ExactString(shown.sheet)), label + (item.displaced != nil ? " discarded" : " removed from " + from), .apply)
     }
     private func send(_ operation: EditOperation, _ label: String, _ rule: EditRequest.StaleRule) {
         guard let shown, !isBusy else { return }

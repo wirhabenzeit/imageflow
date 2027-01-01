@@ -26,7 +26,7 @@ struct SwitchLayout: BookCommand {
     }
 
     private func switchCover(in run: inout CommandRun) throws {
-        let layout = try run.coverLayout(definition), id = Value.text(ExactString(definition))
+        let layout = try run.coverLayout(definition), id = Value.string(definition)
         if run.cover?.record["definition"] == id { return }
         run.save(cover: run.cover.map { Sheet(cover: $0.record.setting(["definition"], id)) } ?? LiveContext.emptyCover(definition))
         run.changed("Selected cover layout " + layout.label, [coverID])

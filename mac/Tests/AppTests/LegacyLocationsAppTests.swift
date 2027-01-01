@@ -2,7 +2,7 @@
 import Foundation
 @testable import ImageFlow
 import ImageFlowBook
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import XCTest
 
 /// The app gives the store what the Electron app left of a book (`DocumentLaunch+Legacy.swift`): no module below the app does. What is taken over, and how, is tested in the package.

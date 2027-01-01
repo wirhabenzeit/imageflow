@@ -7,12 +7,12 @@ import ImageFlowEditing
 public struct AgentFailure: Error, Equatable {
     public let code: String, message: String
     /// Beside the two in `error`.
-    public let details: AgentMap<AgentValue>
-    public init(_ code: String, _ message: String, _ details: AgentMap<AgentValue> = [:]) { (self.code, self.message, self.details) = (code, message, details) }
+    public let details: AgentMap<Value>
+    public init(_ code: String, _ message: String, _ details: AgentMap<Value> = [:]) { (self.code, self.message, self.details) = (code, message, details) }
 
     /// `authoringErrorResult` of desktop/authoring-errors.ts.
-    public var result: AgentValue { AgentValue(.record(Record.of([("state", .text("error")), ("error", error)]))) }
-    var error: Value { .record(Record.of(details.entries.map { ($0.key, $0.value.value) } + [("code", .text(ExactString(code))), ("message", .text(ExactString(message)))])) }
+    public var result: Value { Value.record(Record([("state", .text("error")), ("error", error)])) }
+    var error: Value { .record(Record(details.entries.map { ($0.key, $0.value) } + [("code", .string(code)), ("message", .string(message))])) }
 
     public static let closed = AgentFailure("PROJECT_CLOSED", "This book is no longer open. Call list_books for current handles.")
     static let readOnly = AgentFailure("READ_ONLY", "This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.")
@@ -20,7 +20,7 @@ public struct AgentFailure: Error, Equatable {
     /// Why the rules or the session refused an edit. A stale revision and a template that cannot be read are the caller's to look into.
     init(_ refusal: EditRefusal) {
         if let command = refusal.command {
-            let index = command.operationIndex.map { [("operationIndex", AgentValue(.number(Double($0))))] } ?? []
+            let index: [(String, Value)] = command.operationIndex.map { [("operationIndex", .number(Double($0)))] } ?? []
             self.init(command.code, command.message, AgentMap(index))
         } else if refusal.code == EditRefusal.closed { self = .closed } else {
             self.init("AUTHORING_FAILED", [refusal.message, refusal.suggestion ?? refusal.detail].compactMap { $0 }.joined(separator: " "))
@@ -42,9 +42,9 @@ public struct TemplateFault: Sendable {
             let line = first.message.prefix { !$0.isNewline }.prefix(300)
             reason = ": " + line + (line.hasSuffix(".") ? "" : ".")
         }
-        let listed = diagnostics.prefix(20).compactMap { try? AgentValue(encoding: $0).value }
+        let listed = diagnostics.prefix(20).compactMap { try? Value(encoding: $0) }
         return AgentFailure(isCompileError ? "TEMPLATE_COMPILE_ERROR" : "BOOK_CHECK_FAILED",
                             "The book's template does not load, so nothing was planned or saved" + reason + " Fix what check_book reports, then retry.",
-                            ["diagnostics": AgentValue(.list(listed))])
+                            ["diagnostics": .list(listed)])
     }
 }

@@ -5,19 +5,18 @@ import ImageIO
 import ImageFlowAgents
 @testable import ImageFlowBook
 import ImageFlowBookCore
-@testable import ImageFlowBookRules
 import ImageFlowEditing
 
 /// The questions that the generator asked the Electron app's service about books, asked here, with the same answers.
 final class BookInspectionTests: AgentToolsTestCase {
-    private static func fixture(_ name: String) throws -> JObject {
+    private static func fixture(_ name: String) throws -> Record {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
-        return try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        return try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record)
     }
     private static let contract = AgentContract()
 
     /// A copy of a sample with the manifests of the file.
-    private func open(_ all: JObject, sample: String) async throws -> Open {
+    private func open(_ all: Record, sample: String) async throws -> Open {
         let folder = work.appendingPathComponent("Book.imageflow", isDirectory: true), files = FileManager.default
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/\(sample)"), to: folder)
         // What ImageFlow writes into a template when it opens the book; a checkout that never opened the sample lacks it.
@@ -30,40 +29,40 @@ final class BookInspectionTests: AgentToolsTestCase {
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/shared/photos"), to: folder.appendingPathComponent("photos"))
         let converted = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(all.string("project")).utf8), photos: Array(XCTUnwrap(all.string("photos")).utf8)))
         for (name, bytes) in [("project.json", converted.project), ("photos.json", converted.photos)] { try Data(bytes).write(to: folder.appendingPathComponent(name)) }
-        let template = try XCTUnwrap(all.object("template"))
-        let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        let template = try XCTUnwrap(all["template"]?.record)
+        let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         let book = try await open(folder, Declared(declarations))
-        let index = try XCTUnwrap(JSONParser.parse(Data(try XCTUnwrap(all.string("photos")).utf8)).object)
-        for (id, fact) in all.object("facts")?.entries ?? [] {
-            let file = index.object(id)?.string("path").map(folder.appendingPathComponent)
-            book.window.photos[id] = AgentPicture(fact: Data(JSONText.compact(Value(fact))), file: file, thumbnail: nil, problem: nil)
+        let index = try XCTUnwrap(Value(parsing: Data(try XCTUnwrap(all.string("photos")).utf8)).record)
+        for (id, fact) in all["facts"]?.record?.fields ?? [] {
+            let file = index[id]?.record?.string("path").map(folder.appendingPathComponent)
+            book.window.photos[id] = AgentPicture(fact: Data(JSONText.compact(fact)), file: file, thumbnail: nil, problem: nil)
         }
         return book
     }
 
-    private func ask(_ book: Open, _ tool: String, _ args: JObject) async throws -> AgentValue {
-        var arguments = Record(["project": .text(ExactString(book.handle))])
-        for (key, value) in args.entries { arguments.set(ExactString(key), Value(value)) }
-        let call = try Self.contract.call(tool, .object(arguments.object)), agent = book.agent
+    private func ask(_ book: Open, _ tool: String, _ args: Record) async throws -> Value {
+        var arguments = Record(["project": .string(book.handle)])
+        for (key, value) in args.fields { arguments.set(ExactString(key), value) }
+        let call = try Self.contract.call(tool, .record(arguments)), agent = book.agent
         return try await soon(tool) {
             do {
                 switch call {
-                case .inspectBook(let asked): return try AgentValue(encoding: try await agent.inspect(asked, by: Self.caller))
-                case .getAuthoringContext(let asked): return try AgentValue(encoding: try await agent.context(asked, by: Self.caller))
-                default: return AgentValue(.null)
+                case .inspectBook(let asked): return try Value(encoding: try await agent.inspect(asked, by: Self.caller))
+                case .getAuthoringContext(let asked): return try Value(encoding: try await agent.context(asked, by: Self.caller))
+                default: return Value.null
                 }
-            } catch { return (error as? AgentFailure)?.result ?? AgentValue(.text(ExactString("\(error)"))) }
+            } catch { return (error as? AgentFailure)?.result ?? Value.string("\(error)") }
         }
     }
 
     private func repeatCalls(_ name: String, sample: String) async throws {
-        let all = try Self.fixture("inspect-" + name), book = try await open(all, sample: sample), steps = all.array("steps")?.items.compactMap(\.object) ?? []
+        let all = try Self.fixture("inspect-" + name), book = try await open(all, sample: sample), steps = all["steps"]?.list?.compactMap(\.record) ?? []
         XCTAssertGreaterThan(steps.count, 30)
-        let fault = TemplateFault(isCompileError: true, try XCTUnwrap(all.array("fault")).items.map { try AgentValue(Value($0)).decoded() })
+        let fault = TemplateFault(isCompileError: true, try XCTUnwrap(all["fault"]?.list).map { try $0.decoded() })
         let index = book.folder.appendingPathComponent("template/index.tsx"), code = try Data(contentsOf: index), broken = Data(try XCTUnwrap(all.string("broken")).utf8), root = await book.book.folder.path
         var isBroken = false
-        let format = try XCTUnwrap(JSONParser.parse(Data(try XCTUnwrap(all.string("project")).utf8)).object).string("format")
-        let template = Value.record(try Self.inFormat(XCTUnwrap(all.object("template")), format))
+        let format = try XCTUnwrap(Value(parsing: Data(try XCTUnwrap(all.string("project")).utf8)).record).string("format")
+        let template = Value.record(try Self.inFormat(XCTUnwrap(all["template"]?.record), format))
         for step in steps {
             let what = name + ": " + (step.string("name") ?? "")
             if isBroken != (step["broken"] != nil) {
@@ -73,8 +72,8 @@ final class BookInspectionTests: AgentToolsTestCase {
                 await book.session.checkOutside()
             }
             let revision = await book.revision
-            let answer = try await ask(book, try XCTUnwrap(step.string("tool")), try XCTUnwrap(step.object("args")))
-            var given = try XCTUnwrap(answer.value.record, what)
+            let answer = try await ask(book, try XCTUnwrap(step.string("tool")), try XCTUnwrap(step["args"]?.record))
+            var given = try XCTUnwrap(answer.record, what)
             // What the book's own format is, which that app does not say.
             if given["bookFormat"] != nil { given = given.removing(["bookFormat"]) }
             if given["project"] != nil { given.set("project", .text(given["project"]?.text?.text == book.handle ? "HANDLE" : "?")) }
@@ -82,7 +81,7 @@ final class BookInspectionTests: AgentToolsTestCase {
             if given["root"] != nil { given.set("root", .text(given["root"]?.text?.text == root ? "ROOT" : "?")) }
             if let own = given["template"], Self.difference(own, template) == nil { given.set("template", .text("TEMPLATE")) }
             try shorten(&given, what)
-            if let difference = Self.difference(.record(given), Value(try XCTUnwrap(step["result"]))) { XCTFail(what + ": " + difference) }
+            if let difference = Self.difference(.record(given), try XCTUnwrap(step["result"])) { XCTFail(what + ": " + difference) }
         }
     }
     /// Names what ImageFlow ships as the file does, after comparing it with docs/.
@@ -117,7 +116,7 @@ final class BookInspectionTests: AgentToolsTestCase {
                 XCTAssertEqual("// " + (example.record?["description"]?.text?.text ?? ""), source.components(separatedBy: "\n")[0], what)
                 guard let own = example.record?["source"]?.text else { return .text(name) }
                 XCTAssertEqual(own.text, source, what)
-                return .text(ExactString(name.text + " in full"))
+                return .string(name.text + " in full")
             }))
         }
         if let capabilities = given["capabilities"]?.record {
@@ -134,25 +133,25 @@ final class BookInspectionTests: AgentToolsTestCase {
         }
     }
     /// `inFormat` of the generator.
-    private static func inFormat(_ template: JObject, _ id: String?) throws -> Record {
-        let copy = template.clone()
-        if let id, id != template.string("formatId"), let format = template.object("printFormats")?.object(id)?.clone() {
-            format["structure"] = template.object("structures")?[id]
+    private static func inFormat(_ template: Record, _ id: String?) throws -> Record {
+        var copy = template
+        if let id, id != template.string("formatId"), var format = template["printFormats"]?.record?[id]?.record {
+            format["structure"] = template["structures"]?.record?[id]
             copy["formatId"] = .string(id)
-            copy["format"] = .object(format)
+            copy["format"] = .record(format)
         }
-        return Record(copy)
+        return copy
     }
     /// Where two values first differ; which key comes first is no part of the contract.
     private static func difference(_ given: Value, _ expected: Value, at path: String = "") -> String? {
         func shown(_ value: Value?) -> String { value.map { String(String(decoding: JSONText.compact($0), as: UTF8.self).prefix(300)) } ?? "nothing" }
         switch (given, expected) {
         case (.record(let a), .record(let b)):
-            for entry in b.entries {
+            for entry in b.fields {
                 guard let own = a[entry.key] else { return "\(path).\(entry.key): nothing instead of \(shown(entry.value))" }
                 if let found = difference(own, entry.value, at: "\(path).\(entry.key)") { return found }
             }
-            return a.entries.first { b[$0.key] == nil }.map { "\(path).\($0.key): \(shown($0.value)) instead of nothing" }
+            return a.fields.first { b[$0.key] == nil }.map { "\(path).\($0.key): \(shown($0.value)) instead of nothing" }
         case (.list(let a), .list(let b)):
             if a.count != b.count { return "\(path): \(a.count) items instead of \(b.count): \(shown(given)) instead of \(shown(expected))" }
             return a.indices.lazy.compactMap { difference(a[$0], b[$0], at: "\(path)[\($0)]") }.first
@@ -171,7 +170,7 @@ final class BookInspectionTests: AgentToolsTestCase {
         change(&asked)
         return try await book.agent.inspect(asked, by: AgentCaller(name: "Test", session: session))
     }
-    private func title(_ result: InspectBookResult) -> String? { result.more["title"]?.value.text?.text }
+    private func title(_ result: InspectBookResult) -> String? { result.more["title"]?.text?.text }
 
     func testAnEditShowsWithItsRevision() async throws {
         let book = try await starter(), before = try await inspect(book, .summary)
@@ -181,7 +180,7 @@ final class BookInspectionTests: AgentToolsTestCase {
         XCTAssertNotEqual(after.revision, before.revision)
         // As a base for the next edit.
         let next = ApplyBookChangesArguments(project: book.handle, expectedRevision: try XCTUnwrap(after.revision), idempotencyKey: "next", label: "Next",
-                                             operations: [AgentValue(.record(Record(["op": .text("set_title"), "title": .text("Third")])))], dryRun: false)
+                                             operations: [Value.record(Record(["op": .text("set_title"), "title": .text("Third")]))], dryRun: false)
         let answer = try await book.apply(next)
         XCTAssertEqual(answer.answer?.state, .ready)
     }
@@ -208,7 +207,7 @@ final class BookInspectionTests: AgentToolsTestCase {
 
     // MARK: What else a reply says
 
-    private static func number(_ map: AgentMap<AgentValue>, _ key: String) -> Double { if case .number(let number)? = map[key]?.value { return number }; return -1 }
+    private static func number(_ map: AgentMap<Value>, _ key: String) -> Double { if case .number(let number)? = map[key] { return number }; return -1 }
 
     // MARK: Files
 

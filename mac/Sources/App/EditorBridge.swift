@@ -9,46 +9,14 @@ import ImageFlowUI
 import Observation
 import UniformTypeIdentifiers
 
-/// What `EditorBridge` asks of its owning book window without knowing `BookWindowController` or its sibling controllers.
-@MainActor
-protocol EditorHost: AnyObject {
-    /// Its window among those that show the book.
-    var observation: ObservationToken! { get }
-    var sidebarHasFocus: Bool { get }
-    func thumbnailPath(forPhoto id: String) -> String?
-
-    func editorCoordinatorDidChange()
-    func editorSelectionDidMove(to index: Int, changed: Bool)
-    func editorSideDidChange()
-    func editorDidBecomeLive()
-    func editorWorkStateDidChange()
-    func editorEditBarDidChange(_ state: EditBarState)
-    func editorPageEditingEnded()
-    func editorSyncSidebar()
-    func editorRevealSelection(animated: Bool)
-    func reportStatus(_ message: String)
-    func showNotice(_ text: String, isError: Bool)
-
-    func decoratePageMenu(_ ask: AppAsksShowMenu) -> AppAsksShowMenu
-    func handleCheckMenuChoice(_ choice: String?) -> Bool
-    func takeCanvasInfo(_ ask: AppAsksCanvasInfo)
-    func startPresentation(from spread: String) -> Bool
-    func perform(_ command: SpreadCommand, on sheet: String)
-    func switchLayout(of spread: String, page: String?, to layout: String)
-    func stepSheet(_ key: String) -> Bool
-    func beginCarriedDrag()
-    func performSourceAction(_ ask: AppAsksSourceAction) -> String?
-    func importFile(_ path: String, for ask: AppAsksChooseFiles)
-}
-
 /// The embedded editor of a book window: its page and the channel to it, and the one sheet that is live in it.
 ///
 /// Selecting another sheet finishes the live one (the canvas keeps a capture of it), then opens the next. `DocumentCoordinator` owns the transition
 /// rules; every command to the page waits for the previous reply, so selection changes coalesce: only the latest request opens. What the page tells
-/// of or asks for is answered here, and what the window has to do with it is asked of `EditorHost`.
+/// of or asks for is answered here, and what the window has to do with it is asked of `BookWindowController`.
 @MainActor @Observable
 final class EditorBridge {
-    private unowned let host: any EditorHost
+    private unowned let host: BookWindowController
     /// What the window shows of the book: its sheets, of which one is live here.
     private let workspace: BookWorkspace
     /// Draws the sheets that are not live, and takes the picture of one that leaves the editor.
@@ -126,7 +94,7 @@ final class EditorBridge {
     /// (AppKit latches a gesture to the view under the cursor where the gesture began; see `show(menu:)`).
     private var pinchInEditor = false
 
-    init(host: any EditorHost, workspace: BookWorkspace, previews: PreviewPipeline, drafts: PageDrafts, engine: EditorEngine, editing: BookEditing, bookWindow: BookDocumentWindow,
+    init(host: BookWindowController, workspace: BookWorkspace, previews: PreviewPipeline, drafts: PageDrafts, engine: EditorEngine, editing: BookEditing, bookWindow: BookDocumentWindow,
          canvas: CanvasScrollView, editBar: EditBarView, statusBar: StatusBarView,
          canvasColumn: NSView, assetStripEdge: NSView) {
         self.host = host

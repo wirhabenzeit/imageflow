@@ -14,24 +14,24 @@ struct ArgumentIssue {
 
     func under(_ step: Step) -> ArgumentIssue { var copy = self; copy.path.insert(step, at: 0); return copy }
 
-    static func expected(_ type: String, _ value: JSON?, _ message: String?, effect: Effect = .ends) -> ArgumentIssue {
+    static func expected(_ type: String, _ value: Value?, _ message: String?, effect: Effect = .ends) -> ArgumentIssue {
         ArgumentIssue(message: message ?? "Invalid input: expected " + type + ", received " + name(ofTypeOf: value), effect: effect)
     }
-    private static func name(ofTypeOf value: JSON?) -> String {
+    private static func name(ofTypeOf value: Value?) -> String {
         switch value {
         case nil: return "undefined"
         case .null?: return "null"
         case .bool?: return "boolean"
         case .number(let number)?: return number.isFinite ? "number" : number < 0 ? "-Infinity" : "Infinity"
-        case .string?: return "string"
-        case .array?: return "array"
-        case .object?: return "object"
+        case .text?: return "string"
+        case .list?: return "array"
+        case .record?: return "object"
         }
     }
     /// `1`, `"left"`, `true`, as messages list the values there are.
     static func shown(_ value: Value) -> String {
         if let text = value.text { return "\"" + text.text + "\"" }
-        return String(decoding: JSONText.compact(value), as: UTF8.self)
+        return value.jsonText
     }
     static func size(_ word: String, _ origin: String, _ relation: String, _ limit: Double, _ unit: String? = nil) -> String {
         "Too " + word + ": expected " + origin + (unit == nil ? " to be " : " to have ") + relation + JSONText.number(limit) + (unit.map { " " + $0 } ?? "")

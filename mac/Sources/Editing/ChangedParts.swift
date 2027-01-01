@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 /// The parts of a book in which two states of it differ, to tell whether two changes of the same book are beside one another.
 struct ChangedParts {

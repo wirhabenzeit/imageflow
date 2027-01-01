@@ -15,7 +15,7 @@ final class SnapshotTests: XCTestCase {
             let made = try? CanonicalJSON.bytes(value)
             return made == pair[1].string.map { Array($0.utf8) } ? nil : "\(made.map { String(decoding: $0, as: UTF8.self) } ?? "refused") for \(shown(item))"
         }
-        XCTAssertThrowsError(try CanonicalJSON.bytes(.list([.number(.nan)])))
+        XCTAssertThrowsError(try CanonicalJSON.bytes(Value.list([.number(.nan)])))
     }
     func testDigests() throws {
         let golden = try sync("digests")
@@ -37,8 +37,8 @@ final class SnapshotTests: XCTestCase {
         let blob: StateBlob
         do { blob = try read() } catch let error as SyncFormatError { return .string("\(error)") }
         let result = JObject([("digest", .string((try? blob.encoded().digest) ?? "throws"))])
-        guard let project = try? LegacySchema.parseProject(.object(blob.project)) else { return .object(result) }
-        if let photos = try? LegacySchema.parsePhotos(.object(blob.photos)) {
+        guard let project = try? LegacySchema.parseProject(blob.project) else { return .object(result) }
+        if let photos = try? LegacySchema.parsePhotos(blob.photos) {
             let revision = try? StateRevision.of(project: project, photos: photos, content: blob.content)
             result["revision"] = .string(revision ?? "throws")
             if let revision { XCTAssertEqual(try blob.revision(named: revision), revision) }
@@ -91,7 +91,7 @@ final class SnapshotTests: XCTestCase {
         }
         XCTAssertThrowsError(try state(#"{"a":"texts/a.md"}"#, digest: "ABC").snapshot(following: []))
         XCTAssertThrowsError(try state(#"{"a":"texts/a.md"}"#, extra: #","later":1e400"#)) { XCTAssertEqual($0 as? CanonicalJSON.NotFinite, .init()) }
-        XCTAssertThrowsError(try state(#"{"a":"texts/a.md"}"#).snapshot(following: [], assetsMeta: JObject()))
+        XCTAssertThrowsError(try state(#"{"a":"texts/a.md"}"#).snapshot(following: [], assetsMeta: Record()))
         XCTAssertThrowsError(try CommitHeader(commitID: "x", bookID: "x", parents: [], bookStateRevision: digest, createdAt: "", title: "T", stateDigest: digest))
     }
     /// The snapshot before 1.0.0-beta.33 names a merge by another form of its revision; what is recorded is the current one.

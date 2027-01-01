@@ -159,7 +159,7 @@ extension SyncRemote {
             if tips.contains(commit.stateDigest), left.contains(where: { $0.blob.folder == .bundles }) {
                 if let hash = try await templateHash(of: snapshot.content, in: bookID) { activeTemplates.insert(hash) }
             }
-            known.formUnion(snapshot.content.entries.compactMap(\.value.string))
+            known.formUnion(snapshot.content.fields.compactMap(\.value.string))
         }
         if !activeTemplates.isEmpty {
             left.removeAll { $0.blob.folder == .bundles && activeTemplates.contains(String($0.blob.name.prefix(64))) }
@@ -182,10 +182,10 @@ extension SyncRemote {
         return left.map(\.entry)
     }
     /// The `TemplateFiles.templateHash` of a snapshot's `template/` files, computed from their content blobs. Throws `.incomplete` if any template file cannot be read.
-    private func templateHash(of content: JObject, in bookID: String) async throws -> String? {
+    private func templateHash(of content: Record, in bookID: String) async throws -> String? {
         let prefix = "template/"
         var files: [(path: String, digest: String)] = []
-        for (path, value) in content.entries where path.hasPrefix(prefix) {
+        for (path, value) in content.fields where path.hasPrefix(prefix) {
             guard let digest = value.string else { continue }
             files.append((String(path.dropFirst(prefix.count)), digest))
         }

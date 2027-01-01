@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { nativeAppAssets, selectHandover, selectNativeUpdate } from '../src/update-feed';
-import type { PublishedRelease } from '../src/update-feed';
+import { nativeAppAssets, selectHandover, selectNativeUpdate } from '../scripts/update-feed';
+import type { PublishedRelease } from '../scripts/update-feed';
 
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { firstNativeRelease, pinnedReleases } = await load('scripts/handover-pin.mjs');

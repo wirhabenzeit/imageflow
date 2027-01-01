@@ -17,7 +17,7 @@ struct PackageTypes: Sendable {
         var untyped: [String] = []
     }
 
-    static func description(_ package: String) -> JObject { (FileManager.default.contents(atPath: package + "/package.json").flatMap { try? JSONParser.parse($0) })?.object ?? JObject() }
+    static func description(_ package: String) -> Record { (FileManager.default.contents(atPath: package + "/package.json").flatMap { try? Value(parsing: $0) })?.record ?? Record() }
 
     /// The package a file is of, by its path in `modules`, which ends in a slash. A nested `node_modules` belongs to the innermost package. Nil for a file elsewhere.
     static func owner(ofFile path: String, in modules: String) -> String? {
@@ -53,7 +53,7 @@ struct PackageTypes: Sendable {
             }
             let new = Set(packages.flatMap { package in
                 let info = Self.description(modules + package)
-                return ["dependencies", "peerDependencies"].flatMap { info.object($0)?.keys ?? [] }.filter { $0.hasPrefix("@types/") && FileManager.default.fileExists(atPath: modules + $0) }
+                return ["dependencies", "peerDependencies"].flatMap { info[$0]?.record?.keys.map(\.text) ?? [] }.filter { $0.hasPrefix("@types/") && FileManager.default.fileExists(atPath: modules + $0) }
             }).subtracting(ambient)
             if new.isEmpty { break }
             ambient.formUnion(new)
@@ -70,7 +70,7 @@ struct PackageTypes: Sendable {
         // Code editors do not read `exports` behind the `paths` of a tsconfig.json: each thing a package exports has a line there.
         found.editorPaths = Dictionary(found.types) { $1 }
         let more = packages.filter { !$0.components(separatedBy: "/").contains("node_modules") }.flatMap { package -> [String] in
-            let info = Self.description(modules + package), name = info.string("name") ?? package, exports = info.object("exports")?.keys ?? []
+            let info = Self.description(modules + package), name = info.string("name") ?? package, exports = info["exports"]?.record?.keys.map(\.text) ?? []
             guard exports.contains(where: { $0.hasPrefix(".") }) else { return [name] }
             return exports.filter { $0.hasPrefix(".") && !$0.contains("*") && !$0.hasSuffix(".json") && !$0.hasSuffix(".css") }.map { name + $0.dropFirst() }
         }.filter { found.editorPaths[$0] == nil }
@@ -115,9 +115,9 @@ struct PackageTypes: Sendable {
     /// The lines it prints. It may find faults, such as an import that leads nowhere; what it was asked for it says all the same.
     private func run(_ roots: [String], _ arguments: [String], _ base: String) throws -> [String] {
         let configuration = base + "/.imageflow-types-" + UUID().uuidString + ".json"
-        let options = JObject([("target", .string("es2022")), ("module", .string("esnext")), ("moduleResolution", .string("bundler")), ("types", .list()), ("noEmit", .bool(true)),
+        let options = Record([("target", .string("es2022")), ("module", .string("esnext")), ("moduleResolution", .string("bundler")), ("types", .list([])), ("noEmit", .bool(true)),
                                ("noLib", .bool(true)), ("skipLibCheck", .bool(true)), ("preserveSymlinks", .bool(true))])
-        try write(String(decoding: JSONText.file(JObject([("compilerOptions", .object(options)), ("files", .list(roots.map { .string($0) }))])), as: UTF8.self), to: configuration)
+        try write(String(decoding: JSONText.file(Record([("compilerOptions", .record(options)), ("files", .list(roots.map { .string($0) }))])), as: UTF8.self), to: configuration)
         defer { unlink(configuration) }
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw TemplatePackagesFailure.unavailable("The app lacks TypeScript, which reads the packages' type declarations.") }
         let ending: ExternalProgram.Ending
@@ -133,9 +133,9 @@ struct PackageTypes: Sendable {
 enum EditorConfiguration {
     /// Nil for a template without one, or with one that is not plain JSON.
     static func updated(_ template: URL, _ entries: [String: String], hasGlobals: Bool) -> Data? {
-        func read(_ path: String) -> JObject? { FileManager.default.contents(atPath: path).flatMap { try? JSONParser.parse($0) }?.object }
+        func read(_ path: String) -> Record? { FileManager.default.contents(atPath: path).flatMap { try? Value(parsing: $0) }?.record }
         let root = template.path
-        guard let configuration = read(root + "/tsconfig.json") else { return nil }
+        guard var configuration = read(root + "/tsconfig.json") else { return nil }
         // What it extends has `paths` and `files` of its own, which those written here would replace: they are carried over.
         var inherited: [(String, [String])] = [], files: [String] = []
         if let extended = configuration.string("extends"), extended.hasPrefix(".") {
@@ -145,23 +145,24 @@ enum EditorConfiguration {
                 return new.hasPrefix("./") || new.hasPrefix("../") ? new : "./" + new
             }
             if let base = read(path) {
-                inherited = base.object("compilerOptions")?.object("paths")?.entries.map { ($0.key, $0.value.array?.strings.map(rebase) ?? []) } ?? []
-                files = base.array("files")?.strings.map(rebase) ?? []
+                inherited = base["compilerOptions"]?.record?["paths"]?.record?.fields.map { ($0.key, $0.value.strings.map(rebase)) } ?? []
+                files = base["files"]?.strings.map(rebase) ?? []
             }
         }
-        if configuration.object("compilerOptions") == nil { configuration["compilerOptions"] = .record() }
-        let options = configuration.object("compilerOptions")!, isOwn = { (target: String) in target.hasPrefix("./vendor/types/") }
+        var options = configuration["compilerOptions"]?.record ?? Record()
+        let isOwn = { (target: String) in target.hasPrefix("./vendor/types/") }
         // Entries the user wrote stay; those of an earlier rebuild are replaced.
-        let previous = (options.object("paths")?.entries.map { ($0.key, $0.value.array?.strings ?? []) } ?? []).filter { !$0.1.allSatisfy(isOwn) }
+        let previous = (options["paths"]?.record?.fields.map { ($0.key, $0.value.strings) } ?? []).filter { !$0.1.allSatisfy(isOwn) }
         let any = { (list: [(String, [String])]) in list.last { $0.0 == "*" }?.1 ?? [] }
-        let paths = JObject()
+        var paths = Record()
         func set(_ key: String, _ targets: [String]) { paths[key] = .list(targets.map { .string($0) }) }
         for (key, targets) in inherited + previous { set(key, targets) }
         for (key, entry) in entries.sorted(by: { $0.key.compare($1.key, locale: Locale(identifier: "en")) == .orderedAscending }) { set(key, ["./vendor/" + entry]) }
         set("*", unique(any(inherited) + any(previous).filter { !isOwn($0) } + ["./vendor/types/packages/*", "./vendor/types/packages/@types/*"]))
-        options["paths"] = .object(paths)
-        configuration["exclude"] = .list(unique((configuration.array("exclude")?.strings ?? []) + ["node_modules", "vendor"]).map { .string($0) })
-        let globals = "vendor/types/globals.d.ts", kept = unique(files + (configuration.array("files")?.strings ?? [])).filter { $0 != globals && $0 != "./" + globals }
+        options["paths"] = .record(paths)
+        configuration["compilerOptions"] = .record(options)
+        configuration["exclude"] = .list(unique((configuration["exclude"]?.strings ?? []) + ["node_modules", "vendor"]).map { .string($0) })
+        let globals = "vendor/types/globals.d.ts", kept = unique(files + (configuration["files"]?.strings ?? [])).filter { $0 != globals && $0 != "./" + globals }
         if hasGlobals || !kept.isEmpty || configuration.has("files") { configuration["files"] = .list((kept + (hasGlobals ? ["./" + globals] : [])).map { .string($0) }) }
         return Data(JSONText.file(configuration))
     }

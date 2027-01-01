@@ -1,10 +1,8 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowBookCore
 import ImageFlowBook
-import ImageFlowBookTemplate
+import ImageFlowBookPages
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
 import ImageFlowTemplateCompiler

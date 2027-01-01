@@ -10,8 +10,8 @@ final class SyncVersionTests: XCTestCase {
         let golden = try sync("canonical-rfc8785")
         func number(_ bits: String) throws -> Double { Double(bitPattern: try XCTUnwrap(UInt64(bits, radix: 16))) }
         XCTAssertEqual(golden.items("numbers").count, 24)
-        for sample in golden.items("numbers").compactMap(\.array?.strings) { XCTAssertEqual(String(decoding: try CanonicalJSON.bytes(.number(number(sample[0]))), as: UTF8.self), sample[1], sample[0]) }
-        for bits in golden.items("refused").compactMap(\.string) { XCTAssertThrowsError(try CanonicalJSON.bytes(.number(number(bits))), bits) }
+        for sample in golden.items("numbers").compactMap(\.array?.strings) { XCTAssertEqual(String(decoding: try CanonicalJSON.bytes(Value.number(number(sample[0]))), as: UTF8.self), sample[1], sample[0]) }
+        for bits in golden.items("refused").compactMap(\.string) { XCTAssertThrowsError(try CanonicalJSON.bytes(Value.number(number(bits))), bits) }
         let object = try XCTUnwrap(golden.content.object("object")), sorting = try XCTUnwrap(golden.content.object("sorting"))
         XCTAssertEqual(try CanonicalJSON.bytes(JSONParser.parse(Array((object.string("text") ?? "").utf8))).map { String(format: "%02x", $0) }.joined(), object.string("bytes"))
         // Not parsed again: a record of this app has keys that are numbers first, as JavaScript does.
@@ -67,7 +67,7 @@ final class SyncVersionTests: XCTestCase {
         return try golden.items("states").compactMap(\.object).map { item in
             let old = (JSONText.file(try XCTUnwrap(item.object("project"))), JSONText.file(try XCTUnwrap(item.object("photos")))), new = try XCTUnwrap(item.object("converted"))
             let made = try XCTUnwrap(LegacyConversion.files(project: old.0, photos: old.1)), converted = try BookSchema.load(project: made.project, photos: made.photos)
-            XCTAssertTrue(same(converted.project, new.object("project")) && same(converted.photos, new.object("photos")), "the conversion of \(item.string("id") ?? "")")
+            XCTAssertTrue(same(converted.project, new.object("project").map(Record.init)) && same(converted.photos, new.object("photos").map(Record.init)), "the conversion of \(item.string("id") ?? "")")
             return Book(id: item.string("id") ?? "", legacy: try SyncState(LegacySchema.load(project: old.0, photos: old.1), files: readings(content, false), template: readings(content, true)),
                         converted: try SyncState(converted, files: readings(content, false), template: readings(content, true)), rev2: item.string("rev2") ?? "", rev3: item.string("rev3") ?? "")
         }
@@ -115,10 +115,10 @@ final class SyncVersionTests: XCTestCase {
         XCTAssertTrue(SyncState.givesBack(bytes, digest, book.rev3))
         XCTAssertFalse(SyncState.givesBack(bytes, digest, book.rev2))
         func changed(_ change: (JObject, JObject) -> Void) throws -> Bool {
-            let (project, photos) = (blob.project.clone(), blob.photos.clone())
+            let (project, photos) = (blob.project.object, blob.photos.object)
             change(project, photos)
-            let other = StateBlob(project: project, photos: photos, content: blob.content), (bytes, digest) = try other.encoded()
-            return SyncState.givesBack(bytes, digest, try StateRevision.of(project: project, photos: photos, content: blob.content))
+            let other = StateBlob(project: Record(project), photos: Record(photos), content: blob.content), (bytes, digest) = try other.encoded()
+            return SyncState.givesBack(bytes, digest, try StateRevision.of(project: other.project, photos: other.photos, content: blob.content))
         }
         XCTAssertTrue(try changed { project, _ in project["title"] = .string("Autumn") })
         XCTAssertFalse(try changed { project, _ in project["title"] = .string(" Autumn") }, "it is read without the space")
@@ -141,8 +141,8 @@ final class SyncVersionTests: XCTestCase {
                     let merged = try mergeBooks(base: base, local: local.portable, remote: remote.portable)
                     XCTAssertEqual(merged.conflicts.count, 0, "\(merged.conflicts.map(\.id))")
                     XCTAssertEqual(merged.project.string("title"), "Autumn")
-                    XCTAssertEqual(merged.photos.object("p1")?.string("caption"), "Harbour at night")
-                    XCTAssertEqual(merged.photos.object("p1")?.object("linked")?.string("name"), "DSC_0042.jpg")
+                    XCTAssertEqual(merged.photos["p1"]?.record?.string("caption"), "Harbour at night")
+                    XCTAssertEqual(merged.photos["p1"]?.record?["linked"]?.record?.string("name"), "DSC_0042.jpg")
                     made.insert(try SyncState(BookVersion(merged: merged, content: base.content)).snapshot(following: []).digest)
                 }
             }

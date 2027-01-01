@@ -46,7 +46,7 @@ extension LiveBook {
     public func layoutTileKey(for id: ExactString, sources: LayoutTileSources) -> String? {
         guard let sheet = listedSheet(id) else { return nil }
         let template = context.template
-        func string(_ text: String?) -> Value { text.map { .text(ExactString($0)) } ?? .null }
+        func string(_ text: String?) -> Value { text.map { .string($0) } ?? .null }
 
         // The sheet may show any of its content in another layout, but the others only what they show now.
         let stored = [sheet.record] + PageSide.allCases.compactMap(sheet.state)
@@ -95,7 +95,7 @@ extension LiveBook {
     /// YAML that this app does not read stands for itself: the key then differs from TypeScript's, but still follows every change.
     private static func frontMatter(of text: String) -> Value {
         let markdown = Markdown(text)
-        if markdown.meta.isOpaque { return .text(ExactString(String(decoding: markdown.header ?? [], as: UTF8.self))) }
+        if markdown.meta.isOpaque { return .string(String(decoding: markdown.header ?? [], as: UTF8.self)) }
         return markdown.meta.record.map { .record(Record($0)) } ?? .null
     }
 }

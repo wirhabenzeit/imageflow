@@ -5,7 +5,7 @@ import Darwin
 import ImageFlowAgentLink
 import ImageFlowAgents
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowEditing
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -172,7 +172,7 @@ final class AgentsAppTests: AppTestCase {
         XCTAssertEqual(again["checkpointId"] as? String, done["checkpointId"] as? String)
 
         // The user goes on, with an edit that has a name for Undo.
-        let isTaken = await book.editing.edit([EditOperation(Record(["op": .text("set_title"), "title": .text("Edited by the user")]))], label: "Title", basedOn: nil, ifStale: .apply)
+        let isTaken = await book.editing.edit([EditOperation.setTitle("Edited by the user")], label: "Title", basedOn: nil, ifStale: .apply)
         XCTAssertTrue(isTaken)
         let listed = try await now()
         XCTAssertEqual([listed["title"] as? String, (listed["history"] as? [String: Any])?["undo"] as? String], ["Edited by the user", "Title"])
@@ -792,7 +792,7 @@ private extension AgentsAppTests {
 
     // MARK: Calling
 
-    func value(_ arguments: [String: Any]) throws -> Value { Value(try JSONParser.parse(JSONSerialization.data(withJSONObject: arguments))) }
+    func value(_ arguments: [String: Any]) throws -> Value { try Value(parsing: JSONSerialization.data(withJSONObject: arguments)) }
     /// Also what was refused, as an MCP client gets it.
     func call(_ tool: String, _ arguments: [String: Any] = [:]) async throws -> Answer {
         let link = try XCTUnwrap(link), asked = try value(arguments)

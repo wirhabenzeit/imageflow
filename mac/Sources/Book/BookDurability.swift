@@ -38,6 +38,8 @@ public struct BookSaving: Sendable {
     public init(pause: TimeInterval = 0.3, longest: TimeInterval = 2, retries: [TimeInterval] = [2, 5, 15, 60]) {
         (self.pause, self.longest, self.retries) = (pause, longest, retries)
     }
+    /// How long to wait after so many failures in a row; nil where nothing is tried again.
+    func wait(afterFailures failures: Int) -> TimeInterval? { retries.isEmpty ? nil : retries[min(max(failures, 1), retries.count) - 1] }
 
     /// Nothing is saved until the caller asks.
     public static let onRequest: BookSaving = {

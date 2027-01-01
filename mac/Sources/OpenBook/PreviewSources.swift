@@ -3,7 +3,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 
 public extension HiddenPageResponse {
-    init(_ answer: BookPageServer.Answer) {
+    init(_ answer: PageAnswer) {
         switch answer.body {
         case .data(let data): self.init(status: answer.status, headers: answer.headers, body: data)
         case .file(let file): self.init(status: answer.status, headers: answer.headers, file: file.path)

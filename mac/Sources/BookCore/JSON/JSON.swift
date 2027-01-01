@@ -4,9 +4,9 @@
 /// - an object lists integer-like keys ("0", "7", "2024") first, ascending, then the others as they were added;
 /// - keys and strings compare by their bytes.
 ///
-/// It is the working form of a parse, a layout switch and a merge, and never leaves the function that made it. What an
-/// open book holds is `Value`, which cannot change.
-public enum JSON {
+/// It is the working form of a parse, a layout switch and a merge, never leaves the function that made it, and is unknown
+/// outside this module. What everybody else has is `Value`, which cannot change and may go to any thread.
+enum JSON {
     case null
     case bool(Bool)
     case number(Double)
@@ -14,18 +14,18 @@ public enum JSON {
     case array(JArray)
     case object(JObject)
 
-    public static func record(_ pairs: [(String, JSON)] = []) -> JSON { .object(JObject(pairs)) }
-    public static func list(_ items: [JSON] = []) -> JSON { .array(JArray(items)) }
+    static func record(_ pairs: [(String, JSON)] = []) -> JSON { .object(JObject(pairs)) }
+    static func list(_ items: [JSON] = []) -> JSON { .array(JArray(items)) }
 
-    public var object: JObject? { if case .object(let o) = self { return o }; return nil }
-    public var array: JArray? { if case .array(let a) = self { return a }; return nil }
-    public var string: String? { if case .string(let s) = self { return s }; return nil }
-    public var number: Double? { if case .number(let n) = self { return n }; return nil }
-    public var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
-    public var isNull: Bool { if case .null = self { return true }; return false }
+    var object: JObject? { if case .object(let o) = self { return o }; return nil }
+    var array: JArray? { if case .array(let a) = self { return a }; return nil }
+    var string: String? { if case .string(let s) = self { return s }; return nil }
+    var number: Double? { if case .number(let n) = self { return n }; return nil }
+    var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
+    var isNull: Bool { if case .null = self { return true }; return false }
 
     /// `structuredClone`.
-    public func clone() -> JSON {
+    func clone() -> JSON {
         switch self {
         case .object(let o): return .object(o.clone())
         case .array(let a): return .array(JArray(a.items.map { $0.clone() }))
@@ -33,7 +33,7 @@ public enum JSON {
         }
     }
 
-    /// Equal content, whatever the order of the keys: what comparing canonical JSON (src/canonical-json.ts) comes to.
+    /// Equal content, whatever the order of the keys: what comparing canonical JSON comes to.
     /// `nil` stands for `undefined`.
     static func equal(_ a: JSON?, _ b: JSON?) -> Bool {
         switch (a, b) {
@@ -50,28 +50,28 @@ public enum JSON {
     }
 }
 
-public final class JArray {
-    public var items: [JSON]
-    public init(_ items: [JSON] = []) { self.items = items }
-    public var strings: [String] { items.compactMap(\.string) }
+final class JArray {
+    var items: [JSON]
+    init(_ items: [JSON] = []) { self.items = items }
+    var strings: [String] { items.compactMap(\.string) }
 }
 
-public final class JObject {
+final class JObject {
     /// In JavaScript's order; the first `integerKeys` of them are integer-like.
-    public private(set) var keys: [String] = []
+    private(set) var keys: [String] = []
     private var values: [ExactString: JSON] = [:]
     private var integerKeys = 0
 
-    public init(_ pairs: [(String, JSON)] = []) { for (key, value) in pairs { self[key] = value } }
+    init(_ pairs: [(String, JSON)] = []) { for (key, value) in pairs { self[key] = value } }
 
-    public var count: Int { keys.count }
-    public var isEmpty: Bool { keys.isEmpty }
-    public func has(_ key: String) -> Bool { values[ExactString(key)] != nil }
-    public var entries: [(key: String, value: JSON)] { keys.compactMap { key in values[ExactString(key)].map { (key, $0) } } }
-    public var allValues: [JSON] { keys.compactMap { values[ExactString($0)] } }
+    var count: Int { keys.count }
+    var isEmpty: Bool { keys.isEmpty }
+    func has(_ key: String) -> Bool { values[ExactString(key)] != nil }
+    var entries: [(key: String, value: JSON)] { keys.compactMap { key in values[ExactString(key)].map { (key, $0) } } }
+    var allValues: [JSON] { keys.compactMap { values[ExactString($0)] } }
 
     /// Setting nil removes the key, like `delete`.
-    public subscript(key: String) -> JSON? {
+    subscript(key: String) -> JSON? {
         get { values[ExactString(key)] }
         set {
             guard let newValue else { remove(key); return }
@@ -98,10 +98,10 @@ public final class JObject {
         keys.remove(at: at)
     }
 
-    public func object(_ key: String) -> JObject? { self[key]?.object }
-    public func array(_ key: String) -> JArray? { self[key]?.array }
-    public func string(_ key: String) -> String? { self[key]?.string }
-    public func number(_ key: String) -> Double? { self[key]?.number }
+    func object(_ key: String) -> JObject? { self[key]?.object }
+    func array(_ key: String) -> JArray? { self[key]?.array }
+    func string(_ key: String) -> String? { self[key]?.string }
+    func number(_ key: String) -> Double? { self[key]?.number }
     /// The record under `key`, made if there is none. The schema gives every state its `params`, `boxes` and `elements`.
     func child(_ key: String) -> JObject {
         if let found = object(key) { return found }
@@ -110,7 +110,7 @@ public final class JObject {
         return made
     }
 
-    public func clone() -> JObject {
+    func clone() -> JObject {
         let copy = shallowCopy()
         copy.values = values.mapValues { $0.clone() }
         return copy

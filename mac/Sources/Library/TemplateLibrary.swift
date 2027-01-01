@@ -1,6 +1,6 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowBookRules
+import ImageFlowBook
 import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 
@@ -236,9 +236,9 @@ public actor TemplateLibrary {
             try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: file, options: .withoutOverwriting)
         }
-        var note = Record(["schema": .number(1), "capabilities": .text(ExactString("native@" + version)), "hash": .text(ExactString(hash)), "importedAt": .text(ExactString(LibraryTime.text(Date()))),
-                           "importedFrom": source.map { .text(ExactString($0.path)) }, "info": .record(declared.info)])
-        if let picture = TemplatePicture.path(declared.template.preview, in: snapshot.files) { note.set("image", .text(ExactString(picture))) }
+        var note = Record(["schema": .number(1), "capabilities": .string("native@" + version), "hash": .string(hash), "importedAt": .string(LibraryTime.text(Date())),
+                           "importedFrom": source.map { .string($0.path) }, "info": .record(declared.info)])
+        if let picture = TemplatePicture.path(declared.template.preview, in: snapshot.files) { note.set("image", .string(picture)) }
         try Data(JSONText.file(note)).write(to: staged.appendingPathComponent("library.json"))
         let target = root.appendingPathComponent(declared.template.id, isDirectory: true), place = current ?? target
         guard (try? place.checkResourceIsReachable()) == true else { return try files.moveItem(at: staged, to: target) }

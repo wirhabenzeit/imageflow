@@ -85,7 +85,7 @@ extension BookEditing {
             // Nothing is typed into these texts from here until the book has the copies.
             try await settleTexts(Self.texts(copies.items.map(\.key)), holds: true)
             try await copy(others, after: photos.count)
-            let words = try await list(copies.items.map(\.key), of: book, .copied(zip(copies.items, files).map { ($0.kind.list, $0.id, $1.path, $0.provided) })) { [session] in
+            let words = try await list(copies.items.map(\.key), of: book, .relocateSources(zip(copies.items, files).map { RelocatedSource($0.kind.list, id: $0.id, path: $1.path, provided: $0.provided) }, areCopies: true)) { [session] in
                 if await session.areCurrent(others) { return true }
                 await session.takeOut(others)
                 try await copy(others, after: photos.count)

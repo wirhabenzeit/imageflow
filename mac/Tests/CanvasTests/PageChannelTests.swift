@@ -128,15 +128,18 @@ final class PageChannelTests: XCTestCase {
     }
 
     func testAPageOfAnotherVersionIsRefused() {
-        let channel = PageChannel(log: { _ in })
-        let page = Page()
-        page.channel = channel
-        page.silent = true
-        channel.attach(page)
-        channel.pageMayHaveChanged()
-        page.hello(nonce: page.nonces[0], page: "p1", version: PageProtocol.version + 1)
-        XCTAssertFalse(channel.isConnected)
-        XCTAssertEqual(page.types, ["refused"])
+        // Version 1 sent requestEdit.operations as a JSON string. Refuse it before the first edit.
+        for version in [1, PageProtocol.version + 1] {
+            let channel = PageChannel(log: { _ in })
+            let page = Page()
+            page.channel = channel
+            page.silent = true
+            channel.attach(page)
+            channel.pageMayHaveChanged()
+            page.hello(nonce: page.nonces[0], page: "p1", version: version)
+            XCTAssertFalse(channel.isConnected, "version \(version)")
+            XCTAssertEqual(page.types, ["refused"], "version \(version)")
+        }
     }
 
     // MARK: Requests
@@ -240,7 +243,7 @@ final class PageChannelTests: XCTestCase {
             #"{"name":"turn","payload":{"by":90}}"#, #"{"name":"turn","payload":{"by":-90}}"#,
             #"{"name":"turn","payload":{"by":"flip-horizontal"}}"#, #"{"name":"turn","payload":{"by":"flip-vertical"}}"#,
             #"{"name":"place","payload":{"centerX":0.25}}"#, #"{"name":"format","payload":{"id":"bold"}}"#,
-            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"\"a\\\"b\""}}"#,
+            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"a\"b"}}"#,
             #"{"name":"item","payload":{"itemId":"again","revision":8}}"#, #"{"name":"reset"}"#,
         ])
     }

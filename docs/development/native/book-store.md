@@ -304,7 +304,7 @@ Only a step that itself exchanged the places, as taking the version on disk does
 ## Taking in a synced version
 
 `BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. `SyncEngine` calls it. The caller
-puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/BookRules`), the state revision of the book
+puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot`), the state revision of the book
 it was made from (`basedOn`), and what is then "last synced". The answers:
 
 | `SyncTaken` | the book | the marker |

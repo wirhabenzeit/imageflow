@@ -38,7 +38,7 @@ extension LiveBook {
     static func opening(_ entry: JObject) -> Record {
         func content(_ entry: JObject) -> Record {
             var content = Record()
-            if let layout = entry.string("layout") { content.set("definition", .text(ExactString(layout))) }
+            if let layout = entry.string("layout") { content.set("definition", .string(layout)) }
             if let values = entry["params"] { content.set("params", Value(values)) }
             return content
         }
@@ -62,7 +62,7 @@ extension LiveBook {
     }
     /// `newEditorSpread`, for a layout that fits.
     private static func empty(_ id: String, _ layout: Layout, _ place: Position) -> Record {
-        guard place == .spread, layout.span == .page else { return insertion("insert_spread", "definition", .text(ExactString(id))) }
+        guard place == .spread, layout.span == .page else { return insertion("insert_spread", "definition", .string(id)) }
         return pair([(layout.sides?.contains(.left) != false ? .left : .right, id)])
     }
     private func continued(_ previous: Sheet, _ place: Position) -> Record? {
@@ -84,7 +84,7 @@ extension LiveBook {
         var record = Record()
         for (side, id) in pages {
             var page = Record()
-            page.set("definition", .text(ExactString(id)))
+            page.set("definition", .string(id))
             record.set(ExactString(side.rawValue), .record(page))
         }
         return insertion("insert_page_pair", "pages", .record(record))

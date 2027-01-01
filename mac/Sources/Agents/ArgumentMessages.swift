@@ -2,7 +2,7 @@ import ImageFlowBookCore
 
 /// What an agent is told about arguments that were refused.
 struct ArgumentMessages {
-    let schema: AgentSchema, arguments: JSON?
+    let schema: AgentSchema, arguments: Value?
 
     func text(_ found: [ArgumentIssue]) -> String {
         let issues = previewTargetIssues(found)
@@ -26,8 +26,8 @@ struct ArgumentMessages {
 
         let isDraft = issue.path.first == .key("draft"), steps = Array(isDraft ? issue.path.dropFirst() : issue.path[...])
         guard steps.count > 1, steps[0] == .key("operations"), case .index(let index) = steps[1] else { return error(Self.start(of: issue.message, 300) + hint) }
-        let batch = (isDraft ? arguments?.object?.object("draft") : arguments?.object)?.array("operations")?.items ?? []
-        let given = batch.indices.contains(index) ? batch[index].object?.string("op") : nil
+        let batch = (isDraft ? arguments?.record?["draft"]?.record : arguments?.record)?.list("operations") ?? []
+        let given = batch.indices.contains(index) ? batch[index].record?.string("op") : nil
         let operationNames = AgentSchema.commandNames
         let name = given.flatMap { given in operationNames.first { ExactString($0) == ExactString(given) } }
         if name == nil && steps.count > 2 && steps[2] == .key("op") { return error("Choose an op from " + operationNames.joined(separator: ", ") + ".") }
@@ -55,11 +55,11 @@ struct ArgumentMessages {
     private func previewTargetIssues(_ issues: [ArgumentIssue]) -> [ArgumentIssue] {
         let path: [ArgumentIssue.Step] = [.key("preview"), .key("target")]
         guard let wanted = schema.field("preview")?.field("target"), case .union(let options) = wanted.kind,
-              let target = arguments?.object?.object("preview")?["target"] else { return issues }
+              let target = arguments?.record?["preview"]?.record?["target"] else { return issues }
         let shapes = options.map { $0.schema.check(target).issues }
         // The target fits a shape: the issue is another rule's about it, such as a batch reference outside a draft.
         if shapes.contains(where: \.isEmpty) { return issues }
-        let isObject = target.object
+        let isObject = target.record
         let fitting = shapes.first { $0.allSatisfy { issue in
             guard issue.unknownKeys == nil else { return false }
             guard case .key(let name)? = issue.path.first else { return true }

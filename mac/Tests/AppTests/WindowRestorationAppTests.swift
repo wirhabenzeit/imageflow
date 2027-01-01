@@ -1,7 +1,7 @@
 #if canImport(ImageFlow)
 import AppKit
 @testable import ImageFlow
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowUI
 import XCTest
 

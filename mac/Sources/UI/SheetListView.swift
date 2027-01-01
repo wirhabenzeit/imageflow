@@ -1,4 +1,4 @@
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import SwiftUI
 
 /// The sheets in the sidebar, one below the other. Only the tiles in sight are made, each at the place that `SheetListLayout` has for it. On the Mac the view that hosts it has the

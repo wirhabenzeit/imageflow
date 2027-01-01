@@ -27,8 +27,8 @@ final class ConversionQuestionTests: OpenBookTestCase {
             token = editing.observe(book)
         }
     }
-    private func title(_ editing: BookEditing) async throws -> ImageFlowBookCore.Value? { try await JSONParser.parse(editing.session.current.snapshot.project).object?["title"].map { ImageFlowBookCore.Value($0) } }
-    private func retitle(_ title: String) -> [EditOperation] { [EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))] }
+    private func title(_ editing: BookEditing) async throws -> ImageFlowBookCore.Value? { try await Value(parsing: editing.session.current.snapshot.project).record?["title"] }
+    private func retitle(_ title: String) -> [EditOperation] { [EditOperation.setTitle(ExactString(title))] }
     private func format(_ editing: BookEditing) async -> Int { await editing.session.bookFormat }
     private func revision(_ editing: BookEditing) async -> BookRevision { await editing.session.current.snapshot.revision }
 
@@ -41,7 +41,7 @@ final class ConversionQuestionTests: OpenBookTestCase {
         XCTAssertEqual(window.asked.first?.writes, 8)
         let (now, name) = (await format(editing), try await title(editing))
         XCTAssertEqual(now, 8)
-        XCTAssertEqual(name, ImageFlowBookCore.Value(.string("After")))
+        XCTAssertEqual(name, .string("After"))
         // Undo leads to the converted book.
         let undone = await editing.queue.request(EditRequest(basedOn: revision(editing), edit: .undo, ifStale: .apply))
         guard case .applied(let applied) = undone else { return XCTFail("\(undone)") }
@@ -57,7 +57,7 @@ final class ConversionQuestionTests: OpenBookTestCase {
         let editing = try await open(), window = Window(editing, .convert), seen = await revision(editing)
         window.waits = true
         let renamed = retitle("One"), one = Task { await editing.edit(renamed, basedOn: seen, ifStale: .apply) }
-        let two = Task { await editing.edit([.importMode(.link)], basedOn: seen, ifStale: .apply) }
+        let two = Task { await editing.edit([.setImportMode(.link)], basedOn: seen, ifStale: .apply) }
         for _ in 0..<500 where window.asked.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         // Nothing of the queue waits for the user.
         let saved = try await editing.queue.saveNow(within: 5).revision

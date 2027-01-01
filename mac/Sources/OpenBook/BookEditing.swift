@@ -1,10 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
 import ImageFlowBookPages
-import ImageFlowBookRules
-import ImageFlowBookTemplate
 import ImageFlowEditing
 import ImageFlowPageChannel
 import ImageFlowPictures
@@ -12,7 +9,7 @@ import ImageFlowPictures
 /// An open book that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
 /// the page and the host. It needs no window, and no compiler: the template is given to it.
 @MainActor
-public final class BookEditing: DocumentHistory {
+public final class BookEditing {
     public let session: BookSession
     public let queue: EditQueue
     /// Its drawings, made anew after each change.
@@ -46,7 +43,8 @@ public final class BookEditing: DocumentHistory {
     private var following: Task<Void, Never>?
     private var delivered = 0
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
-    private var state = BookHistoryState(undo: nil, redo: nil)
+    /// What Undo and Redo would do now.
+    public private(set) var history = BookHistoryState(undo: nil, redo: nil)
     /// For checks: when the page last said that it shows a book.
     public private(set) var pageTook: (number: Int, at: TimeInterval)?
 
@@ -162,7 +160,7 @@ public final class BookEditing: DocumentHistory {
             refusals = (refusals.count + 1, problem)
             return nil
         }
-        let outcome = await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations([.addPhotos(photos)]), label: "Import assets", ifStale: .apply))
+        let outcome = await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations([.addSources(photos)]), label: "Import assets", ifStale: .apply))
         switch outcome {
         case .applied(let applied): return applied.messages.joined(separator: " ")
         case .unchanged(_, _, let messages): return messages.joined(separator: " ")
@@ -273,12 +271,12 @@ public final class BookEditing: DocumentHistory {
     // MARK: Undo and Redo
 
     /// What the session has after each change, from a document that passes it on. Without one it is that of the book as it is heard of here.
-    public func update(_ state: BookHistoryState) { (self.state, isToldOfHistory) = (state, true) }
+    public func update(_ state: BookHistoryState) { (history, isToldOfHistory) = (state, true) }
     private var isToldOfHistory = false
-    public var canUndo: Bool { state.undo != nil }
-    public var canRedo: Bool { state.redo != nil }
-    public var undoLabel: String? { state.undo }
-    public var redoLabel: String? { state.redo }
+    public var canUndo: Bool { history.canUndo }
+    public var canRedo: Bool { history.canRedo }
+    public var undoLabel: String? { history.undo }
+    public var redoLabel: String? { history.redo }
     public func undo() { step(.undo) }
     public func redo() { step(.redo) }
 
@@ -301,11 +299,9 @@ public final class BookEditing: DocumentHistory {
 
     private func edit(from request: AppAsksRequestEdit) async -> PageEditAnswer {
         if request.answerOnly == true { return await answer(await queue.answer(to: OperationID(request.operationId)).value) }
-        guard case .array(let list)? = try? JSONParser.parse(request.operations) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-        let operations = list.items.map { EditOperation(Record($0.object ?? JObject([]))) }
         // An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere, or the page says what it means.
         guard let rule = EditRequest.StaleRule(request) else { return refuse("INVALID_OPERATION", Self.unsupported) }
-        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: .operations(operations),
+        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: .operations(request.operations.map { EditOperation($0) }),
                                                       label: request.label, ifStale: rule))
         return await answer(outcome)
     }
@@ -325,20 +321,20 @@ public final class BookEditing: DocumentHistory {
     /// A caption typed on the page (`saveCaption` of src/page-protocol.ts): the caption of the photo, and with the first one the switch of the box it was typed at.
     private func make(_ request: AppAsksSaveCaption) async -> PageEditAnswer {
         let photo = ExactString(request.photo), sheet = ExactString(request.spread), page = request.page.flatMap(PageSide.init), box = ExactString(request.box), layout = ExactString(request.layout)
-        let caption = EditOperation.setPhotoMetadata(request.photo, [(key: "caption", value: request.caption)]), label = request.label ?? "Caption updated"
+        let caption = EditOperation.setPhotoMetadata(photo, [PhotoText(.caption, ExactString(request.caption))]), label = request.label ?? "Caption updated"
         do {
             let (book, snapshot) = try await queue.book()
             let isFirst = request.before.allSatisfy(\.isWhitespace) && !request.caption.allSatisfy(\.isWhitespace)
             let turnedOn = isFirst ? book.captionSwitch(of: box, holding: photo, on: sheet, page: page, layout: layout).map { EditOperation.setParameter($0, to: .bool(true)) } : nil
             // A caption of the book is the one that was typed over; where it has none, the photo's own was shown.
             let stored = book.photos[photo]?["caption"]
-            let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .text(ExactString(request.before)))])
+            let meant = EditRequest.Expectation(sheet: sheet, page: page, layout: layout, box: .init(box, photo: photo), values: [.photo(photo, field: "caption", stored == nil ? nil : .string(request.before))])
             let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: snapshot.revision, edit: .operations([caption] + (turnedOn.map { [$0] } ?? [])),
                                                           label: label, ifStale: .applyIf(meant)))
             // Typed for the photo: what its box has become is no reason to lose the caption. It is an edit of its own, as the first one was refused.
             // A caption that changed meanwhile is one: the newer one stays.
             if request.ofPhoto == true, case .refused(let refusal) = outcome, refusal.code == EditRefusal.changed {
-                if let now = try await queue.book().0.photos[photo]?["caption"], now != .text(ExactString(request.before)) { return await answer(outcome) }
+                if let now = try await queue.book().0.photos[photo]?["caption"], now != .string(request.before) { return await answer(outcome) }
                 return await answer(await queue.request(EditRequest(operationID: OperationID(request.operationId + "-photo"), basedOn: snapshot.revision, edit: .operations([caption]), label: label, ifStale: .apply)))
             }
             return await answer(outcome)
@@ -363,7 +359,7 @@ public final class BookEditing: DocumentHistory {
     private func follow(_ book: FollowerBook) async {
         let before = latest
         latest = book
-        if !isToldOfHistory { state = book.history }
+        if !isToldOfHistory { history = book.history }
         defer {
             delivered = book.number
             settle()

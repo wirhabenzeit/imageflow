@@ -32,7 +32,7 @@ test('the nightly suite runs the commands of `npm run test:mac`, with nothing le
 test('the test plan of the Swift package has every test target, and runs their classes side by side', async () => {
   const targets = [...(await readFile('mac/Package.swift', 'utf8')).matchAll(/\.testTarget\(\s*name: "(\w+)"/g)].map(([, name]) => name).filter((name) => name !== 'AppTests');
   const plan = JSON.parse(await readFile('mac/ImageFlow.xctestplan', 'utf8')).testTargets as { parallelizable: boolean; target: { name: string } }[];
-  assert.ok(targets.length > 20);
+  assert.ok(targets.length > 15);
   assert.deepEqual(plan.map(({ target }) => target.name).sort(), targets.sort());
   assert.ok(plan.every(({ parallelizable }) => parallelizable));
   // The build of the other plan, which is the one of the suite, has the tests of the scheme.

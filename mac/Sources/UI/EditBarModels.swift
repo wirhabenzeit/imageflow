@@ -89,7 +89,7 @@ public struct EditBarState: Equatable, Sendable {
                   resolutionStatus: report.resolutionStatus.flatMap(ResolutionStatus.init) ?? .ok,
                   canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
                   frame: report.frame, spread: report.spread, page: report.page.flatMap(PageSide.init), box: report.box,
-                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft, bar: report.bar.flatMap(EditBarDescription.init))
+                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft, bar: report.bar.flatMap { EditBarDescription($0) })
         if let x = report.centerX, let y = report.centerY { center = CGPoint(x: x, y: y) }
         // Controls this build cannot read are no bar.
         if bar == nil, kind == .element || kind == .popover { kind = .none }

@@ -212,7 +212,7 @@ public struct SettingControl: View {
             HexColor.parse(state.picked.string ?? "").map { Color(.sRGB, red: $0.red, green: $0.green, blue: $0.blue) } ?? .black
         } set: { color in
             let resolved = color.resolve(in: environment)
-            state.pick(.text(ExactString(HexColor.format(Double(resolved.red), Double(resolved.green), Double(resolved.blue)))))
+            state.pick(.string(HexColor.format(Double(resolved.red), Double(resolved.green), Double(resolved.blue))))
         }
     }
 }
@@ -293,7 +293,7 @@ private struct DateField: NSViewRepresentable {
     @MainActor final class Target: NSObject {
         var state: SettingState
         init(_ state: SettingState) { self.state = state }
-        @objc func changed(_ sender: NSDatePicker) { state.pick(.text(ExactString(BookDate.format(sender.dateValue, isMonth: state.field.parameter.precision == .month)))) }
+        @objc func changed(_ sender: NSDatePicker) { state.pick(.string(BookDate.format(sender.dateValue, isMonth: state.field.parameter.precision == .month))) }
     }
     func makeCoordinator() -> Target { Target(state) }
     func makeNSView(context: Context) -> NSDatePicker {
@@ -326,7 +326,7 @@ private struct DateField: View {
         Binding {
             BookDate.parse(state.picked.string ?? "") ?? Date()
         } set: { date in
-            state.pick(.text(ExactString(BookDate.format(date, isMonth: isMonth))))
+            state.pick(.string(BookDate.format(date, isMonth: isMonth)))
         }
     }
 
@@ -418,7 +418,7 @@ private struct ListItemRow: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             if isOpen {
-                VStack(alignment: .leading, spacing: 10) { ForEach(list.fields, id: \.key.text) { SettingRow(state: $0.state) } }
+                VStack(alignment: .leading, spacing: 10) { ForEach(list.fields, id: \.key) { SettingRow(state: $0.state) } }
                     .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 10)
             }
         }

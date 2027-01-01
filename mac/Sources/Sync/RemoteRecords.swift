@@ -8,9 +8,9 @@ import ImageFlowBookCore
 private func asRemoteError<Record>(_ read: () throws -> Record?) throws -> Record? {
     do { return try read() } catch SyncFormatError.newer { throw SyncRemoteError.newerFormat }
 }
-private func json(_ bytes: Data) throws -> JSON? {
+private func json(_ bytes: Data) throws -> Value? {
     // Only a field this version does not know can hold values nested so deeply.
-    do { return try JSONParser.parse(bytes) } catch let error as JSONError { if error.reason == .tooDeep { throw SyncFormatError.newer }; return nil }
+    do { return try Value(parsing: bytes) } catch let error as JSONError { if error.reason == .tooDeep { throw SyncFormatError.newer }; return nil }
 }
 
 extension CommitHeader {

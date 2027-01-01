@@ -1,6 +1,6 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowBookRules
+import ImageFlowBook
 
 /// What a template says of itself when it is loaded, in its default format.
 public struct DeclaredTemplate: Sendable {
@@ -11,7 +11,7 @@ public struct DeclaredTemplate: Sendable {
     /// Reads the answer of `DeclarationsPage`. Throws what is wrong with the template.
     public init(answer: Data) throws {
         template = try DefaultFormatDeclarations(reported: Array(answer)).template
-        info = Record(try JSONParser.parse(answer).object?.object("info") ?? JObject())
+        info = try Value(parsing: answer).record?["info"]?.record ?? Record()
     }
     var openings: [Value] { info["openingSpreads"]?.list ?? [] }
 }
@@ -71,9 +71,9 @@ public struct LibraryTemplate: Identifiable, Equatable, Sendable {
     public var formatSummary: String { [shape, formats.count > 1 ? "\(formats.count) formats" : shape == nil ? formats.first : nil].compactMap { $0 }.joined(separator: " · ") }
 
     static func packages(_ manifest: Data?) -> [Package] {
-        guard let manifest, let json = try? JSONParser.parse(manifest).object, let packages = json.object("packages") else { return [] }
-        return packages.entries.sorted { $0.key.localizedCompare($1.key) == .orderedAscending }.map { name, version in
-            let license = json.object("licenseNames")?.string(name) ?? json.object("licenses")?.string(name) ?? ""
+        guard let manifest, let json = try? Value(parsing: manifest).record, let packages = json["packages"]?.record else { return [] }
+        return packages.fields.sorted { $0.key.localizedCompare($1.key) == .orderedAscending }.map { name, version in
+            let license = json["licenseNames"]?.record?.string(name) ?? json["licenses"]?.record?.string(name) ?? ""
             return Package(name: name, version: version.string ?? "", license: license.hasPrefix("LICENSES/") ? "" : license)
         }
     }

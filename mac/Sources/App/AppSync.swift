@@ -1,13 +1,12 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowSync
 import ImageFlowSyncCloudKit
-import ImageFlowSyncConnection
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowTemplateCompiler
@@ -63,7 +62,7 @@ final class AppSync {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
-        templates = TemplateSync(userData, timing) { library() }
+        templates = TemplateSync(userData, timing, library: { library().library }, templates: { library().templates })
         templates.onNote = { Logs.sync("templates", $0) }
         // Told of the storage by `connect`.
         scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in

@@ -5,8 +5,8 @@ import Foundation
 /// The store calls one function at a time per book, never from the main thread's actor. A call is given up when its caller is cancelled or the book closes: it is cancelled, the store ignores what it
 /// still returns, and may call again while it runs. It has no time limit: the rules compute, and what they wait for, the declarations of a template, has a limit of its own.
 ///
-/// An implementation returns whole files as Electron would write them (two-space JSON and a final newline), sets the
-/// `schemaVersion` that the project and the photo index need together (`withBookFormat`), and must not call the session.
+/// An implementation returns whole files as the book keeps them (`JSONText.file`: two-space JSON and a final newline), sets the
+/// `schemaVersion` that the project and the photo index need together, and must not call the session.
 /// The `bookId` is the store's: it puts its own back into a `project.json` that lacks it or has another.
 public protocol BookRules: Sendable {
     /// Whether the app can show this book: the whole of `projectSchema` and `photoIndexSchema`. The store asks when it

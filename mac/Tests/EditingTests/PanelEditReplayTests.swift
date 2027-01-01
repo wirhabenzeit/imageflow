@@ -17,9 +17,9 @@ final class PanelEditReplayTests: EditingTestCase {
         for name in try EditGolden.names() {
             let golden = try EditGolden(name), drawn = Drawn(), shared = try await open(golden, random: RandomBytes { drawn.next($0) })
             for command in Self.commands {
-                let cases = try golden.cases(command), writes = { (step: JObject) in step.has("project") || step.has("photos") }
+                let cases = try golden.cases(command), writes = { (step: Record) in step.has("project") || step.has("photos") }
                 for item in cases where !item.steps.contains(where: writes) { try await replay(item, of: golden, command, shared, drawn, &counts) }
-                let writing = cases.filter { $0.steps.contains(where: writes) }, isRepeating = { (steps: [JObject]) in steps.contains { $0.string("do") == "redo" } }
+                let writing = cases.filter { $0.steps.contains(where: writes) }, isRepeating = { (steps: [Record]) in steps.contains { $0.string("do") == "redo" } }
                 for item in writing.prefix(most) + writing.dropFirst(min(most, writing.count)).filter({ isRepeating($0.steps) }).prefix(1) {
                     let drawn = Drawn(), book = try await open(golden, random: RandomBytes { drawn.next($0) })
                     try await replay(item, of: golden, command, book, drawn, &counts)
@@ -32,7 +32,7 @@ final class PanelEditReplayTests: EditingTestCase {
         for kind in Self.commands + ["set_parameter of the document", "undo", "redo", "refused"] { XCTAssertGreaterThan(counts[kind] ?? 0, 0, kind) }
     }
 
-    private func replay(_ item: (name: String, steps: [JObject]), of golden: EditGolden, _ command: String, _ book: Open, _ drawn: Drawn, _ counts: inout [String: Int]) async throws {
+    private func replay(_ item: (name: String, steps: [Record]), of golden: EditGolden, _ command: String, _ book: Open, _ drawn: Drawn, _ counts: inout [String: Int]) async throws {
         let bookID = await book.session.bookID, id = try XCTUnwrap(bookID)
         var last = (project: golden.project, photos: golden.photos)
         for (index, step) in item.steps.enumerated() {
@@ -42,7 +42,7 @@ final class PanelEditReplayTests: EditingTestCase {
             switch step.string("do") {
             case "undo": edit = .undo
             case "redo": edit = .redo
-            default: edit = .operations((step.array("do")?.items ?? []).map { EditOperation(Record($0.object ?? JObject())) })
+            default: edit = .operations((step["do"]?.list ?? []).map { EditOperation($0.record ?? Record()) })
             }
             let outcome = await book.ask(edit)
             if let code = step.string("refused") {
@@ -70,7 +70,7 @@ final class PanelEditReplayTests: EditingTestCase {
             XCTAssertFalse(applied.follower.needsReload, place)
             let kind = step.string("do") ?? command
             counts[kind, default: 0] += 1
-            if step.array("do")?.items.contains(where: { $0.object?.string("scope") == "document" }) == true { counts["set_parameter of the document", default: 0] += 1 }
+            if step["do"]?.list?.contains(where: { $0.record?.string("scope") == "document" }) == true { counts["set_parameter of the document", default: 0] += 1 }
         }
     }
 

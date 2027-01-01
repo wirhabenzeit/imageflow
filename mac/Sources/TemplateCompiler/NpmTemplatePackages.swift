@@ -72,10 +72,10 @@ public struct NpmTemplatePackages: TemplatePackages {
 
     /// Fails clearly when a linked `file:` package names a file that does not exist, such as a `dist/` that was never built: no script runs that would build it.
     private static func checkLinkedEntries(_ template: URL) throws {
-        func object(_ path: String) -> JObject { (try? JSONParser.parse(Data(contentsOf: URL(fileURLWithPath: path))))?.object ?? JObject() }
-        func strings(_ value: JSON?) -> [String] { value?.string.map { [$0] } ?? (value?.object?.allValues ?? value?.array?.items ?? []).flatMap(strings) }
+        func object(_ path: String) -> Record { (try? Value(parsing: Data(contentsOf: URL(fileURLWithPath: path))))?.record ?? Record() }
+        func strings(_ value: Value?) -> [String] { value?.string.map { [$0] } ?? (value?.record?.values ?? value?.list ?? []).flatMap(strings) }
         let info = object(template.path + "/package.json")
-        for (name, spec) in ["dependencies", "optionalDependencies"].flatMap({ info.object($0)?.entries ?? [] }) {
+        for (name, spec) in ["dependencies", "optionalDependencies"].flatMap({ info[$0]?.record?.fields ?? [] }) {
             guard let spec = spec.string, spec.hasPrefix("file:") else { continue }
             let folder = FilePath.resolve(String(spec.dropFirst(5)), from: template.path), linked = object(folder + "/package.json")
             for entry in ["main", "module", "types", "typings"].compactMap({ linked.string($0) }) + strings(linked["exports"])
@@ -118,15 +118,15 @@ public struct NpmTemplatePackages: TemplatePackages {
         var vendor: [String: Data] = [:]
         for file in response["outputFiles"].array { vendor["modules/" + FilePath.relative(file["path"].string, to: output)] = file["contents"].bytes }
         let exports = Dictionary(made.outputs.map { (baseName($0.key), $0.value.exports ?? []) }) { first, _ in first }
-        let entries = JObject(imports.enumerated().map { i, name in
-            var entry: [(String, JSON)] = []
+        let entries = Record(imports.enumerated().map { i, name in
+            var entry: [(String, Value)] = []
             for type in ["js", "css"] where exports["m\(i)." + type] != nil { entry.append((type, .string("modules/m\(i)." + type))) }
             return (name, .record(entry + [("exports", .list((exports["m\(i).js"] ?? []).sorted(by: utf16Precedes).map { .string($0) }))]))
         })
 
         // Every package that contributed code, with its version and licence.
         let folders = Set(made.inputs.keys.compactMap { PackageTypes.owner(ofFile: FilePath.resolve($0, from: base), in: modules) })
-        let (packages, licenses, licenseNames) = (JObject(), JObject(), JObject())
+        var (packages, licenses, licenseNames) = (Record(), Record(), Record())
         for folder in folders.sorted(by: utf16Precedes) {
             let info = PackageTypes.description(modules + folder), name = info.string("name") ?? folder, declared = info.string("license") ?? ""
             packages[name] = .string(info.string("version") ?? "")
@@ -141,9 +141,9 @@ public struct NpmTemplatePackages: TemplatePackages {
         vendor.merge(declared.files) { $1 }
         // The template may have changed while npm was at work.
         let lockfile = installation.lockfile ?? (try? Data(contentsOf: template.appendingPathComponent("package-lock.json")))
-        let manifest = JObject([
-            ("version", .number(1)), ("lockfile", .string(lockfile.map { hexadecimal(SHA256.hash(data: $0)) } ?? "")), ("packages", .object(packages)), ("modules", .object(entries)),
-            ("untyped", .list(declared.untyped.map { .string($0) })), ("licenses", .object(licenses)), ("licenseNames", .object(licenseNames)),
+        let manifest = Record([
+            ("version", .number(1)), ("lockfile", .string(lockfile.map { hexadecimal(SHA256.hash(data: $0)) } ?? "")), ("packages", .record(packages)), ("modules", .record(entries)),
+            ("untyped", .list(declared.untyped.map { .string($0) })), ("licenses", .record(licenses)), ("licenseNames", .record(licenseNames)),
             ("types", .record(declared.types.map { ($0, .string($1)) })),
         ])
         vendor["manifest.json"] = Data(JSONText.file(manifest))
@@ -151,7 +151,7 @@ public struct NpmTemplatePackages: TemplatePackages {
         vendor[".gitignore"] = Data("# The saved dependency bundle of this template (ImageFlow ADR 0006). Keep every file.\n!*\n".utf8)
         return PackageBuild(vendor: vendor, lockfile: installation.lockfile,
                             editorConfiguration: EditorConfiguration.updated(template, declared.editorPaths, hasGlobals: vendor["types/globals.d.ts"] != nil),
-                            packages: Dictionary(packages.entries.map { ($0.key, $0.value.string ?? "") }) { $1 }, imports: imports, untyped: declared.untyped, isReused: installation.isReused)
+                            packages: Dictionary(packages.fields.map { ($0.key, $0.value.string ?? "") }) { $1 }, imports: imports, untyped: declared.untyped, isReused: installation.isReused)
     }
 }
 #endif

@@ -17,7 +17,7 @@ extension Parameter {
     public func newItem(beside items: [Value]) -> Value? {
         guard case .list(let fields, _, _) = kind else { return nil }
         var item = Record()
-        item.set("id", .text(ExactString(Self.newItemID(beside: items))))
+        item.set("id", .string(Self.newItemID(beside: items)))
         for (key, field) in fields.entries { item.set(ExactString(key), field.defaultValue) }
         return .record(item)
     }

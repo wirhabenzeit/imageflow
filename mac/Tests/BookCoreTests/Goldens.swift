@@ -124,8 +124,8 @@ struct LineBase {
 }
 
 /// What the TypeScript rules wrote, which is in one of the formats 1 to 7, as it is after the conversion: the rules of an edit are the same, and what a file looks like is not.
-func converted(project: [UInt8]) throws -> [UInt8] { JSONText.file(LegacyConversion.converted(project: try XCTUnwrap(JSONParser.parse(project).object), photos: JObject()).project) }
-func converted(photos: [UInt8]) throws -> [UInt8] { JSONText.file(LegacyConversion.converted(project: JObject(), photos: try XCTUnwrap(JSONParser.parse(photos).object)).photos) }
+func converted(project: [UInt8]) throws -> [UInt8] { JSONText.file(LegacyConversion.converted(project: try XCTUnwrap(Record(parsing: project)), photos: Record()).project) }
+func converted(photos: [UInt8]) throws -> [UInt8] { JSONText.file(LegacyConversion.converted(project: Record(), photos: try XCTUnwrap(Record(parsing: photos))).photos) }
 
 func shown(_ value: JSON) -> String { String(decoding: JSONText.compact(Value(value)), as: UTF8.self) }
 func texts(_ value: JSON?) -> [ExactString] { (value?.array?.strings ?? []).map(ExactString.init) }

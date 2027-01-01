@@ -9,44 +9,44 @@ final class ContractTests: XCTestCase {
     private static let sources = folder.appendingPathComponent("../../Sources/Agents").standardizedFileURL
     private let contract = AgentContract()
 
-    private func fixture(_ name: String) throws -> JObject {
-        try XCTUnwrap(JSONParser.parse(Data(contentsOf: Self.folder.appendingPathComponent("Fixtures/" + name + ".json"))).object)
+    private func fixture(_ name: String) throws -> Record {
+        try XCTUnwrap(Value(parsing: Data(contentsOf: Self.folder.appendingPathComponent("Fixtures/" + name + ".json"))).record)
     }
-    private func text(_ json: JSON?) -> String { json.map { AgentValue(Value($0)).text } ?? "undefined" }
+    private func text(_ json: Value?) -> String { json?.jsonText ?? "undefined" }
 
     func testToolsAreFoundByTheirNames() throws {
-        for item in try XCTUnwrap(fixture("names").array("cases")).items {
-            let item = try XCTUnwrap(item.object), called = try XCTUnwrap(item.string("called"))
-            do { let tool = try contract.call(called, .record()).tool; XCTAssertEqual(tool.rawValue, item.string("name"), called) }
+        for item in try XCTUnwrap(fixture("names")["cases"]?.list) {
+            let item = try XCTUnwrap(item.record), called = try XCTUnwrap(item.string("called"))
+            do { let tool = try contract.call(called, .record(Record())).tool; XCTAssertEqual(tool.rawValue, item.string("name"), called) }
             catch let error as ArgumentError { XCTAssertEqual(error.message, item.string("error"), called); XCTAssertEqual(error.code, "INVALID_TOOL_ARGUMENTS") }
         }
     }
 
     func testResultsAreWrittenAsTheSchemasOrderThem() throws {
-        func written<T: AgentResult>(_ type: T.Type, _ value: AgentValue) throws -> String { try AgentValue(encoding: value.decoded(as: type)).text }
+        func written<T: AgentResult>(_ type: T.Type, _ value: Value) throws -> String { try Value(encoding: value.decoded(as: type)).jsonText }
         var tools: Set<AgentTool> = []
-        for item in try XCTUnwrap(fixture("results").array("cases")).items {
-            let item = try XCTUnwrap(item.object), tool = try XCTUnwrap(item.string("tool").flatMap(AgentTool.init)), value = AgentValue(Value(try XCTUnwrap(item["result"])))
+        for item in try XCTUnwrap(fixture("results")["cases"]?.list) {
+            let item = try XCTUnwrap(item.record), tool = try XCTUnwrap(item.string("tool").flatMap(AgentTool.init)), value = try XCTUnwrap(item["result"])
             tools.insert(tool)
-            XCTAssertEqual(try written(tool.result, value), value.text, tool.rawValue)
+            XCTAssertEqual(try written(tool.result, value), value.jsonText, tool.rawValue)
         }
         XCTAssertEqual(tools, Set(AgentTool.allCases))
     }
-    private func sorted(_ value: AgentValue) -> String {
+    private func sorted(_ value: Value) -> String {
         func sort(_ value: Value) -> Value {
             switch value {
             case .list(let items): return .list(items.map(sort))
-            case .record(let record): return .record(Record(JObject(record.entries.sorted { $0.key.text < $1.key.text }.map { ($0.key.text, sort($0.value).json) })))
+            case .record(let record): return .record(Record(record.entries.sorted { $0.key.text < $1.key.text }.map { ($0.key, sort($0.value)) }))
             default: return value
             }
         }
-        return AgentValue(sort(value.value)).text
+        return sort(value).jsonText
     }
 
     /// What agents are told and the Swift types follow from the schemas. Both are files, so that a change of a schema shows what it changes: the first for agents
     /// (`scripts/compat-api.mjs` compares it with what 1.0 had), the second for the app. `npm run generate:agent-contract` writes them.
     func testTheFilesAreWhatTheSchemasSay() throws {
-        let catalog = Value.record(Record([("instructions", .text(ExactString(contract.instructions))), ("tools", contract.tools.value)]))
+        let catalog = Value.record(Record([("instructions", .string(contract.instructions)), ("tools", contract.tools)]))
         for (file, text) in [(Self.folder.appendingPathComponent("Fixtures/mcp-catalog.json"), Self.indentedByOne(catalog)),
                              (Self.sources.appendingPathComponent("ContractTypes.generated.swift"), ContractTypes.text(of: ToolSchema.all))] {
             if ProcessInfo.processInfo.environment["IMAGEFLOW_WRITE_AGENT_CONTRACT"] != nil { try Data(text.utf8).write(to: file) }
@@ -63,7 +63,7 @@ final class ContractTests: XCTestCase {
     }
 
     func testTheCatalogNamesEveryTool() throws {
-        let tools = try XCTUnwrap(contract.tools.value.list)
+        let tools = try XCTUnwrap(contract.tools.list)
         XCTAssertEqual(tools.map { $0.record?["name"]?.text?.text }, AgentTool.allCases.map(\.rawValue))
         XCTAssertTrue(contract.instructions.contains("list_books"))
         for tool in tools { XCTAssertEqual(tool.record?.entries.map(\.key.text), ["name", "title", "description", "inputSchema", "annotations", "outputSchema"]) }

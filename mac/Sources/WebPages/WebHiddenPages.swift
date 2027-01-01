@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import WebKit
 #if os(macOS)
 import AppKit

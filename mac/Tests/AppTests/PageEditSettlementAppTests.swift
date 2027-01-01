@@ -2,7 +2,6 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowAgentTools
-import ImageFlowPageChannel
 import XCTest
 
 /// An edit of the page whose answer does not come back (#787): it is made once however often the page asks, and until the page knows, the book is neither saved nor closed

@@ -176,7 +176,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The book is being drawn for the first time.
     private var opening: Task<Void, Never>?
 
-    /// The embedded editor and its page (`BookWindowController+Page.swift` conforms to `EditorHost`).
+    /// The embedded editor and its page (what it asks of the window is in `BookWindowController+Page.swift`).
     private(set) var editorBridge: EditorBridge!
     /// Imports, repairs and changes of the book's assets (`BookWindowController+Assets.swift`, `+Photos` and `+LibraryImport` have what others ask of it).
     lazy var assetOperations = AssetOperationsController(book: self)
@@ -379,6 +379,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         PanelPreferences.windowSize = bookWindow.contentRect(forFrameRect: bookWindow.frame).size
     }
 
+    /// Shows these in the canvas and the sidebar, in place of all that were there.
     func showItems(_ items: [SheetItem]) {
         canvas.document.sheets = items
         sidebar.sync()

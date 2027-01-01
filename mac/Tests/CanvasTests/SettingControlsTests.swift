@@ -86,7 +86,7 @@ final class SettingControlsTests: XCTestCase {
 
     func testWhatIsTypedStaysWithItsCaretWhenTheBookChanges() throws {
         let word = Parameter(.string(maxLength: nil, isMarkdown: false), label: "Word"), size = Parameter(.number(min: 0, max: 20, isInteger: true), label: "Size")
-        func shown(_ text: String, _ number: Double) -> InspectorForm.Settings { settings([item("word", word, .text(ExactString(text))), item("size", size, .number(number))]) }
+        func shown(_ text: String, _ number: Double) -> InspectorForm.Settings { settings([item("word", word, .string(text)), item("size", size, .number(number))]) }
         let model = model(shown("one", 3)), view = show(model)
         let field = try XCTUnwrap(views(NSTextField.self, in: view).first { $0.isEditable && $0.stringValue == "one" })
         XCTAssertTrue(window.makeFirstResponder(field))
@@ -108,7 +108,7 @@ final class SettingControlsTests: XCTestCase {
     // MARK: Dates
 
     private func date(_ precision: Parameter.Precision, _ value: String) throws -> (model: SettingsModel, picker: NSDatePicker) {
-        let day = Parameter(.date(min: "2020-02-01", max: "2030-12-31"), label: "Day", precision: precision), model = model(settings([item("day", day, .text(ExactString(value)))]))
+        let day = Parameter(.date(min: "2020-02-01", max: "2030-12-31"), label: "Day", precision: precision), model = model(settings([item("day", day, .string(value))]))
         return (model, try XCTUnwrap(views(NSDatePicker.self, in: show(model)).first))
     }
     func testADateIsCommittedOnceTheUserPauses() throws {
@@ -137,8 +137,8 @@ final class SettingControlsTests: XCTestCase {
     }
     private func stop(_ id: String, _ name: String, _ days: Double = 1) -> Value {
         var record = Record()
-        record.set("id", .text(ExactString(id)))
-        record.set("name", .text(ExactString(name)))
+        record.set("id", .string(id))
+        record.set("name", .string(name))
         record.set("days", .number(days))
         return .record(record)
     }

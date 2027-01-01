@@ -4,7 +4,7 @@ import AppKit
 @testable import ImageFlow
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest

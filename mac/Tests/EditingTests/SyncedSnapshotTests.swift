@@ -2,12 +2,11 @@ import XCTest
 import Foundation
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-import ImageFlowBookRules
 @testable import ImageFlowEditing
 
 /// `BookSession.takeIn` with versions as a remote has them, of either version of the sync format, and with the edit queue in front of the session.
 final class SyncedSnapshotTests: EditingTestCase {
-    private func title(_ text: String) -> EditOperation { EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(text))]))) }
+    private func title(_ text: String) -> EditOperation { EditOperation.setTitle(ExactString(text)) }
 
     /// A book folder as this Mac would send it.
     private func state(_ folder: URL) throws -> SyncState {
@@ -28,7 +27,7 @@ final class SyncedSnapshotTests: EditingTestCase {
         try change(copy)
         let there = try state(copy), sent = try there.snapshot(following: []), blob = try StateBlob.read(sent.bytes, digest: sent.digest)
         let staging = try await session.stagingFolder()
-        for (path, digest) in blob.content.entries {
+        for (path, digest) in blob.content.fields {
             let place = staging.appendingPathComponent(try XCTUnwrap(digest.string))
             if !FileManager.default.fileExists(atPath: place.path) { try FileManager.default.copyItem(at: copy.appendingPathComponent(path), to: place) }
         }
@@ -52,7 +51,7 @@ final class SyncedSnapshotTests: EditingTestCase {
     private func legacy() async throws -> Open {
         let golden = try EditGolden("everything"), book = try await open(golden)
         await book.session.abandon()
-        let project = try XCTUnwrap(JSONParser.parse(golden.legacy.project).object)
+        var project = try XCTUnwrap(Value(parsing: golden.legacy.project).record)
         project["title"] = .string("Before")
         if !project.has("bookId") { project["bookId"] = .string(UUID().uuidString.lowercased()) }
         let folder = book.folder
@@ -164,7 +163,7 @@ final class SyncedSnapshotTests: EditingTestCase {
         let taken = try await book.session.takeIn(mine)
         guard case .applied(_, let paths) = taken else { return XCTFail("\(taken)") }
         XCTAssertEqual(paths, ["project.json"])
-        let now = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
+        let now = try XCTUnwrap(Value(parsing: book.file("project.json")).record)
         XCTAssertEqual(now.number("schemaVersion"), 8)
         XCTAssertEqual(now.string("title"), "After")
         XCTAssertTrue(try state(book.folder).isNamed(by: version.record.bookStateRevision))
@@ -172,7 +171,7 @@ final class SyncedSnapshotTests: EditingTestCase {
     }
 
     func testTwoSpellingsOfOnePathAreRefused() throws {
-        let content = JObject([("template/\u{e9}.css", .string(String(repeating: "a", count: 64))), ("template/e\u{301}.css", .string(String(repeating: "b", count: 64)))])
-        XCTAssertThrowsError(try SyncedSnapshot(BookVersion(project: JObject([]), photos: JObject([]), content: content))) { XCTAssertTrue($0 is SyncRefusal) }
+        let content = Record([("template/\u{e9}.css", .string(String(repeating: "a", count: 64))), ("template/e\u{301}.css", .string(String(repeating: "b", count: 64)))])
+        XCTAssertThrowsError(try SyncedSnapshot(BookVersion(project: Record(), photos: Record(), content: content))) { XCTAssertTrue($0 is SyncRefusal) }
     }
 }

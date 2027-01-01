@@ -310,7 +310,7 @@ final class BookElectronTests: BookTestCase {
     private struct Reader: StagedStateReader {
         struct Hopeless: Error {}
         let asked: @Sendable () -> Void
-        func state(_ bytes: Data, digest: String) throws -> any StagedState { asked(); throw Hopeless() }
+        func state(_ bytes: Data, digest: String) throws -> StagedSnapshot { asked(); throw Hopeless() }
         func check(project: Data, photos: Data) throws {}
         func ownedFiles(_ project: Data) throws -> [String] { [] }
         func stateRevision(project: Data, photos: Data, files: [String: FileReading], template: [String: FileReading]) throws -> String { throw Hopeless() }

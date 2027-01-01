@@ -7,8 +7,8 @@ enum NewBookDocuments {
         let firstLayout = declared.template.layouts.keys.first
         let spreads = withOpeningSpreads ? declared.openings.compactMap(\.record).map { spread($0, firstLayout) } : []
         let project = Record([
-            "schemaVersion": .number(Double(BookSchema.newestFormat)), "title": .text(ExactString(title)),
-            "template": .record(Record(["id": .text(ExactString(declared.template.id)), "version": .text(ExactString(declared.template.version)), "hash": .text(ExactString(hash))])),
+            "schemaVersion": .number(Double(BookSchema.newestFormat)), "title": .string(title),
+            "template": .record(Record(["id": .string(declared.template.id), "version": .string(declared.template.version), "hash": .string(hash)])),
             "params": .record(Record()), "texts": .record(Record()), "files": .record(Record()), "spreads": .list(spreads.map(Value.record)),
         ])
         return ["project.json": Data(JSONText.file(project)), "photos.json": Data("{}\n".utf8)]
@@ -17,7 +17,7 @@ enum NewBookDocuments {
     /// `openingSpreadStates` of src/editing.ts.
     private static func spread(_ entry: Record, _ firstLayout: String?) -> Record {
         func new(_ definition: Value?) -> Record {
-            Record(["id": .text(ExactString(UUID().uuidString.lowercased())), "definition": definition, "params": .record(Record()), "boxes": .record(Record()), "elements": .record(Record())])
+            Record(["id": .string(UUID().uuidString.lowercased()), "definition": definition, "params": .record(Record()), "boxes": .record(Record()), "elements": .record(Record())])
         }
         guard let pages = entry["pages"]?.record else {
             var state = new(entry["layout"])
@@ -25,7 +25,7 @@ enum NewBookDocuments {
             return state
         }
         // A sheet of two pages needs a layout of its own all the same, which is not shown.
-        var state = new(pages["left"]?.record?["layout"] ?? pages["right"]?.record?["layout"] ?? firstLayout.map { .text(ExactString($0)) }), sides = Record()
+        var state = new(pages["left"]?.record?["layout"] ?? pages["right"]?.record?["layout"] ?? firstLayout.map { .string($0) }), sides = Record()
         for side in pages.entries {
             guard let page = side.value.record else { continue }
             sides.set(side.key, .record(Record(["definition": page["layout"], "params": page["params"] ?? .record(Record()), "boxes": .record(Record()), "elements": .record(Record())])))

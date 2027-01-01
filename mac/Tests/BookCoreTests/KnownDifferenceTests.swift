@@ -29,7 +29,7 @@ final class KnownDifferenceTests: XCTestCase {
         }
         func kept(_ local: BookVersion, _ remote: BookVersion) throws -> [String] {
             let merged = try mergeBooks(base: version("c"), local: local, remote: remote)
-            return (merged.project.array("spreads")?.items[0].object?.array("displaced")?.items ?? []).compactMap { $0.object?.object("state")?.string("photo") }
+            return (merged.project.list("spreads")[0].record?.list("displaced") ?? []).compactMap { $0.record?["state"]?.record?.string("photo") }
         }
         let (one, other) = (try version("c", "b"), try version("c", "a"))
         XCTAssertEqual(try kept(one, other), ["c", "a", "b"])
@@ -73,7 +73,7 @@ final class KnownDifferenceTests: XCTestCase {
                     return BookVersion(project: project, photos: try XCTUnwrap(JSONParser.parse(self.photos).object), content: JObject())
                 }
                 let merged = try mergeBooks(base: version(nested(depth)), local: version(nested(depth)), remote: version(nested(depth - 2)))
-                XCTAssertEqual(merged.project["later"].map(Value.init), try Value(JSONParser.parse(nested(depth - 2))))
+                XCTAssertEqual(merged.project["later"], try Value(parsing: nested(depth - 2)))
             }
         }
         XCTAssertThrowsError(try book(boxes: "{}", extra: #","later":"# + nested(JSONParser.maximumDepth + 2))) {

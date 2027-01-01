@@ -43,12 +43,12 @@ struct AuthoringContext: Sendable {
         return result
     }
 
-    static func sdk(_ state: AuthoringSDK.State) -> AgentValue {
-        var said: [(ExactString, Value)] = [("snapshot", .text(ExactString(state.rawValue)))]
+    static func sdk(_ state: AuthoringSDK.State) -> Value {
+        var said: [(ExactString, Value)] = [("snapshot", .string(state.rawValue))]
         if state == .stale {
             said.append(("notice", .text("template/.imageflow-sdk is from an earlier ImageFlow version and lacks newer API declarations, so editor tooling may flag code that renders fine. Type checks here use the installed SDK. Call rebuild_dependencies to refresh it.")))
         }
-        return AgentValue(.record(Record.of(said)))
+        return Value.record(Record(said))
     }
 
     // MARK: Files

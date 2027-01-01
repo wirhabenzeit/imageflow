@@ -2,7 +2,6 @@ import Foundation
 @testable import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
-import ImageFlowPageChannel
 import XCTest
 
 /// What is said of an export, from the findings of its pages.
@@ -60,8 +59,8 @@ final class ExportReportTests: XCTestCase {
     /// The words of the export are made from the findings, so nothing of one may be lost on the way.
     func testAFindingKeepsAllThatThePageSays() throws {
         let given = Data(#"{"message":"M","code":"source-unavailable","spread":"a","where":"Page 1","cover":true,"box":"b","element":"e","source":"p","parameter":"q","page":"left","details":{"count":2,"size":"x"},"suggestion":"s","sourceKind":"photo","state":"offline","problem":"P","away":"catalog"}"#.utf8)
-        func canonical(_ record: Record) throws -> [UInt8] { try CanonicalJSON.bytes(.object(record.object)) }
-        XCTAssertEqual(try canonical(Issue(JSONDecoder().decode(PrintPlan.Finding.self, from: given)).fields), try canonical(XCTUnwrap(Value(JSONParser.parse(given)).record)))
+        func canonical(_ record: Record) throws -> [UInt8] { try CanonicalJSON.bytes(.record(record)) }
+        XCTAssertEqual(try canonical(Issue(JSONDecoder().decode(PrintPlan.Finding.self, from: given)).fields), try canonical(XCTUnwrap(Value(parsing: given).record)))
     }
 
     // MARK: The notice after

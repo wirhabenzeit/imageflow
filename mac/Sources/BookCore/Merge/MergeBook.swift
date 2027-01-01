@@ -1,7 +1,7 @@
 extension Merger {
     static let projectKnownKeys: Set<ExactString> = ["schemaVersion", "title", "bookId", "importMode", "template", "format", "params", "texts", "files", "cover", "spreads"]
 
-    func merge(_ base: BookVersion, _ local: BookVersion, _ remote: BookVersion, _ texts: [ExactString: TextVersions]) throws -> MergedBook {
+    func merge(_ base: WorkingVersion, _ local: WorkingVersion, _ remote: WorkingVersion, _ texts: [ExactString: TextVersions]) throws -> MergedBook {
         let format = local.version
         let bp = base.project, lp = local.project, rp = remote.project
         let bTemplate = bp.object("template"), lTemplate = lp.object("template"), rTemplate = rp.object("template")
@@ -62,6 +62,6 @@ extension Merger {
         let finalPhotos: JObject
         do { finalPhotos = format == .two ? try LegacySchema.parsePhotos(.object(photos)) : try BookSchema.parsePhotos(.object(photos)) } catch let e as DocumentError { throw MergeRefused("Merged photos.json failed validation: " + e.localizedDescription) }
         let finalProject = format == .two ? LegacySchema.withFormat(try parsedProject(), finalPhotos) : try parsedProject()
-        return MergedBook(project: finalProject, photos: finalPhotos, content: mergeContent(finalProject, base.content, local.content, remote.content, texts), conflicts: conflicts)
+        return MergedBook(project: Record(finalProject), photos: Record(finalPhotos), content: mergeContent(finalProject, base.content, local.content, remote.content, texts), conflicts: conflicts)
     }
 }

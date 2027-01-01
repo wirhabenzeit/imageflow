@@ -101,9 +101,7 @@ extension EditBarCommand {
         case .caption: .init(name: "caption")
         case .remove: .init(name: "remove")
         case .format(let id): .init(name: "format", payload: ["id": .string(id)])
-        case .item(let id, let revision, let value?):
-            .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision)), "value": .string(String(decoding: JSONText.compact(value), as: UTF8.self))])
-        case .item(let id, let revision, nil): .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision))])
+        case .item(let id, let revision, let value): .init(name: "item", payload: ["itemId": .string(id), "revision": .number(Double(revision))].merging(value.map { ["value": $0] } ?? [:]) { $1 })
         case .done: .init(name: "done")
         case .cancel: .init(name: "cancel")
         case .discard: .init(name: "discard")

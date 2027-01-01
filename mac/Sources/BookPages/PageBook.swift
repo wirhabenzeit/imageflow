@@ -98,24 +98,24 @@ public final class PageBook: Sendable {
         (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
         isApart = isForPrint || content.isForCheck
         (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
-        let told = manifests.forPages, statusRecord = Record(JObject(sources.statuses)), project = JSONText.compact(Value(.object(told.project))), texts = Self.text(.record(sources.texts)), statuses = JSONText.compact(.record(statusRecord))
-        let origin = origins.render, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
+        let told = manifests.forPages, statusRecord = Record(sources.statuses), project = JSONText.compact(.record(told.project)), texts = Self.text(.record(sources.texts)), statuses = JSONText.compact(.record(statusRecord))
+        let origin = origins.render, base = origin + "/render/" + id, network = Value.list(content.network.map(Value.string))
 
-        var drawn: [String: PictureSource] = [:], photos: [(String, JSON)] = [], thumbs: [(String, JSON)] = [], keys: [(String, JSON)] = []
-        var dates: [(String, JSON)] = [], sizes: [(String, JSON)] = [], provided: [(String, JSON)] = [], marks: [(String, JSON)] = []
-        for (photo, entry) in manifests.photos.entries {
-            guard let picture = content.pictures[photo], let fact = picture.report.fact.flatMap({ try? JSONParser.parse($0) })?.object else { continue }
-            let given = fact.object("provided")
+        var drawn: [String: PictureSource] = [:], photos: [(String, Value)] = [], thumbs: [(String, Value)] = [], keys: [(String, Value)] = []
+        var dates: [(String, Value)] = [], sizes: [(String, Value)] = [], provided: [(String, Value)] = [], marks: [(String, Value)] = []
+        for (photo, entry) in manifests.photos.fields {
+            guard let picture = content.pictures[photo], let fact = picture.report.fact.flatMap({ try? Value(parsing: $0) })?.record else { continue }
+            let given = fact["provided"]?.record
             if let date = Self.date(fact, picture.report.modified) { dates.append((photo, date)) }
             sizes.append((photo, .record(["width", "height"].compactMap { key in fact[key].map { (key, $0) } })))
-            if let given { provided.append((photo, .object(given))) }
-            if let own = picture.marks.flatMap({ try? JSONParser.parse($0) }) { marks.append((photo, own)) }
+            if let given { provided.append((photo, .record(given))) }
+            if let own = picture.marks.flatMap({ try? Value(parsing: $0) }) { marks.append((photo, own)) }
             let original = content.originals?[photo]
             guard picture.report.state != .pending, let source = original?.source ?? picture.preview else { continue }
             drawn[photo] = source
-            var fields: [(String, JSON)] = [("width", original.map { .number(Double($0.width)) } ?? fact["width"] ?? .null), ("height", original.map { .number(Double($0.height)) } ?? fact["height"] ?? .null)]
+            var fields: [(String, Value)] = [("width", original.map { .number(Double($0.width)) } ?? fact["width"] ?? .null), ("height", original.map { .number(Double($0.height)) } ?? fact["height"] ?? .null)]
             // What the book itself says of it counts, also where that is nothing.
-            for key in ["caption", "title", "credit", "altText"] { if let value = entry.object?[key] ?? given?[key] { fields.append((key, value)) } }
+            for key in ["caption", "title", "credit", "altText"] { if let value = entry.record?[key] ?? given?[key] { fields.append((key, value)) } }
             for key in ["captured", "location", "camera"] { if let value = fact[key] { fields.append((key, value)) } }
             let place = origin + "/render/photos/" + scope + "/\(content.epoch)-" + source.key
             fields.append(("src", .string((isForPrint ? base : place) + "/photo/" + photo)))
@@ -124,22 +124,22 @@ public final class PageBook: Sendable {
             keys.append((photo, .string(source.key)))
         }
         pictures = drawn
-        shown = Dictionary(photos.map { ($0, Value($1)) }) { $1 }
+        shown = Dictionary(photos) { $1 }
         awaited = Set(content.pictures.lazy.filter { $0.value.report.state == .pending }.map(\.key))
 
         let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, origin: origin, base: base))
         self.sources = Data(statuses)
         self.statuses = statusRecord
-        (title, templateID, templateVersion) = (told.project.string("title") ?? "", told.project.object("template")?.string("id") ?? "", told.project.object("template")?.string("version") ?? "")
+        (title, templateID, templateVersion) = (told.project.string("title") ?? "", told.project["template"]?.record?.string("id") ?? "", told.project["template"]?.record?.string("version") ?? "")
         data = Self.object([
-            ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
+            ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(Value.string)))), ("network", Self.text(network)),
             ("photos", shownPhotos), ("texts", texts), ("files", files), ("sources", statuses), ("template", shownTemplate),
         ] + (content.fixture.map { [("fixture", [UInt8]($0))] } ?? []))
         guard !isApart else { (summary, contents) = (Data(), Data()); return }
-        let index = Self.text(.object(told.photos)), shownDates = Self.text(.record(dates)), shownSizes = Self.text(.record(sizes)), shownSheets = Self.text(.list(content.sheets.map(JSON.string)))
+        let index = Self.text(.record(told.photos)), shownDates = Self.text(.record(dates)), shownSizes = Self.text(.record(sizes)), shownSheets = Self.text(.list(content.sheets.map(Value.string)))
         let shownFacts = Self.text(.record(provided)), shownMarks = Self.text(.record(marks))
         // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the user trusted the book are not the ones to show after.
-        let sites = Self.text(.list(content.network.sorted().map(JSON.string)))
+        let sites = Self.text(.list(content.network.sorted().map(Value.string)))
         contents = Data(SHA256.hash(data: Data([project, index, shownDates, shownSizes, texts, shownSheets, shownFacts, shownMarks, sites].joined(separator: [0]))))
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
@@ -166,15 +166,15 @@ public final class PageBook: Sendable {
         return JSONText.compact(now) == JSONText.compact(then)
     }
 
-    private static func template(_ template: PageTemplate, origin: String, base: String) -> JSON {
+    private static func template(_ template: PageTemplate, origin: String, base: String) -> Value {
         let bundle = template.bundle
         // Named by the template and not by the book: the pages of later books load the same module, styles and pictures.
         let base = (template.hash.map { origin + "/render/" + $0 } ?? base) + "/template/"
-        func texts(_ all: [String: String]) -> JSON { .record(all.sorted { $0.key < $1.key }.map { ($0.key, .string($0.value)) }) }
-        var fields: [(String, JSON)] = [("script", .string(base + "template.js"))]
+        func texts(_ all: [String: String]) -> Value { .record(all.sorted { $0.key < $1.key }.map { ($0.key, .string($0.value)) }) }
+        var fields: [(String, Value)] = [("script", .string(base + "template.js"))]
         if bundle.files["template.css"] != nil { fields.append(("css", .string(base + "template.css"))) }
         fields.append(("assets", texts(bundle.urls.mapValues { base + $0 })))
-        if !bundle.warnings.isEmpty { fields.append(("warnings", .list(bundle.warnings.map(JSON.string)))) }
+        if !bundle.warnings.isEmpty { fields.append(("warnings", .list(bundle.warnings.map(Value.string)))) }
         fields.append(("fonts", .record(template.fonts.map { font in
             (font.file, .list(font.ranges.map { .list([.number(Double($0.lowerBound)), .number(Double($0.upperBound))]) }))
         })))
@@ -184,8 +184,8 @@ public final class PageBook: Sendable {
     }
 
     /// `photoDate`: when it was taken, else when its file was last changed.
-    private static func date(_ fact: JObject, _ modified: Date?) -> JSON? {
-        if let captured = fact.object("captured"), let time = captured.string("dateTime") { return .record([("captured", .string(time + (captured.string("offset") ?? "")))]) }
+    private static func date(_ fact: Record, _ modified: Date?) -> Value? {
+        if let captured = fact["captured"]?.record, let time = captured.string("dateTime") { return .record([("captured", .string(time + (captured.string("offset") ?? "")))]) }
         guard let modified else { return nil }
         return .record([("captured", .string(iso(modified))), ("capturedEstimated", .bool(true))])
     }
@@ -199,7 +199,7 @@ public final class PageBook: Sendable {
         SHA256.hash(data: Data((book.bookID ?? book.folder.path).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func text(_ value: JSON) -> [UInt8] { JSONText.compact(Value(value)) }
+    private static func text(_ value: Value) -> [UInt8] { JSONText.compact(value) }
     private static func object(_ fields: [(String, [UInt8])]) -> Data {
         var out = Data("{".utf8)
         for (at, (key, value)) in fields.enumerated() { out.append(contentsOf: "\(at > 0 ? "," : "")\"\(key)\":".utf8); out.append(contentsOf: value) }

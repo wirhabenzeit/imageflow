@@ -63,9 +63,9 @@ public struct BookInspection: Sendable {
         KeptItem.all(on: sheet, layouts).map { item in
             var label: String?
             if item.items != nil { label = layouts.entries.first { $0.value.boxes.has(item.box) }?.value.boxes[item.box]?.label ?? item.box }
-            return .record(Record(["id": .text(ExactString(item.box)), "kind": .text(item.content == .photo ? "photo" : "text"), "source": .text(ExactString(item.source)),
-                                   "location": .text(ExactString(item.location.name)), "replaced": item.displaced.map { _ in .bool(true) },
-                                   "items": item.items.map { .list($0.map { .text(ExactString($0)) }) }, "label": label.map { .text(ExactString($0)) }]))
+            return .record(Record(["id": .string(item.box), "kind": .text(item.content == .photo ? "photo" : "text"), "source": .string(item.source),
+                                   "location": .string(item.location.name), "replaced": item.displaced.map { _ in .bool(true) },
+                                   "items": item.items.map { .list($0.map { .string($0) }) }, "label": label.map { .string($0) }]))
         }
     }
     /// `inspectedSets` of src/page-editor.ts: also those without photos.
@@ -77,12 +77,12 @@ public struct BookInspection: Sendable {
             return layout.boxes.entries.filter { $0.value.kind == .photoSet }.map { id, box in
                 let keys = sets.items(of: id).filter { !layout.boxes.has($0) }
                 let items = keys.enumerated().map { index, key -> Value in
-                    var item = Record(["box": .text(ExactString(key))])
+                    var item = Record(["box": .string(key)])
                     for entry in state["boxes"]?.record?[ExactString(key)]?.record?.entries ?? [] { item.set(entry.key, entry.value) }
                     item.set("shown", .bool(index < box.max ?? .max))
                     return .record(item)
                 }
-                return .record(Record(["set": .text(ExactString(id)), "page": page.map { .text(ExactString($0.rawValue)) }, "label": .text(ExactString(box.label)),
+                return .record(Record(["set": .string(id), "page": page.map { .string($0.rawValue) }, "label": .string(box.label),
                                        "min": box.min.map { .number(Double($0)) }, "max": box.max.map { .number(Double($0)) }, "items": .list(items)]))
             }
         }
@@ -193,7 +193,7 @@ public struct BookInspection: Sendable {
         }
         for (index, sheet) in book.spreads.enumerated() {
             let copy = sheet.record.object, boxes = storedBoxes(copy).filter { location, box, state in template?.shows(box, state, at: location, in: copy) ?? true }
-            add(boxes.map(\.state), .record(Record(["spread": .text(sheet.id), "pages": .text(ExactString(sequence?.entries[index].label ?? ""))])))
+            add(boxes.map(\.state), .record(Record(["spread": .text(sheet.id), "pages": .string(sequence?.entries[index].label ?? "")])))
         }
         if let saved = book.cover?.record.object, resolved != nil, let template, let definition = cover?.record["definition"]?.text,
            let layout = template.coverLayouts(fitting: template.formatID)[definition.text] {

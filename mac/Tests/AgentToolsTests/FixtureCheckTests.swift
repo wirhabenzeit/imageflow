@@ -6,7 +6,7 @@ import XCTest
 
 /// Fixtures: what a request tests, the synthetic books it fills, and what becomes of those that fail.
 final class FixtureCheckTests: AgentToolsTestCase {
-    private static func json(_ text: String) -> Value { Value(try! JSONParser.parse(Data(text.utf8))) }
+    private static func json(_ text: String) -> Value { try! Value(parsing: Data(text.utf8)) }
     /// Layouts of every kind; `web` has no facing pages.
     private static let template = json(#"""
         {"formatId":"a4","formats":{"a4":"A4","square":"Square","web":"Web"},"structures":{"web":{"facingPages":false}},
@@ -145,7 +145,7 @@ final class FixtureCheckTests: AgentToolsTestCase {
 
     private func book(_ request: String, format: ExactString = "a4") throws -> FixtureBook {
         let calls = try AgentCalls(), saved = try BookSchema.load(project: [UInt8](calls.project), photos: [UInt8](calls.photos)), request = FixtureRequest(Self.json(request).record!)
-        return try FixtureBook(of: (Record(saved.project), Record(saved.photos)), Self.template, format, FixturePlan(request, of: Self.template).cells, request.values)
+        return try FixtureBook(of: (saved.project, saved.photos), Self.template, format, FixturePlan(request, of: Self.template).cells, request.values)
     }
     private func spread(_ book: FixtureBook, _ id: ExactString) throws -> Record { try XCTUnwrap(book.project.list("spreads").compactMap(\.record).first { $0["id"] == .text(id) }) }
 
@@ -246,7 +246,7 @@ final class FixtureCheckTests: AgentToolsTestCase {
 
     /// Spreads of the synthetic books that were drawn, one list for each drawing.
     private static func drawings(_ page: TestPage) -> [[String]] {
-        page.drawn.filter { $0.fixture != nil }.map { drawn in (drawn.project.array("spreads")?.items ?? []).compactMap { $0.object?.string("id").map { String($0.dropFirst("fixture-typical-".count)) } } }
+        page.drawn.filter { $0.fixture != nil }.map { drawn in (drawn.project["spreads"]?.list ?? []).compactMap { $0.record?.string("id").map { String($0.dropFirst("fixture-typical-".count)) } } }
     }
     /// What a check of `request` answers when `fail` gives the status of a book of these spreads; nil draws it.
     private func check(_ request: String, budget: Duration = .seconds(60), layouts: Int? = nil, _ fail: @escaping @Sendable ([String]) -> String? = { _ in nil }) async throws -> (fixtures: Record, reply: Record, page: TestPage) {
@@ -254,7 +254,7 @@ final class FixtureCheckTests: AgentToolsTestCase {
         if let layouts { template.set("spreads", .record((1...layouts).reduce(into: Record()) { $0.set(ExactString("l\($1)"), Self.template.record("spreads")["hero"]!) })) }
         let written = String(decoding: Value.record(template).data, as: UTF8.self)
         let page = TestPage { drawn in
-            let spreads = (drawn.project.array("spreads")?.items ?? []).compactMap { $0.object?.string("id") }
+            let spreads = (drawn.project["spreads"]?.list ?? []).compactMap { $0.record?.string("id") }
             if drawn.fixture != nil, let failure = fail(spreads) { return CheckDrawing(status: Data(failure.utf8)) }
             let preview = drawn.page.request.map { _ in Data(#"{"state":"ready","metadata":{"width":10,"height":10}}"#.utf8) }
             return CheckDrawing(status: Data(#"{"state":"ready","template":\#(written),"units":[],"errors":[],"warnings":[],"flow":{},"anchors":[]}"#.utf8), preview: preview, image: preview == nil ? nil : Data("picture".utf8))
@@ -322,7 +322,7 @@ final class FixtureCheckTests: AgentToolsTestCase {
     func testACoverIsDrawnForEachCase() async throws {
         let made = try await check(#"{"cover":{"layout":"wrap","pages":48},"cases":["typical","long-text","empty"]}"#), covers = made.page.drawn.filter { $0.fixture != nil }
         XCTAssertEqual(covers.map(\.page.view), ["cover-check", "cover-check"])
-        XCTAssertEqual(covers.map { $0.project.object("cover")?.string("definition") }, ["wrap", "wrap"])
+        XCTAssertEqual(covers.map { $0.project["cover"]?.record?.string("definition") }, ["wrap", "wrap"])
         XCTAssertEqual(made.fixtures.record("cover"), Record(["interiorPages": .number(48)]))
         XCTAssertEqual(Self.coverage(made.fixtures), [2, 2, 0, 0])
     }

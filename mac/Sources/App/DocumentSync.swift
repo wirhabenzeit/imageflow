@@ -5,7 +5,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowSync
-import ImageFlowSyncConnection
+import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import Observation

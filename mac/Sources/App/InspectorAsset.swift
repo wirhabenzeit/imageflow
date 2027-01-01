@@ -26,9 +26,9 @@ final class InspectorAsset {
         model.onClose = { [weak self] in self?.hide() }
         model.onAction = { [weak self] in self?.act($0, on: $1) }
         model.onField = { [weak self] photo, field, value in
-            self?.change(field.label + (value == nil ? " reverted" : " updated"), [.setPhotoMetadata(photo, [(field.key, value)])]) { field.discard() }
+            self?.change(field.label + (value == nil ? " reverted" : " updated"), PhotoText.Field(rawValue: field.key).map { [.setPhotoMetadata(ExactString(photo), [PhotoText($0, value.map(ExactString.init))])] } ?? []) { field.discard() }
         }
-        model.onDialect = { [weak self] text, dialect in self?.change("Syntax changed", [.setTextDialect(text, dialect)]) }
+        model.onDialect = { [weak self] text, dialect in self?.change("Syntax changed", [.setTextDialect(ExactString(text), dialect.map(ExactString.init))]) }
     }
 
     /// The user selected something in the strip. What is more than one asset has no settings.

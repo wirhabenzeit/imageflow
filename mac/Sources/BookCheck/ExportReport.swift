@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowBookPages
-import ImageFlowPageChannel
 
 /// What is said of an export: the question before one with errors, the notice after it, and the Book check it leaves (src/export-errors.ts).
 public enum ExportReport {
@@ -49,7 +48,7 @@ public enum ExportReport {
     /// takes (`PageBook.data`). They can be megabytes long: this does not run on the caller's actor.
     public static func exportCheck(_ found: PrintedBook.Finished, book: Data) async throws -> (findings: [CheckFinding], rows: [BookCheckRow]) {
         let errors = found.errors.map(Issue.init), warnings = found.warnings.map(Issue.init)
-        guard let book = try Value(JSONParser.parse(book)).record else { throw Unreadable() }
+        guard let book = try Value(parsing: book).record else { throw Unreadable() }
         return (RenderFindings.all(errors, warnings).compactMap(\.record).map(CheckFinding.init), CheckPanel(book: book).rows(errors, warnings))
     }
 }
@@ -58,7 +57,7 @@ extension Issue {
     /// One of a page that drew the book for print, with all that it says.
     init(_ finding: PrintPlan.Finding) {
         func text(_ value: String?) -> Value? { value.map(Value.string) }
-        let details = finding.details.map { Record.of($0.map { key, detail in
+        let details = finding.details.map { Record($0.map { key, detail in
             switch detail {
             case .text(let text): return (ExactString(key), .string(text))
             case .number(let number): return (ExactString(key), .number(number))

@@ -9,7 +9,7 @@ struct ToolSchema: Sendable {
 
     /// As `tools/list` has it.
     var listed: Value {
-        func text(_ text: String) -> Value { .text(ExactString(text)) }
+        func text(_ text: String) -> Value { .string(text) }
         let hints = Record([("title", text(title)), ("readOnlyHint", .bool(isReadOnly)), ("destructiveHint", .bool(!isReadOnly)), ("idempotentHint", .bool(true)), ("openWorldHint", .bool(false))])
         return .record(Record([("name", text(name)), ("title", text(title)), ("description", text(description)), ("inputSchema", SchemaText.root(arguments, isInput: true)),
                                ("annotations", .record(hints)), ("outputSchema", SchemaText.root(result, isInput: false))]))

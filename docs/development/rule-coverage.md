@@ -10,7 +10,7 @@ Before they were removed, their unit tests ran once more and every call of eithe
 
 The tests hold the number of cases of each file, so none can go missing unseen.
 
-In 30 of the 76 texts and 3 of the 144 merges Swift deliberately has another result ([Known differences from TypeScript](native/document-core.md#known-differences-from-typescript)). Those cases expect what Swift does, say why, and keep the old answer under `typeScript`. If the two are ever the same again, the replay fails.
+In 30 of the 76 texts and 3 of the 144 merges Swift deliberately has another result than TypeScript had ([Known differences from TypeScript](native/document-core.md#known-differences-from-typescript)). Those cases expect what Swift does. The old answers, and the check that they still differ, went once there was nothing left to compare them with: every case is now an ordinary regression test.
 
 The three merges are those of `the choice in a conflict over a placeholder is asked for once, and applied`. Both sides change the fields `created` and `title` of a header with a placeholder:
 
@@ -20,7 +20,7 @@ The three merges are those of `the choice in a conflict over a placeholder is as
 | the ID of the text: this Mac; else the other | this Mac's text | that ID names no conflict, so the other Mac's text |
 | the ID of the text: the other Mac; else this one | the other Mac's text | that ID names no conflict, so this Mac's text |
 
-The last two have the opposite winner because they choose under an ID that only TypeScript gave. With the IDs that Swift gives, both have the old text and winner, which a second run of each case holds. `testAChoiceForEachFieldBesideAPlaceholderIsAppliedAndAskedForOnce` tries every way to choose, and `testAChoiceForAWholeTextDecidesNoFieldOfIt` that the sync engine asks again when it gets the old ID, where neither side wins. Of the generated merges in `Fixtures/merge/starter/front-matter.json`, the 12 runs over a header with a placeholder that has conflicts are held in the same way; until then their conflicts were not compared. `testTheReplayTakesNoOtherAnswer` changes the winner, the text, every other part of a conflict and the summary of the three merges, and expects the replay to fail each time.
+The last two have the opposite winner because they choose under an ID that only TypeScript gave. With the IDs that Swift gives, both have the old text and winner, which a second run of each case holds. `testAChoiceForEachFieldBesideAPlaceholderIsAppliedAndAskedForOnce` tries every way to choose, and `testAChoiceForAWholeTextDecidesNoFieldOfIt` that the sync engine asks again when it gets the old ID, where neither side wins. Of the generated merges in `Fixtures/merge/starter/front-matter.json`, the 12 runs over a header with a placeholder that has conflicts are compared in the same way. `testTheReplayTakesNoOtherAnswer` changes the winner, the text, every other part of a conflict and the summary of the three merges, and expects the replay to fail each time.
 
 These cases come on top of the generated ones in `Fixtures/edits` and `Fixtures/merge`, which cover every command on nine books, with malformed commands and long histories of Undo.
 

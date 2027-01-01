@@ -1,7 +1,6 @@
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowEditing
 import ImageFlowPictures
 
@@ -42,7 +41,7 @@ protocol WriteAnswer: AgentResult {
 }
 extension WriteAnswer {
     mutating func shorten(for book: BookSnapshot) {}
-    mutating func tell(_ name: String, _ value: AgentValue) { more = AgentMap(more.entries.map { ($0.key.text, $0.value) } + [(name, value)]) }
+    mutating func tell(_ name: String, _ value: Value) { more = AgentMap(more.entries.map { ($0.key.text, $0.value) } + [(name, value)]) }
 }
 
 /// The open book for a request that has to do more than an edit.
@@ -99,7 +98,7 @@ extension BookSnapshot {
 extension ApplyBookChangesArguments: BookWrite {
     static var tool: AgentTool { .applyBookChanges }
     static var formerTool: String? { "apply_project_changes" }
-    var footprint: EditFootprint { EditFootprint(operations.map(\.value)) }
+    var footprint: EditFootprint { EditFootprint(edit) }
 
     func completed(in book: BookSnapshot) throws -> Self {
         var request = self
@@ -107,10 +106,10 @@ extension ApplyBookChangesArguments: BookWrite {
         return request
     }
     func facts(_ book: BookSnapshot, _ window: any AgentWindow) async -> RulesContext {
-        operations.contains { $0.value.record?["op"]?.text == "replace_source" } ? await window.originals(of: book) : RulesContext()
+        edit.contains { if case .replaceSource = $0 { true } else { false } } ? await window.originals(of: book) : RulesContext()
     }
     var conversion: ConversionAnswer? { convert.map { $0 == .inPlace ? .convert : .keepCopy } }
-    var edit: [EditOperation] { operations.map { EditOperation($0.value.record ?? Record()) } }
+    var edit: [EditOperation] { operations.map { EditOperation($0.record ?? Record()) } }
 
     func prepare(_ book: BookSnapshot, _ place: WritePlace) async throws -> PreparedWrite<ApplyBookChangesResult> {
         .edit(PreparedEdit(operations: edit, label: label, savedAs: nil, context: await facts(book, place.window), book: book, sources: nil, answer: { ApplyBookChangesResult($0, isDryRun: false) }))

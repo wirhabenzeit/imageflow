@@ -37,7 +37,7 @@ struct AddSources: BookCommand {
     }
 
     func run(in run: inout CommandRun) throws {
-        var passedOver = passedOver, held = Set(run.book.photos.record.entries.compactMap { $0.value.record.flatMap { SourceLocator($0.object)?.libraryKey } })
+        var passedOver = passedOver, held = Set(run.book.photos.record.entries.compactMap { $0.value.record.flatMap { SourceLocator($0)?.libraryKey } })
         var photos: [(ExactString, JObject)] = []
         for (at, source) in sources.enumerated() {
             guard let key = source.libraryKey, held.insert(key).inserted else { passedOver.existing += 1; continue }
@@ -51,7 +51,7 @@ struct AddSources: BookCommand {
         for file in files {
             guard let kind = file.string("kind"), let id = file.string("id"), let path = file.string("path") else { continue }
             guard !run.book.lists(ExactString(id)), taken.insert(ExactString(id)).inserted else { throw CommandError("DUPLICATE_SOURCE", "The book already has a source " + id + ".") }
-            let isLinked = file.has("linked"), place = JObject([isLinked ? SourceLocator.linked(at: path).written : ("path", .string(path))])
+            let isLinked = file.has("linked"), place = Record([isLinked ? SourceLocator.linked(at: path).written : ("path", .string(path))]).object
             if kind == "photo" {
                 if let title = file["title"] { place["title"] = title }
                 photos.append((ExactString(id), place))
@@ -64,7 +64,7 @@ struct AddSources: BookCommand {
         }
         let words = passedOver.words(photos: photos.count, texts: added.texts, files: added.files)
         if photos.isEmpty && added == (0, 0) { return run.leftUnchanged(words) }
-        if !photos.isEmpty { run.save(photos: try run.book.photos.adding(photos)) }
+        if !photos.isEmpty { run.save(photos: try run.book.photos.adding(photos.map { ($0.0, Record($0.1)) })) }
         if added.texts > 0 { try run.save(texts: texts) }
         if added.files > 0 { try run.save(files: others) }
         run.changed(words, [])

@@ -2,7 +2,6 @@ import AppKit
 import CryptoKit
 import ImageFlowBook
 import ImageFlowBookPages
-import ImageFlowBookRules
 import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowOpenBook
@@ -151,6 +150,3 @@ private final class TemplatePictures: PreviewSource {
     }
     var answer: HiddenPageAnswer? { nil }
 }
-
-/// What `TemplateSync` needs of it: the library, and the templates as they have been read.
-extension AppTemplates: TemplateLibrarySource {}

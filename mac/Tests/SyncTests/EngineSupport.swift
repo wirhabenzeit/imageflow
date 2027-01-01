@@ -1,7 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-@testable import ImageFlowBookRules
 @testable import ImageFlowSync
 
 /// The core's rules, with edits that say what files are to hold: `{"texts": {"texts/a.md": "…"}, "project": {"title": "…"}, "photos": {"segla.caption": "…"}}`.
@@ -23,13 +22,13 @@ private struct EngineRules: BookRules {
     func conversion(of book: BookSnapshot) async throws -> BookConversion? { converts ? try await rules.conversion(of: book) : nil }
     func apply(_ edit: BookEdit, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         guard case .text(_, let command) = edit.change else { return try await rules.apply(edit, to: book, context: context) }
-        let edit = try JSONParser.parse(command.text).object ?? JObject()
+        let edit = try Value(parsing: command.text).record ?? Record()
         var edits: [String: FileEdit] = [:]
-        for (path, text) in edit.object("texts")?.entries ?? [] { edits[path] = .write(Data((text.string ?? "").utf8)) }
+        for (path, text) in edit["texts"]?.record?.fields ?? [] { edits[path] = .write(Data((text.string ?? "").utf8)) }
         for (name, bytes) in [("project", book.project), ("photos", book.photos)] {
-            guard let changes = edit.object(name) else { continue }
-            var content = Record(try JSONParser.parse(bytes).object ?? JObject())
-            for (key, value) in changes.entries { content = content.setting(key.split(separator: ".").map { ExactString(String($0)) }, Value(value)) }
+            guard let changes = edit[name]?.record else { continue }
+            var content = try Value(parsing: bytes).record ?? Record()
+            for (key, value) in changes.fields { content = content.setting(key.split(separator: ".").map { ExactString(String($0)) }, value) }
             edits[name + ".json"] = .write(Data(JSONText.file(content)))
         }
         return BookChange(edits: edits, label: "Test")
@@ -172,13 +171,14 @@ class EngineTestCase: XCTestCase {
         (work, store, clock) = (try scratch(), storage.connect(), TestClock())
         self.storage = storage
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../BookCoreTests/Fixtures/edits/everything/book.json").standardizedFileURL
-        let book = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object), template = try XCTUnwrap(book.object("template"))
-        let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        let book = try XCTUnwrap(Value(parsing: Data(contentsOf: file)).record), template = try XCTUnwrap(book["template"]?.record)
+        let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(template))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         // Two spreads are enough, and are read many times in each test.
-        let project = try XCTUnwrap(JSONParser.parse(Array(XCTUnwrap(book.string("savedProject")).utf8)).object), spreads = try XCTUnwrap(project.array("spreads")).items
+        var project = try XCTUnwrap(Record(parsing: XCTUnwrap(book.string("savedProject"))))
+        let spreads = try XCTUnwrap(project["spreads"]?.list)
         // As the app writes it, the lowest that has what is left.
         project["schemaVersion"] = .number(3)
-        project["spreads"] = .array(JArray(Array(spreads.prefix(2))))
+        project["spreads"] = .list(Array(spreads.prefix(2)))
         golden = (String(decoding: JSONText.file(project), as: UTF8.self), try XCTUnwrap(book.string("savedPhotos")), EngineRules(rules: SwiftBookRules(template: declarations), once: beforeTaking))
     }
     private func end() async throws {
@@ -197,10 +197,10 @@ class EngineTestCase: XCTestCase {
         return mac
     }
     /// The first Mac, with the book as it was made. `changing`: what else its manifests have.
-    func first(_ name: String = "Studio", converts: Bool? = nil, changing: ((_ project: JObject, _ photos: JObject) -> Void)? = nil) async throws -> Mac {
+    func first(_ name: String = "Studio", converts: Bool? = nil, changing: ((_ project: inout Record, _ photos: inout Record) -> Void)? = nil) async throws -> Mac {
         let folder = work.appendingPathComponent(name + "/Coast.imageflow", isDirectory: true)
-        let project = try XCTUnwrap(JSONParser.parse(golden.project).object), photos = try XCTUnwrap(JSONParser.parse(golden.photos).object)
-        changing?(project, photos)
+        var project = try XCTUnwrap(Value(parsing: golden.project).record), photos = try XCTUnwrap(Value(parsing: golden.photos).record)
+        changing?(&project, &photos)
         var manifests = (project: JSONText.file(project), photos: JSONText.file(photos))
         if !isLegacy, let new = try LegacyConversion.files(project: manifests.project, photos: manifests.photos) { manifests = (new.project, new.photos) }
         var files = ["project.json": String(decoding: manifests.project, as: UTF8.self), "photos.json": String(decoding: manifests.photos, as: UTF8.self), "template/index.tsx": "export default {};\n", "template/Style.css": "p { color: red; }\n"]
@@ -223,7 +223,7 @@ class EngineTestCase: XCTestCase {
         return other
     }
     /// Two that have the same book.
-    func pair(converts: Bool? = nil, changing: ((_ project: JObject, _ photos: JObject) -> Void)? = nil) async throws -> (Mac, Mac) {
+    func pair(converts: Bool? = nil, changing: ((_ project: inout Record, _ photos: inout Record) -> Void)? = nil) async throws -> (Mac, Mac) {
         let one = try await first(converts: converts, changing: changing)
         try await inSync(one.engine.start())
         let other = try await second("Laptop", of: one, converts: converts)

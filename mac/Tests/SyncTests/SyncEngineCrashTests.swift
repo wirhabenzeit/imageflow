@@ -1,7 +1,6 @@
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-@testable import ImageFlowBookRules
 @testable import ImageFlowSync
 
 /// The store does not answer, or the app ends, at each step that lasts. `Mac.open` begins again as after a crash: with what is on the disk and on the remote.

@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import ImageFlowConcurrency
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageIO
 import UniformTypeIdentifiers
 import WebKit

@@ -6,6 +6,7 @@
 // The app checks what the page sends against the generated types. The page takes what the app sends as it is: the app
 // is what it trusts. This file is not part of the page (only its types are), so the page carries no schema library.
 import { z } from 'zod';
+import { editBarSchema } from './edit-bar';
 import { maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs } from './page-channel';
 
 const types = z.registry<{ id: string }>();
@@ -20,8 +21,13 @@ const number = z.number();
 const int = z.int();
 const page = z.enum(['left', 'right']);
 
-/** One JSON scalar, written by hand in Swift (InspectorModels.swift). */
-const parameterValue = named('ParameterValue', z.union([boolean, number, string, z.null()]));
+/** Any JSON, `Value` of BookCore in Swift. What it means is a matter of what declares the parameter it is a value of. */
+const jsonValue = named('Value', z.unknown());
+/** One operation of `apply_book_changes`, or one that only the app's own editors ask for: a `Record` of BookCore in Swift, which `EditOperation` reads. mac/Sources/Agents/CommandSchemas.swift
+ * says what the fields of each are; the rules check them, and refuse one in words. */
+const editOperation = named('EditOperation', z.looseObject({ op: string }));
+/** A `Record` of BookCore in Swift, which `EditBarDescription` reads. */
+const editBar = named('EditBar', editBarSchema);
 
 // ── The edit bar ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -58,8 +64,8 @@ const editBarReport = named('EditBarReport', z.object({
   spread: string.optional(), page: string.optional(), box: string.optional(), attached: z.array(string).optional(),
   // The text editor.
   buttons: z.array(editBarButton).optional(), draft: editBarDraft.optional(),
-  /** The bar of an element or a popover, as JSON: an `EditBar` of src/edit-bar.ts. */
-  bar: string.optional(),
+  /** The bar of an element or a popover. */
+  bar: editBar.optional(),
 }));
 
 const done = named('PageActionResult', z.object({ ok: boolean }));
@@ -108,8 +114,8 @@ const pageEditBasis = named('PageEditBasis', z.object({
   /** One of its boxes, with the photo or text in it: no `source` for an empty one. */
   box: named('PageEditBasisBox', z.object({ id: string, kind: z.enum(['photo', 'text']), source: string.optional() })).optional(),
   /** Values the edit replaces. `parameter` is a parameter as the template marks it (`resolveEditPath` of src/editing.ts);
-   * `photo` with `field` is one of the texts the book saves for a photo. `value` is JSON; without it there is none. */
-  values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: string.optional() }))).optional(),
+   * `photo` with `field` is one of the texts the book saves for a photo. Without a `value` there is none. */
+  values: z.array(named('PageEditBasisValue', z.object({ parameter: string.optional(), photo: string.optional(), field: string.optional(), value: jsonValue.optional() }))).optional(),
 }));
 
 /** An edit is asked for again, with the same `operationId`, for its answer alone: other edits have been sent since, so one that the app never got
@@ -123,14 +129,12 @@ const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['appl
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
   ping: { params: ping(), result: pong },
-  /** An edit of a book the app edits itself (docs/decisions/0018, decision 2). `operations` is
-   * the JSON of a list of operations of mac/Sources/Agents/CommandSchemas.swift. `basedOn` is the revision the edit was made against: a session that has
-   * moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
+  /** An edit of the book (docs/decisions/0018, decision 2). `basedOn` is the revision the edit was made against: a session that has moved past it refuses, unless what changed since is elsewhere. With `expects` the edit is of the book as it is now, if
    * that holds there. The same `operationId` is never carried out twice: sent again, by a page that got no answer, it has the answer of the first.
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: string, label: string.optional(), expects: pageEditBasis.optional(), answerOnly },
+  requestEdit: asks({ operationId: string, basedOn: string, operations: z.array(editOperation), label: string.optional(), expects: pageEditBasis.optional(), answerOnly },
     pageEditAnswer),
   /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
    * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
@@ -157,7 +161,7 @@ export const appAsks = {
   startPresentation: asks({ spread: string }, done),
   /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */
   arrowKey: asks({ key: z.enum(['up', 'down', 'left', 'right']) }, done),
-  /** What the page has to tell the user: in the Electron app its status bar says it. `isError`: something did not work. A request, since each one counts. */
+  /** What the page has to tell the user, which the window says below its canvas. `isError`: something did not work. A request, since each one counts. */
   showNotice: asks({ text: string, isError: boolean }, done),
   /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from.
    * `show-assets` selects it in the asset panel, `show-lightroom` and `show-photos` show the photo in its library. */
@@ -172,8 +176,9 @@ export const pageAsks = {
   /** For tests and measurements: nothing in the product sends it. */
   ping: { params: ping(), result: pong },
   /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
-   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/web/sheet/editBar.ts). */
-  editBarAction: asks({ name: string, payload: z.record(string, parameterValue).optional() }, done),
+   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `item`
+   * {itemId, revision, value?}, `done`, `cancel` or `discard` (mac/web/sheet/editBar.ts). */
+  editBarAction: asks({ name: string, payload: z.record(string, jsonValue).optional() }, done),
   /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
   selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },
     named('PageSelection', z.object({ opened: boolean, reason: string.optional(), kind: string.optional(), label: string.optional() }))),
@@ -208,7 +213,7 @@ export const pageAsks = {
 export const pageEvents = {
   editBar: editBarReport,
   /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. An
-   * editor has a label and says where it is (`ActiveBookEditor`): an agent may change the other sheets meanwhile. */
+   * editor has a label and says where it is: an agent may change the other sheets meanwhile. */
   editing: named('PageEditing', z.object({ active: boolean, label: string.optional(), spread: string.optional(), page: string.optional(), field: string.optional() })),
   /** Whether the page has edits that it has not asked the app for yet, or that were not answered. `unconfirmed`: what the first of those is called
    * whose answer did not come, so that the page does not know whether the book has it. It asks again until it does. */
@@ -242,16 +247,6 @@ export const appEvents = {
    * reads it at `/__imageflow/project`. `order` counts the states of the book as in `applyChange`. */
   bookChanged: named('AppBookChanged', z.object({ id: string, order: int })),
 };
-
-/**
- * A name kept for the edit path of docs/decisions/0018 (decision 2). Neither side implements it: a request of this kind is
- * answered with `unknown-kind`. When it is built it moves into the tables above, with its shape:
- *
- * - `readBook` (page to app): the whole book at a revision, for a page that could not take a change. Until then
- *   `bookChanged` tells it to read one. It can be larger than one message may be, so the reply is to say where to read it (an address the
- *   app serves), not carry it.
- */
-export const reservedKinds = { app: ['readBook'], page: [] } as const;
 
 /** Why a request got no reply. */
 export const pageErrorCodes = [
@@ -298,5 +293,5 @@ export function pageProtocolDocument() {
   return { version: pageProtocolVersion, maxMessage: maxPageMessage, maxRequests: maxPageRequests, timeoutMs: pageRequestTimeoutMs,
     types: schemas as Record<string, object>, errors: [...pageErrorCodes],
     ...asked,
-    pageEvents: events(pageEvents), appEvents: events(appEvents), reserved: reservedKinds };
+    pageEvents: events(pageEvents), appEvents: events(appEvents) };
 }

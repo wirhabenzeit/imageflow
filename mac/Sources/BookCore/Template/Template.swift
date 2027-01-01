@@ -53,7 +53,8 @@ public struct Parameter: Equatable, Sendable {
         showsCaption = false
     }
     /// As a template declares it, which is also how the page's edit bar names it.
-    public init(_ json: JSON) throws {
+    public init(_ declared: Value) throws { try self.init(declared.json) }
+    init(_ json: JSON) throws {
         guard let declared = json.object, let type = declared.string("type") else { throw TemplateError(problem: "a parameter has no type") }
         label = declared.string("label") ?? ""
         description = declared.string("description")
@@ -228,7 +229,8 @@ public struct Template: Sendable {
 
     /// Reads declarations that were checked before. What they lack or hold in another form is left out where the rules can
     /// do without it.
-    public init(_ json: JSON) throws {
+    public init(_ declared: Value) throws { try self.init(declared.json) }
+    init(_ json: JSON) throws {
         guard let info = json.object else { throw TemplateError(problem: "they are no object") }
         reported = Record(info)
         id = info.string("id") ?? ""
@@ -259,7 +261,8 @@ public struct Template: Sendable {
     /// Reads what the page reported, which code of the template's author can have written: refuses what `readDeclarations`
     /// of the TypeScript app refuses (`TemplateSchema`).
     public init(reported bytes: [UInt8]) throws { try self.init(reported: Self.parsed(bytes)) }
-    public init(reported json: JSON) throws {
+    public init(reported: Value) throws { try self.init(reported: reported.json) }
+    init(reported json: JSON) throws {
         try TemplateSchema.check(json)
         try self.init(json)
     }

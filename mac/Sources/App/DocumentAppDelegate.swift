@@ -1,7 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowLegacyImport
 import ImageFlowLibrary
 import ImageFlowMacViews

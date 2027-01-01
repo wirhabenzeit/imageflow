@@ -1,14 +1,13 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 /// The book on this Mac, as one step of a sync sees it: saved, read from the disk, and with what is known of its pictures.
 struct LocalBook {
     let saved: SavedBook, id: String
     let state: SyncState
     /// `assets-meta.json` and `mirror.json`, by photo and by source.
-    let facts: JObject, mirror: JObject
+    let facts: Record, mirror: Record
     let pictures: SyncPicturesHere
     var revision: String { state.revision }
     /// Whether this is the state that a commit names, of either version of the format.
@@ -31,9 +30,9 @@ struct LocalBook {
     /// What is seen of the photos, as far as the book's facts are of just that. Where the app has not recorded yet what it sees, there is nothing to send.
     var observed: ObservedPhotos {
         var observed = ObservedPhotos()
-        for (id, file) in pictures.files where facts.object(id)?.string("digest") == file.digest { observed.digests[ExactString(id)] = file.digest }
+        for (id, file) in pictures.files where facts[id]?.record?.string("digest") == file.digest { observed.digests[ExactString(id)] = file.digest }
         for (id, key) in pictures.keys {
-            guard pictures.files[id] == nil, let digest = facts.object(id)?.string("digest") else { continue }
+            guard pictures.files[id] == nil, let digest = facts[id]?.record?.string("digest") else { continue }
             observed.digests[ExactString(id)] = digest
             observed.keys[ExactString(id)] = key
         }
@@ -52,12 +51,12 @@ struct LocalBook {
     /// Those of these photos, of a library that has answered, of which the snapshot has the same content.
     func sameContent(_ ids: Set<ExactString>, as blob: StateBlob) -> Set<ExactString> {
         ids.filter { id in
-            pictures.keys[id.text] != nil && PushedFacts.haveSameContent((state.photos.object(id.text), facts.object(id.text)), (blob.photos.object(id.text), blob.facts.object(id.text)))
+            pictures.keys[id.text] != nil && PushedFacts.haveSameContent((state.photos[id]?.record, facts[id]?.record), (blob.photos[id]?.record, blob.facts[id]?.record))
         }
     }
     /// A file of the book with these contents.
     func place(of digest: String) -> URL? {
-        state.content.entries.first { $0.value.string == digest }.map { saved.folder.appendingPathComponent($0.key) }
+        state.content.fields.first { $0.value.string == digest }.map { saved.folder.appendingPathComponent($0.key) }
     }
     /// When the user's last edit was saved.
     var savedAt: Date? {
@@ -74,14 +73,14 @@ extension SyncedRecord {
 
     /// What is recorded once this Mac's book holds a version whose facts of the photos are `facts`. What a photo in `ahead` was compared with stays as it was, so that it
     /// still counts as changed here until it was sent.
-    init(_ header: CommitHeader, revision: String, facts: JObject, local: LocalBook, before: SyncedRecord?, photos: JObject, ahead: (originals: Set<ExactString>, marks: Set<ExactString>)) {
+    init(_ header: CommitHeader, revision: String, facts: Record, local: LocalBook, before: SyncedRecord?, photos: Record, ahead: (originals: Set<ExactString>, marks: Set<ExactString>)) {
         self.init(commitId: header.commitID, bookId: header.bookID, bookStateRevision: revision, stateDigest: header.stateDigest)
         for (id, digest) in PushedFacts.digests(facts) { photoDigests[id.text] = digest }
         // Also of those the app has not looked at yet: a newer version replaces only a file that is known here.
         for (id, digest) in before?.localDigests ?? [:] where photos.has(id) && !ahead.originals.contains(ExactString(id)) { localDigests[id] = digest }
         for (id, file) in local.pictures.files where photos.has(id) && !ahead.originals.contains(ExactString(id)) {
             // A file that the facts of the book do not know yet may be one the user has just put there. Recorded, it would count as synced, and give way to the version's.
-            let isKnown = local.facts.object(id)?.string("digest") == file.digest || before?.localDigests[id] == file.digest
+            let isKnown = local.facts[id]?.record?.string("digest") == file.digest || before?.localDigests[id] == file.digest
             // What the version last synced had is none of the user's either, also when another file was here in between.
             let wasSynced = before?.photoDigests[id] == file.digest || photoDigests[id] == file.digest
             guard isKnown || wasSynced else { continue }

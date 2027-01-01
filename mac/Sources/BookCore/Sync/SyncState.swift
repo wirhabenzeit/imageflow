@@ -16,9 +16,9 @@ public enum FileReading: Equatable, Sendable {
 /// version (docs/decisions/0020-sync-format-3.md, section 5).
 public struct SyncState {
     /// As `BookSchema` reads those of the newest format, and `LegacySchema` older ones.
-    public let project: JObject, photos: JObject
+    public let project: Record, photos: Record
     /// The digest of every text and file in the book that it refers to, and of every template file.
-    public let content: JObject
+    public let content: Record
     /// Texts and files the book refers to that are not on this Mac. The revision leaves them out.
     public let missing: [String]
     /// By the version that the book syncs in: what its commit says. For any other question there is `isNamed(by:)`.
@@ -30,16 +30,16 @@ public struct SyncState {
     /// Whether this is the state with this revision, of a commit of either version. So a book that was only converted since its last sync is as it was.
     public func isNamed(by revision: String) -> Bool {
         if sameBytes(self.revision, revision) { return true }
-        func isRevision(_ make: (JObject, JObject, JObject) throws -> String) -> Bool { (try? make(project, photos, content)).map { sameBytes($0, revision) } ?? false }
+        func isRevision(_ make: (Record, Record, Record) throws -> String) -> Bool { (try? make(project, photos, content)).map { sameBytes($0, revision) } ?? false }
         // What cannot be converted is no state of version 3.
         return isRevision(StateRevision.inVersion2) || isRevision(StateRevision.inVersion3) || isRevision(StateRevision.ofBetaMerge)
     }
 
     /// The texts and files a book holds itself, each once: strings, or records that are not `linked`. They are what a caller
     /// has to read, with every file of `template/`; what nothing refers to, and Undo may bring back, is no part of the book.
-    public static func ownedFiles(of project: JObject) -> [String] {
-        let references = ["texts", "files"].flatMap { project.object($0)?.allValues ?? [] }
-        let paths = references.compactMap { reference in reference.string ?? reference.object.flatMap { $0.isLinkedReference ? nil : $0.string("path") } }
+    public static func ownedFiles(of project: Record) -> [String] {
+        let references = ["texts", "files"].flatMap { project[$0]?.record?.values ?? [] }
+        let paths = references.compactMap { reference in reference.string ?? reference.record.flatMap { $0.isLinkedReference ? nil : $0.string("path") } }
         return unique(paths.map(ExactString.init)).map(\.text)
     }
 
@@ -56,9 +56,9 @@ public struct SyncState {
     public init(_ manifests: LegacyBook, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
         try self.init((manifests.project, manifests.photos), files: files, template: template)
     }
-    init(_ manifests: (project: JObject, photos: JObject), files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
+    init(_ manifests: (project: Record, photos: Record), files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
         (project, photos) = manifests
-        let content = JObject()
+        var content = Record()
         var missing: [String] = [], unreadable: [String] = []
         for path in Self.ownedFiles(of: manifests.project) {
             switch files[ExactString(path)] {
@@ -89,8 +89,8 @@ public struct SyncState {
 
     /// The snapshot to send of this state, checked before it is. `parents` are the snapshots it follows. A text that is missing here is refused where one of them has it; one that no parent has is
     /// missing everywhere already, and refusing it would stop the book from ever syncing.
-    public func snapshot(following parents: [StateBlob], assetsMeta: JObject = StateBlob.noFacts, originals: OrderedMap<OriginalBlob> = OrderedMap(), named: OrderedMap<NamedOriginal>? = nil,
-                         previews: OrderedMap<PreviewBlob> = OrderedMap(), mirror: JObject? = nil) throws -> (blob: StateBlob, bytes: [UInt8], digest: String) {
+    public func snapshot(following parents: [StateBlob], assetsMeta: Record = StateBlob.noFacts, originals: OrderedMap<OriginalBlob> = OrderedMap(), named: OrderedMap<NamedOriginal>? = nil,
+                         previews: OrderedMap<PreviewBlob> = OrderedMap(), mirror: Record? = nil) throws -> (blob: StateBlob, bytes: [UInt8], digest: String) {
         let lost = missing.filter { path in parents.contains { $0.content.has(path) } }
         if !lost.isEmpty { throw SnapshotRefused.missing(lost) }
         let book = portable
@@ -109,7 +109,7 @@ public struct SyncState {
         }
         // Also as a Mac writes them that has nothing of the book.
         let adopted = PortableManifests.adopted(project: read.project, photos: read.photos, here: nil)
-        guard let photos = try? LegacySchema.parsePhotos(.object(adopted.photos)), let project = try? LegacySchema.parseProject(.object(adopted.project)),
+        guard let photos = try? LegacySchema.parsePhotos(adopted.photos), let project = try? LegacySchema.parseProject(adopted.project),
               let written = try? LegacySchema.load(project: JSONText.file(LegacySchema.withFormat(project, photos)), photos: JSONText.file(photos)) else { return false }
         return (try? StateRevision.of(project: written.project, photos: written.photos, content: read.content)).map { sameBytes($0, revision) } ?? false
     }

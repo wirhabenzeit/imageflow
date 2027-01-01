@@ -196,7 +196,7 @@ enum FixtureFindings {
         func formats(_ finding: Record) -> [Value] { finding.record("fixture")["formats"]?.list ?? [finding.record("fixture")["format"] ?? .null] }
         for finding in findings.compactMap(\.record) {
             let fixture = finding.record("fixture"), format = fixture["format"] ?? .null, details = finding.record("details")
-            let measured = Record.of(details.entries.map { ($0.key, $0.value.number == nil ? $0.value : .number(0)) })
+            let measured = Record(details.entries.map { ($0.key, $0.value.number == nil ? $0.value : .number(0)) })
             let kind = ExactString(String(decoding: Value.list([.record(fixture.without("format", "formats")), .record(finding.without("fixture", "details", "message")),
                                                                 .string(withoutNumbers(finding.string("message") ?? "")), .record(measured)]).data, as: UTF8.self))
             guard let place = places[kind] else {

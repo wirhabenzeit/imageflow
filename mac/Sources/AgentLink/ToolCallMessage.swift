@@ -16,7 +16,7 @@ public struct ToolCallMessage: Sendable {
             arguments = .failure(LinkError("PAYLOAD_TOO_LARGE", "The call exceeds 1 MiB. Send fewer changes at once."))
         } else if let written {
             guard written.first == UInt8(ascii: "{") else { return nil }
-            do { arguments = .success(Value(try JSONParser.parse(Array(written)))) } catch {
+            do { arguments = .success(try Value(parsing: Array(written))) } catch {
                 guard let problem = (error as? JSONError).flatMap(LinkRequest.unreadable) else { return nil }
                 arguments = .failure(problem)
             }

@@ -10,7 +10,7 @@ final class EditingStress: EditingTestCase {
         guard let rounds = ProcessInfo.processInfo.environment["IMAGEFLOW_EDITING_STRESS"].flatMap(Int.init) else { throw XCTSkip("IMAGEFLOW_EDITING_STRESS names no number") }
         return rounds
     }
-    private static func operation(_ text: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data(text.utf8)).object))) }
+    private static func operation(_ text: String) throws -> EditOperation { EditOperation(try XCTUnwrap(Value(parsing: Data(text.utf8)).record)) }
     private static func title(_ title: String) throws -> EditOperation { try operation(#"{"op":"set_title","title":"\#(title)"}"#) }
     private static func text(_ content: String) throws -> EditOperation { try operation(#"{"op":"test","text":{"path":"texts/arrival.md","content":"\#(content)"}}"#) }
 
@@ -49,7 +49,7 @@ final class EditingStress: EditingTestCase {
             // Another program writes where nothing is unsaved, so that it is no conflict; and edits come at the same time.
             try await book.queue.saveNow()
             if round % 3 == 0 {
-                let project = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
+                var project = try XCTUnwrap(Value(parsing: book.file("project.json")).record)
                 project["title"] = .string("Theirs \(round)")
                 try Data(JSONText.file(project)).write(to: book.folder.appendingPathComponent("project.json"), options: .atomic)
             }

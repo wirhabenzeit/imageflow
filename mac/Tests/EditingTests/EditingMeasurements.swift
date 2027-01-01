@@ -2,7 +2,6 @@ import XCTest
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 import ImageFlowEditing
 
 /// How long an edit takes from the request to its answer, on a book of real size. Not a check: it runs only when
@@ -17,13 +16,13 @@ final class EditingMeasurements: EditingTestCase {
         let golden = try EditGolden(URL(fileURLWithPath: cases)), folder = work.appendingPathComponent("Copy.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: folder)
         let book = try await open(folder, SwiftBookRules(template: golden.declarations)), start = await book.session.current.snapshot
-        let spreads = try JSONParser.parse(start.project).object?.array("spreads")?.items.count ?? 0, photos = try JSONParser.parse(start.photos).object?.count ?? 0
+        let spreads = try Value(parsing: start.project).record?["spreads"]?.list?.count ?? 0, photos = try Value(parsing: start.photos).record?.count ?? 0
         print("MEASURE \(spreads) spreads, \(photos) photos; project.json \(start.project.count / 1024) KB, photos.json \(start.photos.count / 1024) KB")
 
         for command in ["move_spread", "set_parameter", "switch_layout"] {
             // Those that change the book as it was opened.
             let edits = try golden.cases(command).compactMap { $0.steps.first }.filter { $0.has("project") }
-                .map { step in (step.array("do")?.items ?? []).map { EditOperation(Record($0.object ?? JObject())) } }
+                .map { step in (step["do"]?.list ?? []).map { EditOperation($0.record ?? Record()) } }
             var times: [String: [Double]] = [:]
             func time(_ what: String, _ edit: EditRequest.Edit) async -> Bool {
                 let request = EditRequest(basedOn: await book.revision, edit: edit), begin = DispatchTime.now().uptimeNanoseconds

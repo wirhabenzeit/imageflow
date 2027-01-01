@@ -9,16 +9,16 @@ struct SpreadIDs: Sendable {
     init(all: [ExactString]) { self.all = all }
 
     init(of book: BookSnapshot) {
-        let project = try? JSONParser.parse([UInt8](book.project)).object
-        all = (project?.array("spreads")?.items ?? []).compactMap { $0.object?.string("id").map(ExactString.init) }
+        let project = Record(parsing: book.project)
+        all = (project?.list("spreads") ?? []).compactMap { $0.record?["id"]?.text }
     }
 
     /// Operations with every spread they name by its start named in full. What names none is left for the rules to refuse, and a `$ref` is another operation's.
     /// Throws an `AgentFailure` for a start that several spreads share: a change must not guess.
-    func completing(_ operations: [AgentValue]) throws -> [AgentValue] {
+    func completing(_ operations: [Value]) throws -> [Value] {
         try operations.enumerated().map { index, operation in
-            guard let fields = operation.value.record else { return operation }
-            return AgentValue(.record(try completing(fields, index)))
+            guard let fields = operation.record else { return operation }
+            return .record(try completing(fields, index))
         }
     }
     private func completing(_ fields: Record, _ index: Int) throws -> Record {
@@ -36,7 +36,7 @@ struct SpreadIDs: Sendable {
         guard id.text.utf16.count >= 6, !id.text.hasPrefix("$"), !all.contains(id) else { return id }
         let matches = all.filter { $0.text.starts(withBytesOf: id.text) }
         guard matches.count > 1 else { return matches.first ?? id }
-        throw AgentFailure("SPREAD_NOT_FOUND", "Several spreads start with \(id): " + matches.prefix(5).map(\.text).joined(separator: ", ") + ".", ["operationIndex": AgentValue(.number(Double(operation)))])
+        throw AgentFailure("SPREAD_NOT_FOUND", "Several spreads start with \(id): " + matches.prefix(5).map(\.text).joined(separator: ", ") + ".", ["operationIndex": .number(Double(operation))])
     }
 
     /// How many there are, if a change affects them all and there are too many to be worth a list.

@@ -154,7 +154,7 @@ The last Electron releases are the bridge. They look in the native feed first, o
 
 The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
 
-In the code, `checkUpdateFeed` in `desktop/update-feed.ts` (of the maintenance branch, as all of `desktop/`) is what each check of the Electron app runs, and `selectHandover` in `src/update-feed.ts` decides whether a native release is one to hand over to:
+In the code, `checkUpdateFeed` in `desktop/update-feed.ts` (of the maintenance branch, as all of `desktop/`) is what each check of the Electron app runs, and `selectHandover` in `scripts/update-feed.ts` decides whether a native release is one to hand over to:
 
 1. It reads the old feed, `native/<channel>/darwin-arm64/HANDOVER.json`, and the `update.json` of the release in it, which has to agree with it. A native release has to be later than the running app, and to run on this macOS. The stable channel takes no beta.
 2. If the old feed has an Electron release between the running app and the native one, that comes first. So **a bridge that cannot hand over is repaired by another Electron release**, such as `1.1.1`. Squirrel's failures arrive long after the check, and the app keeps no record of them.
@@ -217,7 +217,7 @@ The name is not below `release/`. The branches there (`release/1.1.0-beta.7`, `r
 
 What follows from it:
 
-- `main` keeps what makes the old feed for as long as a 1.1.x may be published: `scripts/generate-update-feeds.mjs`, `buildUpdateFeeds` in `src/update-feed.ts`, and the rule of `scripts/release-app.mjs` about versions. They did not go with the Electron app.
+- `main` keeps what makes the old feed for as long as a 1.1.x may be published: `scripts/generate-update-feeds.mjs`, `buildUpdateFeeds` in `scripts/update-feed.ts`, and the rule of `scripts/release-app.mjs` about versions. They did not go with the Electron app.
 - The bridge stays the newest release of the old feed without a rule to remember: every 1.1.x is tagged on a branch that was made from the bridge, so each of them has it.
 - The native feeds and `HANDOVER.json` never name a 1.1.x, and the old feed never a native release.
 - A 1.1.x does not become GitHub's *Latest* release while a later final version is published (`scripts/release-publish.mjs`).
@@ -292,7 +292,7 @@ The download button of the website (`site/.vitepress/theme/Download.vue`) offers
 | The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([The golden cases](native/document-core.md#the-golden-cases)) |
 | The template bundles that the Swift compiler has to match | fixtures in `mac/Tests/TemplateCompilerTests/Fixtures`, as `desktop/project.ts` of 1.1 made them |
 | `scripts/released-templates.mjs` | hashes with `scripts/template-hash.mjs` beside it |
-| `scripts/generate-update-feeds.mjs`, `src/update-feed.ts`, `scripts/release-app.mjs` | whole: the feeds of both apps and the refusal of a 1.1.x on `main` go by them |
+| `scripts/generate-update-feeds.mjs`, `scripts/update-feed.ts`, `scripts/release-app.mjs` | whole: the feeds of both apps and the refusal of a 1.1.x on `main` go by them |
 | The images of the template screenshots | [of 1.1](docs-site.md#template-screenshots), until the native app draws them |
 
 Still open:

@@ -11,13 +11,13 @@ enum TemplatePreview {
     private static let largest = 2 << 20
 
     static func report(_ declared: String, in folder: URL) -> Data {
-        var fields: [(String, JSON)]
+        var fields: [(String, Value)]
         do { fields = try read(declared, folder) } catch { fields = [("problem", .string(error.localizedDescription))] }
-        return Data(JSONText.compact(Value(.record(fields))))
+        return Data(JSONText.compact(.record(fields)))
     }
     private struct Problem: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
 
-    private static func read(_ declared: String, _ folder: URL) throws -> [(String, JSON)] {
+    private static func read(_ declared: String, _ folder: URL) throws -> [(String, Value)] {
         let parts = (declared.hasPrefix("./") ? String(declared.dropFirst(2)) : declared).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard declared.utf16.count <= 200, !declared.contains("\\"), !declared.contains("\0"), !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0 == "node_modules" }),
               let type = types[(parts.last! as NSString).pathExtension.lowercased()] else {

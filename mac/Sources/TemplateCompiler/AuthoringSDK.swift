@@ -58,9 +58,9 @@ public struct AuthoringSDK: Sendable {
     }
     private func snapshot(hasGlobals: Bool) throws -> [String: Data] {
         var files = Dictionary(try declarations.get().map { ($0.path, $0.contents) }) { $1 }
-        files["api.json"] = Data(JSONText.file(JObject([("contract", .number(1)), ("sdk", .string(try digest())), ("generated", .bool(true))])))
-        func texts(_ list: [String]) -> JSON { .list(list.map { .string($0) }) }
-        files["tsconfig.json"] = Data(JSONText.file(JObject([
+        files["api.json"] = Data(JSONText.file(Record([("contract", .number(1)), ("sdk", .string(try digest())), ("generated", .bool(true))])))
+        func texts(_ list: [String]) -> Value { .list(list.map { .string($0) }) }
+        files["tsconfig.json"] = Data(JSONText.file(Record([
             ("compilerOptions", .record([
                 ("target", .string("ES2022")), ("lib", texts(["ES2022", "DOM", "DOM.Iterable"])), ("module", .string("ESNext")), ("moduleResolution", .string("Bundler")), ("jsx", .string("react-jsx")),
                 ("strict", .bool(true)), ("noEmit", .bool(true)), ("skipLibCheck", .bool(false)), ("types", texts([])),
@@ -75,9 +75,9 @@ public struct AuthoringSDK: Sendable {
 
     /// Whether the declarations in this `template/` are those of this app. Older ones lack what is new, so an editor that reads them finds fault with a template that is fine.
     public func state(of template: URL) -> State? {
-        guard let saved = (try? Data(contentsOf: template.appendingPathComponent(Self.folder + "/api.json"))).flatMap({ try? JSONParser.parse($0) }) else { return .absent }
+        guard let saved = (try? Data(contentsOf: template.appendingPathComponent(Self.folder + "/api.json"))).flatMap({ try? Value(parsing: $0) }) else { return .absent }
         guard let installed = try? digest() else { return nil }
-        return saved.object?.string("sdk") == installed ? .current : .stale
+        return saved.record?.string("sdk") == installed ? .current : .stale
     }
 
     /// Replaces both in this book folder. The answer has a sentence for each that was not written, and why. One that lies behind a link stays: the folder a link leads to is not the book's,

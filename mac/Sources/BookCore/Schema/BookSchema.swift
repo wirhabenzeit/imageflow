@@ -15,10 +15,10 @@ public enum BookSchema {
     public static func load(project: [UInt8], photos: [UInt8]) throws -> BookManifests {
         let photos = try readFile(photos, "photos.json"), project = Result { try readFile(project, "project.json") }
         if case .success(let written) = project, !isLegacy(written) {
-            return BookManifests(project: try parseProject(written), photos: try parsePhotos(photos))
+            return BookManifests(project: Record(try parseProject(written)), photos: Record(try parsePhotos(photos)))
         }
         let index = try LegacySchema.parsePhotos(photos)
-        return try LegacyConversion.converted(LegacyBook(project: LegacySchema.withFormat(try LegacySchema.parseProject(project.get()), index), photos: index))
+        return try LegacyConversion.converted(LegacyBook(project: Record(LegacySchema.withFormat(try LegacySchema.parseProject(project.get()), index)), photos: Record(index)))
     }
     /// Whether project.json is of one of the formats 1 to 7, or of none.
     static func isLegacy(_ project: JSON) -> Bool { !(project.object?.number("schemaVersion").map { $0 > Double(LegacySchema.newestFormat) } ?? false) }
@@ -113,16 +113,16 @@ public enum BookSchema {
 }
 
 /// The two files of a book in the newest format, parsed.
-public struct BookManifests {
-    public let project: JObject, photos: JObject
+public struct BookManifests: Sendable {
+    public let project: Record, photos: Record
     /// Of a book that was read from an older format: what it said of this Mac.
     public let locations: LegacyLocations
-    init(project: JObject, photos: JObject, locations: LegacyLocations = LegacyLocations()) { (self.project, self.photos, self.locations) = (project, photos, locations) }
+    init(project: Record, photos: Record, locations: LegacyLocations = LegacyLocations()) { (self.project, self.photos, self.locations) = (project, photos, locations) }
 }
 
 /// The two files of a book in one of the formats 1 to 7, as they were saved until 1.2.0-beta.1 and as version 2 of the sync format carries them.
-public struct LegacyBook {
-    public let project: JObject, photos: JObject
+public struct LegacyBook: Sendable {
+    public let project: Record, photos: Record
 }
 
 /// `projectSchema` and `photoIndexSchema` of src/project.ts. They never change again: a book of these formats, and a commit of version 2 of the sync format, is read by them for good.
@@ -132,10 +132,10 @@ public enum LegacySchema {
     /// `loadProject`
     public static func load(project: [UInt8], photos: [UInt8]) throws -> LegacyBook {
         let photos = try parsePhotos(BookSchema.readFile(photos, "photos.json"))
-        return LegacyBook(project: withFormat(try parseProject(BookSchema.readFile(project, "project.json")), photos), photos: photos)
+        return LegacyBook(project: Record(withFormat(try parseProject(BookSchema.readFile(project, "project.json")), photos)), photos: Record(photos))
     }
     /// `parseDocument(projectSchema, value)`. The format is that of the project alone (`withFormat`).
-    public static func parseProject(_ value: JSON) throws -> JObject {
+    static func parseProject(_ value: JSON) throws -> JObject {
         try BookSchema.refuseNewer(value, than: newestFormat)
         return try inside("project.json") {
             try BookSchema.checkReservedKeys(value)
@@ -145,7 +145,7 @@ public enum LegacySchema {
         }
     }
     /// `parseDocument(photoIndexSchema, value)`.
-    public static func parsePhotos(_ value: JSON) throws -> JObject {
+    static func parsePhotos(_ value: JSON) throws -> JObject {
         try inside("photos.json") {
             try BookSchema.checkReservedKeys(value)
             return try read(value, as: legacyPhotosShape)

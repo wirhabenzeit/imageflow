@@ -7,6 +7,9 @@ import XCTest
 @testable import AgentHelper
 @testable import ImageFlowAgents
 
+/// Not that of the SDK.
+private typealias Value = ImageFlowBookCore.Value
+
 /// The helper with an app's listener in the same process, spoken to in JSON as a client writes it.
 final class HelperTests: XCTestCase {
     private static let mac = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../..").standardizedFileURL
@@ -41,23 +44,23 @@ final class HelperTests: XCTestCase {
         }
         func send(_ text: String) async throws { try await transport.send(Data(text.utf8), options: TransportSendOptions()) }
         /// The answer to `id`; notifications before it are noted.
-        func answer(_ id: Int) async throws -> JObject {
+        func answer(_ id: Int) async throws -> Record {
             while let data = try await messages.next() {
-                let message = try XCTUnwrap(JSONParser.parse(data).object)
-                if let method = message.string("method") { notifications.append(method) } else if message["id"].map({ String(decoding: JSONText.compact(ImageFlowBookCore.Value($0)), as: UTF8.self) }) == String(id) { return message }
+                let message = try XCTUnwrap(Value(parsing: data).record)
+                if let method = message.string("method") { notifications.append(method) } else if message["id"].map({ String(decoding: JSONText.compact($0), as: UTF8.self) }) == String(id) { return message }
             }
             throw CancellationError()
         }
-        func ask(_ id: Int, _ method: String, _ parameters: String = "{}") async throws -> JObject {
+        func ask(_ id: Int, _ method: String, _ parameters: String = "{}") async throws -> Record {
             try await send(#"{"jsonrpc":"2.0","id":\#(id),"method":"\#(method)","params":\#(parameters)}"#)
             return try await answer(id)
         }
-        func begin() async throws -> JObject {
+        func begin() async throws -> Record {
             let answer = try await ask(0, "initialize", #"{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Test agent","version":"1"}}"#)
             try await send(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
-            return try XCTUnwrap(answer.object("result"))
+            return try XCTUnwrap(answer["result"]?.record)
         }
-        func call(_ id: Int, _ tool: String, _ arguments: String?) async throws -> JObject {
+        func call(_ id: Int, _ tool: String, _ arguments: String?) async throws -> Record {
             let written = arguments.map { #","arguments":"# + $0 } ?? ""
             return try await ask(id, "tools/call", #"{"name":"\#(tool)"\#(written)}"#)
         }
@@ -67,16 +70,16 @@ final class HelperTests: XCTestCase {
         addTeardownBlock { listener.stop() }
         return listener
     }
-    private func isTrue(_ json: JSON?) -> Bool {
+    private func isTrue(_ json: Value?) -> Bool {
         if case .bool(true)? = json { return true }
         return false
     }
-    private func code(_ answer: JObject) -> String? {
-        XCTAssertTrue(isTrue(answer.object("result")?["isError"]))
-        return answer.object("result")?.object("structuredContent")?.object("error")?.string("code")
+    private func code(_ answer: Record) -> String? {
+        XCTAssertTrue(isTrue(answer["result"]?.record?["isError"]))
+        return answer["result"]?.record?["structuredContent"]?.record?["error"]?.record?.string("code")
     }
-    private func sorted(_ json: JSON) throws -> Data {
-        let any = try JSONSerialization.jsonObject(with: Data(JSONText.compact(ImageFlowBookCore.Value(json))))
+    private func sorted(_ json: Value) throws -> Data {
+        let any = try JSONSerialization.jsonObject(with: Data(JSONText.compact(json)))
         return try JSONSerialization.data(withJSONObject: any, options: .sortedKeys)
     }
 
@@ -84,17 +87,17 @@ final class HelperTests: XCTestCase {
         let agent = try await Agent(self, skills: Self.skills)
         let start = try await agent.begin()
         // The file is what agents have been told since 1.0, with what was added (mac/Tests/AgentsTests/ContractTests.swift).
-        let catalog = try XCTUnwrap(JSONParser.parse(Data(contentsOf: Self.catalog)).object)
+        let catalog = try XCTUnwrap(Value(parsing: Data(contentsOf: Self.catalog)).record)
         XCTAssertEqual(start.string("instructions"), catalog.string("instructions"))
-        XCTAssertEqual(start.object("serverInfo")?.string("name"), "imageflow")
-        XCTAssertTrue(isTrue(start.object("capabilities")?.object("tools")?["listChanged"]))
+        XCTAssertEqual(start["serverInfo"]?.record?.string("name"), "imageflow")
+        XCTAssertTrue(isTrue(start["capabilities"]?.record?["tools"]?.record?["listChanged"]))
         let list = try await agent.ask(1, "tools/list")
-        let tools = try XCTUnwrap(list.object("result")?["tools"]), wanted = try XCTUnwrap(catalog["tools"])
+        let tools = try XCTUnwrap(list["result"]?.record?["tools"]), wanted = try XCTUnwrap(catalog["tools"])
         XCTAssertEqual(try sorted(tools), try sorted(wanted))
         let closed = try await agent.call(2, "list_books", "{}")
         XCTAssertEqual(code(closed), "CONNECTION_UNAVAILABLE")
         let resources = try await agent.ask(3, "resources/list")
-        let first = resources.object("result")?.array("resources")?.items.first?.object
+        let first = resources["result"]?.record?["resources"]?.list?.first?.record
         XCTAssertEqual(first?.string("uri")?.hasSuffix("imageflow-templates/SKILL.md"), true)
     }
 
@@ -104,22 +107,22 @@ final class HelperTests: XCTestCase {
         _ = try listener(agent) { call, client in
             await heard.note(call, client.name)
             if case .checkBook = call {
-                return AgentValue(ImageFlowBookCore.Value(try JSONParser.parse(#"{"state":"ready","image":{"data":"aW1hZ2U=","mimeType":"image/png","width":10}}"#)))
+                return (try Value(parsing: #"{"state":"ready","image":{"data":"aW1hZ2U=","mimeType":"image/png","width":10}}"#))
             }
-            return AgentValue(ImageFlowBookCore.Value(try JSONParser.parse(#"{"z":1,"a":"é","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#)))
+            return (try Value(parsing: #"{"z":1,"a":"é","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#))
         }
         _ = try await agent.begin()
         let failed = try await agent.call(1, "get_authoring_context", before)
         XCTAssertEqual(code(failed), "PROJECT_CLOSED")
-        let content = failed.object("result")?.array("content")?.items
+        let content = failed["result"]?.record?["content"]?.list
         // The text keeps the app's order.
-        XCTAssertEqual(content?.first?.object?.string("text"), #"{"z":1,"a":"é","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#)
+        XCTAssertEqual(content?.first?.record?.string("text"), #"{"z":1,"a":"é","error":{"code":"PROJECT_CLOSED","message":"Closed."}}"#)
         let picture = try await agent.call(2, "check_book", #"{"project":"p"}"#)
-        let image = picture.object("result")?.array("content")?.items.last?.object
+        let image = picture["result"]?.record?["content"]?.list?.last?.record
         XCTAssertEqual(image?.string("type"), "image")
         XCTAssertEqual(image?.string("data"), "aW1hZ2U=")
-        XCTAssertNotNil(picture.object("result"))
-        XCTAssertFalse(isTrue(picture.object("result")?["isError"]))
+        XCTAssertNotNil(picture["result"]?.record)
+        XCTAssertFalse(isTrue(picture["result"]?.record?["isError"]))
         // Without arguments, and by a former name.
         _ = try await agent.call(3, "list_books", nil)
         _ = try await agent.call(4, "list_projects", "{}")
@@ -127,7 +130,7 @@ final class HelperTests: XCTestCase {
         XCTAssertEqual(calls.map(\.tool), [.getAuthoringContext, .checkBook, .listBooks, .listBooks])
         XCTAssertEqual(Set(names), ["Test agent"])
         let unknown = try await agent.call(5, "no_such_tool", "{}")
-        XCTAssertNotNil(unknown.object("error"))
+        XCTAssertNotNil(unknown["error"]?.record)
     }
     private actor Heard {
         var calls: [AgentCall] = [], names: [String] = []
@@ -136,7 +139,7 @@ final class HelperTests: XCTestCase {
 
     func testCallsTheSDKCannotRead() async throws {
         let agent = try await Agent(self)
-        _ = try listener(agent) { _, _ in AgentValue(ImageFlowBookCore.Value(try JSONParser.parse(#"{"projects":[]}"#))) }
+        _ = try listener(agent) { _, _ in (try Value(parsing: #"{"projects":[]}"#)) }
         _ = try await agent.begin()
         let half = try await agent.call(1, "list_books", #"{"a":"\ud800"}"#)
         XCTAssertEqual(code(half), "INVALID_TOOL_ARGUMENTS")
@@ -146,8 +149,8 @@ final class HelperTests: XCTestCase {
         let long = try await agent.call(3, "list_books", #"{"a":""# + String(repeating: "x", count: 2 << 20) + #""}"#)
         XCTAssertEqual(code(long), "PAYLOAD_TOO_LARGE")
         let good = try await agent.call(4, "list_books", "{}")
-        XCTAssertNotNil(good.object("result"))
-        XCTAssertFalse(isTrue(good.object("result")?["isError"]))
+        XCTAssertNotNil(good["result"]?.record)
+        XCTAssertFalse(isTrue(good["result"]?.record?["isError"]))
     }
 
     func testCancelling() async throws {
@@ -155,7 +158,7 @@ final class HelperTests: XCTestCase {
         _ = try listener(agent) { _, _ in
             started.fulfill()
             do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.fulfill(); throw error }
-            return AgentValue(ImageFlowBookCore.Value(try JSONParser.parse("{}")))
+            return (try Value(parsing: "{}"))
         }
         _ = try await agent.begin()
         try await agent.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_books","arguments":{}}}"#)
@@ -166,11 +169,11 @@ final class HelperTests: XCTestCase {
 
     func testToolsOfANewerApp() async throws {
         let agent = try await Agent(self, contract: AgentContract(tools: ToolSchema.all.dropLast()))
-        _ = try listener(agent) { _, _ in AgentValue(ImageFlowBookCore.Value(try JSONParser.parse(#"{"projects":[]}"#))) }
+        _ = try listener(agent) { _, _ in (try Value(parsing: #"{"projects":[]}"#)) }
         _ = try await agent.begin()
         _ = try await agent.call(1, "list_books", "{}")
         let list = try await agent.ask(2, "tools/list")
-        XCTAssertEqual(list.object("result")?.array("tools")?.items.count, AgentTool.allCases.count)
+        XCTAssertEqual(list["result"]?.record?["tools"]?.list?.count, AgentTool.allCases.count)
         XCTAssertEqual(agent.notifications, ["notifications/tools/list_changed"])
     }
 }

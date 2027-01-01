@@ -4,7 +4,7 @@ import ImageFlowAgentTools
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
 import Observation
@@ -76,24 +76,24 @@ final class AgentAccess {
 
     // MARK: Tools
 
-    private func answer(_ call: AgentCall, _ caller: AgentCaller) async throws -> AgentValue {
+    private func answer(_ call: AgentCall, _ caller: AgentCaller) async throws -> Value {
         do {
             switch call {
-            case .listBooks: return try await AgentValue(encoding: listBooks(for: caller))
-            case .applyBookChanges(let request): return try await editing(request.project, request.dryRun ? nil : caller) { try await AgentValue(encoding: $0.apply(request, by: caller)) }
-            case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
-            case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
-            case .checkBook(let request): return try await AgentValue(encoding: book(request.project).check(request, by: caller))
-            case .rebuildDependencies(let request): return try await AgentValue(encoding: book(request.project).rebuildPackages(request))
+            case .listBooks: return try await Value(encoding: listBooks(for: caller))
+            case .applyBookChanges(let request): return try await editing(request.project, request.dryRun ? nil : caller) { try await Value(encoding: $0.apply(request, by: caller)) }
+            case .listBookCheckpoints(let request): return try await Value(encoding: book(request.project).checkpoints(request))
+            case .getAuthoringContext(let request): return try await Value(encoding: book(request.project).context(request, by: caller))
+            case .checkBook(let request): return try await Value(encoding: book(request.project).check(request, by: caller))
+            case .rebuildDependencies(let request): return try await Value(encoding: book(request.project).rebuildPackages(request))
             case .inspectBook(let request):
                 let document = try document(request.project)
-                return try await AgentValue(encoding: document.agent.inspect(request, by: caller, sync: document.agentSync))
-            case .importSources(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.importSources(request, by: caller)) }
-            case .renameSource(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.renameSource(request, by: caller)) }
-            case .resolveSyncConflicts(let request): return try await AgentValue(encoding: resolve(request, caller))
-            case .listLibraryTemplates: return try await AgentValue(encoding: library.list())
-            case .readLibraryTemplate(let request): return try await AgentValue(encoding: library.read(request, book: request.project.map { try folder($0) }))
-            case .saveTemplateToLibrary(let request): return try await AgentValue(encoding: library.save(request, book: folder(request.project)))
+                return try await Value(encoding: document.agent.inspect(request, by: caller, sync: document.agentSync))
+            case .importSources(let request): return try await editing(request.project, caller) { try await Value(encoding: $0.importSources(request, by: caller)) }
+            case .renameSource(let request): return try await editing(request.project, caller) { try await Value(encoding: $0.renameSource(request, by: caller)) }
+            case .resolveSyncConflicts(let request): return try await Value(encoding: resolve(request, caller))
+            case .listLibraryTemplates: return try await Value(encoding: library.list())
+            case .readLibraryTemplate(let request): return try await Value(encoding: library.read(request, book: request.project.map { try folder($0) }))
+            case .saveTemplateToLibrary(let request): return try await Value(encoding: library.save(request, book: folder(request.project)))
             }
         } catch let failure as AgentFailure { return failure.result }
     }
@@ -109,7 +109,7 @@ final class AgentAccess {
     private func book(_ handle: String) throws -> AgentBook { try document(handle).agent }
     /// Changes of an agent are sent soon after it has made them, not once the user has been idle.
     /// `caller`: nil for a dry run.
-    private func editing(_ handle: String, _ caller: AgentCaller?, _ edit: (AgentBook) async throws -> AgentValue) async throws -> AgentValue {
+    private func editing(_ handle: String, _ caller: AgentCaller?, _ edit: (AgentBook) async throws -> Value) async throws -> Value {
         let document = try document(handle), sync = caller == nil ? nil : document.agentSync
         let notice = await sync?.noticeForWrite(), answer = try await edit(document.agent)
         document.sync?.agentFinished()
@@ -130,7 +130,7 @@ final class AgentAccess {
             let state = await document.session.current, snapshot = state.snapshot
             // Neither on the main thread: they read the whole book.
             let revision = await document.agent.revision(of: snapshot)
-            let title = await Task.detached { (try? JSONParser.parse(snapshot.project))?.object?.string("title") ?? snapshot.folder.deletingPathExtension().lastPathComponent }.value
+            let title = await Task.detached { (try? Value(parsing: snapshot.project))?.record?.string("title") ?? snapshot.folder.deletingPathExtension().lastPathComponent }.value
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
             // Missing for a book that does not sync here.

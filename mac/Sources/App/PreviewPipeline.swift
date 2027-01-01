@@ -9,26 +9,11 @@ import ImageFlowPageChannel
 import ImageFlowUI
 import Observation
 
-/// What `PreviewPipeline` has its window do.
-@MainActor
-protocol PreviewHost: AnyObject {
-    /// Shows these in the canvas and the sidebar, in place of all that were there.
-    func showItems(_ items: [SheetItem])
-    /// Sheets have other previews, or one that is out of date: the sidebar shows it.
-    func previewsChanged()
-    /// Whether the sidebar shows this sheet, or nearly.
-    func isNearInSidebar(_ index: Int) -> Bool
-    func show(tiles: [String: CGImage], for key: String)
-    func report(_ message: String)
-    /// A pass or a batch of tiles has begun or ended.
-    func previewWorkChanged()
-}
-
 /// Draws the pictures of a window's sheets that are not live: the previews of the canvas and the sidebar, one pass at a time, the files they are in,
 /// and the tiles of the layout picker. The window says when, and hands over the pictures it takes of the live sheet.
 @MainActor @Observable
 final class PreviewPipeline {
-    private unowned let host: any PreviewHost
+    private unowned let host: BookWindowController
     /// The live editor, which goes first: nothing is drawn while it opens or leaves a sheet.
     @ObservationIgnored weak var editor: EditorBridge!
     /// What the window shows of the book. The pipeline keeps in it what there is of each preview.
@@ -75,7 +60,7 @@ final class PreviewPipeline {
     /// What makes the previews sharp that are zoomed in on.
     private let details: SheetDetailDrawer
 
-    init(host: any PreviewHost, workspace: BookWorkspace, engine: EditorEngine, editing: BookEditing, bookWindow: NSWindow, canvas: CanvasScrollView, directory: URL) {
+    init(host: BookWindowController, workspace: BookWorkspace, engine: EditorEngine, editing: BookEditing, bookWindow: NSWindow, canvas: CanvasScrollView, directory: URL) {
         (self.host, self.workspace, self.engine, self.editing) = (host, workspace, engine, editing)
         (self.bookWindow, self.canvas, self.directory) = (bookWindow, canvas, directory)
         details = SheetDetailDrawer(workspace: workspace, document: canvas.document) { engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }

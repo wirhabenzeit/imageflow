@@ -50,9 +50,9 @@ final class AgentBookTests: AgentToolsTestCase {
     func testASpreadMayBeNamedByTheStartOfItsID() async throws {
         let ids = SpreadIDs(all: ["3f0c9a71-one", "3f0c9a72-two", "coast"])
         func completed(_ operations: String) throws -> Value {
-            .list(try ids.completing(XCTUnwrap(JSONParser.parse(Data(operations.utf8)).array).items.map { AgentValue(Value($0)) }).map(\.value))
+            .list(try ids.completing(XCTUnwrap(Value(parsing: operations).list)))
         }
-        func read(_ text: String) throws -> Value { Value(try JSONParser.parse(Data(text.utf8))) }
+        func read(_ text: String) throws -> Value { try Value(parsing: text) }
         for (given, wanted) in [
             (#"[{"op":"remove_spread","spread":"3f0c9a71"}]"#, #"[{"op":"remove_spread","spread":"3f0c9a71-one"}]"#),
             (#"[{"op":"move_spread","spread":"coast","after":"3f0c9a72"}]"#, #"[{"op":"move_spread","spread":"coast","after":"3f0c9a72-two"}]"#),
@@ -64,7 +64,7 @@ final class AgentBookTests: AgentToolsTestCase {
                      #"[{"op":"move_list_item","scope":"document","key":"list","id":"a","after":"3f0c9a71"}]"#] { XCTAssertEqual(try completed(same), try read(same)) }
         XCTAssertThrowsError(try completed(#"[{"op":"set_title","title":"A"},{"op":"remove_spread","spread":"3f0c9a"}]"#)) { error in
             XCTAssertEqual((error as? AgentFailure)?.code, "SPREAD_NOT_FOUND")
-            XCTAssertEqual((error as? AgentFailure)?.details["operationIndex"]?.value, .number(1))
+            XCTAssertEqual((error as? AgentFailure)?.details["operationIndex"], .number(1))
         }
     }
 
@@ -99,7 +99,7 @@ final class AgentBookTests: AgentToolsTestCase {
             XCTAssertEqual(refusal?.code, "EDIT_IN_PROGRESS")
             XCTAssertEqual(refusal?.message, "Finish editing in ImageFlow (text editor for caption on spread coast (left page)), then retry. No changes were made. Changes that leave that page and book-wide "
                 + "settings alone (no title, format, document parameters, photo metadata, or inserting, moving or removing spreads) can be saved meanwhile.")
-            XCTAssertEqual(refusal?.details["activeEditor"]?.text, #"{"label":"text editor","spread":"coast","page":"left","field":"caption"}"#)
+            XCTAssertEqual(refusal?.details["activeEditor"]?.jsonText, #"{"label":"text editor","spread":"coast","page":"left","field":"caption"}"#)
             XCTAssertEqual(open.window.questions, states.count)
         }
         await assertUnchanged(open, since: number)
@@ -119,7 +119,7 @@ final class AgentBookTests: AgentToolsTestCase {
         }
         let refusal = try await open.apply(open.request("late", title)).refusal
         XCTAssertEqual(refusal?.code, "REVISION_CONFLICT")
-        XCTAssertEqual(refusal?.details["changed"]?.text, #"["project.json"]"#)
+        XCTAssertEqual(refusal?.details["changed"]?.jsonText, #"["project.json"]"#)
         let history = await session.current.history
         XCTAssertNotEqual(history.undo, "Agent’s late")
     }
@@ -206,7 +206,7 @@ final class AgentBookTests: AgentToolsTestCase {
         XCTAssertEqual(pending?.state, .error)
         XCTAssertEqual(pending?.committed, .pending)
         XCTAssertNil(pending?.revision)
-        XCTAssertEqual(pending?.more["error"]?.value.record?["code"]?.text, "SAVE_RECOVERY_REQUIRED")
+        XCTAssertEqual(pending?.more["error"]?.record?["code"]?.text, "SAVE_RECOVERY_REQUIRED")
         let next = try await open.apply(open.request("next", other)).refusal
         XCTAssertEqual(next?.code, "AUTHORING_FAILED")
         XCTAssertTrue(next?.message.hasPrefix("The book cannot be saved now, so no changes were made.") == true, next?.message ?? "")
@@ -261,7 +261,7 @@ final class AgentBookTests: AgentToolsTestCase {
                 let refusal = try await open.apply(open.request("broken", title, dryRun: dryRun)).refusal
                 XCTAssertEqual(refusal?.code, code)
                 XCTAssertEqual(refusal?.message, "The book's template does not load, so nothing was planned or saved: Unexpected \"}\". Fix what check_book reports, then retry.")
-                XCTAssertEqual(refusal?.details["diagnostics"]?.value.list?.count, 1)
+                XCTAssertEqual(refusal?.details["diagnostics"]?.list?.count, 1)
             }
         }
     }

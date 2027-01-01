@@ -40,10 +40,10 @@ struct FixtureBook {
         do { read = try BookSchema.load(project: JSONText.compact(.record(project.with(["texts": .record(texts), "files": .record(files)]))), photos: JSONText.compact(.record(photos))) } catch {
             throw AgentFailure("AUTHORING_FAILED", error.localizedDescription)
         }
-        (self.project, self.photos, self.documents) = (Record(read.project), Record(read.photos), documents)
+        (self.project, self.photos, self.documents) = (read.project, read.photos, documents)
         let label = formats.string(format) ?? template.record("format").string("label") ?? "", tested = values.label
         marking = Record(["banner": .string("SYNTHETIC FIXTURES · " + label + (tested.isEmpty ? "" : " · " + tested) + " · not the saved book"),
-                          "labels": .record(Record.of(cells.map { ($0.spread, .string($0.label)) })), "coverPages": coverPages])
+                          "labels": .record(Record(cells.map { ($0.spread, .string($0.label)) })), "coverPages": coverPages])
     }
 }
 

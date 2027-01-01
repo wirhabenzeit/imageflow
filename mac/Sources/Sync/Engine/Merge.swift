@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
 
 extension SyncEngine {
     /// The versions of the remote and this Mac's are not one line, and are joined.
@@ -88,7 +87,7 @@ extension SyncEngine {
         }
         parents = CommitHeader.tips(of: parents)
         let blobs = try await blobs(of: parents), made = try makeSnapshot(of: merge.version, following: blobs, try await facts(of: parents, blobs, past))
-        let texts = Set(made.blob.content.allValues.compactMap(\.string))
+        let texts = Set(made.blob.content.values.compactMap(\.string))
         for (digest, bytes) in joinedTexts where texts.contains(digest) { try await remote.put(try .content(local.id, digest: digest), .bytes(bytes)) }
         try await send(joining: parents, made.state.revision, made.state.project.string("title") ?? "", made.blob, made.bytes, remoteID, synced, &outcome)
         remember(made.blob, made.digest)
@@ -194,7 +193,7 @@ extension SyncEngine {
     }
 
     private func book(of merged: MergedBook) throws -> BookVersion {
-        let content = JObject()
+        var content = Record()
         for (path, source) in merged.content.entries {
             switch source {
             case .base(let digest) where isDisputed(digest): continue
@@ -212,7 +211,7 @@ extension SyncEngine {
     /// like an edit of one side, and taking it back like nothing. If they do not join by themselves, Macs have decided that, maybe differently: then it is what all
     /// decisions leave as it is (`agreement`). Without a common version it is an empty book, and all that differs is a conflict.
     private func base(_ common: [CommitHeader], _ past: Past, _ local: LocalBook) async throws -> BookVersion {
-        guard let first = common.first else { return BookVersion(project: JObject(), photos: JObject(), content: JObject()) }
+        guard let first = common.first else { return BookVersion(project: Record(), photos: Record(), content: Record()) }
         guard common.count > 1 else { return try await snapshot(first).blob.book }
         let names = common.map(\.commitID)
         if let known = bases[names] { return known }
@@ -234,7 +233,7 @@ extension SyncEngine {
         return base
     }
     /// What versions say of their photos, together.
-    private func facts(of versions: [CommitHeader], _ blobs: [StateBlob], _ past: Past) async throws -> JObject {
+    private func facts(of versions: [CommitHeader], _ blobs: [StateBlob], _ past: Past) async throws -> Record {
         var facts = blobs[0].facts, inBook = [versions[0].commitID]
         for (next, blob) in zip(versions, blobs).dropFirst() {
             facts = PushedFacts.joined(facts, blob.facts, since: try await self.blobs(of: past.common(inBook, and: next.commitID)).map(\.facts))
@@ -244,7 +243,7 @@ extension SyncEngine {
     }
 
     /// The texts that both sides changed, to be joined by line. One that is no text, or very long, is left out: then it is one side's or the other's, whole.
-    private func texts(_ base: JObject, _ mine: JObject, _ theirs: JObject, _ local: LocalBook) async throws -> [ExactString: TextVersions] {
+    private func texts(_ base: Record, _ mine: Record, _ theirs: Record, _ local: LocalBook) async throws -> [ExactString: TextVersions] {
         func text(_ digest: String) async throws -> String? {
             var bytes = joinedTexts[digest]
             if bytes == nil, let file = local.place(of: digest), let found = try? Data(contentsOf: file), SyncDigest.of(found) == digest { bytes = found }
@@ -331,7 +330,7 @@ extension SyncEngine {
         try await keepPreviews(local, blob)
         /// The originals that have not arrived yet from the Mac that has them. The copy shows their previews.
         func tellWhatIsMissing(in copy: URL) {
-            let missing = blob.originals.keys.filter { id in PushedFacts.place(of: blob.photos.object(id)).map { !files.fileExists(atPath: copy.appendingPathComponent($0).path) } ?? false }
+            let missing = blob.originals.keys.filter { id in PushedFacts.place(of: blob.photos[id]?.record).map { !files.fileExists(atPath: copy.appendingPathComponent($0).path) } ?? false }
             if !missing.isEmpty { outcome.missingInCopies[copy] = missing.sorted() }
         }
         if let copy = copies[revision], try await isCopy(copy, of: names, local) {
@@ -352,16 +351,16 @@ extension SyncEngine {
             }
             return try await remote.download(key, to: place, sha256: digest)
         }
-        for (path, digest) in blob.content.entries {
+        for (path, digest) in blob.content.fields {
             guard let digest = digest.string, try await get(.content(local.id, digest: digest), digest, path, here: local.place(of: digest)) else { throw SyncFormatError.incomplete }
         }
         for (id, original) in blob.originals.entries {
-            guard let path = PushedFacts.place(of: blob.photos.object(id)), !files.fileExists(atPath: folder.appendingPathComponent(path).path) else { continue }
+            guard let path = PushedFacts.place(of: blob.photos[id]?.record), !files.fileExists(atPath: folder.appendingPathComponent(path).path) else { continue }
             let here = local.pictures.files[id].flatMap { $0.digest == original.digest ? $0.url : nil }
             _ = try await get(.original(local.id, digest: original.digest, ext: original.ext), original.digest, path, here: here)
         }
         let manifests = try SyncedSnapshot(blob.book).manifests(project: local.saved.project, photos: local.saved.photos)
-        for (name, bytes) in [("project.json", manifests.project), ("photos.json", manifests.photos), ("assets-meta.json", Data(JSONText.compact(Value(.object(blob.assetsMeta)))))] {
+        for (name, bytes) in [("project.json", manifests.project), ("photos.json", manifests.photos), ("assets-meta.json", Data(JSONText.compact(.record(blob.assetsMeta))))] {
             try bytes.write(to: folder.appendingPathComponent(name))
         }
         // It does not sync, so nothing brings them later.

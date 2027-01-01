@@ -24,7 +24,7 @@ public struct JSONError: Error, Equatable, LocalizedError {
 }
 
 /// `JSON.parse`.
-public struct JSONParser {
+struct JSONParser {
     /// Books nest about 12 levels; more only an unknown key can hold. What reads, checks, copies and merges a book calls
     /// itself for each level, and a thread of Swift's pool has 512 KB of stack: a debug build gets past 300 levels there.
     static let maximumDepth = 256
@@ -35,7 +35,7 @@ public struct JSONParser {
     private init(_ bytes: UnsafeBufferPointer<UInt8>, _ replacesHalfCharacters: Bool) { self.bytes = bytes; self.replacesHalfCharacters = replacesHalfCharacters }
 
     /// `replacingHalfCharacters`: for a text that is shown and never written again, with U+FFFD for what a string cannot hold.
-    public static func parse(_ bytes: [UInt8], replacingHalfCharacters: Bool = false) throws -> JSON {
+    static func parse(_ bytes: [UInt8], replacingHalfCharacters: Bool = false) throws -> JSON {
         try bytes.withUnsafeBufferPointer { buffer in
             var parser = JSONParser(buffer, replacingHalfCharacters)
             parser.skipSpace()
@@ -45,8 +45,8 @@ public struct JSONParser {
             return value
         }
     }
-    public static func parse(_ data: Data) throws -> JSON { try parse(Array(data)) }
-    public static func parse(_ text: String) throws -> JSON { try parse(Array(text.utf8)) }
+    static func parse(_ data: Data) throws -> JSON { try parse(Array(data)) }
+    static func parse(_ text: String) throws -> JSON { try parse(Array(text.utf8)) }
 
     private var next: UInt8? { at < bytes.count ? bytes[at] : nil }
     private func invalid(_ what: String) -> JSONError { JSONError(reason: .invalid(at < bytes.count ? what : "Unexpected end of JSON input"), position: at) }

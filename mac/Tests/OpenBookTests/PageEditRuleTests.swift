@@ -8,7 +8,7 @@ final class PageEditRuleTests: XCTestCase {
     private typealias Rule = EditRequest.StaleRule
     private typealias Expectation = EditRequest.Expectation
     private func request(_ basis: PageEditBasis? = nil) -> AppAsksRequestEdit {
-        var request = AppAsksRequestEdit(operationId: "one", basedOn: "r1", operations: "[]")
+        var request = AppAsksRequestEdit(operationId: "one", basedOn: "r1", operations: [])
         request.expects = basis
         return request
     }
@@ -20,8 +20,8 @@ final class PageEditRuleTests: XCTestCase {
     func testWhatThePageSaysItMeans() {
         XCTAssertEqual(Rule(request(PageEditBasis(sheet: "a", layout: "photo"))), .applyIf(Expectation(sheet: "a", layout: "photo")))
         let basis = PageEditBasis(sheet: "cover", page: "left", layout: "two", box: PageEditBasisBox(id: "hero", kind: "photo", source: "segla"), values: [
-            PageEditBasisValue(parameter: "boxes.hero.ratio", value: "0.5"), PageEditBasisValue(parameter: "document.accent"),
-            PageEditBasisValue(photo: "segla", field: "caption", value: #""A peak""#)])
+            PageEditBasisValue(parameter: "boxes.hero.ratio", value: .number(0.5)), PageEditBasisValue(parameter: "document.accent"),
+            PageEditBasisValue(photo: "segla", field: "caption", value: .text("A peak"))])
         XCTAssertEqual(Rule(request(basis)), .applyIf(Expectation(sheet: "cover", page: .left, layout: "two", box: .init("hero", photo: "segla"), values: [
             .parameter("boxes.hero.ratio", .number(0.5)), .parameter("document.accent", nil), .photo("segla", field: "caption", .text("A peak"))])))
         let empty = PageEditBasis(sheet: "a", layout: "text", box: PageEditBasisBox(id: "story", kind: "text"))
@@ -30,10 +30,9 @@ final class PageEditRuleTests: XCTestCase {
 
     func testAnExpectationNoBookCouldHoldIsNoRule() {
         for (what, basis) in [("a page that is no side", PageEditBasis(sheet: "a", page: "top", layout: "photo")),
-                              ("a value of nothing", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(value: "1")])),
+                              ("a value of nothing", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(value: .number(1))])),
                               ("a value of two things", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(parameter: "ratio", photo: "segla", field: "caption")])),
-                              ("a photo without a field", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(photo: "segla")])),
-                              ("a value that is no JSON", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(parameter: "ratio", value: "{")]))] {
+                              ("a photo without a field", PageEditBasis(sheet: "a", layout: "photo", values: [PageEditBasisValue(photo: "segla")]))] {
             XCTAssertNil(Rule(request(basis)), what)
         }
     }

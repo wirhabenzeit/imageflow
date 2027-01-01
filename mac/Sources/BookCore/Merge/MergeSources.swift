@@ -8,7 +8,7 @@ extension Merger {
         let result = JObject()
         for id in unionKeys(base, local, remote) {
             // Where a linked source is on one Mac, and what it is called, is left out of the comparison.
-            func portable(_ ref: JSON) -> JSON { ref.object?.object("linked") != nil ? StateRevision.unnamed(ref) : StateRevision.reference(ref) }
+            func portable(_ ref: JSON) -> JSON { (ref.object?.object("linked") != nil ? StateRevision.unnamed(Value(ref)) : StateRevision.reference(Value(ref))).json }
             let l = local?[id], r = remote?[id], bp = base?[id].map(portable), lp = l.map(portable), rp = r.map(portable)
             if same(lp, rp) { result[id] = prefer == .local ? l ?? r : r ?? l; continue }
             if same(lp, bp) { result[id] = r; continue }
@@ -29,7 +29,7 @@ extension Merger {
     }
 
     /// A photo as it is compared.
-    private func portable(_ entry: JObject, _ format: SyncVersion) -> JObject { format == .two ? LegacyLocator.portable(entry) : StateRevision.unnamed(.object(entry)).object ?? entry }
+    private func portable(_ entry: JObject, _ format: SyncVersion) -> JObject { (format == .two ? LegacyLocator.portable(Record(entry)) : StateRevision.unnamed(.record(Record(entry))).record)?.object ?? entry }
     private func split(_ entry: JObject, _ format: SyncVersion) -> (locator: JObject, portable: JObject, meta: JObject) {
         let own = format == .two ? LegacyLocator(entry)?.fields : SourceLocator(entry)?.fields
         let fields = own ?? ["path", "linked"], locator = JObject(), compared = JObject(), meta = JObject()

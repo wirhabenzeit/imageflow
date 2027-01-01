@@ -2,7 +2,6 @@ import XCTest
 import Foundation
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
-@testable import ImageFlowBookRules
 import ImageFlowEditing
 @testable import ImageFlowLegacyImport
 
@@ -146,7 +145,7 @@ final class ElectronPullTests: XCTestCase {
             }
         } else {
             for path in Set(expected.keys).union(here.keys) where path != "assets-meta.json" { XCTAssertEqual(here[path], expected[path], "\(one.name): \(path)", file: file, line: line) }
-            func facts(_ picture: Picture) throws -> NSDictionary? { try picture["assets-meta.json"].flatMap { digest in try? object(fixtures.bytes(digest)) } }
+            func facts(_ picture: Picture) throws -> NSDictionary? { picture["assets-meta.json"].flatMap { digest in try? object(fixtures.bytes(digest)) } }
             XCTAssertEqual(try object(Data(contentsOf: mac.folder.appendingPathComponent("assets-meta.json"))), try facts(after), one.name, file: file, line: line)
         }
         for (place, state) in [("Electron's", try StateFolder(existing: mac.electron)!), ("the own", try mac.own)] {

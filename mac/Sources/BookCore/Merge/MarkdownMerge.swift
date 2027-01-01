@@ -6,10 +6,14 @@ private let returnByte = UInt8(ascii: "\r"), lineByte = UInt8(ascii: "\n")
 /// `same`: equal content whatever the order of the keys; `nil` is `undefined`. A front matter can hold `.inf` and `.nan`,
 /// and two `.nan` count as the same (`sameMeta`).
 func same(_ a: JSON?, _ b: JSON?) -> Bool { JSON.equal(a, b) }
+/// For values that cannot change too: what they hold counts, not the order of their keys.
+func same(_ a: Value?, _ b: Value?) -> Bool { a == b || JSON.equal(a?.json, b?.json) }
+func same(_ a: Record?, _ b: Record?) -> Bool { same(a.map(Value.record), b.map(Value.record)) }
 func same(_ a: JObject?, _ b: JObject?) -> Bool { JSON.equal(a.map { .object($0) }, b.map { .object($0) }) }
 
 /// The keys of the records in the order they are first met. As in the TypeScript this is no object, so keys that look
 /// like numbers do not go first.
+func unionKeys(_ records: Record?...) -> [String] { unique(records.flatMap { $0?.keys ?? [] }).map(\.text) }
 func unionKeys(_ records: JObject?...) -> [String] { unique(records.flatMap { $0?.keys ?? [] }.map(ExactString.init)).map(\.text) }
 
 /// `mergePlainRecord`: merges two records key by key, records inside them too, anything else as a whole. `choose` says

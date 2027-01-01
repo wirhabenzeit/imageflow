@@ -5,7 +5,7 @@ import ImageFlowPictures
 
 /// How the photos, texts and parameter files of a book are, as its pages are told (`sources`, `texts` and `files` of desktop/project.ts).
 struct PageSources {
-    private(set) var statuses: [(String, JSON)] = [], texts: [(String, JSON)] = [], files: [(String, JSON)] = []
+    private(set) var statuses: [(String, Value)] = [], texts: [(String, Value)] = [], files: [(String, Value)] = []
 
     init(_ manifests: BookManifests, _ content: PageContent, _ own: OwnFiles) {
         for source in SourceEntry.all(of: manifests) {
@@ -17,16 +17,16 @@ struct PageSources {
         }
     }
 
-    private static func photo(_ source: SourceEntry, _ content: PageContent) -> [(String, JSON)] {
+    private static func photo(_ source: SourceEntry, _ content: PageContent) -> [(String, Value)] {
         guard let picture = content.pictures[source.id] else { return failed(.unreadable, "The app has not said yet how this photo is.", source) + [("cached", .bool(false))] }
-        let report = picture.report, digest: [(String, JSON)] = picture.digest.map { [("digest", .string($0))] } ?? []
+        let report = picture.report, digest: [(String, Value)] = picture.digest.map { [("digest", .string($0))] } ?? []
         switch report.state {
         case .available:
             // Print marks what it has only a preview of.
             let isPreview = content.originals.map { $0[source.id] == nil } ?? false
             return [("state", .string("available"))] + (isPreview ? [("previewOnly", .bool(true))] : report.isOutOfDate && content.originals == nil ? [("outOfDate", .bool(true))] : []) + digest
         case .pending:
-            return [("state", .string("unreadable")), ("pending", .bool(true)), ("problem", .string("The preview is still loading.")), ("repairs", .list())]
+            return [("state", .string("unreadable")), ("pending", .bool(true)), ("problem", .string("The preview is still loading.")), ("repairs", .list([]))]
         default:
             let isDrawn = picture.preview != nil, away = isDrawn ? away(source, report, picture.digest, content.synced) : nil
             // `awayProblem` (src/away-originals.ts)
@@ -49,14 +49,14 @@ struct PageSources {
         }
     }
     /// With what the user can do about it.
-    private static func failed(_ state: PictureReport.State, _ problem: String, _ source: SourceEntry) -> [(String, JSON)] {
+    private static func failed(_ state: PictureReport.State, _ problem: String, _ source: SourceEntry) -> [(String, Value)] {
         let repairs: [String]
         switch source.provider {
         case .lightroom: repairs = state == .offline ? ["launch"] : []
         case .photos: repairs = state == .denied ? ["allow"] : []
         default: repairs = state == .offline ? [] : ["locate", "locate-folder"]
         }
-        return [("state", .string(state.rawValue)), ("problem", .string(problem)), ("repairs", .list(repairs.map(JSON.string)))]
+        return [("state", .string(state.rawValue)), ("problem", .string(problem)), ("repairs", .list(repairs.map(Value.string)))]
     }
 
     private mutating func add(_ source: SourceEntry, _ content: PageContent, _ own: OwnFiles) {
@@ -95,7 +95,7 @@ struct PageSources {
         // `extname` and `fileName` of desktop/project.ts.
         let name = path.split(separator: "/").last.map(String.init) ?? path, dot = name.lastIndex(of: ".").flatMap { $0 > name.startIndex ? $0 : nil }
         let prefix = name.range(of: "^fl-[0-9a-f-]{12}-", options: .regularExpression)
-        var file: [(String, JSON)] = [("name", .string(prefix.map { String(name[$0.upperBound...]) } ?? name)), ("extension", .string(dot.map { name[$0...].lowercased() } ?? ""))]
+        var file: [(String, Value)] = [("name", .string(prefix.map { String(name[$0.upperBound...]) } ?? name)), ("extension", .string(dot.map { name[$0...].lowercased() } ?? ""))]
         if let text { file.append(("text", .string(text))) }
         if let failure, copy == nil { file.append(("problem", .string(failure.problem))) }
         files.append((source.id, .record(file)))

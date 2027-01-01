@@ -1,7 +1,6 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowConcurrency
-import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
 /// What a window does for the sites of its book (`BookSites.observe`).

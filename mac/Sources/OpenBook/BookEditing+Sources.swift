@@ -55,7 +55,7 @@ extension BookEditing {
             let live = try await queue.book().book, ids = photos.map { live.photo(cloud: $0.cloud)?.text ?? "ph-" + UUID().uuidString.lowercased().prefix(12) }
             let sources = ids.map { DroppedSource(ExactString($0), isPhoto: true) } + found.taken.filter { $0.kind != .file }.map { DroppedSource(ExactString($0.id), isPhoto: $0.kind == .photo) }
             let plan = place.flatMap { live.plan(placing: sources, in: $0) }
-            let added = EditOperation.add(added, photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, ids: ids, existing: found.existing, skipped: found.skipped, failed: found.failed)
+            let added = EditOperation.addSources(photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, ids: ids.map(ExactString.init), files: added, passedOver: PassedOver(existing: found.existing, skipped: found.skipped, failed: found.failed))
             // Only with the place as it was planned for: sync may have given the box another photo just now, or the spread another layout.
             let placing = place.flatMap { at in plan.map { EditOperation.place($0, on: ExactString(at.spread), page: at.page(in: live)) } } ?? []
             let isAsPlanned = place.flatMap { at in plan.flatMap { live.expectation(of: $0, at: at) } }
@@ -73,7 +73,7 @@ extension BookEditing {
 
     func copied(_ done: Int, of total: Int) { if isCopying { tellCopied((done, total, copying == nil ? .importing : .copying)) } }
     /// Has files that are imported from now on copied into the book, or left where they are.
-    public func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? .copy : .link), label: "Import policy changed") }
+    public func set(copiesImports: Bool) async throws -> String { try await say(.setImportMode(copiesImports ? .copy : .link), label: "Import policy changed") }
 
     /// The original of the source with this key, as `photo:<id>`, is the file at `path` now. This is no step of Undo.
     public func locate(_ key: String, at path: String) async throws -> String {
@@ -102,7 +102,7 @@ extension BookEditing {
         try await settleForSources()
         let named = keys.compactMap { Self.source($0) }
         guard let kind = named.first?.kind, named.allSatisfy({ $0.kind == kind }) else { throw SourceFailure(errorDescription: "Choose assets of one kind.") }
-        return try await say(.removeSources(kind.list, named.map(\.id)), label: named.count == 1 ? "Remove asset" : "Remove \(named.count) assets")
+        return try await say(.removeSources(kind.list, named.map { ExactString($0.id) }), label: named.count == 1 ? "Remove asset" : "Remove \(named.count) assets")
     }
     /// Gives the text or file with this key, which is stored in the book, another name. No step of Undo.
     public func rename(_ key: String, to name: String) async throws -> String {
@@ -111,7 +111,7 @@ extension BookEditing {
         let book = await session.current.snapshot
         guard let file = FileSource.document(id, in: book.project), file.kind == kind else { throw SourceFailure(errorDescription: "The book has no such asset any more.") }
         guard let rename = try FileRename(file, to: name, in: book.folder.path) else { return "The asset has this name already." }
-        let operation = EditOperation.relocate([(kind.list, id, rename.path)]), said = "Renamed to " + name + "."
+        let operation = EditOperation.relocateSources([RelocatedSource(kind.list, id: id, path: rename.path)]), said = "Renamed to " + name + "."
         // The session saves a text with the book, so it has its new name when the book says so.
         guard kind == .file else {
             _ = try await say(operation, label: "Rename source")
@@ -140,7 +140,7 @@ extension BookEditing {
         defer { try? FileManager.default.removeItem(at: empty) }
         let id = "tx-" + UUID().uuidString.lowercased().prefix(12), path = "texts/" + id + "-" + name + ".md", copies = [FileToCopy(original: empty.path, path: path)]
         try await session.copyIn(copies)
-        do { _ = try await say(.add([ImportedFile(.text, id: id, path: path, isLinked: false)]), label: "New text") } catch {
+        do { _ = try await say(.addSources([], files: [ImportedFile(.text, id: id, path: path, isLinked: false)]), label: "New text") } catch {
             await session.takeOut(copies)
             throw error
         }
@@ -161,7 +161,7 @@ extension BookEditing {
         let isLegacy = BookFormat.isLegacy(book.documents)
         let found = found.filter { new in listed[new.key].map { !$0.isLinked || !isLegacy && $0.name != FoundOriginal.fileName(new.path) } ?? true }
         guard !found.isEmpty else { return }
-        _ = try await say(.relocate(found.map { ($0.kind.list, $0.id, $0.path) }), label: "Locate source")
+        _ = try await say(.relocateSources(found.map { RelocatedSource($0.kind.list, id: $0.id, path: $0.path) }), label: "Locate source")
     }
     /// Reads `photo:<id>`, `markdown:<id>` or `file:<id>`.
     static func source(_ key: String) -> (kind: FileSource.Kind, id: String)? {

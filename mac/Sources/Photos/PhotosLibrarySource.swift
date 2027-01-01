@@ -1,5 +1,4 @@
 import Foundation
-import ImageFlowPageChannel
 import ImageFlowPictures
 
 /// The app’s Photos library (`PhotosLibraryPort`) as the pictures module reads one.

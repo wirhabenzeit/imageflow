@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowPageChannel
 
 /// Book check's rows: one for each problem of the book, with every place it occurs at.
 struct CheckRow {

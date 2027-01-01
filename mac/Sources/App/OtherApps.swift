@@ -33,7 +33,7 @@ enum OtherApps {
     /// Claude Desktop installs the extension itself, after asking in a window of its own.
     static func offerExtension(_ launch: AgentLaunch, in userData: URL, version: String) async throws -> String {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("agents", isDirectory: true) else { throw EditorError("This copy of the app has no resources.") }
-        let tools = (AgentContract().tools.value.list ?? []).compactMap(\.record).compactMap { tool in tool["name"]?.text.map { (name: $0.text, description: tool["description"]?.text?.text ?? "") } }
+        let tools = (AgentContract().tools.list ?? []).compactMap(\.record).compactMap { tool in tool["name"]?.text.map { (name: $0.text, description: tool["description"]?.text?.text ?? "") } }
         let file = userData.appendingPathComponent("ImageFlow.mcpb")
         try ClaudeExtension.archive(launch, version: version, tools: tools, icon: Data(contentsOf: folder.appendingPathComponent("extension-icon.png"))).write(to: file, options: .atomic)
         let claude = BookJobs.automated ? agents.application(of: .claude) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop")

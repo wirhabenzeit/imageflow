@@ -2,26 +2,26 @@
 /// change of the photo, and a Mac that cannot read the photo never corrects it.
 enum CaptureTime {
     /// `capturedAhead`: whether `here` knows the time zone better than `there`, for the same moment and without guessing it.
-    static func isAhead(_ here: JObject?, of there: JObject?) -> Bool {
-        guard let here, let there, let mine = here.object("captured"), let theirs = there.object("captured"), let offset = mine.string("offset"), !offset.isEmpty, !isGuessed(here) else { return false }
+    static func isAhead(_ here: Record?, of there: Record?) -> Bool {
+        guard let here, let there, let mine = here["captured"]?.record, let theirs = there["captured"]?.record, let offset = mine.string("offset"), !offset.isEmpty, !isGuessed(here) else { return false }
         let time = mine.string("dateTime") ?? "", otherTime = theirs.string("dateTime") ?? ""
         guard let other = theirs.string("offset"), !other.isEmpty else { return sameBytes(time, otherTime) }
         guard let moment = instant(time + offset), moment == instant(otherTime + other) else { return false }
         if isGuessed(there) { return true }
         return !sameBytes(offset, other) && precedes(there.string("verified") ?? "", here.string("verified") ?? "")
     }
-    private static func isGuessed(_ fact: JObject) -> Bool { fact.object("extra")?["offsetGuessed"]?.bool == true }
+    private static func isGuessed(_ fact: Record) -> Bool { fact["extra"]?.record?["offsetGuessed"]?.bool == true }
 
     /// `withCaptureOf`: `there` with the time of `here` where that is ahead. It takes the time `here` was observed too, and
     /// is no longer marked as guessed.
-    static func merged(_ there: JObject, with here: JObject?) -> JObject {
+    static func merged(_ there: Record, with here: Record?) -> Record {
         guard let here, isAhead(here, of: there) else { return there }
-        let fact = there.shallowCopy()
+        var fact = there
         fact["captured"] = here["captured"]
         fact["verified"] = here["verified"]
-        if let extra = there.object("extra")?.shallowCopy() {
+        if var extra = there["extra"]?.record {
             extra["offsetGuessed"] = nil
-            fact["extra"] = extra.isEmpty ? nil : .object(extra)
+            fact["extra"] = extra.isEmpty ? nil : .record(extra)
         }
         return fact
     }

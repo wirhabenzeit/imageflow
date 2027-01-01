@@ -8,7 +8,7 @@ import { buildNumber } from '../mac/identity.mjs';
 import { firstNativeRelease, pinnedReleases } from './handover-pin.mjs';
 import { appcastAsset, channelOf, channels, verifiedAppcast } from '../mac/appcast.mjs';
 import { releasePublicKey } from '../mac/update-key.mjs';
-import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, systemIsAtLeast } from '../src/update-feed.ts';
+import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, systemIsAtLeast } from './update-feed.ts';
 
 export async function publishedReleases(repo, request = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid repository.');

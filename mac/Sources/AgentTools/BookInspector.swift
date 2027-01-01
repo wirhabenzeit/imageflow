@@ -23,10 +23,10 @@ struct BookInspector: Sendable {
     private var inspection: BookInspection { reading.inspection }
 
     func result() throws -> InspectBookResult {
-        let number = { (count: Int) in AgentValue(.number(Double(count))) }
+        let number = { (count: Int) in Value.number(Double(count)) }
         var result = InspectBookResult(project: asked.project, revision: reading.revision, diagnostics: reading.findings, checks: reading.checks, templateIdentity: reading.identity)
-        var more: [(String, AgentValue)] = [("title", AgentValue(.text(inspection.title)))]
-        if let format = inspection.format { more.append(("format", AgentValue(.text(format)))) }
+        var more: [(String, Value)] = [("title", .text(inspection.title))]
+        if let format = inspection.format { more.append(("format", .text(format))) }
         if let pages = inspection.pageCount { more.append(("pages", number(pages))) }
 
         let cover = asked.view == .summary || asked.view == .cover ? inspection.coverSummary(artwork: asked.view == .cover) : nil
@@ -50,15 +50,15 @@ struct BookInspector: Sendable {
         case .sources:
             let (records, counts) = try sources()
             list(records.count) { Array(records[$0]) }
-            more.append(("counts", AgentValue(.record(counts))))
+            more.append(("counts", .record(counts)))
             if let sheet = asked.sheet { result.image = try image(sheet, of: Array(records.dropFirst(offset).prefix(limit))) }
         default:
             let ids = inspection.spreadIDs
             let chosen = try asked.spread.map { [try Self.index(of: $0, in: ids)] } ?? Array(ids.indices)
             list(chosen.count) { range in chosen[range].map { inspection.spread(at: $0, declarations: asked.view == .parameters) } }
         }
-        if asked.view == .parameters { more.append(("document", AgentValue(.record(inspection.document)))) }
-        more.append(("history", try AgentValue(encoding: AgentHistory(undo: reading.history.undo, redo: reading.history.redo))))
+        if asked.view == .parameters { more.append(("document", .record(inspection.document))) }
+        more.append(("history", try Value(encoding: AgentHistory(undo: reading.history.undo, redo: reading.history.redo))))
         result.more = AgentMap(more)
         return result
     }
@@ -99,7 +99,7 @@ struct BookInspector: Sendable {
             let file = try? source.original(in: reading.book.folder, locations)
             let state = file != nil ? "available" : FileManager.default.fileExists(atPath: source.path) ? "not-allowed" : "missing"
             let kind = switch source.kind { case .photo: "photo"; case .markdown: "text"; case .file: "file" }
-            places[kind + ":" + source.id] = Record(["path": .text(ExactString(file?.path ?? source.path)), "state": .text(ExactString(state))])
+            places[kind + ":" + source.id] = Record(["path": .string(file?.path ?? source.path), "state": .string(state)])
         }
         return places
     }
@@ -108,7 +108,7 @@ struct BookInspector: Sendable {
 
     /// `captureOf`, `pixelsOf` and `offsetGuessOf`.
     private static func facts(_ picture: AgentPicture) -> Record {
-        guard let fact = picture.fact.flatMap({ try? JSONParser.parse($0) }).flatMap({ Value($0).record }) else { return Record() }
+        guard let fact = picture.fact.flatMap({ Record(parsing: $0) }) else { return Record() }
         func known(_ key: ExactString) -> Value? { fact[key].flatMap { $0 == .null ? nil : $0 } }
         var facts = Record(["captured": known("captured"), "location": known("location"), "camera": known("camera")])
         if let size = size(fact) {

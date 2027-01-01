@@ -79,15 +79,15 @@ struct AgentSyncState {
         default: return nil
         }
     }
-    var value: AgentValue {
-        var fields: [(ExactString, Value)] = [("state", .text(ExactString(name.rawValue))), ("automatic", .bool(isAutomatic))]
+    var value: Value {
+        var fields: [(ExactString, Value)] = [("state", .string(name.rawValue)), ("automatic", .bool(isAutomatic))]
         for (key, date) in [("checked", status.lastLooked), ("lastPull", status.lastTook), ("lastPush", status.lastSent)] {
-            if let date { fields.append((ExactString(key), .text(ExactString(SyncTime.text(date))))) }
+            if let date { fields.append((ExactString(key), .string(SyncTime.text(date)))) }
         }
-        if let detail { fields.append(("detail", .text(ExactString(detail)))) }
-        let conflicts = (divergence?.conflicts ?? []).compactMap { try? AgentValue(encoding: ResolveSyncConflictsResult.Conflict($0, winner: $0.winner)).value }
+        if let detail { fields.append(("detail", .string(detail))) }
+        let conflicts = (divergence?.conflicts ?? []).compactMap { try? Value(encoding: ResolveSyncConflictsResult.Conflict($0, winner: $0.winner)) }
         if !conflicts.isEmpty { fields.append(("conflicts", .list(conflicts))) }
-        return AgentValue(.record(Record.of(fields)))
+        return Value.record(Record(fields))
     }
 }
 

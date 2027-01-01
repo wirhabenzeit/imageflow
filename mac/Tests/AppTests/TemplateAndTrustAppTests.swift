@@ -2,7 +2,7 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowBookCore
-import ImageFlowPageChannel
+import ImageFlowBookCheck
 import ImageFlowUI
 import Network
 import XCTest
@@ -136,8 +136,8 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
         showsSettings(book)
         try await drawn(book)
         let settings = book.sidebar.model.settings
-        func set(_ value: String) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "probe"), .text(ExactString(value)), settings.basis) }
-        func has(_ value: String) -> Bool { form.state.book.values["probe"] == .text(ExactString(value)) }
+        func set(_ value: String) { settings.onChangeParameter?(ParameterAddress(sheet: nil, key: "probe"), .string(value), settings.basis) }
+        func has(_ value: String) -> Bool { form.state.book.values["probe"] == .string(value) }
 
         // A parameter that the template file adds can be set, and the template is read once for it.
         let before = book.editing.declarations.opened, loads = book.editing.drawings.loads

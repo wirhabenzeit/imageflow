@@ -71,7 +71,7 @@ actor BookCheck {
     private func answer(_ call: Call) async throws -> Outcome {
         let manifests: BookManifests
         do { manifests = try BookSchema.load(project: [UInt8](book.project), photos: [UInt8](book.photos)) } catch { throw AgentFailure("AUTHORING_FAILED", error.localizedDescription) }
-        let saved = (project: Record(manifests.project), photos: Record(manifests.photos))
+        let saved = (project: manifests.project, photos: manifests.photos)
         let preview = try call.preview.map { try Self.naming($0, target: true) { try Self.resolved($0, call.draft) } }
         let inspect = try call.inspect.map { try Self.naming($0, target: false) { try Self.resolved($0, call.draft) } }
 
@@ -184,7 +184,7 @@ actor BookCheck {
         let drawing: CheckDrawing, sources: Data
         do { (drawing, sources) = try await drawn(subject, on: page) } catch let failure as CheckDrawingFailure { throw Failure(code: failure.code, message: failure.message) }
         func read(_ data: Data) throws -> Record {
-            do { return try Value(JSONParser.parse([UInt8](data), replacingHalfCharacters: true)).record ?? Record() } catch { throw AgentFailure("AUTHORING_FAILED", error.localizedDescription) }
+            do { return try Value(parsing: [UInt8](data), replacingHalfCharacters: true).record ?? Record() } catch { throw AgentFailure("AUTHORING_FAILED", error.localizedDescription) }
         }
         let status = try read(drawing.status), preview = try drawing.preview.map(read)
         if status.isEmpty { throw Failure(code: "render-failed", message: "The book renderer stopped before it was ready.") }

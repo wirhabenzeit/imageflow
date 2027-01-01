@@ -363,7 +363,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Takes a photo out of a set that does not show it.
     private func remove(_ photo: InspectorContentItem, from set: InspectorContentItem) {
         let state = sections.parameters.state
-        change([.clearBox(ExactString(photo.id), of: ExactString(state.spreadId), page: photo.page ?? state.page)], label: photo.value + " removed from " + set.label)
+        change([.clearBox(BoxPlace(ExactString(photo.id), of: ExactString(state.spreadId), page: photo.page ?? state.page))], label: photo.value + " removed from " + set.label)
     }
     private func reset(_ fields: [InspectorModel.Field]) {
         let state = sections.parameters.state
@@ -430,7 +430,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 book.refreshInspector()
             }
         case .replacePhoto(let photo, let selection):
-            let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page)
+            let operation = EditOperation.placePhoto(photo, in: selection.box, of: spread, page: page)
             let label = (book.assets?[AssetKey(.photo, photo)]?.name ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
             book.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.

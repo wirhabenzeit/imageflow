@@ -3,20 +3,11 @@ import ImageFlowLibrary
 import ImageFlowSyncSchedule
 import Observation
 
-/// The app's templates as the sync of the library needs them: the library itself, and what it has read of its templates. `AppTemplates` is this, in the app.
-@MainActor
-public protocol TemplateLibrarySource: AnyObject {
-    /// The library, whose records the sync passes on to.
-    var library: TemplateLibrary { get }
-    /// nil until they have been read for the first time.
-    var templates: [LibraryTemplate]? { get }
-}
-
 /// The sync of the template library in the app: `LibrarySync` with the storage of the books, and what the windows show of it. It is made with the first storage: without one the library is not
 /// even read when the app starts.
 @MainActor @Observable
 public final class TemplateSync {
-    private let userData: URL, timing: SyncTiming, templates: () -> any TemplateLibrarySource
+    private let userData: URL, timing: SyncTiming, library: () -> TemplateLibrary, templates: () -> [LibraryTemplate]?
     private var sync: LibrarySync?
     public private(set) var status = LibrarySyncStatus()
     @ObservationIgnored private var isChosen = false
@@ -26,18 +17,21 @@ public final class TemplateSync {
     /// Says what the templates' sync did, in the app's log of syncs; the app sets it (`Logs.sync`).
     @ObservationIgnored public var onNote: ((String) -> Void)?
 
-    public init(_ userData: URL, _ timing: SyncTiming, _ templates: @escaping () -> any TemplateLibrarySource) { (self.userData, self.timing, self.templates) = (userData, timing, templates) }
+    /// `library`: whose records the sync passes on to. `templates`: as the app has read them; nil until it has for the first time.
+    public init(_ userData: URL, _ timing: SyncTiming, library: @escaping () -> TemplateLibrary, templates: @escaping () -> [LibraryTemplate]?) {
+        (self.userData, self.timing, self.library, self.templates) = (userData, timing, library, templates)
+    }
 
     /// The user has chosen a storage, which `use` then has.
     public func chosen() { isChosen = true }
     public func use(_ storage: SyncStorage) async {
         if sync == nil, storage.id != nil {
             // Every change is seen, in the order they came.
-            let made = LibrarySync(templates().library, record: userData.appendingPathComponent("template-library-sync.json"), timing: timing) { status in
+            let made = LibrarySync(library(), record: userData.appendingPathComponent("template-library-sync.json"), timing: timing) { status in
                 DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.show(status) } }
             }
             sync = made
-            await templates().library.onChange { Task { await made.saved() } }
+            await library().onChange { Task { await made.saved() } }
         }
         guard let sync else { return }
         if isChosen, storage.id != nil {
@@ -76,7 +70,7 @@ public final class TemplateSync {
     }
     public func shutDown() async { await sync?.shutDown() }
 
-    public var names: [String: String] { Dictionary((status.isOn ? templates().templates ?? [] : []).map { ($0.id, $0.label) }) { one, _ in one } }
+    public var names: [String: String] { Dictionary((status.isOn ? templates() ?? [] : []).map { ($0.id, $0.label) }) { one, _ in one } }
     public var line: (text: String, isProblem: Bool)? { status.line(names: names) }
     public var notices: [LibrarySyncNotice] { status.notices(names: names) }
 

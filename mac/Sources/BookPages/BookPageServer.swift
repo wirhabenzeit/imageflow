@@ -38,11 +38,6 @@ public struct PageOrigins: Equatable, Sendable {
 /// Answers every request of the pages that show books: the built app, a book's data, its photos and its template, and the drawn pictures they keep. Nothing listens
 /// on a port: the browser asks the app for `https://render/…` (`PageOrigins`), and the app asks here. The addresses are those of the render server in desktop/project.ts.
 public final class BookPageServer: Sendable {
-    public struct Answer: Sendable {
-        /// The bytes, or the file that holds them.
-        public enum Body: Equatable, Sendable { case data(Data), file(URL) }
-        public let status: Int, headers: [String: String], body: Body
-    }
     public struct Upload: Sendable {
         public let type: String, body: Data
         public init(type: String, body: Data) { (self.type, self.body) = (type, body) }
@@ -139,96 +134,81 @@ public final class BookPageServer: Sendable {
     // MARK: Answers
 
     /// Nil for an address of another host. `upload`: what the page sends with it (PUT).
-    public func answer(_ address: String, upload: Upload? = nil) async -> Answer? {
+    public func answer(_ address: String, upload: Upload? = nil) async -> PageAnswer? {
         guard let parts = URLComponents(string: address), let asked = [origins, apart].first(where: { PageOrigins.has($0.render, parts) }) else { return nil }
         let path = parts.percentEncodedPath, steps = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
-        if steps.count == 2, steps[0] == "assets" { return upload == nil ? asset(steps[1]) : Self.nothing(405) }
-        guard steps.count >= 2, steps[0] == "render" else { return Self.nothing(404) }
-        if steps[1] == "photos" { return upload == nil ? await keyedPhoto(path) : Self.nothing(405) }
-        if steps.count >= 4, steps[2] == "template" { return upload == nil ? template(steps[1], steps[3...].joined(separator: "/")) : Self.nothing(405) }
-        guard let book = await waiting(for: { book(steps[1]) }) else { return Self.nothing(404) }
+        if steps.count == 2, steps[0] == "assets" { return upload == nil ? asset(steps[1]) : .nothing(405) }
+        guard steps.count >= 2, steps[0] == "render" else { return .nothing(404) }
+        if steps[1] == "photos" { return upload == nil ? await keyedPhoto(path) : .nothing(405) }
+        if steps.count >= 4, steps[2] == "template" { return upload == nil ? template(steps[1], steps[3...].joined(separator: "/")) : .nothing(405) }
+        guard let book = await waiting(for: { book(steps[1]) }) else { return .nothing(404) }
         let rest = Array(steps[2...])
         if rest.count == 2, ["picture", "place"].contains(rest[0]) { return picture(rest[0], rest[1], of: book, upload) }
-        guard upload == nil else { return Self.nothing(405) }
+        guard upload == nil else { return .nothing(405) }
         switch rest {
         case [], [""]: return page(book, editor: asked.editor)
-        case ["data"]: return Self.answer(book.data, "application/json; charset=utf-8", ["cache-control": "no-store"])
+        case ["data"]: return PageAnswer(book.data, "application/json; charset=utf-8", ["cache-control": "no-store"])
         case ["template-preview"]:
             let named = parts.queryItems?.first { $0.name == "path" }?.value ?? "", folder = book.folder.appendingPathComponent("template")
-            return Self.answer(TemplatePreview.report(named, in: folder), "application/json; charset=utf-8", ["cache-control": "no-store"])
+            return PageAnswer(TemplatePreview.report(named, in: folder), "application/json; charset=utf-8", ["cache-control": "no-store"])
         default: return await photo(rest, of: book)
         }
     }
 
-    private func page(_ book: PageBook, editor: String) -> Answer {
-        file(app.appendingPathComponent("index.html"), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy(book.network, editor: editor)])
+    private func page(_ book: PageBook, editor: String) -> PageAnswer {
+        PageAnswer.document(in: app, policy: PageAnswer.policy(book.network, editor: editor), ["cache-control": "no-store"]) ?? .nothing(404)
     }
-    /// `renderPolicy` of viewer/csp.ts.
-    static func policy(_ network: [String], editor: String) -> String {
-        let sites = network.isEmpty ? "" : " " + network.joined(separator: " ")
-        return "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'\(sites); connect-src 'self'\(sites); img-src 'self' data: blob:\(sites)"
-            + (network.isEmpty ? "" : "; worker-src 'self' blob:; child-src blob:") + "; frame-ancestors \(editor); base-uri 'self'"
-    }
-
-    func asset(_ name: String) -> Answer {
-        let utf8 = name.utf8
-        guard let first = utf8.first,
-              (first >= 48 && first <= 57) || (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95 || first == 45,
-              utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 95 || $0 == 45 || $0 == 46 }) else {
-            return Self.nothing(404)
-        }
-        return file(app.appendingPathComponent("assets/" + name), Self.type(of: name))
-    }
+    func asset(_ name: String) -> PageAnswer { PageAnswer.asset(name, in: app) ?? .nothing(404) }
     /// `owner`: the hash of a template, or the id of a book whose template has none.
-    private func template(_ owner: String, _ encoded: String) -> Answer {
+    private func template(_ owner: String, _ encoded: String) -> PageAnswer {
         let template: PageTemplate? = state.withLock { state in state.books.last { $0.template.hash == owner || $0.id == owner }?.template }
         // A name in the bundle, never a path on the disk.
-        guard let name = encoded.removingPercentEncoding, let bytes = template?.bundle.files[name] else { return Self.nothing(404) }
-        return Self.answer(bytes, Self.type(of: name), template?.hash == owner ? ["cache-control": "max-age=31536000, immutable"] : [:])
+        guard let name = encoded.removingPercentEncoding, let bytes = template?.bundle.files[name] else { return .nothing(404) }
+        return PageAnswer(bytes, PageAnswer.type(of: name), template?.hash == owner ? ["cache-control": "max-age=31536000, immutable"] : [:])
     }
 
-    private func picture(_ kind: String, _ name: String, of book: PageBook, _ upload: Upload?) -> Answer {
-        guard book.template.hash != nil, name.count == 64, Self.isLowerHex(name[...]) else { return Self.nothing(404) }
+    private func picture(_ kind: String, _ name: String, of book: PageBook, _ upload: Upload?) -> PageAnswer {
+        guard book.template.hash != nil, name.count == 64, Self.isLowerHex(name[...]) else { return .nothing(404) }
         // What a template may reach shows in what it draws.
         let own = ([kind] + book.network + [name]).joined(separator: "\n")
-        if let upload { return Self.nothing(store.keep(upload.body, type: upload.type, as: own, for: book.scope)) }
-        guard let kept = store.picture(own, for: book.scope) else { return Self.nothing(404) }
-        return Self.answer(kept.bytes, kept.type, ["cache-control": "no-store"])
+        if let upload { return .nothing(store.keep(upload.body, type: upload.type, as: own, for: book.scope)) }
+        guard let kept = store.picture(own, for: book.scope) else { return .nothing(404) }
+        return PageAnswer(kept.bytes, kept.type, ["cache-control": "no-store"])
     }
 
     // MARK: Photos
 
     /// `/render/photos/<scope>/<epoch>-<key>/…`: the address stays the same for as long as the picture does, whatever else of the book changes.
-    private func keyedPhoto(_ path: String) async -> Answer {
+    private func keyedPhoto(_ path: String) async -> PageAnswer {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         // ["", "render", "photos", scope, "<epoch>-<key>", ...]
-        guard parts.count >= 6, parts[0].isEmpty, parts[1] == "render", parts[2] == "photos" else { return Self.nothing(404) }
+        guard parts.count >= 6, parts[0].isEmpty, parts[1] == "render", parts[2] == "photos" else { return .nothing(404) }
         let scope = parts[3], epochKey = parts[4]
         guard scope.count == 36, Self.isLowerHexOrDash(scope),
               let dash = epochKey.firstIndex(of: "-"), dash > epochKey.startIndex,
-              epochKey[..<dash].allSatisfy(\.isASCII) && epochKey[..<dash].allSatisfy(\.isNumber) else { return Self.nothing(404) }
+              epochKey[..<dash].allSatisfy(\.isASCII) && epochKey[..<dash].allSatisfy(\.isNumber) else { return .nothing(404) }
         let key = epochKey[epochKey.index(after: dash)...]
         guard key.count == 64, Self.isLowerHex(key),
-              let asked = Asked(parts[5...]) else { return Self.nothing(404) }
+              let asked = Asked(parts[5...]) else { return .nothing(404) }
         let scopeString = String(scope), keyString = String(key)
         let source: PictureSource? = state.withLock { state in
             for book in state.books.reversed() where book.scope == scopeString { if let source = book.pictures[asked.id], source.key == keyString { return source } }
             return nil
         }
-        guard let source else { return Self.nothing(404) }
+        guard let source else { return .nothing(404) }
         return await photo(source, asked.kind == "thumb" ? .thumb : asked.kind == "proof-photo" ? .print(width: asked.width) : .preview, asked.turn)
     }
-    private func photo(_ steps: [String], of book: PageBook) async -> Answer {
-        guard let asked = Asked(steps.map { $0[...] }), let source = book.pictures[asked.id] else { return Self.nothing(404) }
+    private func photo(_ steps: [String], of book: PageBook) async -> PageAnswer {
+        guard let asked = Asked(steps.map { $0[...] }), let source = book.pictures[asked.id] else { return .nothing(404) }
         let isPrint = asked.kind == "proof-photo" || (asked.kind == "photo" && book.isForPrint)
         return await photo(source, asked.kind == "thumb" ? .thumb : isPrint ? .print(width: asked.width) : .preview, asked.turn)
     }
-    private func photo(_ source: PictureSource, _ size: PagePictureFiles.Size, _ turn: PagePictureFiles.Turn) async -> Answer {
-        guard let files else { return Self.nothing(404) }
+    private func photo(_ source: PictureSource, _ size: PagePictureFiles.Size, _ turn: PagePictureFiles.Turn) async -> PageAnswer {
+        guard let files else { return .nothing(404) }
         do {
             let file = try await files.file(source, size, turn: turn)
-            return self.file(file, Self.type(of: file.lastPathComponent))
-        } catch { return Self.answer(Data(error.localizedDescription.utf8), "text/plain; charset=utf-8", status: 500) }
+            return PageAnswer.file(file) ?? .nothing(404)
+        } catch { return PageAnswer(Data(error.localizedDescription.utf8), "text/plain; charset=utf-8", status: 500) }
     }
     private static func isLowerHex(_ s: Substring) -> Bool {
         s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
@@ -273,20 +253,7 @@ public final class BookPageServer: Sendable {
         }
     }
 
-    // MARK: Parts of answers
-
-    func file(_ file: URL, _ type: String, _ more: [String: String] = [:]) -> Answer {
-        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return Self.nothing(404) }
-        return Answer(status: 200, headers: Self.headers(type).merging(more) { $1 }, body: .file(file))
-    }
-    static func answer(_ data: Data, _ type: String, _ more: [String: String] = [:], status: Int = 200) -> Answer {
-        Answer(status: status, headers: headers(type).merging(more) { $1 }, body: .data(data))
-    }
-    static func nothing(_ status: Int) -> Answer { Answer(status: status, headers: ["x-content-type-options": "nosniff", "cache-control": "no-store"], body: .data(Data())) }
-    private static func headers(_ type: String) -> [String: String] { ["content-type": type, "x-content-type-options": "nosniff"] }
-    /// `assetTypes` of desktop/project.ts
-    private static let types = ["js": "text/javascript", "css": "text/css", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp",
-                                "avif": "image/avif", "heic": "image/heic", "woff2": "font/woff2", "woff": "font/woff", "ttf": "font/ttf", "otf": "font/otf"]
-    private static func type(of name: String) -> String { types[(name as NSString).pathExtension.lowercased()] ?? "application/octet-stream" }
+    /// A file that the page names by its type.
+    func file(_ name: String, _ type: String) -> PageAnswer { PageAnswer.file(app.appendingPathComponent(name), type) ?? .nothing(404) }
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }

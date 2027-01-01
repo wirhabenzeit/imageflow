@@ -3,7 +3,6 @@ import AppKit
 @testable import ImageFlow
 import ImageFlowMacViews
 import ImageFlowOpenBook
-import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest
 

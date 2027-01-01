@@ -47,16 +47,8 @@
       "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "DocumentTests",
-        "name" : "DocumentTests"
-      }
-    },
-    {
-      "parallelizable" : true,
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NavigationTests",
-        "name" : "NavigationTests"
+        "identifier" : "AppSupportTests",
+        "name" : "AppSupportTests"
       }
     },
     {
@@ -87,32 +79,8 @@
       "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "BookRulesTests",
-        "name" : "BookRulesTests"
-      }
-    },
-    {
-      "parallelizable" : true,
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "BookDocumentTests",
-        "name" : "BookDocumentTests"
-      }
-    },
-    {
-      "parallelizable" : true,
-      "target" : {
-        "containerPath" : "container:",
         "identifier" : "EditingTests",
         "name" : "EditingTests"
-      }
-    },
-    {
-      "parallelizable" : true,
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "BookTemplateTests",
-        "name" : "BookTemplateTests"
       }
     },
     {

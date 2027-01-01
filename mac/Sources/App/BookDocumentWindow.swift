@@ -1,7 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookDocument
+import ImageFlowAppSupport
 import UniformTypeIdentifiers
 
 /// The window of a book document. `NSWindow` answers `undo:` with an undo manager, before the document is asked; here the document is.
