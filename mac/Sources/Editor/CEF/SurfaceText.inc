@@ -351,13 +351,17 @@ static NSString *IFFrameProcess(cef_frame_t *frame) {
   dispatch_async(dispatch_get_main_queue(), ^{ [weak probeText]; });
   return YES;
 }
+/// The page has what was composed as text, and the input method begins anew with the next key.
+- (void)finishComposing {
+  if (!self.input.markedText) return;
+  IFWithHost(self, ^(cef_browser_host_t *host) { host->ime_finish_composing_text(host, 0); });
+  [self clearMarkedText];
+  [self.inputContext discardMarkedText];
+}
+
 - (BOOL)resignFirstResponder {
   // Keep what the user composed rather than dropping it with the focus.
-  if (self.input.markedText) {
-    IFWithHost(self, ^(cef_browser_host_t *host) { host->ime_finish_composing_text(host, 0); });
-    [self clearMarkedText];
-    [self.inputContext discardMarkedText];
-  }
+  [self finishComposing];
   IFWithHost(self, ^(cef_browser_host_t *host) { host->set_focus(host, 0); });
   return YES;
 }

@@ -70,6 +70,11 @@ void IFSurfaceFillsWindow(NSView *view);
 void IFSurfaceHoldWhole(NSView *view, void (NS_SWIFT_UI_ACTOR ^ready)(void));
 void IFSurfaceReleaseWhole(NSView *view);
 
+/// What an input method has under way stays in the page as it is, and the page hears of it as of typing. Nothing without it.
+void IFSurfaceFinishComposing(NSView *view);
+/// The page's renderer is gone: whatever was asked of the page or its picture fails now, and not when its time is up.
+void IFCEFPageEnded(NSView *view);
+
 /// Closes an open <select> dropdown (or any other popup widget) of an off-screen editor. Safe when none is open.
 /// The surface already does this itself on a click elsewhere, a resolution change and window deactivation; call it
 /// for anything else that moves the page away from its dropdown, such as a pinch zoom of the canvas.
@@ -101,7 +106,8 @@ void IFClickBrowser(NSView *view, int x, int y);
 /// Evaluates JavaScript in the main frame of the browser hosted by `view`
 /// via the DevTools protocol (Runtime.evaluate with awaitPromise and
 /// returnByValue). The completion is called on the main thread. `result` is
-/// the string value returned by the expression, or JSON for other values.
+/// the string value returned by the expression, or JSON for other values. An
+/// error after a minute without an answer.
 typedef void (NS_SWIFT_UI_ACTOR ^IFCEFScriptCompletion)(NSString * _Nullable result, NSString * _Nullable error);
 void IFCEFEvaluateJavaScript(NSView *view, const char *expression, IFCEFScriptCompletion completion);
 
@@ -115,7 +121,7 @@ void IFCEFInstallPageFunction(NSView *view);
 /// Captures a CSS-pixel clip of the browser hosted by `view` as PNG via the
 /// DevTools protocol (Page.captureScreenshot). The completion is called on
 /// the main thread. Pass an empty rect at the origin and scale 1 to capture
-/// the existing viewport without changing its size.
+/// the existing viewport without changing its size. An error after 10 s.
 typedef void (NS_SWIFT_UI_ACTOR ^IFCEFCaptureCompletion)(NSData * _Nullable png, NSString * _Nullable error);
 void IFCEFCapturePNG(NSView *view, double x, double y, double width, double height, double scale, IFCEFCaptureCompletion completion);
 

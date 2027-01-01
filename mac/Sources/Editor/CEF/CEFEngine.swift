@@ -28,6 +28,10 @@ final class CEFEngine: EditorEngine {
         notices.input = { [weak channel] in channel?.onInput?() }
         notices.ended = { [weak channel] in channel?.pageEnded() }
         guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices, server.map(Self.delegate)) else { return nil }
+        notices.ended = { [weak view, weak channel] in
+            if let view { IFCEFPageEnded(view) }
+            channel?.pageEnded()
+        }
         sites?.follow { [weak view] in
             guard let view, let proxy = proxy() else { return false }
             IFSetBrowserProxy(view, proxy)
@@ -89,9 +93,24 @@ final class CEFEngine: EditorEngine {
         }
     }
 
+    func page(in view: NSView) -> (any EditorPageView)? { CEFPageView(view, self) }
+
+    func stop() { IFStopCEF() }
+}
+
+/// The page of a view, for the rules that are the same whatever the engine (`ImageFlowLiveEditor`).
+@MainActor
+private final class CEFPageView: EditorPageView {
+    private weak var view: NSView?
+    private let engine: CEFEngine
+    init(_ view: NSView, _ engine: CEFEngine) { (self.view, self.engine) = (view, engine) }
+
+    func finishComposing() { if let view { IFSurfaceFinishComposing(view) } }
+
     /// The live iframe fills the editor view. Capture the viewport at its backing size, so Chromium never
     /// zooms the outgoing spread during the handoff.
-    func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data {
+    func picture(of rect: CGRect) async throws -> Data {
+        guard let view else { throw EditorError("The editor is closed.") }
         guard abs(rect.minX) <= 1, abs(rect.minY) <= 1,
               abs(rect.width - view.bounds.width) <= 1, abs(rect.height - view.bounds.height) <= 1 else {
             throw EditorError("The live sheet does not fill the editor view.")
@@ -99,10 +118,8 @@ final class CEFEngine: EditorEngine {
         // Zoomed in far, the browser paints only a part of the sheet.
         await withCheckedContinuation { ready in IFSurfaceHoldWhole(view) { ready.resume() } }
         defer { IFSurfaceReleaseWhole(view) }
-        return try await capture(view, .zero, scale: 1)
+        return try await engine.capture(view, .zero, scale: 1)
     }
-
-    func stop() { IFStopCEF() }
 }
 
 /// Reaches the page through the DevTools protocol, which names JavaScript contexts: a text goes to the one that

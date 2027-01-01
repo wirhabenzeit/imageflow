@@ -44,8 +44,8 @@ protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
     func click(_ view: NSView, at point: CGPoint)
     /// Evaluates a JavaScript expression (awaiting a promise) and returns its string value, or JSON for others.
     func evaluate(_ view: NSView, _ expression: String) async throws -> String?
-    /// A PNG of the live sheet, whose iframe covers `rect` (CSS pixels) of the editor view.
-    func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data
+    /// The page in a view that the engine made, for what needs no AppKit: its picture, and the end of what an input method has under way.
+    func page(in view: NSView) -> (any EditorPageView)?
     func stop()
     /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
     func exposeChannelToFrames(_ view: NSView)
@@ -61,86 +61,5 @@ extension EditorEngine {
         #else
         return HiddenPagePreviewRenderer(source: source, scale: scale, detailScale: { EditorPresentation.backingScale.map(Double.init) ?? scale() })
         #endif
-    }
-}
-
-/// Captures the live editor's sheet when an edit session ends, so the canvas shows the saved revision without
-/// rendering it again. Editor overlays are hidden while the capture is taken.
-enum LiveSheetSnapshot {
-    private static let hideID = "imageflow-native-sheet-snapshot-hide"
-
-    @MainActor
-    static func capture(_ view: NSView, engine: EditorEngine, revision: String?, spread: String?) async throws -> SheetPreview {
-        let hide = PreviewImage.jsonLiteral(hideID)
-        let prepare = """
-        (async () => {
-          const expectedRevision = \(PreviewImage.jsonLiteral(revision ?? ""));
-          const expectedSpread = \(PreviewImage.jsonLiteral(spread ?? ""));
-          const deadline = Date.now() + 10000;
-          const raf = () => new Promise((resolve) => {
-            let settled = false;
-            const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
-            const timer = setTimeout(finish, 120);
-            requestAnimationFrame(finish);
-          });
-          let frame = null;
-          for (;;) {
-            frame = [...document.querySelectorAll('iframe.canvas-live-frame')].find((node) => {
-              const sheet = node.closest('.canvas-sheet');
-              if (!sheet) return false;
-              const style = getComputedStyle(sheet);
-              if (style.display === 'none' || style.visibility === 'hidden') return false;
-              if (!node.hasAttribute('data-current') || !node.hasAttribute('data-ready')) return false;
-              if (expectedRevision && node.dataset.revision !== expectedRevision) return false;
-              if (expectedSpread && node.dataset.spread !== expectedSpread) return false;
-              const rect = node.getBoundingClientRect();
-              return rect.width > 0 && rect.height > 0;
-            });
-            if (frame) break;
-            if (Date.now() >= deadline) return JSON.stringify({ ok: false, reason: 'live sheet iframe not ready' });
-            await raf();
-          }
-          let style = document.getElementById(\(hide));
-          if (!style) {
-            style = document.createElement('style');
-            style.id = \(hide);
-            (document.head || document.documentElement).appendChild(style);
-          }
-          style.textContent = `
-            .inline-text-editor, .inline-editor-bar, .crop-editor, .crop-toolbar, .edit-popover,
-            .item-controls.editing-bar, .element-editor, .sheet-hover { visibility: hidden !important; }
-            html, body, iframe.canvas-live-frame { caret-color: transparent !important; }
-          `;
-          // The frame has another origin, so it is asked. One that does not answer in time may still be drawing.
-          const pictures = await new Promise((resolve) => {
-            const { port1, port2 } = new MessageChannel();
-            const timer = setTimeout(() => { port1.close(); resolve('drawing'); }, 1000);
-            port1.onmessage = ({ data }) => { clearTimeout(timer); port1.close(); resolve(data); };
-            frame.contentWindow.postMessage({ type: 'sheet-pictures' }, new URL(frame.src).origin, [port2]);
-          });
-          await raf();
-          await raf();
-          const rect = frame.getBoundingClientRect();
-          return JSON.stringify({ ok: true, pictures, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-        })()
-        """
-        let restore = "(() => { document.getElementById(\(hide))?.remove(); return true; })()"
-        let raw = try await engine.evaluate(view, prepare)
-        guard let raw, let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-              object["ok"] as? Bool == true,
-              let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
-              let width = (object["width"] as? NSNumber)?.doubleValue, let height = (object["height"] as? NSNumber)?.doubleValue,
-              width >= 1, height >= 1 else {
-            _ = try? await engine.evaluate(view, restore)
-            throw EditorError("The live sheet is not ready: \(raw ?? "no result")")
-        }
-        do {
-            let png = try await engine.captureLiveSheet(view, rect: CGRect(x: x, y: y, width: width, height: height))
-            _ = try? await engine.evaluate(view, restore)
-            return SheetPreview(png: png, pictures: (object["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawing)
-        } catch {
-            _ = try? await engine.evaluate(view, restore)
-            throw EditorError("Could not capture the live sheet: \(error.localizedDescription)")
-        }
     }
 }

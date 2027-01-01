@@ -222,9 +222,8 @@ final class PageChannelTests: XCTestCase {
 
     private func actions(_ page: Page) -> [String] {
         page.sent.map { sent in
-            let action = sent.body as? [String: Any]
-            let payload = action?["payload"] as? [String: Any]
-            let value = (payload?["factor"] ?? payload?["value"]) as? Double
+            let action = (sent.body as? [String: Any])?["action"] as? [String: Any]
+            let value = (action?["factor"] ?? action?["value"]) as? Double
             return (action?["name"] as? String ?? "?") + (value.map { " " + String(format: "%.3f", $0) } ?? "")
         }
     }
@@ -235,16 +234,17 @@ final class PageChannelTests: XCTestCase {
         let (channel, page) = connected()
         let bar = EditBarActions(page: channel, log: { _ in })
         for command: EditBarCommand in [.turn(.right), .turn(.left), .turn(.flipHorizontal), .turn(.flipVertical), .place(.centerX, 0.25), .format(id: "bold"),
-                                        .item(id: "style", revision: 7, value: .text("a\"b")), .item(id: "again", revision: 8, value: nil), .reset] { bar.perform(command) }
+                                        .item(id: "style", revision: 7, value: .text("a\"b")), .item(id: "again", revision: 8, value: nil), .reset, .replace(text: "An earlier\ntext"), .keep] { bar.perform(command) }
         let sent = page.sent.map { sent in
             (try? JSONSerialization.data(withJSONObject: sent.body, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) }
         }
         XCTAssertEqual(sent, [
-            #"{"name":"turn","payload":{"by":90}}"#, #"{"name":"turn","payload":{"by":-90}}"#,
-            #"{"name":"turn","payload":{"by":"flip-horizontal"}}"#, #"{"name":"turn","payload":{"by":"flip-vertical"}}"#,
-            #"{"name":"place","payload":{"centerX":0.25}}"#, #"{"name":"format","payload":{"id":"bold"}}"#,
-            #"{"name":"item","payload":{"itemId":"style","revision":7,"value":"a\"b"}}"#,
-            #"{"name":"item","payload":{"itemId":"again","revision":8}}"#, #"{"name":"reset"}"#,
+            #"{"action":{"by":"right","name":"turn"}}"#, #"{"action":{"by":"left","name":"turn"}}"#,
+            #"{"action":{"by":"flip-horizontal","name":"turn"}}"#, #"{"action":{"by":"flip-vertical","name":"turn"}}"#,
+            #"{"action":{"centerX":0.25,"name":"place"}}"#, #"{"action":{"mark":"bold","name":"format"}}"#,
+            #"{"action":{"item":"style","name":"item","revision":7,"value":"a\"b"}}"#,
+            #"{"action":{"item":"again","name":"item","revision":8}}"#, #"{"action":{"name":"reset"}}"#,
+            #"{"action":{"name":"replace","text":"An earlier\ntext"}}"#, #"{"action":{"name":"keep"}}"#,
         ])
     }
 
