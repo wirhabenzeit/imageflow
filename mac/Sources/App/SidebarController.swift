@@ -20,9 +20,10 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
             // The list may still show one that is gone.
-            guard let index = book.workspace.index(of: sheet) else { return sync() }
+            // `self.book`: the bare name is the initializer's, which the list would hold, and the window with it after it closes.
+            guard let index = self.book.workspace.index(of: sheet) else { return sync() }
             // Before the one of them that is shown, so that they stay together.
-            book.workspace.select(sheets.selection)
+            self.book.workspace.select(sheets.selection)
             navigate(index, animated: true)
         }
         model.onCommand = { [weak self] command, sheets in self?.perform(command, on: sheets) }
