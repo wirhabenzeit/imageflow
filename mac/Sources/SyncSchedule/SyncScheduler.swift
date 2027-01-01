@@ -752,17 +752,17 @@ public actor SyncScheduler {
 extension SyncClock {
     /// Whether it ended within this time. Else it goes on, and nobody waits.
     func within(_ limit: TimeInterval, _ body: @escaping @Sendable () async -> Void) async -> Bool {
-        let end = now() + limit, (results, result) = AsyncStream<Bool>.makeStream()
+        let end = now() + limit, isInTime = FirstAnswer<Bool>()
         let alarm = Task {
             do { try await sleep(end) } catch { return }
-            result.yield(false)
+            isInTime.end(.success(false))
         }
         Task {
             await body()
-            result.yield(true)
+            isInTime.end(.success(true))
         }
         defer { alarm.cancel() }
         // Not by whoever is cancelled: a window closes all the same.
-        return await Task { for await isInTime in results { return isInTime }; return false }.value
+        return await Task { (try? await isInTime.answer()) ?? false }.value
     }
 }

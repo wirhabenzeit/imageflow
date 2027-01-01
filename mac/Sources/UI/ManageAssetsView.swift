@@ -77,7 +77,7 @@ public struct ManageAssetsView: View {
             if let choice = model.menu(for: model.selection).joined().first(where: { $0.command == .quickLook }) { run(choice) }
             return .handled
         }
-        .onDeleteCommandIfThere {
+        .onDeleteKey {
             if let choice = model.menu(for: model.selection).joined().first(where: { $0.command == .remove }) { run(choice) }
         }
         .accessibilityLabel("Assets")
@@ -128,17 +128,6 @@ public struct ManageAssetsView: View {
     }
 }
 
-private extension View {
-    /// ⌫ on the Mac.
-    @ViewBuilder func onDeleteCommandIfThere(_ action: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        onDeleteCommand(perform: action)
-        #else
-        self
-        #endif
-    }
-}
-
 extension AssetItem {
     var kindTitle: String { kind == .photo ? "Photo" : kind == .text ? "Text" : "File" }
     var sourceTitle: String { AssetFilter.sourceTitle(provider ?? .package) }
@@ -149,21 +138,16 @@ extension AssetItem {
 
 private struct AssetNameCell: View {
     let item: AssetItem
-    @State private var image: CGImage?
 
     var body: some View {
         HStack(spacing: 8) {
-            PanelThumbnail(image: image, symbol: item.kind == .photo ? "photo" : item.kind == .text ? "doc.text" : "doc", size: CGSize(width: 40, height: 30))
+            FileThumbnail(path: item.thumbnailPath, symbol: item.kind == .photo ? "photo" : item.kind == .text ? "doc.text" : "doc", size: CGSize(width: 40, height: 30))
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1).truncationMode(.middle)
                 if item.name != item.fileName { Text(item.fileName).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             }
         }
         .help(item.path ?? item.fileName)
-        .task(id: item.thumbnailPath) {
-            guard let path = item.thumbnailPath else { return image = nil }
-            image = await Task.detached { ThumbnailLoader.load(contentsOfFile: path) }.value
-        }
     }
 }
 

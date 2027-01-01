@@ -87,7 +87,7 @@ private struct AssetRunHeading: View {
         Button(action: select) {
             let run = run
             (Text(run.label).fontWeight(.semibold).foregroundStyle(.secondary) + Text(verbatim: " · " + run.count).foregroundStyle(.tertiary))
-                .font(.system(size: 10)).lineLimit(1).fixedSize()
+                .font(.caption).lineLimit(1).fixedSize()
                 .visualEffect { text, place in
                     text.offset(x: min(max(0, 2 - place.frame(in: .scrollView).minX), max(0, run.width - place.size.width)))
                 }

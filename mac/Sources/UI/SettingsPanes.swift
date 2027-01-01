@@ -46,7 +46,7 @@ private struct GeneralPane: View {
     @Environment(\.platformCapabilities) private var platform
     var body: some View {
         Section {
-            Picker("Appearance", selection: Binding { state.appearance } set: { state.onSetAppearance?($0) }) {
+            Picker("Appearance", selection: Binding { state.choices.appearance } set: { state.onSetAppearance?($0) }) {
                 ForEach(AppAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -55,11 +55,11 @@ private struct GeneralPane: View {
         if platform.supportsSparkleUpdates { UpdatesSection(state: state.updates) }
         if platform.choosesEngine {
             Section("Experimental") {
-                Toggle(isOn: Binding { state.showsBooksWithWebKit } set: { state.onSetShowsBooksWithWebKit?($0) }) {
+                Toggle(isOn: Binding { state.choices.showsBooksWithWebKit } set: { state.onSetShowsBooksWithWebKit?($0) }) {
                     Text(AppSettingsState.webKitTitle)
                     Text("The engine of the coming iPad app draws the pages in the window. The Book check and PDFs stay as they are, so a line can break elsewhere in a PDF than in the window.")
                 }
-                if state.showsBooksWithWebKit != state.isShowingBooksWithWebKit { Text(AppSettingsState.engineNote).font(.callout).foregroundStyle(.secondary) }
+                if state.choices.showsBooksWithWebKit != state.isShowingBooksWithWebKit { Text(AppSettingsState.engineNote).font(.callout).foregroundStyle(.secondary) }
             }
         }
     }
@@ -126,53 +126,53 @@ private struct SyncPane: View {
     @Environment(\.platformCapabilities) private var platform
     var body: some View {
         Section {
-            Picker("Sync through", selection: Binding { state.syncChoice } set: { state.onChooseSync?($0) }) {
+            Picker("Sync through", selection: Binding { state.syncing.choice } set: { state.onChooseSync?($0) }) {
                 Text("Off").tag(AppSettingsState.SyncChoice.off)
-                Text("iCloud").tag(AppSettingsState.SyncChoice.iCloud).selectionDisabled(!state.canChooseICloud && state.syncChoice != .iCloud)
+                Text("iCloud").tag(AppSettingsState.SyncChoice.iCloud).selectionDisabled(!state.syncing.canChooseICloud && state.syncing.choice != .iCloud)
                 if state.offersFolder { Text("Folder").tag(AppSettingsState.SyncChoice.folder) }
             }
             .pickerStyle(.segmented)
-            if state.syncChoice == .folder {
+            if state.syncing.choice == .folder {
                 LabeledContent("Folder") {
                     HStack {
-                        Text(state.folderName).lineLimit(1).truncationMode(.middle).help(state.folderPath)
+                        Text(state.syncing.folder?.lastPathComponent ?? "").lineLimit(1).truncationMode(.middle).help(state.syncing.folder?.path ?? "")
                         Button("Change…") { state.onChangeFolder?() }
                     }
                 }
             }
-            if let account = state.syncAccount { LabeledContent("iCloud account", value: account) }
+            if let account = state.syncing.standing.account { LabeledContent("iCloud account", value: account) }
             LabeledContent("Status") {
                 HStack {
-                    Text(state.syncStatus).foregroundStyle(state.syncHasProblem ? Color.red : Color.secondary).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-                    if let way = state.syncWayOut { Button(way.title) { state.onSyncWayOut?(way) } }
+                    Text(state.syncing.standing.text).foregroundStyle(state.syncing.standing.isProblem ? Color.red : Color.secondary).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                    if let way = state.syncing.standing.wayOut { Button(way.title) { state.onSyncWayOut?(way) } }
                 }
             }
-            if let status = state.templatesStatus {
+            if let status = state.syncing.templatesStatus {
                 LabeledContent("Templates") {
                     HStack {
-                        Text(status).foregroundStyle(state.templatesHaveProblem ? Color.red : Color.secondary).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-                        if state.canSyncTemplatesHere { Button(LibrarySyncNotice.Answer.syncHere.rawValue) { state.onSyncTemplatesHere?() }.help(LibrarySyncNotice.Answer.syncHere.help) }
+                        Text(status).foregroundStyle(state.syncing.templatesHaveProblem ? Color.red : Color.secondary).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                        if state.syncing.canSyncTemplatesHere { Button(LibrarySyncNotice.Answer.syncHere.rawValue) { state.onSyncTemplatesHere?() }.help(LibrarySyncNotice.Answer.syncHere.help) }
                     }
                 }
             }
         } footer: { Footnote(platform.syncNote) }
         Section {
-            Toggle(isOn: Binding { state.syncAutomatically } set: { state.onSetAutomatically?($0) }) {
+            Toggle(isOn: Binding { state.choices.syncAutomatically } set: { state.onSetAutomatically?($0) }) {
                 Text("Sync automatically")
                 Text("Books take changes when they open or come to the front, and send their own after you stop editing.")
             }
             .help(platform.syncAutomaticallyHelp)
-            Toggle(isOn: Binding { state.keepOriginals } set: { state.onSetKeepOriginals?($0) }) {
+            Toggle(isOn: Binding { state.choices.keepOriginals } set: { state.onSetKeepOriginals?($0) }) {
                 Text(platform.keepOriginals)
                 Text("Off: only previews, until you choose File → Sync → Download Originals.")
             }
             .help("Synced books download their originals in the background. Off: only previews, until File → Sync → Download Originals.")
         }
-        .disabled(!state.syncIsConfigured)
+        .disabled(!state.syncing.isConfigured)
         Section {
             HStack {
                 Spacer()
-                Button("Manage Synced Books…") { state.onManageSyncedBooks?() }.disabled(!state.syncIsConfigured)
+                Button("Manage Synced Books…") { state.onManageSyncedBooks?() }.disabled(!state.syncing.isConfigured)
             }
         }
     }
@@ -182,9 +182,9 @@ private struct AgentsPane: View {
     let state: AppSettingsState
     var body: some View {
         Section {
-            Toggle(isOn: Binding { state.agentsEnabled } set: { state.onSetAgents?($0) }) {
+            Toggle(isOn: Binding { state.agents.isOn } set: { state.onSetAgents?($0) }) {
                 Text("Allow agents to use open books")
-                Text(state.agentsStatus).foregroundStyle(state.agentsHasProblem ? Color.red : Color.secondary)
+                Text(state.agents.status).foregroundStyle(state.agents.hasProblem ? Color.red : Color.secondary)
             }
             .toggleStyle(.switch)
         } footer: { Footnote("Lets agents such as Claude Code and Codex on this Mac use the books that are open.") }

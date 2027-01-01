@@ -120,7 +120,7 @@ public final class BookSites {
     private func template() async -> TemplateSites? {
         guard let (bundle, declared) = try? await declarations.sites() else { return nil }
         var hash: String?
-        if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
+        if !declared.isEmpty { hash = await offMain { TemplateBundle.templateHash(of: bundle) } }
         return TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
     }
 

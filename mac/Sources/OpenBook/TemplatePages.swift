@@ -1,7 +1,9 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowBookTemplate
+import ImageFlowConcurrency
 import ImageFlowPageChannel
 import ImageFlowTemplateCompiler
 
@@ -42,7 +44,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let task: Task<(declarations: DefaultFormatDeclarations, answer: Data), Error>
         var isToRepeat = false
     }
-    private let host: HiddenPageHost
+    private let host: HiddenPageHost, origins: PageOrigins
     private var book: (session: BookSession, template: BookTemplate, rules: SwiftBookRules)?
     private var isEnded = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -52,7 +54,8 @@ public final class TemplatePages: TemplateDeclarationsSource {
     /// The bundle whose declarations the rules have, or are about to have, and the one that `onTemplate` was told of.
     private var given: URL?, told: URL?
 
-    public init(_ host: HiddenPageHost) { self.host = host }
+    /// `origins`: where the host's pages are.
+    public init(_ host: HiddenPageHost, origins: PageOrigins = .current) { (self.host, self.origins) = (host, origins) }
 
     // MARK: The book
 
@@ -162,9 +165,9 @@ public final class TemplatePages: TemplateDeclarationsSource {
         if let reading, reading.bundle == bundle, reading.templateID == templateID, !reading.isToRepeat { return reading }
         stopReading()
         opened += 1
-        let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host] in
+        let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host, origins] in
             defer { host.close(page) }
-            let answer = try await Self.answer(of: bundle, templateID, nil, host, page)
+            let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, page)
             // Not on the main thread: it can be large.
             return (try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value, answer)
         })
@@ -179,12 +182,12 @@ public final class TemplatePages: TemplateDeclarationsSource {
     }
 
     /// What the page of this template says it declares, in this format or its default one.
-    private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ page: String) async throws -> Data {
+    private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ origins: PageOrigins, _ page: String) async throws -> Data {
         guard FileManager.default.fileExists(atPath: editor.appendingPathComponent("index.html").path) else {
             throw Failure(message: "ImageFlow is not built completely: it lacks the editor app. Run `npm run build` and then `bash mac/build.sh`.")
         }
-        let read = Task.detached(priority: .userInitiated) { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format) }
-        guard let served = await read.value else { throw Failure(message: "The compiled template cannot be read.") }
+        let served = await offMain { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format, origin: origins.render) }
+        guard let served else { throw Failure(message: "The compiled template cannot be read.") }
         let reply = await host.open(OpenHiddenPageRequest(page: page, script: DeclarationsPage.script, timeoutMs: limitSeconds * 1000, maxLength: maximumLength, url: served.url)) { url, _ in
             guard let answer = served.answer(url) else { throw Failure(message: "The page has no such resource.") }
             switch answer.body {
@@ -205,19 +208,21 @@ public final class TemplatePages: TemplateDeclarationsSource {
 
     // MARK: Without a book
 
-    /// Compiles a template of the library; what comes of it is kept as that of a book is, which has it at once then. The cache is the app's (`PreviewCache`).
-    nonisolated public static func compiled(_ template: TemplateSnapshot, compiler: any TemplateCompiler, cache: TemplateBundleCache) async throws -> URL {
+    /// The bundle of a template of the library. It is compiled unless there is one, and kept as that of a book is, which has it at once then. `bundles`: the app's (`PreviewCache`).
+    /// `compiler`: nil where there is none, as on an iPad. Only what was compiled elsewhere can be had then, and for any other template this throws a `TemplateBundleUnavailable`.
+    nonisolated public static func compiled(_ template: TemplateSnapshot, compiler: (any TemplateCompiler)?, bundles: PrecompiledTemplateBundles) async throws -> URL {
         let hash = template.templateHash
-        if let hash, let file = cache.bundle(templateHash: hash, compiler: compiler.fingerprint) { return file }
-        return try cache.store(try await compiler.compile(template), templateHash: hash, compiler: compiler.fingerprint)
+        if let hash, let file = bundles.bundle(templateHash: hash) { return file }
+        guard let compiler else { throw hash.map { TemplateBundleUnavailable.notCompiled(templateHash: $0) } ?? .hasNoHash }
+        return try bundles.cache.store(try await compiler.compile(template), templateHash: hash, compiler: compiler.fingerprint)
     }
-    /// What the page of a template answers that no book names yet. The page wants to know by which ID a book would name it, and says which it is.
-    public static func probe(_ template: TemplateSnapshot, in host: HiddenPageHost, compiler: any TemplateCompiler, cache: TemplateBundleCache) async throws -> Data {
-        let bundle = try await compiled(template, compiler: compiler, cache: cache)
+    /// What the page of a template answers that no book names yet. The page wants to know by which ID a book would name it, and says which it is. `origins`: where the pages of `host` are.
+    public static func probe(_ template: TemplateSnapshot, in host: HiddenPageHost, origins: PageOrigins = .current, compiler: (any TemplateCompiler)?, bundles: PrecompiledTemplateBundles) async throws -> Data {
+        let bundle = try await compiled(template, compiler: compiler, bundles: bundles)
         func ask(_ id: String) async throws -> Data {
             let page = UUID().uuidString.lowercased()
             defer { host.close(page) }
-            let answer = try await answer(of: bundle, id, nil, host, page)
+            let answer = try await answer(of: bundle, id, nil, host, origins, page)
             _ = try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
             return answer
         }
@@ -239,7 +244,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let page = UUID().uuidString.lowercased()
         defer { host.close(page) }
         opened += 1
-        let other = try await Self.answer(of: bundle, project?.template.id ?? "", format, host, page)
+        let other = try await Self.answer(of: bundle, project?.template.id ?? "", format, host, origins, page)
         inFormat = (bundle, format, other)
         return other
     }
@@ -252,7 +257,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let page = UUID().uuidString.lowercased(), templateID = await Self.templateID(of: book.session.current.snapshot)
         opened += 1
         defer { host.close(page) }
-        let answer = try await Self.answer(of: bundle, templateID, nil, host, page)
+        let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, page)
         return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
     }
 

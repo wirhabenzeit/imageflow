@@ -75,6 +75,38 @@ final class DynamicTypeAndLayoutTests: XCTestCase {
         }
     }
 
+    /// The settings of the row go behind More one after another as the room gets less. None goes while there is room for it, and the bar is never wider than it may be.
+    func testSettingsGoBehindMoreAsTheBarGetsNarrower() throws {
+        func field(_ key: String) -> String {
+            #"{ "kind": "parameter", "id": "\#(key)", "field": { "target": { "scope": "element", "owner": "map", "spread": "s1", "key": "\#(key)" }, "label": "\#(key)", "value": 12, "param": { "type": "number", "label": "\#(key)", "default": 12, "min": 1, "max": 20 } } }"#
+        }
+        let description = try XCTUnwrap(EditBarDescription(#"{ "schema": 1, "owner": { "kind": "element", "id": "map" }, "revision": 1, "groups": [{ "items": [{ "kind": "label", "id": "title", "label": "Route" }, \#(["Width", "Distance", "Line spacing"].map(field).joined(separator: ", "))] }] }"#))
+        let bar = EditBarController()
+        bar.apply(EditBarState(kind: .element, bar: description))
+        XCTAssertEqual(bar.rowFields.count, 3)
+        let own = size(EditBarContentView(controller: bar)).width
+        func width(in room: CGFloat) -> CGFloat {
+            bar.availableWidth = room
+            return size(EditBarContentView(controller: bar)).width
+        }
+        XCTAssertEqual(width(in: own.rounded(.up)), own, accuracy: 1)
+        var shown: [CGFloat] = []
+        for room in stride(from: own + 40, through: 260, by: -10) {
+            let width = width(in: room)
+            XCTAssertLessThanOrEqual(width, room)
+            if shown.last != width { shown.append(width) }
+        }
+        XCTAssertEqual(shown, shown.sorted(by: >))
+        XCTAssertEqual(shown.count, 4, "three settings, two, one and none: \(shown)")
+        // The same bar, whose width changes while it is on show.
+        let host = NSHostingView(rootView: EditBarContentView(controller: bar))
+        for (room, expected) in [(own + 40, shown[0]), (shown[1] + 1, shown[1]), (shown[3] + 1, shown[3]), (own + 40, shown[0])] {
+            bar.availableWidth = room
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.intrinsicContentSize.width, expected, accuracy: 1)
+        }
+    }
+
     func testTheSidebarHasTheHeaderAboveItsList() {
         let model = SidebarModel()
         model.header.title = "Coast"

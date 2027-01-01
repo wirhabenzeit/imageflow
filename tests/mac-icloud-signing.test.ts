@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // @ts-expect-error: a build script without type declarations.
-import { provisioningProfileProblem } from '../scripts/verify-mac-signing.mjs';
+import { provisioningProfileProblem } from '../mac/signing.mjs';
 
 const team = 'DX96FWY9AX';
 const bundleId = 'ch.wirhabenzeit.imageflow';

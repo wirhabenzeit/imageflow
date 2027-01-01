@@ -2,6 +2,7 @@ import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowSyncSetup
 import ImageFlowUI
+import ImageFlowUIChecks
 import XCTest
 
 @MainActor
@@ -87,24 +88,11 @@ final class UITests: XCTestCase {
         }
         """
         let bar = try! XCTUnwrap(EditBarDescription(json))
-        controller.availableWidth = 900
         controller.apply(EditBarState(kind: .element, bar: bar))
-        XCTAssertEqual(controller.inRowFields.count, 2)
-        XCTAssertNil(controller.moreSettings)
-        XCTAssertEqual(controller.titles, ["Style  Topo", "Show Track", "Zoom Level", "Recenter"])
-
-        // Measured overflow drops inline fields into More even when estimates thought they fit.
-        controller.shrinkRowIfOverflowing(measuredWidth: 960)
-        XCTAssertEqual(controller.inRowFields.count, 1)
-        XCTAssertNotNil(controller.moreSettings)
-        XCTAssertEqual(controller.states.count, 2)
-
-        controller.availableWidth = 360
-        XCTAssertLessThan(controller.inRowFields.count, 2)
-        XCTAssertNotNil(controller.moreSettings)
-        XCTAssertEqual(controller.states.count, 2, "all fields stay reachable across row and More popover")
-        XCTAssertTrue(controller.openMore())
-        XCTAssertTrue(controller.isMorePresented)
+        XCTAssertEqual(controller.menus.map(\.label), ["Style  Topo"])
+        XCTAssertEqual(controller.rowFields.map(\.state.field.label), ["Show Track", "Zoom Level"])
+        XCTAssertNil(controller.moreSettings, "nothing that has no place in a row")
+        XCTAssertEqual(controller.actionButtons.map(\.label), ["Recenter"])
 
         commands.removeAll()
         controller.chooseMenuOption(menuID: "style", optionID: "sat")
@@ -121,44 +109,35 @@ final class UITests: XCTestCase {
         AssetItem(.photo(.init()), source: id, name: id, fileName: id + ".jpg", provider: provider, isUnused: unused)
     }
 
-    func testAssetHeaderStateResponsiveFitTabsAndChips() {
+    func testAssetHeaderTabsChipsAndViewMenu() {
         let list = AssetStripModel(), state = AssetHeaderState(list)
         list.apply(AssetState(photos: (0..<9).map { photo("p\($0)", unused: $0 < 2, provider: $0 < 5 ? .package : .photos) },
                               texts: (0..<3).map { AssetItem(.text(.init(excerpt: "", words: 0)), source: "t\($0)", name: "", fileName: "", provider: .package, isUnused: false) },
                               files: (0..<4).map { AssetItem(.file, source: "f\($0)", name: "", fileName: "", provider: .package, isUnused: false) }))
         list.setFilter(.unused)
 
-        state.barWidth = 1000
-        XCTAssertEqual(state.barFit, .full)
-        XCTAssertTrue(state.showsTitles)
-        XCTAssertTrue(state.showsChips)
-        XCTAssertTrue(state.showsCounts)
-        XCTAssertEqual(state.tabTitles, ["Photos 2/9", "Texts 3", "Files 4"])
+        XCTAssertEqual(state.tabs(at: .full).map(\.label), ["Photos 2/9", "Texts 3", "Files 4"])
+        XCTAssertEqual(state.tabs(at: .withoutCounts).map(\.label), ["Photos", "Texts", "Files"])
         XCTAssertEqual(state.chipTitles, ["Unused  ×"])
-        XCTAssertEqual(state.searchFieldWidth, AssetHeaderState.fullSearchWidth)
-        XCTAssertEqual(state.controls().map(\.name), ["Tabs", "Search", "Filter", "View", "Import", "Chip"])
+        XCTAssertEqual(state.fits, AssetHeaderState.BarFit.allCases)
+        XCTAssertEqual(state.controls(in: 1000).map(\.name), ["Tabs", "Search", "Filter", "View", "Import", "Chip"])
 
         XCTAssertTrue(state.removeChip(labeled: "Unused"))
         XCTAssertEqual(list.activeFilter, .all)
 
+        XCTAssertFalse(state.fits.contains(.withoutChips), "there are none")
+
         list.setTab(.text)
-        state.barWidth = 360
-        XCTAssertGreaterThanOrEqual(state.barFit.rawValue, AssetHeaderState.BarFit.symbols.rawValue)
-        XCTAssertFalse(state.showsTitles)
-        XCTAssertEqual(state.controls().map(\.name).filter { $0 != "Chip" }, ["Tabs", "Search", "Filter", "View", "New Text", "Import"])
+        XCTAssertEqual(state.controls(in: 1000).map(\.name), ["Tabs", "Search", "Filter", "View", "New Text", "Import"])
 
         list.setTab(.file)
         XCTAssertFalse(state.showsViewMenu)
         XCTAssertFalse(state.showsNewText)
         XCTAssertEqual(state.viewMenuSections(), [])
 
-        // Honest `isCut` reporting when a control's frame is narrower than its natural width or past `barWidth`.
         list.setTab(.photo)
-        state.barWidth = 400
-        state.geometry.filter = CGRect(x: 350, y: 6, width: 60, height: 22)
-        state.geometry.idealWidths["Filter"] = 70
-        let filterControl = try! XCTUnwrap(state.controls().first { $0.name == "Filter" })
-        XCTAssertTrue(filterControl.isCut, "squeezed and overflowing control must report isCut == true")
+        state.shown = (.tight, ["Filter": CGRect(x: 350, y: 6, width: 60, height: 22)])
+        XCTAssertEqual([405, 410].map { width in state.controls(in: width).first { $0.name == "Filter" }?.isCut }, [true, false], "beyond the edge")
 
         // Single shared View menu model drives options and actions.
         let sections = state.viewMenuSections()
@@ -178,10 +157,10 @@ final class UITests: XCTestCase {
         var answers: [Bool] = []
         state.onAnswer = { answers.append($0) }
 
-        XCTAssertEqual(state.message, "Trust this book’s template?")
         XCTAssertEqual(state.buttonTitles, ["Trust This Book", "Not Now"])
+        XCTAssertEqual(state.texts.first, "Trust this book’s template?")
         XCTAssertEqual(
-            state.detail,
+            state.texts.last,
             "Its template contains code that loads maps or data from:\nhttps://maps.example\nhttps://tiles.example\n\nTrust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes."
         )
         XCTAssertTrue(state.press(title: "Not Now"))

@@ -1,8 +1,7 @@
-import Observation
 import SwiftUI
 
-/// Observable state for the template network-trust sheet (ADR 0006), shared between macOS and iPadOS.
-@MainActor @Observable
+/// What is asked in, and the answer of, the template network-trust sheet (ADR 0006), shared between macOS and iPadOS.
+@MainActor
 public final class BookTrustState {
     public static let message = "Trust this book’s template?"
     public static let trustButton = "Trust This Book"
@@ -11,32 +10,14 @@ public final class BookTrustState {
     public static let caution = "Trust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes."
 
     public let origins: [String]
-    @ObservationIgnored public var onAnswer: ((Bool) -> Void)?
+    public var onAnswer: ((Bool) -> Void)?
 
     public init(origins: [String]) {
         self.origins = origins
     }
 
-    public static func detail(_ origins: [String]) -> String {
-        intro + "\n" + origins.joined(separator: "\n") + "\n\n" + caution
-    }
-
-    public var message: String { Self.message }
-    public var detail: String { Self.detail(origins) }
-    public var texts: [String] { [Self.message, detail] }
-    public var buttonTitles: [String] { [Self.trustButton, Self.declineButton] }
-
     public func trust() { onAnswer?(true) }
     public func decline() { onAnswer?(false) }
-
-    @discardableResult
-    public func press(title: String) -> Bool {
-        switch title {
-        case Self.trustButton: trust(); return true
-        case Self.declineButton: decline(); return true
-        default: return false
-        }
-    }
 }
 
 /// Cross-platform sheet asking whether to trust a book's template to reach its declared external sites.
@@ -75,7 +56,7 @@ public struct BookTrustSheetView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(originBoxBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(Color.insetGround, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
                     Text(BookTrustState.caution)
@@ -105,14 +86,6 @@ public struct BookTrustSheetView: View {
         .padding(20)
         .frame(width: 440)
         .modifier(TrustExitCommandModifier { state.decline() })
-    }
-
-    private var originBoxBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .quaternaryLabelColor).opacity(0.25)
-        #else
-        Color(uiColor: .secondarySystemBackground)
-        #endif
     }
 }
 

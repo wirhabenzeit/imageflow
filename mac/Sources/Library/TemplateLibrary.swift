@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBookCore
 import ImageFlowBookRules
+import ImageFlowConcurrency
 import ImageFlowTemplateCompiler
 
 /// The templates a book can be made from (desktop/template-library.ts): those of the app, and those that the user has imported, in the folder that the Electron app has them in. A book copies its
@@ -112,11 +113,13 @@ public actor TemplateLibrary {
         if let task = known[hash] { return try await task.value }
         let file = declarations.appendingPathComponent(hash + "-" + version + ".json"), probe = probe
         let task = Task.detached(priority: .userInitiated) {
-            if let answer = try? Data(contentsOf: file), let declared = try? DeclaredTemplate(answer: answer) { return declared }
+            if let declared = await offMain({ (try? Data(contentsOf: file)).flatMap { try? DeclaredTemplate(answer: $0) } }) { return declared }
             let answer = try await probe(snapshot), declared = try DeclaredTemplate(answer: answer)
             // Without it the template is loaded again at the next launch.
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? answer.write(to: file, options: .atomic)
+            await offMain {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? answer.write(to: file, options: .atomic)
+            }
             return declared
         }
         known[hash] = task

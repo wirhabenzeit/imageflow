@@ -1,6 +1,7 @@
 import CFNetwork
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import Synchronization
@@ -82,6 +83,8 @@ private final class CEFHiddenPages: HiddenPageHost {
         guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [], sites: sites)
         else { return .failed("No hidden page is made for this address.") }
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(request.maxRequests), printing: request.print == true)
+        // Where WebKit shows the books, this may be the first page that needs Chromium. Once it runs this does nothing.
+        if let problem = IFStartCEF() { return .failed(problem) }
         guard make(id, page, url: request.url, viewport: CGSize(width: 1200, height: 900), scale: 1, load: load)
         else { return .failed("The page could not be made.") }
         let limits = HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)
@@ -94,7 +97,7 @@ private final class CEFHiddenPages: HiddenPageHost {
     func openView(_ id: String, url: String, network: [String], viewport: CGSize, scale: Double,
                   load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? {
         guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
-              let rule = HiddenPageRule(url: url, network: network, sites: sites, storesPictures: true) else { return nil }
+              let rule = HiddenPageRule(url: url, network: network, sites: sites, storesPictures: true), IFStartCEF() == nil else { return nil }
         // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
         guard make(id, page, url: url, viewport: viewport, scale: scale, load: load, answer: answer) else { return nil }
@@ -280,9 +283,7 @@ private final class CEFHiddenPages: HiddenPageHost {
                     }
                 }
                 // Off the main thread: the image is large.
-                guard let json, let image = await Task.detached(priority: .userInitiated, operation: {
-                    IFHiddenPageImage(json)
-                }).value else { return .failure(HiddenPageFailure(.failed(error ?? "The page gave no image."))) }
+                guard let json, let image = await offMain({ IFHiddenPageImage(json) }) else { return .failure(HiddenPageFailure(.failed(error ?? "The page gave no image."))) }
                 return .success(image)
             }
             return try result.get()

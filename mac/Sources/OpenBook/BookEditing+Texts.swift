@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowLocations
 import ImageFlowPictures
@@ -39,7 +40,7 @@ public final class BookText {
     /// Of a linked text, the original: throws why it is not there.
     private func original(_ source: FileSource, _ book: BookSnapshot) async throws -> String {
         let locations = try await editing().session.sourceLocations
-        return try await Task.detached { try source.original(in: book.folder, locations).path }.value
+        return try await offMain { try source.original(in: book.folder, locations).path }
     }
 
     public func read() async throws -> String {
@@ -49,7 +50,7 @@ public final class BookText {
             return try LinkedText.text(contents)
         }
         let path = try await original(source, book)
-        return try await Task.detached { try LinkedText.read(path) }.value
+        return try await offMain { try LinkedText.read(path) }
     }
     /// Only over `expected`: a text that has changed meanwhile is not written.
     public func write(_ text: String, over expected: String) async throws {

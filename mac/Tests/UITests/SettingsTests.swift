@@ -1,4 +1,5 @@
 import ImageFlowSyncSetup
+import ImageFlowUIChecks
 import XCTest
 @testable import ImageFlowUI
 
@@ -37,7 +38,9 @@ final class SettingsTests: XCTestCase {
         let state = AppSettingsState()
         var chosen: [AppSettingsState.SyncChoice] = []
         state.onChooseSync = { chosen.append($0) }
-        state.canChooseICloud = true
+        var syncing = AppSettingsState.Syncing()
+        syncing.canChooseICloud = true
+        state.readSyncing = { syncing }
         XCTAssertTrue(state.enabledButtonTitles.contains("Folder"))
         state.canChooseFolder = false
         XCTAssertEqual(Array(state.enabledButtonTitles.prefix(2)), ["Off", "iCloud"])
@@ -45,7 +48,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(state.choose(buttonTitle: "Folder"))
         XCTAssertEqual(chosen, [])
         // One that is set, by a development build, is shown and can be left.
-        state.syncChoice = .folder
+        syncing.setting = .folder(URL(fileURLWithPath: "/Storage"))
         XCTAssertTrue(state.offersFolder)
     }
 }

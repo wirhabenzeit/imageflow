@@ -1,3 +1,4 @@
+import ImageFlowConcurrency
 import XCTest
 @testable import ImageFlowBook
 

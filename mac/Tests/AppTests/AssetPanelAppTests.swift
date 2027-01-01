@@ -380,7 +380,7 @@ final class AssetPanelAppTests: AppTestCase {
 
         // The button of the header, and the name of the text.
         strip.model.setTab(.text)
-        strip.onNewText?()
+        strip.onCommand?(.newText, [])
         try await press("Create", book) { $0.stringValue = "The last day.md" }
         try await wait(for: "the window of the text") { !book.textEditors.windows.isEmpty }
         try await settled(book)

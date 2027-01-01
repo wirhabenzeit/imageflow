@@ -128,9 +128,9 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
         // Not before the check of the archive has ended, which would make the folder again.
         let task = verification?.task
         if look.problem == nil { verification = nil }
-        Task.detached {
+        Task { [folder = look.folder] in
             _ = await task?.result
-            try? FileManager.default.removeItem(at: look.folder)
+            await offMain(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
         }
         // Asked for, so that Sparkle forgets that it was told to skip that version.
         if look.isRepeated, !wasRepeated {

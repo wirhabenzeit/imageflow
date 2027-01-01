@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowMacViews
+import ImageFlowSyncSetup
 import ImageFlowUI
 
 /// The bars of the window: what they show follows its owners (`followState`), and Focus Mode, which is of all panels, is done here.
@@ -66,7 +67,7 @@ extension BookWindowController {
 
 }
 
-/// What the followers of a window keep up to date (`BookWindowController.followState`), and those of them that are told of what cannot be observed.
+/// What of a window is told of changes, as AppKit cannot observe them or something they are made of cannot be observed (`BookWindowController.followState`).
 @MainActor
 struct ChromeFollowers {
     let canvas, position, presentation: Follower, others: [Follower]
@@ -74,9 +75,10 @@ struct ChromeFollowers {
 }
 
 extension BookWindowController {
-    /// The bars and the panels show what the owners of the state have: each part is worked out again when something it is made of changes, and nothing else is.
+    /// The bars read most of what they show from its owners (`BookChromeSource`). What is left is worked out again when something it is made of changes.
     /// Zoom, Undo and Redo are AppKit's and say so themselves (`showZoom`, `historyChanged`).
     func followState() {
+        chrome.source = self
         followers = ChromeFollowers(
             canvas: Follower { [weak self] in self?.canvasShows.refresh() },
             position: Follower { [weak self] in
@@ -89,11 +91,8 @@ extension BookWindowController {
                 chrome.set(\.canPresent, offersPresentation)
             },
             others: [
-                Follower { [weak self] in self?.showWork() },
-                Follower { [weak self] in self?.showExports() },
-                Follower { [weak self] in self?.showCheckBadge() },
+                Follower { [weak self] in self?.showInDock() },
                 Follower { [weak self] in self?.check.refresh() },
-                Follower { [weak self] in self?.showSync() },
                 Follower { [weak self] in
                     guard let self else { return }
                     emptyBook.isEnabled = acceptsEdits
@@ -102,7 +101,6 @@ extension BookWindowController {
         )
         let center = NotificationCenter.default
         for name in [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] { center.addObserver(self, selector: #selector(sheetsOfWindowChanged), name: name, object: bookWindow) }
-        chrome.agents = AgentsAtWork.shown
         #if !IMAGEFLOW_RELEASE
         chrome.editNotice = editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
         #endif
@@ -111,25 +109,9 @@ extension BookWindowController {
     /// A presentation does not begin under a question.
     @objc private func sheetsOfWindowChanged() { followers?.presentation.again() }
 
-    /// The spinner while an editor is opened or closed or pictures are drawn, and the task that the bar tells of.
-    private func showWork() {
-        let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
-        chrome.set(\.isBusy, isDrawing || jobs.exporting && task == nil)
-        chrome.set(\.activeTask, task.map { .init(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true) })
+    private func showInDock() {
         showInDock("export", jobs.progress.map { ($0.done, $0.total) })
         showInDock("import", jobs.importing.map { ($0.done, $0.total) })
-    }
-    private func showExports() {
-        chrome.set(\.isExporting, jobs.exporting)
-        chrome.set(\.canExportContent, jobs.canExport(cover: false))
-    }
-    private func showCheckBadge() {
-        guard jobs.report != nil || jobs.checking else { return chrome.set(\.checkBadge, nil) }
-        chrome.set(\.checkBadge, .init(isChecking: jobs.checking, hasReport: jobs.report != nil, text: jobs.badgeText, errorCount: jobs.errorCount, warningCount: jobs.warningCount,
-                                      isErrorState: jobs.report?.state == "error"))
-    }
-    private func showSync() {
-        chrome.set(\.syncWords, sync?.words)
         showInDock("originals", (sync?.status?.fetching).map { ($0.done, $0.total) })
     }
     private func showInDock(_ task: String, _ progress: (done: Int?, total: Int?)?) { DockProgress.show("\(ObjectIdentifier(self)) " + task, progress) }
@@ -170,6 +152,21 @@ extension BookWindowController {
         shell.end()
         for task in ["export", "import", "originals"] { showInDock(task, nil) }
     }
+}
+
+extension BookWindowController: BookChromeSource {
+    private var task: JobProgress? { jobs.progress ?? jobs.importing ?? jobs.previewsLoading }
+    /// The spinner, while an editor is opened or closed or pictures are drawn.
+    var isBusy: Bool { isDrawing || jobs.exporting && task == nil }
+    var activeTask: BookChromeState.TaskProgress? { task.map { .init(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true) } }
+    var isExporting: Bool { jobs.exporting }
+    var canExportContent: Bool { jobs.canExport(cover: false) }
+    var checkBadge: BookChromeState.CheckBadge? {
+        guard jobs.report != nil || jobs.checking else { return nil }
+        return .init(isChecking: jobs.checking, hasReport: jobs.report != nil, text: jobs.badgeText, errorCount: jobs.errorCount, warningCount: jobs.warningCount, isErrorState: jobs.report?.state == "error")
+    }
+    var syncWords: SyncWords? { sync?.words }
+    var agents: [String]? { AgentsAtWork.shown }
 }
 
 extension BookWindowController {

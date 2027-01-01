@@ -8,6 +8,9 @@ import ImageFlowPictures
 
 /// What can be done with assets of a book.
 public enum AssetCommand: Hashable, Sendable {
+    /// Runs a command for these assets, which the rules have let through, wherever they are listed (`AssetOperationsController.run`).
+    public typealias Handler = @MainActor (AssetCommand, [AssetItem]) -> Void
+
     case edit, quickLook, placeOnCurrentSpread, rename, copyIntoBook, reveal, openInApp
     /// A sheet that has the asset, as the sidebar counts them.
     case goTo(Int)
@@ -15,12 +18,15 @@ public enum AssetCommand: Hashable, Sendable {
     /// For one that cannot be had.
     case launchLightroom, allowPhotos, retry, locate, locateFolder
     case remove
+    /// About no asset: every list has them, and no menu of one.
+    case newText, importFiles, manage
 
+    public var isAboutAssets: Bool { ![.newText, .importFiles, .manage].contains(self) }
     /// It changes the book, so one that takes no edits does not have it.
     public var isEdit: Bool {
         switch self {
-        case .edit, .placeOnCurrentSpread, .rename, .copyIntoBook, .locate, .locateFolder, .remove: true
-        case .quickLook, .reveal, .openInApp, .goTo, .showInLightroom, .refreshLightroom, .showInPhotos, .launchLightroom, .allowPhotos, .retry: false
+        case .edit, .placeOnCurrentSpread, .rename, .copyIntoBook, .locate, .locateFolder, .remove, .newText, .importFiles: true
+        case .quickLook, .reveal, .openInApp, .goTo, .showInLightroom, .refreshLightroom, .showInPhotos, .launchLightroom, .allowPhotos, .retry, .manage: false
         }
     }
 }
@@ -106,6 +112,7 @@ public enum AssetCommandRules {
         case .locate: return isOne ? offer(broken(.locate)) : nil
         case .locateFolder: return offer(broken(.locateFolder))
         case .remove: return offer(chosen)
+        case .newText, .importFiles, .manage: return nil
         }
     }
 

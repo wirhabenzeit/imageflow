@@ -13,7 +13,7 @@ function capture(source: string) {
     import { publishRelease } from ${JSON.stringify(script('release-publish'))};
     import { findRelease, publishDraft } from ${JSON.stringify(script('release-draft'))};
     import { verifyReleaseBranch } from ${JSON.stringify(script('release-branch'))};
-    import { withMacCredentials, runCredentialChild } from ${JSON.stringify(script('mac-credentials'))};
+    import { withMacCredentials, runCredentialChild } from ${JSON.stringify(pathToFileURL(resolve('mac/credentials.mjs')).href)};
     const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
     const secrets = {
       APPLE_SIGNING_IDENTITY: 'Developer ID Application: Test (TEAM)', APPLE_CERTIFICATE_PASSWORD: 'test-password',

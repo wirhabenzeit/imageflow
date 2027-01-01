@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import UniformTypeIdentifiers
 import ImageFlowUI
 

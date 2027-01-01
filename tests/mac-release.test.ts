@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const verification = pathToFileURL(resolve('scripts/verify-mac-signing.mjs')).href;
-const release = pathToFileURL(resolve('scripts/mac-release-artifacts.mjs')).href;
+const verification = pathToFileURL(resolve('mac/signing.mjs')).href;
+const release = pathToFileURL(resolve('mac/artifacts.mjs')).href;
 function check(source: string) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';

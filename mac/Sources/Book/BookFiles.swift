@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import ImageFlowConcurrency
+import Synchronization
 
 extension FileStamp {
     init(_ info: stat) {
@@ -393,18 +395,6 @@ extension TaskLocal {
     func carrying<R>(_ value: Value, _ work: () throws -> R) rethrows -> R { try withValue(value, operation: work) }
 }
 
-/// Runs blocking file work away from the main thread and from Swift's own small pool of threads.
-public func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    let (flushed, fault) = (BookFiles.flushed, BookFiles.fault)
-    return try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async {
-            continuation.resume(with: Result {
-                try BookFiles.$flushed.carrying(flushed) { try BookFiles.$fault.carrying(fault) { try work() } }
-            })
-        }
-    }
-}
-
 /// The file presenter that stands for the open book in the app: its `NSDocument`. The system does not ask it to save, or
 /// tell it of a change, for what the store itself does.
 ///
@@ -423,28 +413,34 @@ struct Coordinated: Sendable {
 
     /// Who waits for other programs now. A book that closes does not: `end` gives up each wait, and any that comes later. What
     /// already runs is not touched.
-    ///
-    /// `@unchecked`: an `NSFileCoordinator` is for one thread, except for `cancel`, the only thing that is called of these.
-    final class Waits: @unchecked Sendable {
-        private let lock = NSLock()
-        private var waiting: [ObjectIdentifier: NSFileCoordinator] = [:]
-        private var ended = false
+    final class Waits: Sendable {
+        /// `@unchecked`: an `NSFileCoordinator` is for one thread, except for `cancel`, the only thing that can be called of this one.
+        private struct Waiting: @unchecked Sendable {
+            private let coordinator: NSFileCoordinator
+            init(_ coordinator: NSFileCoordinator) { self.coordinator = coordinator }
+            func cancel() { coordinator.cancel() }
+        }
+        private let state = Mutex((waiting: [ObjectIdentifier: Waiting](), isEnded: false))
 
         fileprivate func begin(_ coordinator: NSFileCoordinator) -> Bool {
-            lock.withLock {
-                if !ended { waiting[ObjectIdentifier(coordinator)] = coordinator }
-                return !ended
+            let id = ObjectIdentifier(coordinator), one = Waiting(coordinator)
+            return state.withLock { state in
+                if !state.isEnded { state.waiting[id] = one }
+                return !state.isEnded
             }
         }
-        fileprivate func leave(_ coordinator: NSFileCoordinator) { lock.withLock { waiting[ObjectIdentifier(coordinator)] = nil } }
-        var isAnyone: Bool { lock.withLock { !waiting.isEmpty } }
-        var isEnded: Bool { lock.withLock { ended } }
+        fileprivate func leave(_ coordinator: NSFileCoordinator) {
+            let id = ObjectIdentifier(coordinator)
+            state.withLock { $0.waiting[id] = nil }
+        }
+        var isAnyone: Bool { state.withLock { !$0.waiting.isEmpty } }
+        var isEnded: Bool { state.withLock { $0.isEnded } }
         func end() {
-            let given = lock.withLock { () -> [NSFileCoordinator] in
-                ended = true
-                return Array(waiting.values)
+            let given = state.withLock { state in
+                state.isEnded = true
+                return Array(state.waiting.values)
             }
-            for coordinator in given { coordinator.cancel() }
+            for one in given { one.cancel() }
         }
     }
 

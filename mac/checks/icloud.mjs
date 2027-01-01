@@ -15,10 +15,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { bundleId } from '../../scripts/mac-identity.mjs';
-import { findIdentity } from '../../scripts/mac-signing-identity.mjs';
-import { embeddedProfile, run, signingCertificate } from '../../scripts/verify-mac-signing.mjs';
-import { developmentOptions, developmentProfileProblem, entitlementsOf, signApp, signatureKind } from '../sign.mjs';
+import { bundleId } from '../identity.mjs';
+import { developmentOptions, entitlementsOf, signApp, signatureKind } from '../sign.mjs';
+import { embeddedProfile, findIdentity, provisioningProfileProblem, run, signingCertificate } from '../signing.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url)), environment = 'com.apple.developer.icloud-container-environment';
 const began = Date.now(), seconds = (since) => ((Date.now() - since) / 1000).toFixed(1) + ' s';
@@ -106,7 +105,7 @@ async function verify() {
   assert.equal(signatureKind(stderr, true), 'development');
   const entitlements = await entitlementsOf(bundle), team = /^TeamIdentifier=(.+)$/m.exec(stderr)?.[1], profile = await embeddedProfile(bundle);
   assert.equal(entitlements[environment], 'Development', 'The program must be signed for the Development environment.');
-  const problem = developmentProfileProblem(profile, entitlements, { team, bundleId, certificate: await signingCertificate(bundle) });
+  const problem = provisioningProfileProblem(profile, entitlements, { development: true, team, bundleId, certificate: await signingCertificate(bundle) });
   assert.equal(problem, undefined, problem);
   const device = /Provisioning UDID: (\S+)/.exec(output('system_profiler', ['SPHardwareDataType']))?.[1];
   assert.ok(profile.ProvisionedDevices?.includes(device), 'This Mac is not in the provisioning profile.');

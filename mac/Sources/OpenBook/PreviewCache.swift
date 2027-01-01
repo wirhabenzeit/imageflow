@@ -1,31 +1,32 @@
-import AppKit
 import CryptoKit
+import Foundation
 import ImageFlowBookCore
 import ImageFlowBookPages
-import ImageFlowMacViews
 import ImageFlowPageChannel
-import ImageFlowUI
 
-/// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
+/// Sheet previews kept between launches in the app's folder for caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content
 /// (`PageBook.contentDigest`), the template hash, the engine, the build, the spread and
 /// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
-struct PreviewCache: Sendable {
+public struct PreviewCache: Sendable {
     /// The tests in the app draw smaller ones (ImageFlowApp.xctestplan): most of their time goes into the previews.
-    static let width = CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_PREVIEW_WIDTH"].flatMap(Int.init) ?? fullWidth : fullWidth
-    static let fullWidth = 2400
+    public static let width = CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_PREVIEW_WIDTH"].flatMap(Int.init) ?? fullWidth : fullWidth
+    public static let fullWidth = 2400
 
-    struct Identity: Sendable {
-        let bookKey: String
-        let contentKey: String
-        let templateHash: String?
+    public struct Identity: Sendable {
+        public let bookKey: String
+        public let contentKey: String
+        public let templateHash: String?
     }
 
     let engine: String
 
+    /// `engine`: the name of what draws the previews, with its version.
+    public init(engine: String) { self.engine = engine }
+
     var root: URL { Self.folder("previews", ofTests: "") }
-    /// One of the app's folders in ~/Library/Caches, or where a test wants it.
-    static func folder(_ name: String, ofTests testName: String) -> URL {
+    /// One of the app's folders for caches, or where a test wants it.
+    public static func folder(_ name: String, ofTests testName: String) -> URL {
         if let override = CheckMode.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent(testName, isDirectory: true)
         }
@@ -39,12 +40,12 @@ struct PreviewCache: Sendable {
     }
 
     /// The cache identity of a book. Not for the main thread.
-    func identity(of book: PageBook) -> Identity {
+    public func identity(of book: PageBook) -> Identity {
         let names: [String: Any] = ["title": book.title, "templateId": book.templateID, "templateVersion": book.templateVersion, "folder": book.folderName]
         return Identity(bookKey: Self.hash((try? JSONSerialization.data(withJSONObject: names, options: [.sortedKeys])) ?? Data()), contentKey: book.contentDigest, templateHash: book.template.hash)
     }
 
-    func url(index: Int, spread: String?, identity: Identity) -> URL {
+    public func url(index: Int, spread: String?, identity: Identity) -> URL {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         // v2: the CEF build's pictures are sRGB; v1's held the display's colour values. v3: a preview has with it where a drop can land (`SheetPlaces`).
         let parts: [String: Any] = [
@@ -60,7 +61,7 @@ struct PreviewCache: Sendable {
         "sheet-" + hash(Data((spread ?? "\(index + 1)").utf8)).prefix(16) + "-"
     }
     /// The newest previews there are of these spreads, by their index, of the book as it was before.
-    func older(_ spreads: [(index: Int, spread: String?)], identity: Identity) -> [Int: URL] {
+    public func older(_ spreads: [(index: Int, spread: String?)], identity: Identity) -> [Int: URL] {
         let folder = directory(identity)
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         let found = files.filter { $0.pathExtension == "png" }.map { (url: $0, date: (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
@@ -70,14 +71,14 @@ struct PreviewCache: Sendable {
         }
     }
 
-    func isValid(_ url: URL) -> Bool {
-        let item = SheetItem(url: url)
-        return item.isReadable && abs(item.pixelSize.width - CGFloat(Self.width)) <= 1
+    public func isValid(_ url: URL) -> Bool {
+        guard let size = PreviewImage.pngDimensions(at: url) else { return false }
+        return abs(size.width - CGFloat(Self.width)) <= 1
     }
 
     /// Stores a preview and removes older ones of the same sheet.
     @discardableResult
-    func store(_ png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
+    public func store(_ png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
         let folder = directory(identity)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -96,7 +97,7 @@ struct PreviewCache: Sendable {
     /// avoiding a second multi-megabyte atomic disk write and `fsync` per sheet. Safe because future preview writes
     /// replace `source` atomically with a new inode.
     @discardableResult
-    func linkOrStore(from source: URL, png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
+    public func linkOrStore(from source: URL, png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
         let folder = directory(identity)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -128,10 +129,10 @@ struct PreviewCache: Sendable {
     }
 
     /// The previews in these files, held so that they stay what they are when the window writes others in their place. Costs no more than a link for each.
-    struct Held {
+    public struct Held: Sendable {
         fileprivate let files: [(index: Int, spread: String?, file: URL)], folder: URL
     }
-    func hold(_ files: [(index: Int, spread: String?, file: URL)]) -> Held {
+    public func hold(_ files: [(index: Int, spread: String?, file: URL)]) -> Held {
         let folder = root.appendingPathComponent("held-" + UUID().uuidString, isDirectory: true)
         return Held(files: files.enumerated().compactMap { place, sheet in
             let held = folder.appendingPathComponent("\(place)")
@@ -139,7 +140,7 @@ struct PreviewCache: Sendable {
         }, folder: folder)
     }
     /// Keeps them as previews of this book, those of them it lacks. Not for the main thread.
-    func keep(_ held: Held, identity: Identity?) {
+    public func keep(_ held: Held, identity: Identity?) {
         defer { try? FileManager.default.removeItem(at: held.folder) }
         guard let identity else { return }
         let folder = directory(identity)
@@ -161,7 +162,7 @@ struct PreviewCache: Sendable {
     }
 
     /// Removes the book's cached previews that none of `expected` names.
-    func prune(_ identity: Identity, keeping expected: [URL]) {
+    public func prune(_ identity: Identity, keeping expected: [URL]) {
         let folder = directory(identity), manager = FileManager.default
         // What an app that ended too early held.
         for name in (try? manager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("held-") {
@@ -176,7 +177,7 @@ struct PreviewCache: Sendable {
     }
 
     /// Hard-links (or copies) a cached preview to where the canvas reads it.
-    static func materialize(_ source: URL, at destination: URL) throws {
+    public static func materialize(_ source: URL, at destination: URL) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }

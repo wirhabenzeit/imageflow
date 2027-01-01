@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowLibrary
 import ImageFlowSyncSchedule
+import Observation
 
 /// The app's templates as the sync of the library needs them: the library itself, and what it has read of its templates. `AppTemplates` is this, in the app.
 @MainActor
@@ -13,15 +14,17 @@ public protocol TemplateLibrarySource: AnyObject {
 
 /// The sync of the template library in the app: `LibrarySync` with the storage of the books, and what the windows show of it. It is made with the first storage: without one the library is not
 /// even read when the app starts.
-@MainActor
+@MainActor @Observable
 public final class TemplateSync {
     private let userData: URL, timing: SyncTiming, templates: () -> any TemplateLibrarySource
     private var sync: LibrarySync?
     public private(set) var status = LibrarySyncStatus()
-    private var isChosen = false, isAutomatic = true, isOnline = true
-    public var onChange: () -> Void = {}
+    @ObservationIgnored private var isChosen = false
+    @ObservationIgnored private var isAutomatic = true
+    @ObservationIgnored private var isOnline = true
+    @ObservationIgnored public var onChange: () -> Void = {}
     /// Says what the templates' sync did, in the app's log of syncs; the app sets it (`Logs.sync`).
-    public var onNote: ((String) -> Void)?
+    @ObservationIgnored public var onNote: ((String) -> Void)?
 
     public init(_ userData: URL, _ timing: SyncTiming, _ templates: @escaping () -> any TemplateLibrarySource) { (self.userData, self.timing, self.templates) = (userData, timing, templates) }
 

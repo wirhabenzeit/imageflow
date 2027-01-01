@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImageFlowBook
 import ImageFlowConcurrency
+@testable import ImageFlowLocations
 
 /// What a save that was cut off left aside, sessions that nobody holds, and what the app needs of the store to close and to quit.
 final class BookRecoveryTests: BookTestCase {
@@ -361,6 +362,54 @@ final class BookRecoveryTests: BookTestCase {
     }
 
     // MARK: - The system
+
+    /// On an iPad the time after the user left the app is asked for once for all books, given back when the last one is safe, and asked for anew once it was up.
+    func testTheTimeInTheBackgroundIsHeldOnce() async throws {
+        let blocks = Box<[@Sendable (Bool) -> Void]>([]), ended = Box<Int>(0)
+        let time = BackgroundTime { _, block in
+            blocks.value.append(block)
+            Thread.detachNewThread { block(false); ended.value += 1 }
+        }
+        time.hold(true)
+        time.hold(true)
+        XCTAssertEqual(blocks.value.count, 1)
+        time.hold(false)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ended.value, 0, "One book is still not safe")
+        time.hold(false)
+        try await until("the activity ends") { ended.value == 1 }
+        // The time is up before the save is done.
+        time.hold(true)
+        XCTAssertEqual(blocks.value.count, 2)
+        blocks.value[1](true)
+        try await until("the activity that is up ends") { ended.value == 2 }
+        time.hold(true)
+        XCTAssertEqual(blocks.value.count, 3, "Another edit asks again")
+        time.hold(false)
+        time.hold(false)
+        try await until("the last one ends") { ended.value == 3 }
+    }
+
+    /// The folder of a book that came from Files is the app's only while it says so: as long as the session is open, also where the book moved, and not after a book that did not open.
+    func testTheFolderIsAccessedAsLongAsTheBookIsOpen() async throws {
+        let calls = Box<[String]>([])
+        let scope = SecurityScope(isNeeded: true, start: { url in calls.value.append("start " + url.lastPathComponent); return true }, stop: { url in calls.value.append("stop " + url.lastPathComponent) })
+        let none = URL(fileURLWithPath: NSTemporaryDirectory() + UUID().uuidString)
+        _ = await error { _ = try await BookSession.open(none, locations: self.locations, rules: TestRules(), outsideChanges: .reportedByHost, folderAccess: FileAccess(none, scope)) }
+        XCTAssertEqual(calls.value, ["start " + none.lastPathComponent, "stop " + none.lastPathComponent])
+        calls.value = []
+        let folder = try makeBook(), session = try await BookSession.open(folder, locations: locations, rules: TestRules(), outsideChanges: .reportedByHost, folderAccess: FileAccess(folder, scope))
+        XCTAssertEqual(calls.value, ["start " + folder.lastPathComponent])
+        try await edit(session, ["texts/intro.md": "Mine"])
+        try await session.save()
+        let other = folder.deletingLastPathComponent().appendingPathComponent("Moved.imageflow")
+        try FileManager.default.moveItem(at: folder, to: other)
+        try await session.moved(to: other, folderAccess: FileAccess(other, scope))
+        XCTAssertEqual(calls.value, ["start " + folder.lastPathComponent, "start Moved.imageflow", "stop " + folder.lastPathComponent])
+        await session.close()
+        XCTAssertEqual(calls.value.last, "stop Moved.imageflow")
+        XCTAssertEqual(calls.value.count, 4)
+    }
 
     /// From before an edit is answered until it is safe the system may not end the process.
     func testTheProcessIsHeldWhileSomethingIsUnsaved() async throws {

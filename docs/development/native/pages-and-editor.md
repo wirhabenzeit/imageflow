@@ -196,12 +196,14 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 
 | | WebKit | Chromium, as always |
 | --- | --- | --- |
-| **Shown** | The live sheet and its editing, the previews, the layout picker, the presentation | |
-| **Decided, or leaves the app** | | What a template declares, the Book check, PDFs, agents' checks and pictures |
+| **Shown** | The live sheet and its editing, the previews (also those of the template library), the layout picker, the presentation | |
+| **Asked** | What a template declares | |
+| **Decided, or leaves the app** | | The Book check, PDFs, agents' checks and pictures |
 
 A line can therefore break elsewhere in a PDF than in the window. The Book check goes by the PDF.
 
-- `WebKitEngine` (`Sources/Editor/WebKit`) is the `EditorEngine` of this mode. It has a `CEFEngine` for the right column, so Chromium still starts and its memory is not all saved.
+- `WebKitEngine` (`Sources/Editor/WebKit`) is the `EditorEngine` of this mode. It has a `CEFEngine` for the right column, which starts Chromium with the first
+  check, PDF or drawing for an agent, and not with the app: until then none of its processes runs.
 - `Sources/WebPages` is what an iPad app would share: the hidden pages, the live page, and what keeps a template in.
 - WebKit lets no app answer `https`. So a book that is shown is at `imageflow-render://render` and its editor at `imageflow-editor://editor`, and a copy that is checked or printed stays at
   `https://render` (`PageOrigins`; `BookPageServer.origins` and `apart`).

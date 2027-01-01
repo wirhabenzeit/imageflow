@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import ImageFlowBookCore
+import ImageFlowConcurrency
 
 /// The npm on this Mac, which the app does not ship, and a PATH under which it finds its node.
 struct Npm: Equatable, Sendable {
@@ -96,7 +97,7 @@ actor NpmInstaller {
 
     /// Looked for until it is found, then remembered.
     private func found() async -> Npm? {
-        if npm == nil { npm = try? await inBackground { [search] in search.find() } }
+        if npm == nil { npm = await offMain { [search] in search.find() } }
         return npm
     }
 
@@ -108,7 +109,7 @@ actor NpmInstaller {
         let program = ExternalProgram(executable: npm.command, arguments: Self.arguments,
                                       environment: search.environment.merging(Self.settings) { $1 }.merging(["PATH": npm.path]) { $1 }, reading: .errors, keep: 4000,
                                       timeLimit: timeLimit, signal: SIGTERM)
-        return try await inBackground { [keep] in try request.install(program, cache, keep: keep) }
+        return try await offMain { [keep] in try request.install(program, cache, keep: keep) }
     }
 
     /// The template's packages as they are installed from elsewhere.

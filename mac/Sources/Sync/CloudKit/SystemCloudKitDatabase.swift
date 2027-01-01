@@ -1,6 +1,7 @@
 import CloudKit
+import ImageFlowConcurrency
 import ImageFlowSync
-import os
+import Synchronization
 
 /// The private database of this app's iCloud container, with the operations of desktop/native/cloudkit.mm. The only file that uses CloudKit.
 public final class SystemCloudKitDatabase: CloudKitDatabase {
@@ -56,7 +57,7 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     public func deleteZone(_ zone: String) async throws { try await modifyZones(CKModifyRecordZonesOperation(recordZonesToSave: nil, recordZoneIDsToDelete: [Self.id(zone)])) }
     private func modifyZones(_ operation: CKModifyRecordZonesOperation) async throws { try await run(operation) { finish in operation.modifyRecordZonesResultBlock = finish } }
     public func zones() async throws -> [String] {
-        let operation = CKFetchRecordZonesOperation.fetchAllRecordZonesOperation(), found = OSAllocatedUnfairLock(initialState: (names: [String](), failure: CloudKitFailure?.none))
+        let operation = CKFetchRecordZonesOperation.fetchAllRecordZonesOperation(), found = Mutex((names: [String](), failure: CloudKitFailure?.none))
         operation.perRecordZoneResultBlock = { id, result in
             found.withLock { found in
                 // A zone that is left out would read as a book that is gone.
@@ -74,28 +75,28 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     }
 
     public func create(_ records: [CloudKitNewRecord], in zone: String, atomically: Bool, progress: (@Sendable (Double) -> Void)?) async throws -> [String: CloudKitFailure] {
-        let operation = CKModifyRecordsOperation(recordsToSave: records.map { Self.record($0, in: zone) }, recordIDsToDelete: nil), failures = OSAllocatedUnfairLock(initialState: [String: CloudKitFailure]())
+        let operation = CKModifyRecordsOperation(recordsToSave: records.map { Self.record($0, in: zone) }, recordIDsToDelete: nil), failures = Mutex([String: CloudKitFailure]())
         // For a record that was not fetched before, this makes the save a conditional create.
         operation.savePolicy = .ifServerRecordUnchanged
         operation.isAtomic = atomically
         operation.perRecordProgressBlock = { _, fraction in progress?(fraction) }
         operation.perRecordSaveBlock = { id, result in if case .failure(let error) = result { failures.withLock { $0[id.recordName] = CloudKitFailure(error) } } }
-        return try await modify(operation, failures)
+        return try await modify(operation) { failures.withLock { $0 } }
     }
     public func delete(_ names: [String], in zone: String) async throws -> [String: CloudKitFailure] {
-        let operation = CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: names.map { CKRecord.ID(recordName: $0, zoneID: Self.id(zone)) }), failures = OSAllocatedUnfairLock(initialState: [String: CloudKitFailure]())
+        let operation = CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: names.map { CKRecord.ID(recordName: $0, zoneID: Self.id(zone)) }), failures = Mutex([String: CloudKitFailure]())
         operation.isAtomic = false
         operation.perRecordDeleteBlock = { id, result in if case .failure(let error) = result { failures.withLock { $0[id.recordName] = CloudKitFailure(error) } } }
-        return try await modify(operation, failures)
+        return try await modify(operation) { failures.withLock { $0 } }
     }
-    private func modify(_ operation: CKModifyRecordsOperation, _ failures: OSAllocatedUnfairLock<[String: CloudKitFailure]>) async throws -> [String: CloudKitFailure] {
+    private func modify(_ operation: CKModifyRecordsOperation, _ failures: @escaping @Sendable () -> [String: CloudKitFailure]) async throws -> [String: CloudKitFailure] {
         try await run(operation) { finish in
-            operation.modifyRecordsResultBlock = { result in finish(Result { try Self.failures(failures.withLock { $0 }, of: result) }) }
+            operation.modifyRecordsResultBlock = { result in finish(Result { try Self.failures(failures(), of: result) }) }
         }
     }
 
     public func fetch(_ name: String, in zone: String, _ content: CloudKitContent) async throws -> CloudKitRecord {
-        let operation = CKFetchRecordsOperation(recordIDs: [CKRecord.ID(recordName: name, zoneID: Self.id(zone))]), found = OSAllocatedUnfairLock<Result<CloudKitRecord, CloudKitFailure>?>(initialState: nil)
+        let operation = CKFetchRecordsOperation(recordIDs: [CKRecord.ID(recordName: name, zoneID: Self.id(zone))]), found = Mutex<Result<CloudKitRecord, CloudKitFailure>?>(nil)
         if case .header = content { operation.desiredKeys = Self.headerFields }
         operation.perRecordResultBlock = { _, result in
             // The file of an asset is CloudKit's and goes after the operation, so it is read here.
@@ -127,9 +128,9 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
         // A page at a time, so each is retried on its own and a cancelled listing stops.
         operation.fetchAllChanges = false
         struct Page { var changed: [CloudKitRecord] = [], deleted: [String] = [], token: Data?, hasMore = false, failure: CloudKitFailure? }
-        let page = OSAllocatedUnfairLock(initialState: Page())
+        let page = Mutex(Page())
         operation.recordWasChangedBlock = { _, result in
-            page.withLockUnchecked { page in
+            page.withLock { page in
                 switch result {
                 case .success(let record): page.changed.append(Self.describe(record))
                 // It fails the page: the token must not move past a record that the caller did not get.
@@ -139,7 +140,7 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
         }
         operation.recordWithIDWasDeletedBlock = { id, _ in page.withLock { $0.deleted.append(id.recordName) } }
         operation.recordZoneFetchResultBlock = { _, result in
-            page.withLockUnchecked { page in
+            page.withLock { page in
                 switch result {
                 case .success(let end):
                     page.token = try? NSKeyedArchiver.archivedData(withRootObject: end.serverChangeToken, requiringSecureCoding: true)
@@ -165,16 +166,10 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
     /// Adds an operation and waits for its end. `prepare` sets the block that CloudKit calls at the end to the function it is given.
     private func run<Answer: Sendable>(_ operation: CKDatabaseOperation, _ prepare: (@escaping @Sendable (Result<Answer, any Error>) -> Void) -> Void) async throws -> Answer {
         operation.qualityOfService = .userInitiated
-        let isFinished = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let finish: @Sendable (Result<Answer, any Error>) -> Void = { result in
-                    let isFirst: Bool = isFinished.withLock { isFinished in
-                        defer { isFinished = true }
-                        return !isFinished
-                    }
-                    if isFirst { continuation.resume(with: result.mapError { CloudKitFailure($0) }) }
-                }
+                let waiting = Once(continuation)
+                let finish: @Sendable (Result<Answer, any Error>) -> Void = { waiting.resume(with: $0.mapError { CloudKitFailure($0) as any Error }) }
                 prepare(finish)
                 // In case CloudKit does not call the block of an operation that was cancelled before it began.
                 operation.completionBlock = { if operation.isCancelled { finish(.failure(CloudKitFailure("operationCancelled"))) } }

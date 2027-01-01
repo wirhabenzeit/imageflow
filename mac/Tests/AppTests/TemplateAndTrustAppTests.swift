@@ -269,9 +269,9 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
         let site = server.origin("site"), other = server.origin("other"), folder = try book("Asked", asking: site, and: other)
         var (document, book) = try await open(folder)
         let asked = try await question(book, [site])
-        XCTAssertEqual(asked.message, "Trust this book’s template?")
+        XCTAssertEqual(asked.texts.first, "Trust this book’s template?")
         XCTAssertEqual(asked.buttonTitles, ["Trust This Book", "Not Now"])
-        XCTAssertEqual(asked.detail, "Its template contains code that loads maps or data from:\n\(site)\n\nTrust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes.")
+        XCTAssertEqual(asked.texts.last, "Its template contains code that loads maps or data from:\n\(site)\n\nTrust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes.")
         // It is drawn under the question, by a template that has asked for both sites on every sheet.
         try await drawn(book)
         XCTAssertEqual(book.editing.sites.allowed, [])

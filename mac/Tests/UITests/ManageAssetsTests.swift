@@ -27,14 +27,14 @@ final class ManageAssetsTests: XCTestCase {
         model.selection = [AssetKey(.photo, "shore"), AssetKey(.photo, "old"), AssetKey(.file, "map")]
         XCTAssertTrue(model.buttons.map(\.title).contains("Copy 2 Selected into Book…"), "what is in the book already is not copied")
         model.kind = .photo
-        let copy = model.buttons.first { $0.command == .copy }
+        let copy = model.buttons.first { $0.command == .copyIntoBook }
         XCTAssertEqual(copy?.title, "Copy 1 Selected into Book…")
         model.run(copy!)
         let remove = model.menu(for: model.selection).joined().first { $0.command == .remove }
         XCTAssertEqual(remove?.title, "Remove 2 Assets from Book")
         model.isEnabled = false
         model.run(remove!)
-        XCTAssertEqual(run, ["copy photo:old"], "a book that takes no edits is not changed")
+        XCTAssertEqual(run, ["copyIntoBook photo:old"], "a book that takes no edits is not changed")
         model.run(model.menu(for: [AssetKey(.photo, "old")]).joined().first { $0.command == .reveal }!)
         XCTAssertEqual(run.last, "reveal photo:old")
         // Assets that went are no longer selected.

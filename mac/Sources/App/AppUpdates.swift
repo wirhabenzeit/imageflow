@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowUpdates
@@ -34,7 +35,7 @@ final class AppUpdates {
         guard let base = Self.feed, !CheckMode.isRelease || !CheckMode.isAsked else { return state.phase = .unavailable(UpdateLocation.development) }
         Task {
             let bundle = Bundle.main.bundleURL, downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            let (problem, team) = await Task.detached { (UpdateLocation.problem(of: bundle, downloads: downloads), UpdateLocation.team()) }.value
+            let (problem, team) = await offMain { (UpdateLocation.problem(of: bundle, downloads: downloads), UpdateLocation.team()) }
             // Only an app of a check goes without.
             guard team != nil || !CheckMode.isRelease else { return state.phase = .unavailable(problem ?? UpdateLocation.unsigned) }
             begin(base, team, problem)

@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
+import ImageFlowConcurrency
 
 /// Syncs one open book with a remote (`decideAndSync` of desktop/sync-engine.ts), whenever it is asked to: who asks, and when, is not its business.
 ///

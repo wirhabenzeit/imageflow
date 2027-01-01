@@ -66,9 +66,9 @@ final class SettingsAppTests: AppTestCase {
     func testTheAppearanceIsAppliedAndKept() throws {
         let made = try make { try $0.set(appearance: .dark) }
         func isDark() -> Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
-        XCTAssertEqual(made.state.appearance, .dark)
+        XCTAssertEqual(made.state.choices.appearance, .dark)
         XCTAssertTrue(made.state.press("Light", in: .general))
-        XCTAssertEqual([made.state.appearance, made.kept.appearance], [.light, .light])
+        XCTAssertEqual([made.state.choices.appearance, made.kept.appearance], [.light, .light])
         XCTAssertFalse(isDark())
         XCTAssertEqual(try written()["appearance"] as? String, "light")
         made.state.press("Dark", in: .general)
@@ -92,14 +92,14 @@ final class SettingsAppTests: AppTestCase {
     func testAgentAccessIsTurnedOnAndOff() throws {
         let made = try make(), connection = folder.appendingPathComponent("settings/mcp-connection.json")
         made.window.select(.agents)
-        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess], [false, false])
+        XCTAssertEqual([made.state.agents.isOn, made.kept.agentAccess], [false, false])
         made.state.onSetAgents?(true)
-        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess, made.agents.isOn], [true, true, true])
-        XCTAssertEqual(made.state.agentsStatus, "On. No agent is connected.")
+        XCTAssertEqual([made.state.agents.isOn, made.kept.agentAccess, made.agents.isOn], [true, true, true])
+        XCTAssertEqual(made.state.agents.status, "On. No agent is connected.")
         XCTAssertTrue(FileManager.default.fileExists(atPath: connection.path), "Agents find the app by it")
         made.state.onSetAgents?(false)
-        XCTAssertEqual([made.state.agentsEnabled, made.kept.agentAccess, made.agents.isOn], [false, false, false])
-        XCTAssertEqual(made.state.agentsStatus, "Off")
+        XCTAssertEqual([made.state.agents.isOn, made.kept.agentAccess, made.agents.isOn], [false, false, false])
+        XCTAssertEqual(made.state.agents.status, "Off")
         XCTAssertFalse(FileManager.default.fileExists(atPath: connection.path))
     }
 
@@ -107,14 +107,14 @@ final class SettingsAppTests: AppTestCase {
         let made = try make(), user = Answers(), storage = folder.appendingPathComponent("Storage", isDirectory: true)
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         made.window.select(.sync)
-        XCTAssertEqual(made.state.syncChoice, .off)
+        XCTAssertEqual(made.state.syncing.choice, .off)
         try await user.whileAsked {
             XCTAssertTrue(made.state.choose(buttonTitle: "Folder"))
-            XCTAssertEqual(made.state.syncChoice, .off, "The panel was cancelled")
+            XCTAssertEqual(made.state.syncing.choice, .off, "The panel was cancelled")
             user.places = [storage]
             made.state.choose(buttonTitle: "Folder")
-            XCTAssertEqual([made.state.syncChoice == .folder, made.state.folderName == "Storage", made.state.syncIsConfigured], [true, true, true])
-            try await wait(for: "the storage is there") { made.sync.place != nil && !made.state.syncHasProblem }
+            XCTAssertEqual([made.state.syncing.choice == .folder, made.state.syncing.folder?.lastPathComponent == "Storage", made.state.syncing.isConfigured], [true, true, true])
+            try await wait(for: "the storage is there") { made.sync.place != nil && !made.state.syncing.standing.isProblem }
         }
         let asked = try XCTUnwrap(user.openings.first)
         XCTAssertEqual([asked.purpose == .syncFolder, asked.folders, asked.makesFolders, asked.files, asked.several], [true, true, true, false, false])
@@ -131,7 +131,7 @@ final class SettingsAppTests: AppTestCase {
             XCTAssertNil(try written()[key], "On is what there is without a choice")
         }
         made.state.choose(buttonTitle: "Off")
-        XCTAssertEqual([made.state.syncChoice == .off, made.state.syncIsConfigured, made.kept.sync == nil], [true, false, true])
+        XCTAssertEqual([made.state.syncing.choice == .off, made.state.syncing.isConfigured, made.kept.sync == nil], [true, false, true])
     }
 
     func testAFolderInsideABookIsRefusedInWords() async throws {
@@ -143,7 +143,7 @@ final class SettingsAppTests: AppTestCase {
             try await wait(for: "the refusal") { !user.alerts.isEmpty }
         }
         XCTAssertEqual(user.alerts.count, 1)
-        XCTAssertEqual([made.state.syncChoice == .off, made.kept.sync == nil], [true, true])
+        XCTAssertEqual([made.state.syncing.choice == .off, made.kept.sync == nil], [true, true])
     }
 
     func testTheWaysOutLeadToSystemSettings() async throws {

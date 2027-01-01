@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 
 /// A book that is made from nothing but what is given here: New Book.
 public struct NewBook: Sendable {

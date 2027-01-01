@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageIO
@@ -40,8 +41,9 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
         }
         let upload = method == "PUT" ? HiddenPageUpload(data: Self.body(of: request), type: request.value(forHTTPHeaderField: "content-type") ?? "") : nil
         running[id] = Task { [answer] in
-            let made = await Task.detached(priority: .userInitiated) { () -> (HTTPURLResponse, Data)? in
-                guard let given = try? await answer(url.absoluteString, upload) else { return nil }
+            let given = try? await answer(url.absoluteString, upload)
+            let made = await offMain { () -> (HTTPURLResponse, Data)? in
+                guard let given else { return nil }
                 var data: Data
                 switch given.body {
                 case .data(let bytes): data = bytes
@@ -53,7 +55,7 @@ final class WebSchemes: NSObject, WKURLSchemeHandler {
                 var headers = isOfTemplate ? WebPages.apart(given.headers) : given.headers
                 headers["content-length"] = String(data.count)
                 return HTTPURLResponse(url: url, statusCode: given.status, httpVersion: "HTTP/1.1", headerFields: headers).map { ($0, data) }
-            }.value
+            }
             guard running.removeValue(forKey: id) != nil else { return }
             guard let made else { return task.didFailWithError(URLError(.resourceUnavailable)) }
             task.didReceive(made.0)
@@ -146,7 +148,7 @@ enum WebPages {
         #endif
         guard let drawn else { throw HiddenPageFailureText("The page gave no image.") }
         // Not on the main thread: it is large.
-        return try await Task.detached(priority: .userInitiated) { try encoded(drawn, width: width, jpegQuality: jpegQuality) }.value
+        return try await offMain { try encoded(drawn, width: width, jpegQuality: jpegQuality) }
     }
     /// WebKit answers in the display's own colours, with more bits than a PNG of the app has.
     nonisolated static func encoded(_ image: CGImage, width: Int, jpegQuality: Int) throws -> Data {

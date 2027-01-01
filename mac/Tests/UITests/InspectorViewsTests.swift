@@ -158,15 +158,29 @@ final class InspectorViewsTests: XCTestCase {
 
     // MARK: What only the checks measure
 
-    func testTheBarMeasuresWhatItAnchorsToAndNoCopyOfIt() {
-        let state = AssetHeaderState(AssetStripModel())
-        state.barWidth = 700
-        _ = show(AssetHeaderContentView(state: state), width: 700, height: AssetHeaderState.barHeight)
-        XCTAssertGreaterThan(state.geometry.filter.width, 0)
-        XCTAssertGreaterThan(state.geometry.trailingWidth, 0)
-        // `IMAGEFLOW_TEST_CONTROL=1 xcrun xctest …/UITests.xctest` has them.
-        XCTAssertEqual(Set(state.geometry.idealWidths.keys), CheckMode.isOn ? ["Tabs", "Filter", "View", "Import"] : [])
-        XCTAssertFalse(state.controls().contains(where: \.isCut))
+    /// The header gives up one thing after another, and none while there is room for it. Nothing is cut, and the search field is the same one all the while.
+    func testTheHeaderShowsTheFirstStepThatFits() {
+        let list = AssetStripModel(), state = AssetHeaderState(list)
+        list.apply(AssetState(photos: (0..<9).map { AssetItem(.photo(.init()), source: "p\($0)", name: "p\($0)", fileName: "p\($0).jpg", provider: .package, isUnused: $0 < 2) }, texts: []))
+        list.setFilter(.unused)
+        let view = show(AssetHeaderContentView(state: state), width: 900, height: AssetHeaderState.barHeight)
+        func field() -> NSTextField? { views(NSTextField.self, in: view).first { $0.isEditable } }
+        let search = field()
+        XCTAssertNotNil(search)
+        var steps: [AssetHeaderState.BarFit] = []
+        for width in stride(from: 900.0, through: 300, by: -20) {
+            window.setContentSize(NSSize(width: width, height: AssetHeaderState.barHeight))
+            view.layoutSubtreeIfNeeded()
+            if steps.last != state.shown.fit { steps.append(state.shown.fit) }
+            let controls = state.controls(in: width)
+            XCTAssertEqual(controls.map(\.name), ["Tabs", "Search", "Filter", "View", "Import"] + (state.shown.fit.showsChips ? ["Chip"] : []))
+            for control in controls { XCTAssertTrue(control.frame.width > 0 && !control.isCut, "\(control.name) in \(width): \(control.frame)") }
+            XCTAssertTrue(field() === search)
+        }
+        XCTAssertEqual(steps, AssetHeaderState.BarFit.allCases)
+        window.setContentSize(NSSize(width: 900, height: AssetHeaderState.barHeight))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(state.shown.fit, .full)
     }
 
     func testLabelsAreMeasuredForTheChecksAlone() {
@@ -194,10 +208,10 @@ final class InspectorViewsTests: XCTestCase {
             change()
             return XCTWaiter().wait(for: [told], timeout: 0) == .completed
         }
-        XCTAssertTrue(changes { state.onManage = {} }, "the view is told")
+        XCTAssertTrue(changes { state.onCommand = { _, _ in } }, "the view is told")
         XCTAssertTrue(state.showsFilesMenu)
-        XCTAssertFalse(changes { state.onManage = {} }, "another action changes nothing on show")
-        XCTAssertTrue(changes { state.onManage = nil })
+        XCTAssertFalse(changes { state.onCommand = { _, _ in } }, "another action changes nothing on show")
+        XCTAssertTrue(changes { state.onCommand = nil })
         XCTAssertFalse(state.showsFilesMenu)
     }
 

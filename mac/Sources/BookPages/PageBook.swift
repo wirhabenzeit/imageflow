@@ -67,7 +67,7 @@ public final class PageBook: Sendable {
     public let sources: Data
     let pictures: [String: PictureSource]
     /// What the pages draw of each photo, and the photos whose picture is on its way.
-    nonisolated(unsafe) private let shown: [String: JSON]
+    private let shown: [String: Value]
     private let awaited: Set<String>
     let folder: URL
     let scope: String
@@ -124,7 +124,7 @@ public final class PageBook: Sendable {
             keys.append((photo, .string(source.key)))
         }
         pictures = drawn
-        shown = Dictionary(photos) { $1 }
+        shown = Dictionary(photos.map { ($0, Value($1)) }) { $1 }
         awaited = Set(content.pictures.lazy.filter { $0.value.report.state == .pending }.map(\.key))
 
         let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, origin: origin, base: base))
@@ -163,7 +163,7 @@ public final class PageBook: Sendable {
     /// Whether the pages draw this photo, or the placeholder of one without a picture, as those of `other` do.
     public func draws(photo id: String, as other: PageBook) -> Bool {
         guard let now = shown[id], let then = other.shown[id] else { return shown[id] == nil && other.shown[id] == nil && awaited.contains(id) == other.awaited.contains(id) }
-        return Self.text(now) == Self.text(then)
+        return JSONText.compact(now) == JSONText.compact(then)
     }
 
     private static func template(_ template: PageTemplate, origin: String, base: String) -> JSON {

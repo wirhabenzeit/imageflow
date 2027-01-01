@@ -2,6 +2,7 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest
@@ -497,13 +498,10 @@ final class CanvasAndZoomAppTests: AppTestCase {
     func testAPaintedPartIsThatOfThePicture() async throws {
         let book = try await settledBook(withCanvas())
         defer { EditorPresentation.backingScale = nil }
-        func renderer() async throws -> CEFPreviewRenderer {
-            let made = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
-            return try XCTUnwrap(made as? CEFPreviewRenderer)
-        }
+        func renderer() -> HiddenPagePreviewRenderer { book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages) }
         for scale in [2.0, 1] {
             EditorPresentation.backingScale = scale
-            let painter = try await renderer(), capturer = try await renderer()
+            let painter = renderer(), capturer = renderer()
             capturer.onlyCaptures = true
             func compare(_ index: Int, _ width: CGFloat, _ part: CGRect) async throws {
                 let url = book.workspace.previewURLs[index], what = "sheet \(index), \(width) px, \(part), display \(scale)"
@@ -573,7 +571,7 @@ final class CanvasAndZoomAppTests: AppTestCase {
 
             """).write(to: template, atomically: true, encoding: .utf8)
         let book = try await settledBook(folder)
-        let renderer = try await book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
+        let renderer = book.engine.makePreviewRenderer(window: book.bookWindow, source: book.editing.pages)
         let preview = try await renderer.sheet(url: book.workspace.previewURLs[3], pixelWidth: 1200, waitForPictures: true)
         XCTAssertEqual(preview.pictures, .failed)
         let detail = try await renderer.detail(url: book.workspace.previewURLs[3], part: CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4), pixelWidth: 5000)

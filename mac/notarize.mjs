@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { run } from '../scripts/verify-mac-signing.mjs';
+import { run } from './signing.mjs';
 
-/** The credentials that `macBuildOptions` found (scripts/mac-build-options.mjs), for notarytool. */
+/** The credentials that `macBuildOptions` found (mac/signing.mjs), for notarytool. */
 export const notaryArguments = ({ keychainProfile, appleApiKey, appleApiKeyId, appleApiIssuer }) => keychainProfile ? ['--keychain-profile', keychainProfile]
   : ['--key', appleApiKey, '--key-id', appleApiKeyId, '--issuer', appleApiIssuer];
 

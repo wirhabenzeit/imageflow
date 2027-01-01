@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowAgentTools
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
 import ImageFlowSyncConnection
@@ -28,8 +29,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         wire()
         state.version = Self.version
         state.isShowingBooksWithWebKit = engine is WebKitEngine
-        access.onChange { [weak self] in self?.refresh() }
-        sync.onChange { [weak self] in self?.refresh() }
+        state.canChooseFolder = !CheckMode.isRelease
+        state.readSyncing = { [sync] in Self.syncing(sync) }
+        state.readAgents = { [access] in .init(isOn: access.isOn, status: access.words, hasProblem: access.problem != nil) }
         refresh()
         for pane in SettingsPane.allCases { tabs.add(pane, state) }
         tabs.onShow = { [weak self] pane in self?.shown(pane) }
@@ -132,7 +134,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let place = LightroomApp.application(in: OtherApps.agents.applications), connected = pictures?.plugin
         Task {
             let isRunning = await app.isRunning()
-            let plugin = await Task.detached { app.pluginStatus() }.value
+            let plugin = await offMain { app.pluginStatus() }
             let facts = LightroomFacts(isInstalled: place != nil, isRunning: isRunning || connected != nil, plugin: .init(plugin.state), installed: plugin.installed, available: plugin.available,
                                        connected: connected.map { ($0.version, $0.catalogName) })
             if state.lightroom != facts { state.lightroom = facts }
@@ -171,7 +173,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     func setAgents(_ enabled: Bool) {
         do { try access.set(enabled) } catch {
-            refresh()
+            state.showWhatIs()
             if let window { AppPorts.tell(error, on: window) }
         }
     }
@@ -179,7 +181,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func lookAtAgentApps() {
         let apps = OtherApps.agents, launch = OtherApps.agentLaunch(userData)
         Task {
-            let states = await Task.detached { apps.installed(launch) }.value
+            let states = await offMain { apps.installed(launch) }
             show(states, found: Set(state.agentApps.compactMap { AgentApp(rawValue: $0.id) }))
             // Slower: it asks the login shell. Their rows appear when it has answered.
             show(states, found: await apps.found())
@@ -235,7 +237,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func changeFolder() {
-        refresh()
+        // The storage stays what it is until there is a folder.
+        state.showWhatIs()
         guard let window else { return }
         let asked = AppPorts.Opening(purpose: .syncFolder, message: "Choose the folder that books sync through, such as one on a drive that you use with several Macs.", prompt: "Choose",
                                      files: false, folders: true, makesFolders: true)
@@ -248,38 +251,26 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func set(sync next: SyncSetting?) {
-        do { try sync.choose(next) } catch { show(error) }
-        refresh()
+        do { try sync.choose(next) } catch {
+            state.showWhatIs()
+            show(error)
+        }
     }
 
     private func refresh() {
-        state.appearance = sync.settings.appearance
-        state.showsBooksWithWebKit = sync.settings.showsBooksWithWebKit
-        state.syncChoice = AppSettingsState.SyncChoice(sync.setting)
-        state.canChooseICloud = SyncConnection.hasICloud
-        state.canChooseFolder = !CheckMode.isRelease
-        if case .folder(let folder)? = sync.setting {
-            state.folderName = folder.lastPathComponent
-            state.folderPath = folder.path
-        } else {
-            state.folderName = ""
-            state.folderPath = ""
-        }
-        state.syncAutomatically = sync.settings.syncAutomatically
-        state.keepOriginals = sync.settings.keepOriginals
-        state.syncIsConfigured = sync.setting != nil
-        let books = Array(sync.overview.open.values) + Array(sync.overview.closed.values)
-        let standing = SyncStanding(sync.setting, hasICloud: SyncConnection.hasICloud, problem: sync.problem, isConnected: sync.connection.map { _ in sync.problem == nil }, summary: sync.overview.summary,
-                                    needsSignIn: books.contains { if case .signInNeeded = $0.state { true } else { false } },
-                                    hasNoRoom: books.contains { if case .storageFull = $0.state { true } else { $0.originalsHaveNoRoom } })
-        (state.syncStatus, state.syncHasProblem, state.syncAccount, state.syncWayOut) = (standing.text, standing.isProblem, standing.account, standing.wayOut)
-
-        let templates = sync.templates.line
-        (state.templatesStatus, state.templatesHaveProblem, state.canSyncTemplatesHere) = (templates?.text, templates?.isProblem ?? false, sync.templates.status.pause == .otherRemote)
-
-        state.agentsEnabled = access.isOn
-        state.agentsStatus = access.words
-        state.agentsHasProblem = access.problem != nil
+        state.choices = .init(sync.settings)
+        // Also what could not be kept.
+        state.showWhatIs()
+    }
+    private static func syncing(_ sync: AppSync) -> AppSettingsState.Syncing {
+        let books = Array(sync.overview.open.values) + Array(sync.overview.closed.values), hasICloud = SyncConnection.hasICloud, templates = sync.templates.line
+        var syncing = AppSettingsState.Syncing()
+        (syncing.setting, syncing.canChooseICloud) = (sync.setting, hasICloud)
+        syncing.standing = SyncStanding(sync.setting, hasICloud: hasICloud, problem: sync.problem, isConnected: sync.connection.map { _ in sync.problem == nil }, summary: sync.overview.summary,
+                                        needsSignIn: books.contains { if case .signInNeeded = $0.state { true } else { false } },
+                                        hasNoRoom: books.contains { if case .storageFull = $0.state { true } else { $0.originalsHaveNoRoom } })
+        (syncing.templatesStatus, syncing.templatesHaveProblem, syncing.canSyncTemplatesHere) = (templates?.text, templates?.isProblem ?? false, sync.templates.status.pause == .otherRemote)
+        return syncing
     }
 }
 

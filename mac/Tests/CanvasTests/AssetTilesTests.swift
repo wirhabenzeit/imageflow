@@ -160,7 +160,7 @@ final class AssetTilesTests: XCTestCase {
         strip.model.setTab(.text)
         settle()
         var edited: [String] = []
-        strip.onEditText = { edited.append($0.source) }
+        strip.onCommand = { if $0 == .edit { edited += $1.map(\.source) } }
         let tile = strip.tileFrames[1], pencil = try XCTUnwrap(strip.cardParts["t1"]?.first { $0.name == "edit" }?.frame).offsetBy(dx: tile.minX, dy: tile.minY)
         click(NSPoint(x: pencil.midX, y: pencil.midY))
         XCTAssertEqual(edited, ["t1"])

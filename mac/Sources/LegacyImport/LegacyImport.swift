@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowSyncSetup
 
@@ -77,9 +78,11 @@ public struct LegacyImport: Sendable {
         importRecents(into: recents, log: log)
         let first = items()
         guard books else { return first }
-        Task.detached(priority: .utility) {
-            importBooks(log: log)
-            whenDone(items())
+        Task(priority: .utility) {
+            await offMain(priority: .utility) {
+                importBooks(log: log)
+                whenDone(items())
+            }
         }
         return first
     }

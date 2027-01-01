@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowConcurrency
 import Synchronization
 
 /// The sessions of this process that hold a book for editing, also those that nobody else holds any more: such a session keeps itself

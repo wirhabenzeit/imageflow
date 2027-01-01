@@ -8,7 +8,7 @@
 // what its pages and the app say to each other,
 // and builds the portable modules for iPadOS (mac/check-ios.mjs), so a change to that check runs it.
 const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/(?:(?:build|bundle)\.sh|(?:identity|acknowledgements|update-key|check-ios)\.mjs|Info\.plist|ImageFlow\.xctestplan)$/, /^mac\/(?:Config|entitlements|web|ImageFlow\.xcodeproj)\//, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^package-lock\.json$/,
-  /^scripts\/(?:ci-changes|local-mac-tests|mac-suites|mac-identity|generate-version|generate-page-protocol|page-protocol-swift|released-templates|template-hash)\.mjs$/];
+  /^scripts\/(?:ci-changes|local-mac-tests|mac-suites|generate-version|generate-page-protocol|page-protocol-swift|released-templates|template-hash)\.mjs$/];
 
 export function swiftRelevant(files) {
   return files.length === 0 || files.some((file) => swiftFiles.some((pattern) => pattern.test(file)));

@@ -60,11 +60,4 @@ struct ExternalProgram {
         return Ending(status: process.terminationStatus, isSignal: process.terminationReason == .uncaughtSignal, printed: printed, isTimedOut: isTimedOut)
     }
 }
-
-/// Runs what blocks away from the threads of Swift's tasks.
-func inBackground<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
-    }
-}
 #endif

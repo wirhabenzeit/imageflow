@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const moduleURL = pathToFileURL(resolve('scripts/mac-build-options.mjs')).href;
+const moduleURL = pathToFileURL(resolve('mac/signing.mjs')).href;
 function options(input: Record<string, unknown>) {
   const source = `import { macBuildOptions } from ${JSON.stringify(moduleURL)}; process.stdout.write(JSON.stringify(macBuildOptions(JSON.parse(process.argv[1]))));`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', source, JSON.stringify(input)], { encoding: 'utf8' });

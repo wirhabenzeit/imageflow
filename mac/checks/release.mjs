@@ -15,13 +15,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
-import { buildNumber, helperId, helperSuffixes, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
+import { buildNumber, bundleId, copyright, helperId, helperSuffixes, iconFiles, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey, updatePublicKey } from '../update-key.mjs';
 import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
@@ -31,6 +29,8 @@ const testId = bundleId + '.release-check';
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
 const plist = (file) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }));
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-release-')));
+/** As macOS reads the PDF. */
+const pageCount = (file) => Number(execFileSync('osascript', ['-l', 'JavaScript', '-e', "ObjC.import('PDFKit'); function run([file]) { return $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(file)).pageCount; }", file], { encoding: 'utf8' }));
 const there = (path) => stat(path).then(() => true, () => false);
 const running = new Set();
 
@@ -274,7 +274,7 @@ try {
       await request({ cmd: 'export', op: 'run', surface: 'proof', path: proof });
       const { outcome } = await wait('the export', state, (now) => !now.exporting && now.outcome, 120_000);
       assert.equal(outcome, 'saved:' + proof, log().slice(-2000));
-      const { PDFDocument } = createRequire(resolve('package.json'))('pdf-lib'), pages = (await PDFDocument.load(await readFile(proof))).getPageCount();
+      const pages = pageCount(proof);
       assert.ok(pages > 1);
       console.log('ok   a development build signed in the same way: without document types it opens a book, and File › Open is there; the sheets are drawn, and a proof of ' + pages + ' pages is exported');
       await quit();

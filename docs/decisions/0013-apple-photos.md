@@ -16,7 +16,7 @@ Make **Apple Photos the second provider without a file**, behind the contract of
 
 ### Access
 
-- The main app claims `com.apple.security.personal-information.photos-library` and describes its use in `NSPhotoLibraryUsageDescription`. Under hardened runtime, without the entitlement, access is refused without a prompt; without the usage description, macOS ends a process that asks. `scripts/verify-mac-signing.mjs` checks both.
+- The main app claims `com.apple.security.personal-information.photos-library` and describes its use in `NSPhotoLibraryUsageDescription`. Under hardened runtime, without the entitlement, access is refused without a prompt; without the usage description, macOS ends a process that asks. `mac/signing.mjs` checks both.
 - ImageFlow asks the first time photos are dropped from Photos. Once refused, macOS does not ask again: ImageFlow offers System Settings (the drop dialog, **Allow Access to Photos…** in an asset's menu and in Manage Assets, and the Apple Photos card in **Settings → Sources**).
 - The addon reports a process without the usage description (a development Electron) and macOS before 15.2 as unsupported, and asks nothing there.
 

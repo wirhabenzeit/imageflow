@@ -41,7 +41,7 @@ test('the test plan of the Swift package has every test target, and runs their c
 });
 
 test('a pull request needs the Swift tests exactly when the Swift package, or what decides and runs them, changed', () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'mac/ImageFlow.xctestplan', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs', 'scripts/mac-identity.mjs', 'scripts/generate-version.mjs', 'scripts/generate-page-protocol.mjs', 'scripts/page-protocol-swift.mjs', 'scripts/released-templates.mjs', 'scripts/template-hash.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'mac/ImageFlow.xctestplan', 'package-lock.json', 'scripts/local-mac-tests.mjs', 'scripts/mac-suites.mjs', 'scripts/ci-changes.mjs', 'mac/identity.mjs', 'scripts/generate-version.mjs', 'scripts/generate-page-protocol.mjs', 'scripts/page-protocol-swift.mjs', 'scripts/released-templates.mjs', 'scripts/template-hash.mjs']) {
     assert.equal(swiftRelevant(['src/main.tsx', file]), true, file);
   }
   assert.equal(swiftRelevant(['src/main.tsx', 'mac/README.md', 'mac/checks/zoom.mjs', 'scripts/generate-docs.mjs', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);

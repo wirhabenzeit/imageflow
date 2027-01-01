@@ -443,7 +443,7 @@ public struct BookParts {
     }
     @MainActor
     public init(_ engine: HiddenPageProviding) {
-        declarations = TemplatePages(engine.makeHiddenPages())
+        declarations = TemplatePages(engine.makeDeclarationPages(), origins: engine.origins)
         rules = SwiftBookRules(template: declarations)
         pages = engine.makeHiddenPages()
         previews = engine.makePreviewPages()

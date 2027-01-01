@@ -269,6 +269,23 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(found, [200, 404, 404])
     }
 
+    /// A page is told of a change before its book is made, and asks for it at once.
+    func testAPageWaitsForABookThatIsStillMade() async throws {
+        let (book, _, content, _) = try open()
+        let server = BookPageServer(app: folder, files: nil, store: PageStore(), patience: .seconds(20))
+        let asked = Task { await server.answer(server.origins.render + "/render/" + book.id + "/data")?.status }
+        // Another book does not end the wait.
+        server.add(try PageBook(content, id: "other", scope: "other", files: OwnFiles(), origins: server.origins))
+        try await Task.sleep(for: .milliseconds(50))
+        server.add(book)
+        let start = ContinuousClock.now, status = await asked.value
+        XCTAssertEqual(status, 200)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(10), "it is told of the book, and does not wait to the end")
+        let none = BookPageServer(app: folder, files: nil, store: PageStore(), patience: .milliseconds(50))
+        let missing = await none.answer(none.origins.render + "/render/" + book.id + "/data")?.status
+        XCTAssertEqual(missing, 404)
+    }
+
     /// The Mac app shows a book with one engine and checks it with the other, each at its own addresses, from one server.
     func testBooksApartHaveAddressesOfTheirOwn() async throws {
         let (book, whole, content, _) = try open(origins: .app), files = OwnFiles()

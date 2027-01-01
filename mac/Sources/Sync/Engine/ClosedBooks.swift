@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowConcurrency
 import Synchronization
 
 /// Syncs books that are not open: one whose window closed before its last version was sent, or that was changed without a window (desktop/sync-closed.ts).
@@ -123,14 +124,18 @@ public actor ClosedBookSyncs {
     /// A sync that is cancelled comes to an end by itself, and is waited for.
     private func bounded(_ sync: @escaping @Sendable () async throws -> SyncOutcome) async throws -> SyncOutcome {
         let limit = limit, task = Task { try await sync() }
-        let isLate = Mutex(false), alarm = Task {
+        let alarm = Task {
             try await Task.sleep(for: limit)
-            isLate.withLock { $0 = true }
             task.cancel()
         }
         defer { alarm.cancel() }
         do {
             return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-        } catch is CancellationError where isLate.withLock({ $0 }) { throw Failure.tookTooLong }
+        } catch let error as CancellationError {
+            // The alarm came to its end only if it was what cancelled the sync.
+            alarm.cancel()
+            if (try? await alarm.value) != nil { throw Failure.tookTooLong }
+            throw error
+        }
     }
 }

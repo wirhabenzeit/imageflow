@@ -24,14 +24,13 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
-import { macBuildOptions } from '../../scripts/mac-build-options.mjs';
-import { createMacZip } from '../../scripts/mac-release-artifacts.mjs';
-import { run } from '../../scripts/verify-mac-signing.mjs';
 import { nativeUpdateURL } from '../../src/update-feed.ts';
 import { appcast, signAppcast } from '../appcast.mjs';
+import { createMacZip } from '../artifacts.mjs';
 import { bridgeCheckout } from './bridge.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
+import { macBuildOptions, run } from '../signing.mjs';
 import { signUpdate, throwawayKey } from '../update-key.mjs';
 
 const { values: { rehearsal, channel, bridge: path, 'bridge-ref': ref } } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false }, channel: { type: 'string', default: 'beta' }, bridge: { type: 'string' }, 'bridge-ref': { type: 'string' } } });

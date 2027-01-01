@@ -1,10 +1,10 @@
 import Foundation
-import os
+import Synchronization
 
 /// The open book folder itself, whatever its path becomes: a rename or a move on the same volume keeps the inode, and
 /// the system says where it is now.
 final class FolderHandle: Sendable {
-    private let file: OSAllocatedUnfairLock<Int32>
+    private let file: Mutex<Int32>
     private let device: dev_t
     private let inode: UInt64
 
@@ -16,7 +16,7 @@ final class FolderHandle: Sendable {
             Darwin.close(fd)
             throw error
         }
-        file = OSAllocatedUnfairLock(initialState: fd)
+        file = Mutex(fd)
         (device, inode) = (info.st_dev, info.st_ino)
     }
 

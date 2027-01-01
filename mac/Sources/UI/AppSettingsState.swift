@@ -26,10 +26,48 @@ public final class AppSettingsState {
         }
     }
 
+    /// The choices of the user as their file has them, which cannot be observed: read again after each of them.
+    public struct Choices: Equatable, Sendable {
+        public var appearance: AppAppearance = .system, showsBooksWithWebKit = false, syncAutomatically = true, keepOriginals = true
+        public init() {}
+        public init(_ settings: NativeSettings) {
+            (appearance, showsBooksWithWebKit, syncAutomatically, keepOriginals) = (settings.appearance, settings.showsBooksWithWebKit, settings.syncAutomatically, settings.keepOriginals)
+        }
+    }
+    /// How the books and the template library sync.
+    public struct Syncing: Equatable, Sendable {
+        /// nil: they do not.
+        public var setting: SyncSetting?
+        public var standing = SyncStanding(nil, hasICloud: true, problem: nil, isConnected: nil, summary: .idle)
+        public var canChooseICloud = false
+        /// How the template library syncs, in words; nil while nothing does. It waits for the user while it `canSyncTemplatesHere`.
+        public var templatesStatus: String?
+        public var templatesHaveProblem = false, canSyncTemplatesHere = false
+        public init() {}
+
+        public var choice: SyncChoice { SyncChoice(setting) }
+        public var isConfigured: Bool { setting != nil }
+        public var folder: URL? { if case .folder(let folder)? = setting { folder } else { nil } }
+    }
+    public struct Agents: Equatable, Sendable {
+        public var isOn = false, status = "Off", hasProblem = false
+        public init() {}
+        public init(isOn: Bool, status: String, hasProblem: Bool) { (self.isOn, self.status, self.hasProblem) = (isOn, status, hasProblem) }
+    }
+
+    private var kept = Choices()
+    public var choices: Choices { get { _ = refusals; return kept } set { kept = newValue } }
+    /// Read as a pane is drawn, which follows what of it can be observed.
+    @ObservationIgnored public var readSyncing: () -> Syncing = { Syncing() }
+    @ObservationIgnored public var readAgents: () -> Agents = { Agents() }
+    public var syncing: Syncing { _ = refusals; return readSyncing() }
+    public var agents: Agents { _ = refusals; return readAgents() }
+    /// A control shows what was chosen in it at once. Where nothing came of that, all of them are drawn again with what there still is.
+    private var refusals = 0
+    public func showWhatIs() { refusals += 1 }
+
     // MARK: General
-    public var appearance: AppAppearance = .system
     public var version = ""
-    public var showsBooksWithWebKit = false
     /// What shows books until the app is opened again.
     public var isShowingBooksWithWebKit = false
     public let updates: UpdatesState
@@ -46,9 +84,6 @@ public final class AppSettingsState {
     public var photosIcon: URL?
 
     // MARK: Agent access (macOS)
-    public var agentsEnabled = false
-    public var agentsStatus = "Off"
-    public var agentsHasProblem = false
     public var agentApps: [AgentAppRow] = []
     /// The app ImageFlow is being added to.
     public var addingTo: String?
@@ -57,25 +92,9 @@ public final class AppSettingsState {
     public var hasCopiedConfiguration = false
 
     // MARK: Sync
-    public var syncChoice: SyncChoice = .off
-    public var canChooseICloud = false
     /// A folder as the storage is for tests and development (docs/decisions/0012): a release build offers iCloud alone, and shows a folder only where one is set.
     public var canChooseFolder = true
-    public var offersFolder: Bool { canChooseFolder || syncChoice == .folder }
-    public var folderName = ""
-    public var folderPath = ""
-    public var syncStatus = "Off"
-    public var syncHasProblem = false
-    /// Whose iCloud, in words; nil when books do not sync through iCloud.
-    public var syncAccount: String?
-    public var syncWayOut: SyncWayOut?
-    /// How the template library syncs, in words; nil while nothing does. It waits for the user while it `canSyncTemplatesHere`.
-    public var templatesStatus: String?
-    public var templatesHaveProblem = false
-    public var canSyncTemplatesHere = false
-    public var syncAutomatically = true
-    public var keepOriginals = true
-    public var syncIsConfigured = false
+    public var offersFolder: Bool { canChooseFolder || syncing.choice == .folder }
 
     // MARK: Actions
     @ObservationIgnored public var onSetAppearance: ((AppAppearance) -> Void)?
@@ -92,91 +111,8 @@ public final class AppSettingsState {
     @ObservationIgnored public var onSetKeepOriginals: ((Bool) -> Void)?
     @ObservationIgnored public var onManageSyncedBooks: (() -> Void)?
 
-    static let webKitTitle = "Show books with WebKit"
+    public static let webKitTitle = "Show books with WebKit"
     static let engineNote = "Quit ImageFlow and open it again to change this."
 
     public init(updates: UpdatesState? = nil) { self.updates = updates ?? UpdatesState() }
-
-    // MARK: - Test hooks (preserving DocumentTestControl JSON contract)
-
-    /// What the pane says.
-    public func texts(of pane: SettingsPane) -> [String] {
-        let list: [String?]
-        switch pane {
-        case .general: list = ["Appearance", appearance.title, "Version", version, "Update channel", updates.channel.title, updates.text]
-        case .sources:
-            let photos = photosAccess.map(SourceStatus.init(photos:))
-            list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
-        case .sync:
-            list = ["Sync", "Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount, templatesStatus.map { "Templates: " + $0 }]
-        case .agents:
-            list = ["Agent access", "Lets agents such as Claude Code and Codex on this Mac use the books that are open.", agentsStatus] + agentApps.flatMap { [$0.name, $0.stateText] } + [agentNotice, agentError]
-        }
-        return list.compactMap { $0 }.filter { !$0.isEmpty }
-    }
-    public var texts: [String] { SettingsPane.allCases.flatMap(texts(of:)) }
-
-    /// The buttons that go somewhere else or change another app.
-    public func buttonTitles(of pane: SettingsPane) -> [String] {
-        switch pane {
-        case .general: updates.commands.map(\.rawValue)
-        case .sources: [lightroom?.status.action?.title, lightroom?.canReinstall == true ? "Reinstall" : nil, photosAccess.map(SourceStatus.init(photos:))?.action?.title].compactMap { $0 }
-        case .sync: [syncWayOut?.title].compactMap { $0 } + enabledButtonTitles
-        case .agents: agentApps.compactMap { app in app.buttonTitle.map { $0 + ": " + app.name } } + [hasCopiedConfiguration ? "Copied" : "Copy MCP Configuration"]
-        }
-    }
-    /// Presses one of `buttonTitles(of:)`, or chooses an appearance.
-    @discardableResult
-    public func press(_ title: String, in pane: SettingsPane) -> Bool {
-        if pane == .general, title == Self.webKitTitle { onSetShowsBooksWithWebKit?(!showsBooksWithWebKit); return true }
-        if pane == .general, let next = AppAppearance.allCases.first(where: { $0.title == title }) { onSetAppearance?(next); return true }
-        guard buttonTitles(of: pane).contains(title) else { return false }
-        switch pane {
-        case .general: return updates.press(title)
-        case .sources:
-            let action = title == "Reinstall" ? .installPlugin : [lightroom?.status.action, photosAccess.map(SourceStatus.init(photos:))?.action].compactMap { $0 }.first { $0.title == title }
-            guard let action else { return false }
-            onSource?(action)
-        case .sync:
-            guard let way = syncWayOut, way.title == title else { return choose(buttonTitle: title) }
-            onSyncWayOut?(way)
-        case .agents:
-            if let app = agentApps.first(where: { title == ($0.buttonTitle ?? "") + ": " + $0.name }) { onAddAgent?(app.id) } else { onCopyConfiguration?() }
-        }
-        return true
-    }
-
-    public var chosenButtonTitles: [String] {
-        var titles: [String] = [syncChoice.title]
-        if syncAutomatically { titles.append("Sync automatically") }
-        if keepOriginals { titles.append("Keep originals on this Mac") }
-        return titles
-    }
-
-    public var enabledButtonTitles: [String] {
-        var titles: [String] = ["Off"]
-        if canChooseICloud || syncChoice == .iCloud { titles.append("iCloud") }
-        if offersFolder { titles.append("Folder") }
-        if canSyncTemplatesHere { titles.append(LibrarySyncNotice.Answer.syncHere.rawValue) }
-        if syncChoice == .folder { titles.append("Change…") }
-        if syncIsConfigured {
-            titles += ["Sync automatically", "Keep originals on this Mac", "Manage Synced Books…"]
-        }
-        return titles
-    }
-
-    @discardableResult
-    public func choose(buttonTitle title: String) -> Bool {
-        switch title {
-        case "Off": onChooseSync?(.off); return true
-        case "iCloud" where canChooseICloud || syncChoice == .iCloud: onChooseSync?(.iCloud); return true
-        case "Folder" where offersFolder: onChooseSync?(.folder); return true
-        case "Change…" where syncChoice == .folder: onChangeFolder?(); return true
-        case LibrarySyncNotice.Answer.syncHere.rawValue where canSyncTemplatesHere: onSyncTemplatesHere?(); return true
-        case "Sync automatically" where syncIsConfigured: onSetAutomatically?(!syncAutomatically); return true
-        case "Keep originals on this Mac" where syncIsConfigured: onSetKeepOriginals?(!keepOriginals); return true
-        case "Manage Synced Books…" where syncIsConfigured: onManageSyncedBooks?(); return true
-        default: return false
-        }
-    }
 }

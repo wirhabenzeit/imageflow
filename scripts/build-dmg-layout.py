@@ -8,7 +8,7 @@ Run on a Mac after changing the window size, icon positions or background:
     python3 scripts/build-dmg-layout.py
 
 dmgbuild writes the .DS_Store without scripting Finder. The release copies the result into every disk image
-(scripts/mac-dmg.mjs), so building a release needs neither Python nor Finder.
+(mac/dmg.mjs), so building a release needs neither Python nor Finder.
 """
 import os, shutil, subprocess, sys, tempfile
 

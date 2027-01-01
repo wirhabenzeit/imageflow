@@ -1,6 +1,7 @@
 import ImageFlowBookCore
 import Foundation
 @testable import ImageFlowUI
+import ImageFlowUIChecks
 import XCTest
 
 @MainActor

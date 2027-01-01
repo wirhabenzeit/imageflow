@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 
 /// The storage that books sync through, over any `SyncStore`: `StoreRemote` of desktop/sync-remote.ts, with the layout of
 /// docs/decisions/0012-sync-backend-and-library.md, section 4. Commits and blobs are immutable, each book under its own prefix, and the heads are

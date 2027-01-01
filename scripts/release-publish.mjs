@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { run } from './verify-mac-signing.mjs';
+import { run } from '../mac/signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
 import { betaVersion } from './release-secrets.mjs';
 import { appOfVersion, releaseAssets } from './release-app.mjs';

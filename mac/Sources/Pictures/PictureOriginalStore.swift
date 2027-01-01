@@ -18,7 +18,7 @@ final class PictureOriginalStore: Sendable {
     }
     private let state = Mutex(State())
     /// Held while a picture gets its name.
-    private let naming = NSLock()
+    private let naming = Mutex(())
 
     static func folder(userData: URL) -> URL { userData.appendingPathComponent("Cache/originals", isDirectory: true) }
 
@@ -70,13 +70,15 @@ final class PictureOriginalStore: Sendable {
         do {
             try FileManager.default.moveItem(at: made, to: staging)
             try PictureCacheFolder.sync(staging)
-            naming.lock()
-            defer { naming.unlock() }
-            if let there = original(of: locator, revisions) {
+            let there = try naming.withLock { _ in
+                let there = original(of: locator, revisions)
+                guard there != nil || rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                return there
+            }
+            if let there {
                 unlink(staging.path)
                 return there
             }
-            guard rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch {
             // Moved, but not to its name.
             if FileManager.default.fileExists(atPath: staging.path) { try? FileManager.default.moveItem(at: staging, to: made) }

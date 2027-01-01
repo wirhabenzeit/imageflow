@@ -54,11 +54,63 @@ public struct BookSaving: Sendable {
         let end = ContinuousClock.now + .seconds(seconds)
         return { try await Task.sleep(until: end, clock: .continuous) }
     }
-    /// While something is unsaved the system may not end the process without asking (`true`: from now on not; each is followed by a `false`).
-    var holdsProcess: @Sendable (Bool) -> Void = { holds in
+    /// While something is unsaved the system may not end or suspend the process without asking (`true`: from now on not; each is followed by a `false`). Called for each book by itself, on any
+    /// thread. An app can have its own way, such as a background task of `UIApplication`.
+    public var holdsProcess: @Sendable (Bool) -> Void = { holds in
         #if os(macOS)
         if holds { ProcessInfo.processInfo.disableSuddenTermination() } else { ProcessInfo.processInfo.enableSuddenTermination() }
+        #else
+        BackgroundTime.forSaving.hold(holds)
         #endif
+    }
+}
+
+/// Keeps an app of iOS running for a while after the user has left it: a save that waits for its pause or for the disk is made then, and not when the user comes back, if the system has not
+/// ended the app by then. The system gives some seconds and takes them back when it wants to.
+///
+/// The activity of `ProcessInfo` and not the background task of `UIApplication`, which an extension does not have and for which this module would need UIKit.
+final class BackgroundTime: Sendable {
+    /// As `ProcessInfo.performExpiringActivity`: runs the block on a thread of its own with `false`, and the activity lasts until it returns. With `true`, maybe at the same time, when the time is
+    /// up, or at once where there is none.
+    typealias Perform = @Sendable (_ reason: String, _ block: @escaping @Sendable (_ isExpired: Bool) -> Void) -> Void
+    private struct State {
+        /// How many hold the process.
+        var holders = 0
+        /// What the activity that runs waits for.
+        var end: DispatchSemaphore?
+    }
+    private let state = Mutex(State()), perform: Perform
+
+    init(_ perform: @escaping Perform) { self.perform = perform }
+
+    #if !os(macOS)
+    static let forSaving = BackgroundTime { ProcessInfo.processInfo.performExpiringActivity(withReason: $0, using: $1) }
+    #endif
+
+    func hold(_ holds: Bool) {
+        guard holds else {
+            let end: DispatchSemaphore? = state.withLock { state in
+                state.holders -= 1
+                guard state.holders == 0 else { return nil }
+                defer { state.end = nil }
+                return state.end
+            }
+            end?.signal()
+            return
+        }
+        let end: DispatchSemaphore? = state.withLock { state in
+            state.holders += 1
+            guard state.end == nil else { return nil }
+            state.end = DispatchSemaphore(value: 0)
+            return state.end
+        }
+        guard let end else { return }
+        perform("Saving the book") { [self] isExpired in
+            guard isExpired else { return end.wait() }
+            // The next one to hold the process asks anew.
+            state.withLock { if $0.end === end { $0.end = nil } }
+            end.signal()
+        }
     }
 }
 
@@ -79,60 +131,4 @@ public enum BookCloseResult: Equatable, Sendable {
     /// The edits could not be saved, or not in time (`stillSaving`, `stillEditing`). The book is still open, with its edits, and goes on trying.
     /// The app asks the user: try again, save a copy, decide a conflict, or `abandon`.
     case notSaved(BookError)
-}
-
-/// Lets one at a time through for each name, in the order they came. An actor alone does not give that: it lets others in at every `await`.
-///
-/// Whoever got a turn ends it with `end`. Both ways to wait run on the caller's actor, so that a turn that is free is taken without
-/// letting anybody else in, and those of one actor are in the order in which they asked.
-public final class Turns: Sendable {
-    /// The names that are taken, with who waits for each. They are told whether they have the turn, or gave up.
-    private let waiting = Mutex<[String: [(id: UUID, told: CheckedContinuation<Bool, Never>)]]>([:])
-
-    public init() {}
-
-    /// Who is cancelled gives up at once, with a `CancellationError`, and has no turn to end. The others keep their places.
-    public func wait(for name: String = "", isolation: isolated (any Actor)? = #isolation) async throws {
-        let id = UUID()
-        let hasTurn = await withTaskCancellationHandler {
-            await turn(name, id, givesUp: true, isolation: isolation)
-        } onCancel: {
-            let told: CheckedContinuation<Bool, Never>? = waiting.withLock { waiting in
-                guard let at = waiting[name]?.firstIndex(where: { $0.id == id }) else { return nil }
-                return waiting[name]?.remove(at: at).told
-            }
-            told?.resume(returning: false)
-        }
-        guard hasTurn else { throw CancellationError() }
-    }
-
-    /// Waits also when the task is cancelled: for what has to be done all the same, such as a save.
-    public func enter(_ name: String = "", isolation: isolated (any Actor)? = #isolation) async {
-        _ = await turn(name, UUID(), givesUp: false, isolation: isolation)
-    }
-
-    private func turn(_ name: String, _ id: UUID, givesUp: Bool, isolation: isolated (any Actor)?) async -> Bool {
-        await withCheckedContinuation { told in
-            let answer: Bool? = waiting.withLock { waiting in
-                // Looked at with the lock: one cancelled later finds itself among those who wait.
-                if givesUp && Task.isCancelled { return false }
-                guard waiting[name] != nil else { waiting[name] = []; return true }
-                waiting[name]?.append((id, told))
-                return nil
-            }
-            if let answer { told.resume(returning: answer) }
-        }
-    }
-
-    /// Gives the turn to the next.
-    public func end(_ name: String = "") {
-        let next: CheckedContinuation<Bool, Never>? = waiting.withLock { waiting in
-            guard waiting[name]?.isEmpty == false else { waiting[name] = nil; return nil }
-            return waiting[name]?.removeFirst().told
-        }
-        next?.resume(returning: true)
-    }
-
-    /// How many wait.
-    func count(for name: String = "") -> Int { waiting.withLock { $0[name]?.count ?? 0 } }
 }

@@ -137,6 +137,8 @@ public actor BookSession {
     private var lock: FileLock?
     /// The lock of the folder across both apps (BridgeLock.swift), held as long as `lock`.
     private var acrossApps: FolderLock?
+    /// The access to the folder, where a sandbox keeps it from the app. The session reads and writes as long as it is open, so it has it as long as that.
+    private var folderAccess: FileAccess?
     private let outsideChanges: OutsideChanges
     #if os(macOS)
     private var watcher: BookWatcher?
@@ -262,13 +264,18 @@ public actor BookSession {
     /// `saving` is when edits are saved.
     ///
     /// `outsideChanges`: who tells the session that another program changed the folder.
+    ///
+    /// `folderAccess`: of the URL that the system gave the app for this folder, where `folder` was made of its path (`BookPlace.canonical`), which has no security scope. nil: that of `folder`.
     public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, outsideChanges: OutsideChanges, access: BookAccess = .edit, finishingSyncHere: Bool = false,
-                            saving: BookSaving = BookSaving()) async throws -> BookSession {
+                            saving: BookSaving = BookSaving(), folderAccess: FileAccess? = nil) async throws -> BookSession {
+        // Before the first look at the folder. It ends with the session, or here if the book does not open.
+        let folderAccess = folderAccess ?? FileAccess(folder)
+        defer { withExtendedLifetime(folderAccess) {} }
         let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere, rules.stagedStates) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
         try await rules.validate(snapshot)
-        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, saving)
+        let session = BookSession(opened, snapshot, rules, outsideChanges, access, locations, saving, folderAccess)
         if access == .edit {
             LiveSessions.shared.add(session)
             // `openNotices` has them.
@@ -358,7 +365,8 @@ public actor BookSession {
     }
 
     private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ outsideChanges: OutsideChanges, _ access: BookAccess, _ locations: BookLocations,
-                 _ saving: BookSaving) {
+                 _ saving: BookSaving, _ folderAccess: FileAccess) {
+        self.folderAccess = folderAccess
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         acrossApps = opened.acrossApps
         (openNotices, approvals, identity, self.locations, self.outsideChanges) = (opened.notices, opened.allowed.approvals, opened.identity, locations, outsideChanges)
@@ -1150,6 +1158,7 @@ public actor BookSession {
         lock = nil
         acrossApps = nil
         handle.close()
+        folderAccess = nil
         hold(false)
         LiveSessions.shared.remove(self)
         report.end()
@@ -1250,7 +1259,7 @@ public actor BookSession {
         let folder = snapshot.folder.path, probe = BookImport.whileCopying
         let own = try await offMain { try BookImport.$whileCopying.carrying(probe) { try BookImport.staged(files, in: folder, state, copied: copied, isWanted: isWanted) } }
         do { try await replaceResources { try own.moveIn($0.path) } } catch {
-            try? await offMain { own.takeBack(in: folder) }
+            await offMain { own.takeBack(in: folder) }
             throw error
         }
         imports.append(own)
@@ -1486,8 +1495,14 @@ public actor BookSession {
     /// Throws `mayReturn` when the old folder's disk is only not connected (or is exFAT or FAT, which cannot tell a moved folder
     /// from a deleted one): then it may be a copy, so the app asks the user and calls again with `confirmed`. The old folder,
     /// if it comes back, is a copy then.
-    public func moved(to url: URL, confirmed: Bool = false) async throws {
-        try await withFiles { try await follow(to: url, confirmed) }
+    ///
+    /// `folderAccess`: as for `open`.
+    public func moved(to url: URL, confirmed: Bool = false, folderAccess: FileAccess? = nil) async throws {
+        let access = folderAccess ?? FileAccess(url)
+        try await withFiles {
+            try await follow(to: url, confirmed)
+            self.folderAccess = access
+        }
         changed()
     }
 

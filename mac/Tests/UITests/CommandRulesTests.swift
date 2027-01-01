@@ -71,7 +71,7 @@ final class CommandRulesTests: XCTestCase {
     func testManageAssetsAsksAgainAsAChoiceIsMade() throws {
         func item(_ state: PictureReport.State) -> AssetItem { AssetItem(.photo(.init()), source: "shore", name: "Shore", fileName: "shore.jpg", provider: .linked, state: state, repairs: Self.files) }
         let model = ManageAssetsModel()
-        var run: [ManageAssetsModel.Command] = []
+        var run: [AssetCommand] = []
         model.onCommand = { command, _ in run.append(command) }
         func locate() -> ManageAssetsModel.Choice? { model.menu(for: [AssetKey(.photo, "shore")]).joined().first { $0.command == .locate } }
         model.show([item(.pending)])

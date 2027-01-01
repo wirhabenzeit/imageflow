@@ -108,12 +108,5 @@ public struct EmptyBookContentView: View {
         .accessibilityIdentifier("empty-book")
     }
 
-    private var cardBackground: Color {
-        guard state.isCard else { return .clear }
-        #if os(macOS)
-        return Color(nsColor: .windowBackgroundColor).opacity(0.96)
-        #else
-        return Color(uiColor: .secondarySystemBackground).opacity(0.96)
-        #endif
-    }
+    private var cardBackground: Color { state.isCard ? .windowGround.opacity(0.96) : .clear }
 }

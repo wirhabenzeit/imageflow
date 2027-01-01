@@ -260,7 +260,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let check = BookCheckController(workspace: workspace, jobs: jobs, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly)
         check.goToSheet = { [weak self] in self?.goToSheet($0) }
         check.page = { [weak self] in self?.editorBridge.page }
-        check.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
+        check.state.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
         check.state.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
         return check
     }
@@ -277,30 +277,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         canvas.dropTarget = self
         canvas.onContentDragEnded = { [weak self] in self?.isDraggingInList = false }
         assetStrip.onDragging = { [weak self] in self?.isDraggingInList = $0 }
-        assetStrip.onPlace = { [weak self] kind, ids in self?.placeAssets(kind: kind, ids: ids) }
+        assetStrip.onCommand = { [weak self] in self?.assetOperations.run($0, $1) }
         assetStrip.canPlace = { [weak self] in self?.editorBridge.editorShowsSheet ?? false }
-        assetStrip.onGoTo = { [weak self] sheet in self?.goToSheet(sheet) }
-        assetStrip.onImport = { [weak self] in self?.runImportPanel() }
         assetStrip.onImportFiles = { [weak self] files, mode in self?.importDropped(files, mode: mode) }
-        assetStrip.onLocate = { [weak self] kind, id in self?.locateAsset(kind: kind, id: id) }
-        assetStrip.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
-        assetStrip.onRetry = { [weak self] in self?.retrySources() }
         assetStrip.programOf = { [weak self] in self?.program(of: $0) }
         assetStrip.onChoose = { [weak self] in
             guard let self else { return }
             inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.model.activeTab)
         }
-        assetStrip.onManage = { [weak self] in self?.manageAssets() }
-        assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
-        assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map(\.text)) }
-        assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }
-        assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
-        assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
-        assetStrip.onAllowPhotos = { [weak self] in self?.allowPhotosAccess() }
-        assetStrip.onRemove = { [weak self] kind, ids in self?.removeAssets(kind: kind, ids: ids) }
-        assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
-        assetStrip.onNewText = { [weak self] in self?.createText() }
-        assetStrip.onEditText = { [weak self] in self?.edit($0) }
     }
 
     /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
@@ -598,13 +582,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
         workspace.markDirty(dirty)
-        sidebar.sync()
-        guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return }
+        guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return sidebar.sync() }
         if sheets.count != nextIDs.count { canvas.document.selection = -1 }
         showItems(nextIDs.enumerated().map { index, id in old[id] ?? SheetItem(url: previews.previewFile(index), placeholderSize: size) })
         canvas.document.selection = editorBridge.requested
         if animated { canvas.document.animateReorder(from: sheets.map(\.id)) }
-        sidebar.sync()
         editorBridge.placeBrowser()
     }
 

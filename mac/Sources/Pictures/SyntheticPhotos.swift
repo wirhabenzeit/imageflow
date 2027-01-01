@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageFlowConcurrency
 
 /// The two photos of the synthetic books in which layouts are tried (`fixtureAssets` of desktop/fixtures.ts): a graded sky over a ground, with a grid, so that a crop and
 /// a distortion can be seen.
@@ -10,7 +11,7 @@ public enum SyntheticPhotos {
 
     /// By the ids they have in those books. Drawn once and kept in `folder`.
     public static func all(in folder: URL) async throws -> [String: PagePicture] {
-        try await Task.detached(priority: .userInitiated) {
+        try await offMain {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var all: [String: PagePicture] = [:]
             for photo in photos {
@@ -19,7 +20,7 @@ public enum SyntheticPhotos {
                 all[photo.id] = PagePicture(standIn: file, width: photo.width, height: photo.height)
             }
             return all
-        }.value
+        }
     }
 
     private static func pattern(_ width: Int, _ height: Int) throws -> CGImage {

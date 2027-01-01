@@ -43,5 +43,4 @@ products="$derived/Build/Products/$configuration"
 # ImageFlow Helper.dSYM is of the one program that all five helper apps have, and ImageFlowThumbnail.appex.dSYM of the extension for the Finder.
 rm -rf "$out/ImageFlow.app" "$out/ImageFlow.app.dSYM" "$out/ImageFlow Helper.dSYM" "$out/ImageFlowThumbnail.appex.dSYM"
 cp -Rc "$products/ImageFlow.app" "$products/ImageFlow.app.dSYM" "$products/ImageFlow Helper.dSYM" "$products/ImageFlowThumbnail.appex.dSYM" "$out/"
-# What points at the files of this build, which the dSYM has (mac/bundle.sh does it for the helpers and the extension). The names of the functions stay (mac/checks/release.mjs).
-if [[ "$kind" == release ]]; then strip -S "$out/ImageFlow.app/Contents/MacOS/ImageFlow"; fi
+if [[ "$kind" == release ]]; then bash mac/bundle.sh strip "$out/ImageFlow.app/Contents"; fi

@@ -97,30 +97,11 @@ public struct AssetViewMenuSection: Equatable, Identifiable, Sendable {
 
 // MARK: - Header state and responsive fitting
 
-/// Measured geometry of the asset header controls in the header's own coordinate space (top-left origin),
-/// used by the macOS host for popover anchoring, measured responsive fitting, and `isCut` checks.
-public struct AssetHeaderGeometry: Equatable {
-    public var tabs: CGRect = .zero
-    public var search: CGRect = .zero
-    public var filter: CGRect = .zero
-    public var view: CGRect = .zero
-    public var newText: CGRect = .zero
-    public var importButton: CGRect = .zero
-    public var chips: [String: CGRect] = [:]
-    /// Unconstrained natural width of each control (keyed by control name or `"Chip:<id>"`), so `controls()`
-    /// can honestly report `isCut` whenever a control is squeezed below its natural width. Only in the checks.
-    public var idealWidths: [String: CGFloat] = [:]
-    public var leadingWidth: CGFloat = 0
-    public var trailingWidth: CGFloat = 0
-
-    public init() {}
-}
-
 /// The Asset panel's header bar: how its controls fit into its width, its menus, and what they do. What is listed is `AssetStripModel`'s.
 @MainActor @Observable
 public final class AssetHeaderState {
     /// What the bar gives up as it narrows, one step after another: nothing is ever cut off or truncated.
-    /// A button without its title keeps its symbol and its tooltip.
+    /// A button without its title keeps its symbol and its tooltip. `AssetHeaderContentView` shows the first step that fits.
     public enum BarFit: Int, CaseIterable, Sendable {
         case full
         case smallSearch
@@ -128,6 +109,15 @@ public final class AssetHeaderState {
         case withoutChips
         case withoutCounts
         case tight
+
+        private func isPast(_ step: BarFit) -> Bool { rawValue >= step.rawValue }
+        public var showsTitles: Bool { !isPast(.symbols) }
+        public var showsChips: Bool { !isPast(.withoutChips) }
+        public var showsCounts: Bool { !isPast(.withoutCounts) }
+        public var searchFieldWidth: CGFloat { isPast(.tight) ? 34 : isPast(.smallSearch) ? 80 : 140 }
+        public var searchPlaceholder: String { isPast(.tight) ? "" : "Search" }
+        public var spacing: CGFloat { isPast(.withoutCounts) ? 4 : 8 }
+        public var inset: CGFloat { isPast(.tight) ? 8 : 12 }
     }
 
     public struct TabItem: Equatable, Identifiable, Sendable {
@@ -158,11 +148,6 @@ public final class AssetHeaderState {
     }
 
     public static let barHeight: CGFloat = 36
-    public static let barInset: CGFloat = 12
-    public static func inset(at fit: BarFit) -> CGFloat { fit == .tight ? 8 : barInset }
-    public static let fullSearchWidth: CGFloat = 140
-    public static let smallSearchWidth: CGFloat = 80
-    public static let tightSearchWidth: CGFloat = 34
 
     public let list: AssetStripModel
     public let filter: AssetFilterState
@@ -170,37 +155,22 @@ public final class AssetHeaderState {
     /// Nothing can be added to a book that is open for reading only.
     public var isReadOnly = false
 
-    public var barWidth: CGFloat = 0 {
-        didSet {
-            if abs(barWidth - oldValue) > 0.5 { recomputeFit() }
-        }
-    }
-    public var barFit: BarFit = .full
     public var focusSearchTick = 0
 
-    @ObservationIgnored public var geometry = AssetHeaderGeometry()
-    /// True once SwiftUI has reported at least one real layout measurement for this bar.
-    @ObservationIgnored private var hasLiveMeasurements = false
-    /// The step on show when the widths in `geometry` were measured.
-    @ObservationIgnored private var measuredFit = BarFit.full
-    /// What was in the bar then.
-    @ObservationIgnored private var measuredContent: [String] = []
+    /// The step on show and where its controls stand in it, from the top left corner, by their names. The bar tells it for `controls(in:)`.
+    @ObservationIgnored public var shown: (fit: BarFit, places: [String: CGRect]) = (.full, [:])
 
     @ObservationIgnored public var onCustomGap: (() -> Void)?
-    @ObservationIgnored public var onNewText: (() -> Void)?
-    @ObservationIgnored public var onLocateFolder: (() -> Void)?
-    @ObservationIgnored public var onCopyFiles: (() -> Void)?
-    @ObservationIgnored public var onManage: (() -> Void)? {
-        didSet { if hasManageAction != (onManage != nil) { hasManageAction = onManage != nil } }
+    /// New Text, Import…, and what the menu of the files has.
+    @ObservationIgnored public var onCommand: AssetCommand.Handler? {
+        didSet { if hasActions != (onCommand != nil) { hasActions = onCommand != nil } }
     }
-    /// Whether there is `onManage`, which itself is not observed.
-    public private(set) var hasManageAction = false
-    @ObservationIgnored public var onImport: (() -> Void)?
+    /// Whether there is `onCommand`, which itself is not observed.
+    public private(set) var hasActions = false
 
     public init(_ list: AssetStripModel) {
         self.list = list
         filter = AssetFilterState(list)
-        list.willTell = { [weak self] in self?.recomputeFit() }
     }
 
     // MARK: - Derived chrome state
@@ -209,28 +179,14 @@ public final class AssetHeaderState {
     private var activeFilter: AssetFilter { list.activeFilter }
     private var outsideFiles: Int { list.outsideFiles.count }
 
-    public func isPast(_ step: BarFit) -> Bool { barFit.rawValue >= step.rawValue }
-    public var showsTitles: Bool { !isPast(.symbols) }
-    public var showsCounts: Bool { !isPast(.withoutCounts) }
     public var chips: [AssetFilter.Chip] { activeFilter.chips(for: activeTab) }
-    public var showsChips: Bool { !isPast(.withoutChips) && !chips.isEmpty }
+    /// Without chips there is nothing in leaving them out.
+    public var fits: [BarFit] { chips.isEmpty ? BarFit.allCases.filter { $0 != .withoutChips } : BarFit.allCases }
     public var showsViewMenu: Bool { activeTab != .file }
     public var showsNewText: Bool { activeTab == .text }
     /// The files have no other order or grouping; the menu there is for what is done with all of them.
-    public var showsFilesMenu: Bool { activeTab == .file && hasManageAction }
+    public var showsFilesMenu: Bool { activeTab == .file && hasActions }
     public var copyFilesTitle: String { outsideFiles == 1 ? "Copy 1 File into Book…" : "Copy All \(outsideFiles) Files into Book…" }
-
-    public var searchFieldWidth: CGFloat {
-        isPast(.tight) ? Self.tightSearchWidth : isPast(.smallSearch) ? Self.smallSearchWidth : Self.fullSearchWidth
-    }
-
-    public var searchPlaceholder: String {
-        isPast(.tight) ? "" : "Search"
-    }
-
-    public var controlSpacing: CGFloat {
-        isPast(.withoutCounts) ? 4 : 8
-    }
 
     /// Opens the filter's popover, or closes it.
     public func showFilter(_ shows: Bool) {
@@ -248,18 +204,11 @@ public final class AssetHeaderState {
         activeFilter.isActive ? activeFilter.summary(for: activeTab) : "None"
     }
 
-    public var tabs: [TabItem] {
-        var items = [
-            TabItem(kind: .photo, label: tabLabel("Photos", kind: .photo, includeCounts: showsCounts)),
-            TabItem(kind: .text, label: tabLabel("Texts", kind: .text, includeCounts: showsCounts)),
-        ]
-        if list.state.offersFiles {
-            items.append(TabItem(kind: .file, label: tabLabel("Files", kind: .file, includeCounts: showsCounts)))
-        }
-        return items
+    public func tabs(at fit: BarFit) -> [TabItem] {
+        [(AssetKind.photo, "Photos"), (.text, "Texts"), (.file, "Files")].filter { $0.0 != .file || list.state.offersFiles }
+            .map { TabItem(kind: $0.0, label: tabLabel($0.1, kind: $0.0, includeCounts: fit.showsCounts)) }
     }
 
-    public var tabTitles: [String] { tabs.map(\.label) }
     public var chipTitles: [String] { chips.map { $0.label + "  ×" } }
 
     func tabLabel(_ name: String, kind: AssetKind, includeCounts: Bool) -> String {
@@ -338,168 +287,23 @@ public final class AssetHeaderState {
         }
     }
 
-    // MARK: - Responsive fit
+    // MARK: - For checks
 
-    public func recomputeFit() {
-        guard !list.isCompact, barWidth > 0 else {
-            if barFit != .full { barFit = .full }
-            return
+    /// The controls of the step on show, in a bar of this width.
+    public func controls(in width: CGFloat) -> [ControlDescriptor] {
+        let fit = shown.fit
+        func control(_ name: String, _ title: String, _ toolTip: String? = nil, key: String? = nil) -> ControlDescriptor {
+            let place = shown.places[key ?? name] ?? .zero
+            // No control is offered less than it needs, so one that is cut is beyond the edge.
+            return ControlDescriptor(name: name, title: title, toolTip: toolTip, frame: place, isCut: place.minX < -0.5 || place.maxX > width + 0.5)
         }
-        if hasLiveMeasurements {
-            // In a live window, start from `.full` so real measured SwiftUI widths (via `refineFitIfOverflowing`)
-            // decide whether any step-down is actually needed rather than relying on character-count guesses.
-            // SwiftUI measures anew only if a control gets another width. A narrower bar alone changes none, so what was measured of the same content decides at once: what
-            // does not fit at one step fits at none before it.
-            let next = content == measuredContent && overflows ? step(after: measuredFit) : .full
-            if barFit != next { barFit = next }
-            return
-        }
-        let next = Self.bestFit(
-            barWidth: barWidth,
-            offersFiles: list.state.offersFiles,
-            activeTab: activeTab,
-            photoLabels: (
-                tabLabel("Photos", kind: .photo, includeCounts: true),
-                tabLabel("Texts", kind: .text, includeCounts: true),
-                tabLabel("Files", kind: .file, includeCounts: true)
-            ),
-            chipLabels: chipTitles
-        )
-        if barFit != next { barFit = next }
-    }
-
-    /// Steps `barFit` down whenever SwiftUI's real measured leading + trailing widths exceed `barWidth`.
-    /// `fit`: the step they were measured at.
-    public func refineFitIfOverflowing(leadingWidth: CGFloat, trailingWidth: CGFloat, at fit: BarFit) {
-        hasLiveMeasurements = true
-        (measuredFit, measuredContent) = (fit, content)
-        geometry.leadingWidth = leadingWidth
-        geometry.trailingWidth = trailingWidth
-        guard !list.isCompact, overflows else { return }
-        let next = step(after: fit)
-        if next.rawValue > barFit.rawValue { barFit = next }
-    }
-    /// What the widths depend on, besides the step.
-    private var content: [String] {
-        [activeTab.rawValue, tabLabel("", kind: .photo, includeCounts: true), tabLabel("", kind: .text, includeCounts: true),
-         list.state.offersFiles ? tabLabel("", kind: .file, includeCounts: true) : "-"] + chipTitles
-    }
-    private var overflows: Bool {
-        guard barWidth > 0, geometry.leadingWidth > 0, geometry.trailingWidth > 0 else { return false }
-        let spacing: CGFloat = measuredFit.rawValue >= BarFit.withoutCounts.rawValue ? 4 : 8
-        return 2 * Self.inset(at: measuredFit) + geometry.leadingWidth + spacing + geometry.trailingWidth > barWidth + 0.5
-    }
-    /// The next step that gives a control another width: one that changes nothing is not measured, and the stepping would end there.
-    private func step(after fit: BarFit) -> BarFit {
-        let next = BarFit(rawValue: fit.rawValue + 1) ?? .tight
-        return next == .withoutChips && chips.isEmpty ? .withoutCounts : next
-    }
-
-    public static func bestFit(barWidth: CGFloat, offersFiles: Bool, activeTab: AssetKind,
-                               photoLabels: (String, String, String), chipLabels: [String]) -> BarFit {
-        for fit in BarFit.allCases {
-            if estimatedWidth(for: fit, offersFiles: offersFiles, activeTab: activeTab,
-                              photoLabels: photoLabels, chipLabels: chipLabels) <= barWidth {
-                return fit
-            }
-        }
-        return .tight
-    }
-
-    public static func estimatedWidth(for fit: BarFit, offersFiles: Bool, activeTab: AssetKind,
-                                      photoLabels: (String, String, String), chipLabels: [String]) -> CGFloat {
-        func past(_ step: BarFit) -> Bool { fit.rawValue >= step.rawValue }
-        let spacing: CGFloat = past(.withoutCounts) ? 4 : 8
-        let tabNames: [String] = past(.withoutCounts)
-            ? (offersFiles ? ["Photos", "Texts", "Files"] : ["Photos", "Texts"])
-            : (offersFiles ? [photoLabels.0, photoLabels.1, photoLabels.2] : [photoLabels.0, photoLabels.1])
-        let maxTabWidth = tabNames.map { CGFloat($0.count) * 7.0 + 20 }.max() ?? 56
-        let tabsWidth = maxTabWidth * CGFloat(tabNames.count) + 6
-        let searchWidth: CGFloat = past(.tight) ? tightSearchWidth : past(.smallSearch) ? smallSearchWidth : fullSearchWidth
-        let visibleChips = past(.withoutChips) ? [] : chipLabels
-        let chipsWidth: CGFloat = visibleChips.isEmpty ? 0
-            : visibleChips.reduce(CGFloat(0)) { $0 + CGFloat($1.count) * 6.8 + 18 } + CGFloat(max(0, visibleChips.count - 1)) * 4
-
-        var leadingParts = [tabsWidth, searchWidth]
-        if chipsWidth > 0 { leadingParts.append(chipsWidth) }
-        let leading = leadingParts.reduce(0, +) + CGFloat(leadingParts.count - 1) * spacing
-
-        var trailingParts: [CGFloat] = []
-        let titles = !past(.symbols)
-        trailingParts.append(titles ? 68 : 30) // Filter
-        if activeTab != .file { trailingParts.append(titles ? 74 : 38) } // View menu
-        if activeTab == .text { trailingParts.append(titles ? 88 : 30) } // New Text
-        trailingParts.append(titles ? 68 : 30) // Import…
-        let trailing = trailingParts.reduce(0, +) + CGFloat(trailingParts.count - 1) * spacing
-
-        return 2 * inset(at: fit) + leading + spacing + trailing
-    }
-
-    /// Control descriptors in bar coordinates (top-left origin), reporting honest `isCut` from real measured
-    /// widths vs. natural unconstrained widths and bar bounds.
-    public func controls() -> [ControlDescriptor] {
-        func cut(_ frame: CGRect, key: String) -> Bool {
-            guard frame.width > 0 else { return false }
-            if let ideal = geometry.idealWidths[key], ideal > 0, frame.width < ideal - 1 { return true }
-            if barWidth > 0 && (frame.minX < -0.5 || frame.maxX > barWidth + 0.5) { return true }
-            return false
-        }
-
-        var result: [ControlDescriptor] = []
-        let tabsTitle = tabTitles.joined(separator: " ")
-        result.append(ControlDescriptor(name: "Tabs", title: tabsTitle, toolTip: nil, frame: geometry.tabs, isCut: cut(geometry.tabs, key: "Tabs")))
-        result.append(ControlDescriptor(
-            name: "Search",
-            title: searchPlaceholder,
-            toolTip: "Search by title, file name, text, keywords or caption",
-            frame: geometry.search,
-            isCut: barWidth > 0 && geometry.search.width > 0 && (geometry.search.minX < -0.5 || geometry.search.maxX > barWidth + 0.5)
-        ))
-        result.append(ControlDescriptor(
-            name: "Filter",
-            title: showsTitles ? "Filter" : "",
-            toolTip: filterTooltip,
-            frame: geometry.filter,
-            isCut: cut(geometry.filter, key: "Filter")
-        ))
-        if showsViewMenu {
-            result.append(ControlDescriptor(
-                name: "View",
-                title: showsTitles ? "View" : "",
-                toolTip: "Sort, group, source indicators and capture times",
-                frame: geometry.view,
-                isCut: cut(geometry.view, key: "View")
-            ))
-        }
-        if showsNewText {
-            result.append(ControlDescriptor(
-                name: "New Text",
-                title: showsTitles ? "New Text" : "",
-                toolTip: "New Text",
-                frame: geometry.newText,
-                isCut: cut(geometry.newText, key: "New Text")
-            ))
-        }
-        result.append(ControlDescriptor(
-            name: "Import",
-            title: showsTitles ? "Import…" : "",
-            toolTip: "Import photos, Markdown texts and other files into this book",
-            frame: geometry.importButton,
-            isCut: cut(geometry.importButton, key: "Import")
-        ))
-        if showsChips {
-            for chip in chips {
-                let title = chip.label + "  ×"
-                let frame = geometry.chips[chip.id] ?? .zero
-                result.append(ControlDescriptor(
-                    name: "Chip",
-                    title: title,
-                    toolTip: chip.title,
-                    frame: frame,
-                    isCut: cut(frame, key: "Chip:" + chip.id)
-                ))
-            }
-        }
-        return result
+        func title(_ title: String) -> String { fit.showsTitles ? title : "" }
+        return [control("Tabs", tabs(at: fit).map(\.label).joined(separator: " ")),
+                control("Search", fit.searchPlaceholder, "Search by title, file name, text, keywords or caption"),
+                control("Filter", title("Filter"), filterTooltip)]
+            + (showsViewMenu ? [control("View", title("View"), "Sort, group, source indicators and capture times")] : [])
+            + (showsNewText ? [control("New Text", title("New Text"), "New Text")] : [])
+            + [control("Import", title("Import…"), "Import photos, Markdown texts and other files into this book")]
+            + (fit.showsChips ? chips.map { control("Chip", $0.label + "  ×", $0.title, key: "Chip:" + $0.id) } : [])
     }
 }

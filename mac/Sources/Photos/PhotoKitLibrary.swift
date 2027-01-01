@@ -132,27 +132,27 @@ final class PhotoKitLibrary: PhotosLibraryPort {
     func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
         guard canRead else { throw AppFailure.photosNoAccess }
         guard #available(macOS 15.2, iOS 18.2, *) else { return locals.map { _ in nil } }
-        return await Task.detached(priority: .userInitiated) {
+        return await offMain {
             let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
             return locals.map { local -> String? in
                 if case .success(let cloud)? = mappings[local] { return cloud.archivalString }
                 return nil
             }
-        }.value
+        }
     }
 
     /// This library's local identifier of each archival cloud identifier, or nil.
     func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
         guard canRead else { throw AppFailure.photosNoAccess }
         guard #available(macOS 15.2, iOS 18.2, *) else { return clouds.map { _ in nil } }
-        return await Task.detached(priority: .userInitiated) {
+        return await offMain {
             let identifiers = clouds.map { PHCloudIdentifier(archivalString: $0) }
             let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: identifiers.compactMap { $0 })
             return identifiers.map { identifier -> String? in
                 guard let identifier, case .success(let local)? = mappings[identifier] else { return nil }
                 return local
             }
-        }.value
+        }
     }
 
     // MARK: Facts
@@ -173,7 +173,7 @@ final class PhotoKitLibrary: PhotosLibraryPort {
     func facts(_ locals: [String]) async throws -> [PhotosFact?] {
         guard canRead else { throw AppFailure.photosNoAccess }
         if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { throw Self.failure(unavailable) }
-        return await Task.detached(priority: .userInitiated) { [offsets] in
+        return await offMain { [offsets] in
             let options = PHFetchOptions()
             options.includeHiddenAssets = true
             if options.responds(to: Selector(("setPrefetchAssetExtendedMetadata:"))) { options.setValue(true, forKey: "prefetchAssetExtendedMetadata") }
@@ -218,7 +218,7 @@ final class PhotoKitLibrary: PhotosLibraryPort {
             }
             offsets.read(unread)
             return rows
-        }.value
+        }
     }
 
     // MARK: Pictures

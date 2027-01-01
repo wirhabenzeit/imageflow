@@ -18,11 +18,7 @@ public final class EditBarView: NSView {
     /// How wide the bar may be.
     public var availableWidth: CGFloat {
         get { settings.availableWidth }
-        set {
-            guard settings.availableWidth != newValue else { return }
-            settings.availableWidth = newValue
-            settleLayout()
-        }
+        set { if settings.availableWidth != newValue { settings.availableWidth = newValue } }
     }
 
     private let host: NSHostingView<EditBarContentView>
@@ -58,9 +54,6 @@ public final class EditBarView: NSView {
             heightAnchor.constraint(equalToConstant: EditBarContentView.barHeight),
         ])
 
-        settings.onLayoutChange = { [weak self] in
-            self?.invalidateIntrinsicContentSize()
-        }
         settings.onCommand = { [weak self] command in
             self?.onAction?(command)
         }
@@ -83,16 +76,6 @@ public final class EditBarView: NSView {
 
     private func updateHidden() {
         isHidden = isEmpty || isAway
-        if !isHidden { settleLayout() } else { invalidateIntrinsicContentSize() }
-    }
-
-    private func settleLayout() {
-        for _ in 0...settings.inRowFields.count {
-            let before = settings.inRowFields.count
-            host.layoutSubtreeIfNeeded()
-            if settings.inRowFields.count == before { break }
-        }
-        invalidateIntrinsicContentSize()
     }
 
     /// Escape in one of the bar's own fields.

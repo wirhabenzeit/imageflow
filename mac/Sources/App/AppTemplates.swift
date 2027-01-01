@@ -27,7 +27,7 @@ final class AppTemplates {
     init(_ settings: URL, engine: any EditorEngine) {
         self.engine = engine
         trust = LibraryTrust(file: settings.appendingPathComponent("template-trust.json"))
-        let host = engine.makeHiddenPages(), isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
+        let host = engine.makeDeclarationPages(), origins = engine.origins, isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
         library = TemplateLibrary(root: settings.appendingPathComponent("Templates", isDirectory: true), builtIns: Self.builtIns(), caches: PreviewCache.folder("template-library", ofTests: "template-library"),
                                   version: Self.reader, sdk: .inApp(), trash: { folder in
             guard isCheck else { return try FileManager.default.trashItem(at: folder, resultingItemURL: nil) }
@@ -35,8 +35,7 @@ final class AppTemplates {
             try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: folder, to: trash.appendingPathComponent(folder.lastPathComponent + "-" + UUID().uuidString))
         }, probe: { template in
-            try await TemplatePages.probe(template, in: host, compiler: EsbuildTemplateCompiler.inApp(),
-                                          cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
+            try await TemplatePages.probe(template, in: host, origins: origins, compiler: EsbuildTemplateCompiler.inApp(), bundles: AppSync.compiledTemplates())
         })
         Task { [weak self, library] in await library.onChange { Task { @MainActor in self?.look() } } }
     }
@@ -107,30 +106,31 @@ final class AppTemplates {
         let place = folder.appendingPathComponent("Template.imageflow", isDirectory: true), locations = BookLocations(books: folder.appendingPathComponent("state", isDirectory: true))
         let start = try await library.book(from: template.id, hash: template.hash, title: template.label, withOpeningSpreads: true)
         try await NewBook(documents: start.documents, files: start.files).write(to: place, locations: locations)
-        let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(),
-                                                        cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
-        guard let drawn = await Task.detached(operation: { PageTemplate(file: compiled) }).value else { return nil }
+        let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(), bundles: AppSync.compiledTemplates())
+        guard let drawn = await offMain({ PageTemplate(file: compiled) }) else { return nil }
         let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, outsideChanges: .watched, access: .readOnly)
         let book = await session.current.snapshot
         struct Project: Decodable { struct Spread: Decodable { let id: String }; let spreads: [Spread] }
         let sheets = try JSONDecoder().decode(Project.self, from: book.project).spreads.map(\.id)
         guard let first = sheets.first else { return nil }
         let content = PageContent(book: book, pictures: [:], linked: [:], template: drawn, network: sites, sheets: sheets, number: 0)
-        let page = try await Task.detached { try PageBook(content, id: UUID().uuidString.lowercased(), scope: UUID().uuidString.lowercased(), files: OwnFiles()) }.value
-        let source = TemplatePictures(parts.pages, page), window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        // Where the previews of a book are drawn, whichever browser that is.
+        let origins = parts.origins, pages = parts.previews ?? parts.pages
+        let page = try await offMain { try PageBook(content, id: UUID().uuidString.lowercased(), scope: UUID().uuidString.lowercased(), files: OwnFiles(), origins: origins) }
+        let source = TemplatePictures(pages, page, origins), window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        let renderer = try await engine.makePreviewRenderer(window: window, source: source)
+        let renderer = engine.makePreviewRenderer(window: window, source: source)
         let result: Result<SheetPreview, Error>
-        do { result = .success(try await renderer.sheet(url: BookPageServer.origin + "/render/\(page.id)?view=sheet&spread=\(first)", pixelWidth: 1200, waitForPictures: true)) } catch { result = .failure(error) }
+        do { result = .success(try await renderer.sheet(url: origins.render + "/render/\(page.id)?view=sheet&spread=\(first)", pixelWidth: 1200, waitForPictures: true)) } catch { result = .failure(error) }
         await renderer.close()
-        parts.pages.closeAll()
+        pages.closeAll()
         await session.close(within: 1)
         let preview = try result.get()
         // It would lack what is still being drawn, and be kept.
         guard preview.pictures == .drawn else { return nil }
         let file = folder.appendingPathComponent("picture.png")
         try preview.png.write(to: file)
-        return await Task.detached { CoverPicture.jpeg(of: file, rightHalf: false) }.value
+        return await offMain { CoverPicture.jpeg(of: file, rightHalf: false) }
     }
 }
 
@@ -138,19 +138,18 @@ final class AppTemplates {
 @MainActor
 private final class TemplatePictures: PreviewSource {
     let pages: HiddenPageHost
-    private let book: PageBook, server = BookPageServer(app: SwiftPages.editor, files: nil, store: PageStore(limit: 64 << 20))
-    init(_ pages: HiddenPageHost, _ book: PageBook) {
+    private let book: PageBook, server: BookPageServer
+    init(_ pages: HiddenPageHost, _ book: PageBook, _ origins: PageOrigins) {
         (self.pages, self.book) = (pages, book)
+        server = BookPageServer(app: SwiftPages.editor, files: nil, store: PageStore(limit: 64 << 20), origins: origins)
         server.add(book)
     }
-    var session: (base: URL, cookieName: String, secret: String)? { nil }
     func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) { (url, book.network) }
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse {
         guard let response = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }) else { throw EditorError("The page has no such resource.") }
         return HiddenPageResponse(response)
     }
     var answer: HiddenPageAnswer? { nil }
-    func release(_ page: String) {}
 }
 
 /// What `TemplateSync` needs of it: the library, and the templates as they have been read.

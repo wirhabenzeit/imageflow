@@ -133,7 +133,7 @@ actor BookFileSources {
     /// The photos that are there, each with the digest of what is in its file. One that has changed since it was read is left out, until it has been read again.
     func digests() async -> [String: PicturesForSync.File] {
         let (originals, memory) = (originals, memory)
-        return await Self.offMain {
+        return await offMain {
             var found: [String: PicturesForSync.File] = [:]
             for (id, file) in originals {
                 guard let known = memory[id], known.path == file.path, FileStamp(file)?.text == known.stamp else { continue }
@@ -243,7 +243,7 @@ actor BookFileSources {
         // A book that is being moved: the session says where it is, or that it is gone.
         guard FileManager.default.fileExists(atPath: folder) else { return }
         let known = Set(all.filter { $0.kind == .photo && facts.fact($0.id) != nil }.map(\.id))
-        let seen = await Self.offMain {
+        let seen = await offMain {
             all.map { source -> Seen in
                 let found = source.find(in: folder, locations)
                 guard source.kind == .photo, !known.contains(source.id), case .success(let file) = found else { return Seen(source: source, found: found, head: nil) }
@@ -434,13 +434,13 @@ actor BookFileSources {
         guard last.map({ $0.until <= Date() }) ?? true else { return }
         let wait = last.map { min($0.wait * 2, pace.renameLongest) } ?? pace.rename
         renames[looked] = (Date() + wait, wait)
-        guard let path = await Self.offMain({ source.renamed(known.stamp, created: known.created) }), sources[source.key] == source else { return }
+        guard let path = await offMain({ source.renamed(known.stamp, created: known.created) }), sources[source.key] == source else { return }
         mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: locations.accept(source.key), from: source.path)]))
     }
 
     private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String, Int64)? {
         let (folder, locations) = (folder, locations)
-        return await Self.offMain {
+        return await offMain {
             var found = found
             for attempt in 0..<5 {
                 if attempt > 0 { usleep(useconds_t(40_000 * attempt)) }
@@ -450,10 +450,6 @@ actor BookFileSources {
             }
             return nil
         }
-    }
-
-    private static func offMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) } }
     }
 }
 

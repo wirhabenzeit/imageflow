@@ -181,18 +181,17 @@ public struct BookCheckPanelView: View {
     private static let pictureSize = CGSize(width: 40, height: 30)
 
     private func picture(_ item: BookCheckRow.Item) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 3).fill(.quaternary)
-            if let source = item.source, source.kind == "photo", let image = state.thumbnails[source.id] {
-                Image(decorative: image, scale: 1).resizable().scaledToFill()
-            } else {
-                Image(systemName: glyph(item)).foregroundStyle(.secondary)
+        ThumbnailReader(path: item.source.flatMap { $0.kind == "photo" ? state.thumbnailPath($0.id) : nil }, maxPixelSize: FileThumbnail.pixels) { image in
+            ZStack {
+                RoundedRectangle(cornerRadius: 3).fill(.quaternary)
+                if let image {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                } else {
+                    Image(systemName: glyph(item)).foregroundStyle(.secondary)
+                }
             }
-        }
-        .frame(width: Self.pictureSize.width, height: Self.pictureSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
-        .task(id: item.source?.id) {
-            if let source = item.source, source.kind == "photo" { state.onNeedsThumbnail(source.id) }
+            .frame(width: Self.pictureSize.width, height: Self.pictureSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
         }
     }
 

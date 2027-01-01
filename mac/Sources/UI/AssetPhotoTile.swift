@@ -161,7 +161,7 @@ public struct AssetPhotoTile: View {
         let badges = model.badges
         AssetTilePicture(image: model.image, hasFailed: model.loadState == .failed)
             .opacity(badges.isDimmed ? 0.45 : 1)
-            .background(AssetTileColor.control)
+            .background(Color.controlGround)
             .clipShape(AssetTileRing.shape)
             .overlay { AssetTileRing(isSelected: model.isSelected) }
             .overlay(alignment: .topLeading) {
@@ -219,7 +219,7 @@ struct AssetTileRing: View {
     var body: some View {
         if isSelected {
             ZStack {
-                Self.shape.inset(by: Self.width).strokeBorder(AssetTileColor.window, lineWidth: Self.gap)
+                Self.shape.inset(by: Self.width).strokeBorder(Color.windowGround, lineWidth: Self.gap)
                 Self.shape.strokeBorder(isInUse ? Color.accentColor : .gray, lineWidth: Self.width)
             }
         } else {
@@ -283,7 +283,7 @@ private struct AssetCountMark: View {
     var body: some View {
         Text(text).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(Color.accentColor)
             .padding(.horizontal, 4).frame(minWidth: side).frame(height: side)
-            .background(AssetTileColor.control, in: .rect(cornerRadius: 3))
+            .background(Color.controlGround, in: .rect(cornerRadius: 3))
     }
 }
 
@@ -331,9 +331,9 @@ private struct AssetSourceFace: View {
                 Text(verbatim: "Lr").font(.system(size: letters, weight: .bold)).foregroundStyle(Color(red: 0.19, green: 0.66, blue: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(red: 0, green: 0.12, blue: 0.21), in: .rect(cornerRadius: 3))
             case .photos: symbol("camera.macro", .white, on: Color(white: 0.23))
-            case .package: symbol("book.fill", .secondary, on: AssetTileColor.control)
-            case .linked: symbol("link", Color.accentColor, on: AssetTileColor.control)
-            case .other: symbol("externaldrive", .secondary, on: AssetTileColor.control)
+            case .package: symbol("book.fill", .secondary, on: Color.controlGround)
+            case .linked: symbol("link", Color.accentColor, on: Color.controlGround)
+            case .other: symbol("externaldrive", .secondary, on: Color.controlGround)
             }
         }
     }
@@ -343,23 +343,3 @@ private struct AssetSourceFace: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(ground, in: .rect(cornerRadius: 3))
     }
 }
-
-enum AssetTileColor {
-    /// The ground of the panel.
-    static var window: Color {
-        #if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-        #else
-        Color(uiColor: .systemGroupedBackground)
-        #endif
-    }
-    /// The ground of controls.
-    static var control: Color {
-        #if os(macOS)
-        Color(nsColor: .controlBackgroundColor)
-        #else
-        Color(uiColor: .systemBackground)
-        #endif
-    }
-}
-

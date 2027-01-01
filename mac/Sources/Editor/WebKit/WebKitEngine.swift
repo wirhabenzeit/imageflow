@@ -5,8 +5,11 @@ import ImageFlowPageChannel
 import ImageFlowWebPages
 import WebKit
 
-/// Shows books with the WebKit of macOS, as an iPad has to: the live sheet, the presentation and the previews. What decides about a book or leaves the app stays with the embedded
-/// Chromium: what a template declares, the Book check, PDFs, and the drawings for agents. The user turns it on in Settings (`NativeSettings.showsBooksWithWebKit`).
+/// Shows books with the WebKit of macOS, as an iPad has to: the live sheet, the presentation and the previews, also those of the library's templates, and it asks templates there what they
+/// declare. The user turns it on in Settings (`NativeSettings.showsBooksWithWebKit`).
+///
+/// What decides about a book or leaves the app stays with the embedded Chromium: PDFs, which WebKit lays out in its own way (`WebHiddenPages.print`), and with them the Book check and the drawings for
+/// agents, which have to say what a PDF will show: text breaks at other words in WebKit. So Chromium starts with the first of these (`CEFHiddenPages`) and not with the app.
 ///
 /// The two reach the app at addresses of their own (`PageOrigins`), as WebKit lets no app answer `https`: a book that is shown is at one, a copy that is checked or printed at the other.
 @MainActor
@@ -16,12 +19,12 @@ final class WebKitEngine: EditorEngine {
     let origins = PageOrigins.app
     private let chromium = CEFEngine()
 
-    func start() throws { try chromium.start() }
+    /// What Chromium needs of `NSApplication` has to be there before that is first used. The rest starts when it is needed.
+    func start() throws { chromium.prepare() }
     func stop() { chromium.stop() }
     func makeHiddenPages() -> HiddenPageHost { chromium.makeHiddenPages() }
+    func makeDeclarationPages() -> HiddenPageHost { WebHiddenPages(on: WebStage()) }
     func makePreviewPages() -> HiddenPageHost? { WebHiddenPages(on: WebStage()) }
-    /// Over whichever pages the source has: those of the library's templates are Chromium's.
-    func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer { try await chromium.makePreviewRenderer(window: window, source: source) }
 
     func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView? {
         WebSheetView(frame: frame, url: url, frames: renderURL, sites: sites, channel: channel, answer: server ?? { _, _ in nil })

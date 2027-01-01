@@ -3,6 +3,7 @@
 #   bundle.sh sdk                      what the program is compiled with: CEF and Sparkle, downloaded and verified into .build/cef and .build/sparkle on first use
 #   bundle.sh bundle CONTENTS SCRATCH HELPER
 #                                      everything else, into the Contents folder of an app; HELPER is the program of the target ImageFlowCEFHelper
+#   bundle.sh strip CONTENTS           takes the debug information out of the programs of a release, which mac/build.sh asks for
 # IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -127,50 +128,48 @@ agent_helper() {
   # Built into Yams, which does not have its licence.
   cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
 }
-# Chromium runs its processes in five apps of its own, all with one program, which the project builds (the target ImageFlowCEFHelper).
+# Chromium runs its processes in five apps of its own, all with one program, which the project builds (the target ImageFlowCEFHelper). mac/identity.mjs writes their property lists.
 helpers() {
   # $1 Contents folder, $2 scratch folder, $3 the program as Xcode built it, which stays as it is for the next build
-  local frameworks="$1/Frameworks" suffix helper sub minimum
-  # That of the app, which Xcode wrote from MACOSX_DEPLOYMENT_TARGET.
-  minimum="$(plutil -extract LSMinimumSystemVersion raw "$1/Info.plist")"
+  local suffix programs
   cp -f "$3" "$2/helper"
-  # As mac/build.sh does with the app's program: its dSYM has what points at the files of this build. Debug has no dSYM, and a debugger needs it there.
-  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then strip -S "$2/helper"; fi
   # CEF's name for its library is as seen from the app's program; a helper is three folders deeper.
   install_name_tool -change "@executable_path/../Frameworks/$cef_name.framework/$cef_name" "@executable_path/../../../$cef_name.framework/$cef_name" "$2/helper"
   for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
-    helper="ImageFlow Helper$suffix"
-    sub="$frameworks/$helper.app/Contents"
-    mkdir -p "$sub/MacOS"
+    programs="$1/Frameworks/ImageFlow Helper$suffix.app/Contents/MacOS"
+    mkdir -p "$programs"
     # A new file, as for esbuild.
-    rm -f "$sub/MacOS/$helper"
-    cp "$2/helper" "$sub/MacOS/$helper"
-    cat > "$sub/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>$helper</string>
-<key>CFBundleName</key><string>$helper</string>
-<key>LSMinimumSystemVersion</key><string>$minimum</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>NSHighResolutionCapable</key><true/>
-<key>LSUIElement</key><true/>
-</dict></plist>
-PLIST
+    rm -f "$programs/ImageFlow Helper$suffix"
+    cp "$2/helper" "$programs/ImageFlow Helper$suffix"
   done
 }
-# The extension that draws the covers of books for the Finder, which Xcode has put into the app (the target ImageFlowThumbnail).
-thumbnail_extension() {
+# The helpers and the extension that draws the covers of books for the Finder, signed ad hoc as what they say to be.
+sign_parts() {
   # $1 Contents folder
-  # As the helpers' program. Debug keeps what a debugger needs.
-  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then strip -S "$1/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail"; fi
+  local helper
+  for helper in "$1/Frameworks/ImageFlow Helper"*.app; do codesign -fs - "$helper/Contents/MacOS/$(basename "$helper" .app)"; done
+  # With its sandbox, without which macOS does not start it: a development build is not signed again (mac/sign.mjs).
+  codesign -fs - --entitlements mac/entitlements/thumbnail-extension.plist "$1/PlugIns/ImageFlowThumbnail.appex"
 }
 # Which app this is, in the property lists of the app, its helpers and its extension.
 identity() {
   # $1 Contents folder
   node mac/identity.mjs "$1" "${IMAGEFLOW_CONFIGURATION:-development}"
-  for helper in "$1/Frameworks/ImageFlow Helper"*.app; do codesign -fs - "$helper/Contents/MacOS/$(basename "$helper" .app)"; done
-  # With its sandbox, without which macOS does not start it: a development build is not signed again (mac/sign.mjs).
-  codesign -fs - --entitlements mac/entitlements/thumbnail-extension.plist "$1/PlugIns/ImageFlowThumbnail.appex"
+  sign_parts "$1"
+}
+# For a release: takes what points at the files of the build out of every program that the project builds. Their dSYMs have it. The names of the functions stay (mac/checks/release.mjs).
+# Of a copy, which mac/build.sh makes: Xcode's own programs stay whole, or its next build would make empty dSYMs of them.
+strip_programs() {
+  # $1 Contents folder
+  local program
+  for program in "$1/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail" "$1/Frameworks/ImageFlow Helper"*.app/Contents/MacOS/*; do
+    # Else strip warns that it makes the signature invalid.
+    codesign --remove-signature "$program"
+    strip -S "$program"
+  done
+  # The linker signed this one, and strip does that again.
+  strip -S "$1/MacOS/ImageFlow"
+  sign_parts "$1"
 }
 # The browser's framework, copied when it is another one than before.
 framework() {
@@ -279,7 +278,6 @@ bundle() {
   sparkle_framework "$1" "$2"
   acknowledgements "$1"
   helpers "$1" "$2" "$3"
-  thumbnail_extension "$1"
   identity "$1"
   # SwiftPM's checkouts are read-only, and so were the licences copied from them. Squirrel in the Electron app, which installs this app in its place, gives up on a file
   # that it cannot write: it takes the quarantine off every file (mac/checks/handover.mjs, mac/checks/release.mjs).
@@ -295,6 +293,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     # For this script alone, which holds the lock.
     fetch-sdks) cef_sdk; sparkle_sdk ;;
     agent-helper) agent_helper "$2" ;;
-    *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH HELPER" >&2; exit 2 ;;
+    strip) strip_programs "$2" ;;
+    *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH HELPER | strip CONTENTS" >&2; exit 2 ;;
   esac
 fi
