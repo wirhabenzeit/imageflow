@@ -154,7 +154,7 @@ export function packageBook(compiled: CompiledBook, network: string[] = []) {
   ];
 
   const summary: ProjectSummary = {
-    id, folder: compiled.project.title, project: compiled.project, photoIndex: compiled.photoIndex, texts: compiled.texts,
+    id, viewKey: id, project: compiled.project, photoIndex: compiled.photoIndex, texts: compiled.texts,
     photos: Object.fromEntries(Object.keys(photos).map((photoId) => [photoId, base + '/thumb/' + photoId])),
     photoSizes: Object.fromEntries(Object.entries(photos).map(([photoId, { width, height }]) => [photoId, { width, height }])),
   };

@@ -2,21 +2,17 @@
 // photo or its text. The app draws the bar of any but a photo box's (editBar.ts).
 import { EditPopover } from '../../../src/EditPopover';
 import { PhotoContent, textSource } from '../../../src/BoxContent';
-import type { SourceUsage } from '../../../src/editing';
-import { printedCaption } from '../../../src/inline-caption';
-import type { EditQueue } from './edits';
-import { captionPrinted } from './CropLayer';
 import type { SheetHost } from './host';
 import { elementEditorOf, ownerDeclaration } from './owner';
 import { cropBlocked } from './useCrop';
 import type { Popover, ShownPopover } from './usePopover';
 import type { BoxAt, SheetView } from './view';
 
-export function PopoverLayer({ host, view, popover, shown, queue, usage, bars, step, openPhoto, openElement }: {
-  host: SheetHost; view: SheetView; popover: Popover; shown: ShownPopover; queue: EditQueue; usage: SourceUsage; bars: HTMLElement | null;
+export function PopoverLayer({ host, view, popover, shown, bars, step, openPhoto, openElement }: {
+  host: SheetHost; view: SheetView; popover: Popover; shown: ShownPopover; bars: HTMLElement | null;
   step: (direction: 1 | -1) => void; openPhoto: (at: BoxAt) => void; openElement: (element: string) => void;
 }) {
-  const { open: { spread, owner, caption }, target, summary, sheet, template, state } = shown, { page } = target;
+  const { open: { spread, owner }, target, summary, sheet, template, state } = shown, { page } = target;
   const { hostWindow } = host;
   const label = owner && (ownerDeclaration(view, spread, owner)?.label ?? owner.id);
   const boxOf = (box: string): BoxAt => ({ spread, ...(page ? { page } : {}), box });
@@ -37,8 +33,6 @@ export function PopoverLayer({ host, view, popover, shown, queue, usage, bars, s
     {owner?.type === 'photo' && at && <PhotoContent summary={summary} spread={state} box={owner.id} label={label!} change={change} setCrop={popover.setCrop}
       inspect={({ kind, id }) => hostWindow.show({ kind: kind === 'photo' ? 'photo' : 'text', id }, 'show-assets')} values={!!state.boxes[owner.id]?.photo}
       adjustCrop={cropBlocked(view, at) ? undefined : () => openPhoto(at)}
-      caption={{ usage, done: popover.close, autoFocus: !!caption, printed: captionPrinted(view, at),
-        save: (photo, text) => void queue.run({ label: 'Caption updated', caption: { photo, caption: text,
-          before: queue.captionUnderWay(photo) ?? printedCaption(summary, photo), ...at, layout: state.definition, ofPhoto: true } }) }} />}
+      caption={() => { popover.close(); hostWindow.editCaption(at); }} />}
   </EditPopover>;
 }

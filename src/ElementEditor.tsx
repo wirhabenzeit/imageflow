@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import type { ImportMode } from './source-locations';
 import type { BookGeometry, Rect } from './book-geometry';
 import type { EditOperation } from './edit-operations';
-import { renderOrigin, renderTarget } from './origins';
+import { editorFrameSandbox, renderOrigin, renderTarget } from './origins';
 import type { TemplateInfo } from './template-info';
 import { isParameterValue, resolveParams } from './parameters';
 import type { ParameterValue } from './parameters';
@@ -20,7 +20,7 @@ import { usePanelModel } from './panel-model';
 import { CloseButton } from './EditingBar';
 import { elementBar, resolveEditBarAction } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
-import { EditBar, useBarRevision, useNativeBar } from './EditBar';
+import { useBarRevision, useDescribedBar } from './edit-bar-host';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, editorOperations, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -35,21 +35,21 @@ import type { Edit } from './editing';
 // Inline (`presentation: 'inline'`), the same frame sits on the page instead, in the rectangle of the element or
 // marked node it edits (`placement`, in the stage's coordinates), at its printed size scaled like the page, and the
 // app hides that occurrence's artwork once the editor is ready (`shown`). The frame stays mounted while the book
-// redraws, scrolls or zooms around it; only its position and scale follow. The element's other parameters, and
-// moving the editor to the panel, sit in a toolbar under the canvas, so no panel covers the artwork.
+// redraws, scrolls or zooms around it; only its position and scale follow. The element's other parameters are in the
+// app's bar under the canvas, so no panel covers the artwork.
 export type InlinePlacement = Rect & { zoom: number };
-export function ElementEditorDialog({ project, book, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
+export function ElementEditorDialog({ project, book, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, geometry,
   presentation = 'dialog', without = [], placement, stage, shown, click, finishRef }: {
   // `project` is the render session the frame reads; `book` the saved book, which the generated controls are described from.
   project: string; book: Project; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
-  blocked?: string; canvasReady: boolean; host?: HTMLElement | null; inspectorHost?: HTMLElement | null;
+  blocked?: string; canvasReady: boolean; host?: HTMLElement | null;
   geometry?: BookGeometry;
   presentation?: 'dialog' | 'inline';
   // The panel surfaces the host lacks (`hostSurfaces`): without `panel-editors` a dialog has no frame and draws the editor's
   // generated controls instead (ADR 0016). An inline editor stays on the page either way.
   without?: readonly HostSurface[];
-  // Inline only: where the frame goes (undefined while the node is not on the page), the stage it is drawn in, whether
-  // the frame is showing in place of the artwork, and moving this editor to the panel.
+  // Inline only: where the frame goes (undefined while the node is not on the page), the stage it is drawn in, and whether
+  // the frame is showing in place of the artwork.
   placement?: InlinePlacement; stage?: HTMLElement | null; shown?: (showing: boolean) => void;
   click?: { x: number; y: number; alt: boolean };
   edit: (change: Edit, notice?: string, operations?: EditOperation[]) => Promise<boolean>; close: () => void;
@@ -75,7 +75,6 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   // The layout the editor was opened for: the generated controls write nothing once the sheet has another.
   const openedLayout = useRef(spread.definition);
   const panel = useRef<HTMLDivElement>(null);
-  const inspector = useRef<HTMLElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
   const loadingBox = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -176,7 +175,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   latestClose.current = requestClose;
   useEffect(() => {
     const outside = (event: MouseEvent) => {
-      if (replaying.current || inspector.current?.contains(event.target as Node) || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
+      if (replaying.current || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
       // A click on the element while its inline editor is still loading belongs to that editor: it must neither close
       // it nor, through the page, open it again from the start.
       if (loadingBox.current?.contains(event.target as Node)) {
@@ -430,12 +429,6 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     {ownedSection && <ModelFields nodes={ownedSection.nodes} values={ownedSection.values} update={writeFallback} />}
     {elementSection && <ModelFields nodes={elementSection.nodes} values={elementSection.values} update={writeFallback} />}
   </ProjectFilesContext.Provider>;
-  // Keep list flyouts beside the artwork. Move the remaining controls as whole groups so
-  // conditional fields and the template's ordering stay together, with one draft per field.
-  const hasList = (node: typeof generated[number]): boolean =>
-    node.kind === 'field' ? node.param.type === 'list' : node.kind === 'group' && node.children.some(hasList);
-  const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !hasList(node);
-  const side = generated.filter(inInspector);
   const change = (key: string, value: Values[string]) => {
     const updated = { ...local, [key]: value };
     setLocal(updated);
@@ -444,7 +437,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const fieldsFor = (nodes: typeof generated) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ModelList nodes={nodes} field={(node, param) => <Field key={node.target.key} param={param} value={current[node.target.key]}
     description={node.description} change={(next) => change(node.target.key, next)} />} /></ProjectFilesContext.Provider>;
 
-  // On the page: one line at most, above the toolbar, so a problem never moves the toolbar or the page.
+  // On the page: one line at most, above the bar, so a problem never moves the bar or the page.
   const problem = saveRejected ? 'The last change could not be saved. Reopen the editor to retry.'
     : stale ? subject + ' changed. Reopen the editor to continue.'
       : error || (blocked ?? '') || (warnings.length ? warnings.length + ' editor warnings: ' + warnings.join(' ') : '');
@@ -453,7 +446,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     ? { ...node, value: current[node.target.key] as ParameterValue } : { ...node, children: drafted(node.children) });
   const described = (off: boolean) => elementBar({
     element: target.kind === 'element' ? element : target.editor, subject, revision: 0, title: editor?.label, nodes: drafted(generated),
-    inspectorHosted: !!inspectorHost, disabled: off, flushing: flushing !== undefined,
+    disabled: off, flushing: flushing !== undefined,
     status: problem ? { message: problem, error: !!(error || stale || saveRejected) } : undefined,
   });
   const bar = useBarRevision(described(disabled));
@@ -465,19 +458,13 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     if ('target' in result) change(result.target.key, result.value);
     else if (result.itemId === 'done') requestClose();
   }
-  useNativeBar(inline && host ? bar : undefined, act, close);
+  useDescribedBar(inline && host ? bar : undefined, act, close);
   if (inline) {
     return <>
-      {inspectorHost && side.length > 0 && createPortal(<section ref={inspector} className="inspector selection-editor" aria-label={title} {...contain}>
-        <div className="ep-head"><span>{subject}</span>
-          <button type="button" className="primary" disabled={flushing !== undefined} onClick={() => requestClose()}>Done</button>
-        </div>
-        <fieldset disabled={disabled}>{fieldsFor(side)}</fieldset>
-      </section>, inspectorHost)}
       {stage && at && createPortal(<div ref={inlineBox} className={'inline-editor' + (showing ? ' showing' : '')} aria-hidden={!showing || undefined} {...contain}
         style={{ left: at.x, top: at.y, width: at.width / at.zoom, height: at.height / at.zoom, transform: 'scale(' + at.zoom + ')',
           '--inline-zoom': at.zoom } as React.CSSProperties}>
-        {prepared && <iframe ref={frame} className="element-editor-frame inline-editor-frame" inert={!!blocked || saveRejected || !showing} title={title} src={source} />}
+        {prepared && <iframe ref={frame} sandbox={editorFrameSandbox} className="element-editor-frame inline-editor-frame" inert={!!blocked || saveRejected || !showing} title={title} src={source} />}
       </div>, stage)}
       {/* Until the editor shows, the element says it is loading and keeps the pointer: pressing or dragging on it
           meanwhile does nothing rather than reaching the page underneath. */}
@@ -485,9 +472,6 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
         style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
         <span className="inline-editor-loading-label" role="status"><span className="status-spinner" aria-hidden="true" />Loading {subject}…</span>
       </div>, stage)}
-      {host && createPortal(<ProjectFilesContext.Provider value={filesForFields}>
-        <EditBar ref={panel} className="item-controls editing-bar inline-editor-bar" bar={bar} onAction={act} {...contain} />
-      </ProjectFilesContext.Provider>, host)}
     </>;
   }
 
@@ -507,7 +491,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     </div>
     <div className="ee-body">
     {/* A failed frame keeps its error line above; its controls are the generated ones, not an empty frame. */}
-    {prepared && !noFrame && <iframe ref={frame} className="element-editor-frame" inert={!!blocked || saveRejected} title={title} src={source}
+    {prepared && !noFrame && <iframe ref={frame} sandbox={editorFrameSandbox} className="element-editor-frame" inert={!!blocked || saveRejected} title={title} src={source}
       style={failed && ownedSection ? { display: 'none' } : { height }} />}
     {fallback ? (ownedSection || elementSection) && <fieldset className="ee-fields" disabled={!!blocked}>{fallbackFields}</fieldset>
       : generated.length > 0 && <fieldset className="ee-fields" disabled={disabled}>{fieldsFor(generated)}</fieldset>}

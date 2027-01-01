@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { visibleControls } from '../src/controls';
 import { declarationWarnings as check } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
-import { cropBar, editBarSchema, elementBar, popoverBar, resolveEditBarAction, settingsRow } from '../src/edit-bar';
+import { editBarSchema, elementBar, popoverBar, resolveEditBarAction } from '../src/edit-bar';
 import type { EditBar, EditBarItem } from '../src/edit-bar';
 import { mm, printFormat } from '../src/format';
 import { fieldsOf, inspectorModel } from '../src/inspector-model';
@@ -60,12 +60,14 @@ const shown = (declared: unknown, type: 'box' | 'element', id: string, project =
 
 const keys = (items: readonly EditBarItem[]): unknown[] => items.map((item) => item.kind === 'parameter' ? item.field.target.key
   : item.kind === 'group' ? [item.label, keys(item.items)] : item.kind === 'flyout' ? { more: keys(item.items) } : item.id);
-const row = (declared: unknown, project = book()) => keys(settingsRow('row', shown(declared, 'box', 'hero', project)));
+/** A row of settings, as the popover's bar has it. */
+const settingsRow = (nodes: readonly InspectorNode[]): EditBarItem[] => popoverBar({ id: 'x', revision: 0, nodes }).groups.find(({ id }) => id === 'settings')?.items ?? [];
+const row = (declared: unknown, project = book()) => keys(settingsRow(shown(declared, 'box', 'hero', project)));
 
 test('without bar, the row is the first four that fit, and the model says nothing of a bar', () => {
   const nodes = shown(declare({ hero: photo(undefined) }), 'box', 'hero');
   assert.ok(fieldsOf(nodes).every((field) => !('bar' in field)));
-  assert.deepEqual(keys(settingsRow('row', nodes)), ['a', 'b', 'c', 'd', { more: ['e', 'size', 'note', 'tracks'] }]);
+  assert.deepEqual(keys(settingsRow(nodes)), ['a', 'b', 'c', 'd', { more: ['e', 'size', 'note', 'tracks'] }]);
 });
 
 test('bar chooses and orders the row, and the rest wait under More settings in their usual order', () => {
@@ -89,14 +91,8 @@ test('a named parameter a row cannot draw stays under More settings, and no more
   assert.deepEqual(row(declare({ hero: photo(['e', 'd', 'c', 'b', 'a']) })), ['e', 'd', 'c', 'b', { more: ['a', 'size', 'note', 'tracks'] }]);
 });
 
-test('crop and popover bars take the box\'s bar; parameters marked besides it keep their own rule', () => {
+test('a popover\'s bar takes the box\'s bar; parameters marked besides it keep their own rule', () => {
   const declared = { ...declare({ hero: photo(['size', 'a']), body: { type: 'markdown', label: 'Story', parameters, bar: ['size'] } }), parameters: { ink: flag('Ink') } };
-  const nodes = shown(declared, 'box', 'hero');
-  const cropped = cropBar({ box: 'hero', label: 'Photo', revision: 0, zoom: 1, maxZoom: 4, photoActions: true, assigned: true, cropValues: true, canTurn: true,
-    settings: [{ id: 'box', nodes }] });
-  const settings = cropped.groups.find(({ id }) => id === 'settings:box')!.items;
-  assert.deepEqual(keys(settings), ['size', 'a', { more: ['b', 'c', 'd', 'e', 'note', 'tracks'] }]);
-
   // A popover holds the box's block and the marked parameters in one row: they fill what the box's bar leaves.
   const model = inspectorModel(info(declared), book(), { sheet: 's1', owner: { type: 'box', id: 'body' }, edits: ['boxes.body.size', 'boxes.body.a', 'document.ink'] });
   const blocks = model.sections.filter(({ id }) => id === 'box:body' || id === 'marked').flatMap(({ nodes: held }) => held);
@@ -107,14 +103,14 @@ test('crop and popover bars take the box\'s bar; parameters marked besides it ke
 test('a photo set\'s item carries the set\'s bar, and an element its own', () => {
   const declared = declare({ phones: { type: 'photoSet', label: 'Phones', parameters, bar: ['c'] } }, {}, { map: { label: 'Map', parameters, bar: ['note'] } });
   const item = shown(declared, 'box', 'k1', book({ k1: { params: {}, photo: 'one' } }, { phones: ['k1'] }));
-  assert.deepEqual(keys(settingsRow('row', item))[0], 'c');
+  assert.deepEqual(keys(settingsRow(item))[0], 'c');
   const element = shown(declared, 'element', 'map');
   assert.deepEqual(fieldsOf(element).filter(({ bar }) => bar === 0).map(({ target }) => target.key), ['note']);
 });
 
 const elementOf = (more: Record<string, unknown>) => declare({}, {}, { map: { label: 'Map', parameters: { ...parameters, owned: flag('Owned') }, editor, ...more } });
-const element = (nodes: readonly InspectorNode[], inspectorHosted = false, disabled = false) =>
-  elementBar({ element: 'map', subject: 'Map', revision: 0, nodes, inspectorHosted, disabled, flushing: false });
+const element = (nodes: readonly InspectorNode[], disabled = false) =>
+  elementBar({ element: 'map', subject: 'Map', revision: 0, nodes, disabled, flushing: false });
 const group = (bar: EditBar, id: string) => bar.groups.find((held) => held.id === id)?.items;
 
 test('the element bar shows every field without bar, and with it the named ones, the rest under More settings', () => {
@@ -132,17 +128,12 @@ test('the element bar shows every field without bar, and with it the named ones,
   assert.deepEqual(keys(group(element(controlled({ bar: [] })), 'more')!), [{ more: ['a', 'b', 'c', 'd', 'e', 'size', 'note', 'tracks'] }]);
   assert.equal(group(element(controlled({ bar: [] })), 'fields'), undefined);
 
-  // With the Inspector docked, the bar holds only what it held before: the lists.
-  const docked = element(controlled({ bar: ['note'] }), true);
-  assert.equal(group(docked, 'fields'), undefined);
-  assert.deepEqual(keys(group(docked, 'more')!), [{ more: ['tracks'] }]);
-
   // What is under More settings takes actions, and goes off with the bar.
   const copy = editBarSchema.parse(JSON.parse(JSON.stringify(bar)));
   assert.deepEqual(copy, bar);
   const a = 'param:elements.map.a';
   assert.equal(resolveEditBarAction(copy, { owner: copy.owner, revision: 0, itemId: a, value: true }).ok, true);
-  const off = element(controlled({ bar: ['note'] }), false, true);
+  const off = element(controlled({ bar: ['note'] }), true);
   assert.deepEqual(resolveEditBarAction(off, { owner: off.owner, revision: 0, itemId: a, value: true }), { ok: false, reason: 'disabled' });
 });
 

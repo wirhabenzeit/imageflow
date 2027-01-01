@@ -46,23 +46,9 @@ export function connectPage(): PageChannel {
   document.addEventListener('focusin', lookForTyping);
   // The next element has the focus only after this event; an element that is taken out sends none.
   document.addEventListener('focusout', () => setTimeout(lookForTyping));
+  // A frame that gets the focus while the page has no keyboard causes neither event here. It is there by the time it says something, as what is typed in it.
+  window.addEventListener('message', () => setTimeout(lookForTyping));
   new MutationObserver(() => { if (typing) lookForTyping(); }).observe(document, { childList: true, subtree: true });
 
-  // The key of src/inline-draft.ts, which keeps its backups of typed text there.
-  const draftKey = 'imageflow.inline-text-drafts';
-  type Draft = { session: string; at: number };
-  channel.answer('readDrafts', () => ({ json: localStorage.getItem(draftKey) }));
-  // The app's copies join the page's: a session the page has is the page's own, and a field keeps its newest three.
-  channel.answer('addDrafts', ({ json }) => {
-    const incoming = JSON.parse(json) as Record<string, Draft[]>;
-    const current = JSON.parse(localStorage.getItem(draftKey) || '{}') as Record<string, Draft[]>;
-    for (const [field, list] of Object.entries(incoming)) {
-      const have = Array.isArray(current[field]) ? current[field] : [];
-      const sessions = new Set(have.map((draft) => draft.session));
-      current[field] = [...have, ...list.filter((draft) => !sessions.has(draft.session))].sort((a, b) => b.at - a.at).slice(0, 3);
-    }
-    localStorage.setItem(draftKey, JSON.stringify(current));
-    return { ok: true };
-  });
   return channel;
 }

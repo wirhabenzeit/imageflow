@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canSwapPages, editableSpread } from '../src/page-editor';
+import { editableSpread } from '../src/page-editor';
 import type { Layouts } from '../src/layouts';
 import { spreadSchema } from '../src/project';
 
@@ -17,19 +17,6 @@ const sheet = () => spreadSchema.parse({ id: 'pair', definition: 'full', split: 
     { from: 'left', box: 'hero', state: { photo: 'replaced-1' } },
     { from: 'left', box: 'hero', state: { photo: 'replaced-2' } },
   ] });
-
-test('page swap eligibility includes restrictions, missing layouts, and blank sides', () => {
-  const input = sheet();
-  assert.equal(canSwapPages(input, layouts), true);
-  input.pages!.left!.definition = 'restricted';
-  assert.equal(canSwapPages(input, layouts), false);
-  input.pages!.left!.definition = 'missing';
-  assert.equal(canSwapPages(input, layouts), false);
-  delete input.pages!.left;
-  assert.equal(canSwapPages(input, layouts), true);
-  delete input.split;
-  assert.equal(canSwapPages(input, layouts), false);
-});
 
 test('queued canvas edits cannot write a page or spread that became hidden', () => {
   const input = sheet();

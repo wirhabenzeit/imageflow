@@ -9,9 +9,27 @@ export type FrameMessage =
   | { type: 'editor-commit'; values: unknown; spread?: unknown } | { type: 'editor-flushed'; request: number; values: unknown; spread?: unknown }
   | { type: 'editor-cancel' }
   | { type: 'editor-step'; direction: 1 | -1; values: unknown }
-  | { type: 'text-size'; height: number }
+  | { type: 'text-size'; height: number } | { type: 'text-marks'; marks: unknown }
   | { type: 'editor-import'; request: number; accept: unknown; mode?: unknown } | { type: 'editor-notice'; message: unknown }
   | { type: 'editor-warning'; message: unknown } | { state: 'error'; message: string };
+
+/**
+ * Done's round trips, by number. The number is noted before the request is posted, and not in React's state, which may not have it yet when the answer comes (#592): each request has
+ * one answer, and one that comes again, or after the request was given up or followed by another, is none.
+ */
+export function flushRequests() {
+  let last = 0, pending: number | undefined;
+  return {
+    begin: () => pending = ++last,
+    /** Whether this is the answer that is waited for. */
+    take(request: number) {
+      if (pending === undefined || request !== pending) return false;
+      pending = undefined;
+      return true;
+    },
+    giveUp() { pending = undefined; },
+  };
+}
 
 // The plumbing both editor dialogs share: listening to their own frame only, its readiness and height, a failure
 // it reports, and Done's flush round trip. A frame that does not answer a flush in time saves nothing: the dialog
@@ -24,6 +42,8 @@ export function useEditorFrame(frame: RefObject<HTMLIFrameElement | null>, handl
   cancel(): void;
   step?(direction: 1 | -1, values: unknown): void;
   textSize?(height: number): void;
+  // The marks at the caret or of the whole selection.
+  textMarks?(marks: string[]): void;
   warning?(message: unknown): void;
   import?(data: Extract<FrameMessage, { type: 'editor-import' }>): void;
 },
@@ -41,12 +61,13 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
   // Done waits for the frame to finish typing in progress: a field in the frame keeps typed text until it loses
   // focus, which clicking Done out here does not cause. The request being waited for, if any.
   const [flushing, setFlushing] = useState<number>();
-  const flushes = useRef(0);
+  const [requests] = useState(flushRequests);
   const [flushTimedOut, setFlushTimedOut] = useState(false);
 
   useEffect(() => {
     if (flushing === undefined) return;
     const timeout = setTimeout(() => {
+      requests.giveUp();
       setFlushing(undefined);
       setError(flushError);
       setFlushTimedOut(true);
@@ -59,6 +80,7 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
     const data = event.data;
     if ('state' in data) {
       if (data.state === 'error') {
+        requests.giveUp();
         setFlushing(undefined);
         setFailed(true);
         setError(data.message);
@@ -85,13 +107,14 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
         setHeight(Math.max(options.minimumHeight ?? 120, Math.min(data.height, window.innerHeight * 0.7)));
       }
     } else if (data.type === 'editor-flushed') {
-      if (data.request !== flushing) return;
+      if (!requests.take(data.request)) return;
       setFlushing(undefined);
       handlers.done(data.values, data.spread);
     } else if (data.type === 'editor-commit') handlers.done(data.values, data.spread);
     else if (data.type === 'editor-cancel') handlers.cancel();
     else if (data.type === 'editor-step') handlers.step?.(data.direction, data.values);
     else if (data.type === 'text-size' && Number.isFinite(data.height) && data.height > 0) handlers.textSize?.(data.height);
+    else if (data.type === 'text-marks' && Array.isArray(data.marks)) handlers.textMarks?.(data.marks.filter((mark) => typeof mark === 'string'));
   });
   useEffect(() => {
     const listener = (event: MessageEvent) => receive(event);
@@ -104,7 +127,7 @@ options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolea
   function flush() {
     const target = frame.current?.contentWindow;
     if (!ready || !target) return false;
-    const request = ++flushes.current;
+    const request = requests.begin();
     setFlushing(request);
     setFlushTimedOut(false);
     setError('');

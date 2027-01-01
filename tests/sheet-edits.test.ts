@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boxEdit, clearEdit, cropEdit, fieldEdit, resetCropEdit, storedValue, turnEdit } from '../mac/web/sheet/actions';
 import type { SheetEdit } from '../mac/web/sheet/actions';
-import { boxMenuEdit, boxMenuItems } from '../mac/web/sheet/boxMenu';
 import { gutterSide } from '../mac/web/sheet/CropLayer';
 import { createEditBar } from '../mac/web/sheet/editBar';
 import { createEditQueue } from '../mac/web/sheet/edits';
@@ -14,7 +13,7 @@ import { moveEdit } from '../mac/web/sheet/moves';
 import { nextNode } from '../mac/web/sheet/owner';
 import { createParameterSaves, ownedPaths } from '../mac/web/sheet/parameters';
 import { fieldTarget, isOwnClick } from '../mac/web/sheet/useEditors';
-import type { ProjectSummary } from '../src/book-summary';
+import type { BarAction } from '../src/edit-bar-host';
 import type { TemplateInfo } from '../src/template-info';
 import { finishEdits } from '../mac/web/sheet/finishEdits';
 import type { Project, SpreadState } from '../src/project';
@@ -37,8 +36,6 @@ test('a turn, a reset and a removal are operations of their own, on a page and o
     operations: [{ op: 'set_crop', centerX: 0.5, centerY: 0.5, zoom: 1, cover: true, box: 'hero' }], expects: { ...expects, sheet: '.cover' } });
   assert.deepEqual(clearEdit(hero, 'Main photo'), { label: 'Photo removed from Main photo',
     operations: [{ op: 'clear_box', spread: 'one', box: 'hero' }], expects });
-  assert.deepEqual(boxMenuEdit('box-flip-vertical', hero, 'Main photo'), turnEdit(hero, 'flip-vertical'));
-  assert.equal(boxMenuEdit('asset-preview', hero, 'Main photo'), undefined);
 });
 
 test('a text names the value the book stores where typing started, or that there is none', () => {
@@ -47,7 +44,7 @@ test('a text names the value the book stores where typing started, or that there
   const stored = (scope: 'spread' | 'document' | 'element' | 'box', key: string, owner?: string) => storedValue(project, sheet, { scope, key, owner });
   assert.deepEqual([stored('spread', 'heading'), stored('spread', 'subtitle'), stored('document', 'author'), stored('element', 'title', 'map'), stored('box', 'note', 'hero')],
     ['Coast', undefined, 'Ada', 'Map', undefined]);
-  const operation = { op: 'set_parameter', scope: 'spread', spread: 'one', key: 'heading', value: 'Shore' };
+  const operation = { op: 'set_parameter' as const, scope: 'spread' as const, spread: 'one', key: 'heading', value: 'Shore' };
   const edit = (value: unknown) => fieldEdit({ spread: 'one', layout: 'photo' }, [operation], 'heading', value, 'Heading updated');
   assert.deepEqual(edit('Coast'), { label: 'Heading updated', operations: [operation], expects: { sheet: 'one', layout: 'photo', values: [{ parameter: 'heading', value: 'Coast' }] } });
   assert.deepEqual((edit(undefined) as { expects: object }).expects, { sheet: 'one', layout: 'photo', values: [{ parameter: 'heading' }] });
@@ -90,45 +87,28 @@ test('a finish fails for an edit refused meanwhile, and not for one the user has
   assert.equal((await finish('good')).revision, 'r');
 });
 
-test('a caption on its way is the one the field shows', async () => {
-  const { queue } = queueOf(async () => ({ applied: true }));
-  const caption = (text: string): SheetEdit => ({ label: 'Caption updated', caption: { photo: 'dunes', caption: text, before: '', spread: 'one', layout: 'photo', box: 'hero', ofPhoto: true } });
-  const first = queue.run(caption('One')), second = queue.run(caption('Two'));
-  assert.equal(queue.captionUnderWay('dunes'), 'Two');
-  await first;
-  assert.equal(queue.captionUnderWay('dunes'), 'Two');
-  await second;
-  assert.equal(queue.captionUnderWay('dunes'), undefined);
-});
-
 test('the edit bar is the open editor\'s: its state is told once a change, and its actions reach it', async () => {
   const told: unknown[] = [];
   const bar = createEditBar({ event: (_kind, state) => { told.push(state); } });
-  assert.deepEqual([bar.getState(), bar.action('done')], [{ version: 0, kind: 'none' }, { ok: false }]);
+  assert.deepEqual([bar.getState(), bar.action({ name: 'done' })], [{ version: 0, kind: 'none' }, { ok: false }]);
   const done: string[] = [];
-  const crop = (name: string) => { done.push(name); return name === 'done'; }, again = (name: string) => crop(name);
-  bar.publish('crop', { kind: 'crop', zoom: 1 }, crop);
+  const crop = ({ name }: BarAction) => { done.push(name); return name === 'done'; }, again = (action: BarAction) => crop(action);
+  bar.publish({ kind: 'crop', zoom: 1 }, crop);
   // A new state comes as a new publication; the app hears of the two in one.
-  bar.retract('crop', crop);
-  bar.publish('crop', { kind: 'crop', zoom: 2 }, again);
-  bar.retract('crop', crop);
+  bar.retract(crop);
+  bar.publish({ kind: 'crop', zoom: 2 }, again);
+  bar.retract(crop);
   await Promise.resolve();
   assert.deepEqual(told, [{ version: 3, kind: 'crop', zoom: 2 }]);
-  assert.deepEqual([bar.action('done'), bar.action('format')], [{ ok: true }, { ok: false }]);
+  // The same state again is nothing to tell.
+  bar.publish({ kind: 'crop', zoom: 2 }, again);
+  await Promise.resolve();
+  assert.equal(told.length, 1);
+  assert.deepEqual([bar.action({ name: 'done' }), bar.action({ name: 'format', mark: 'bold' })], [{ ok: true }, { ok: false }]);
   // A text typed over the photo comes first.
-  bar.publish('text', { kind: 'text' }, () => { throw new Error('gone'); });
+  bar.publish({ kind: 'text' }, () => { throw new Error('gone'); });
   assert.equal(bar.getState().kind, 'text');
-  assert.deepEqual([bar.action('done'), done], [{ ok: false }, ['done', 'format']]);
-});
-
-test('the menu of a box has what is in it, and only what the window can show of it', () => {
-  const summary = { photoIndex: { dunes: { path: 'photos/dunes.jpg' } }, project: { texts: {}, files: {} }, sources: { 'markdown:story': { openIn: { label: 'Obsidian' } } } } as unknown as ProjectSummary;
-  const names = (kind: 'photo' | 'text', source?: string) => boxMenuItems(summary, kind, source, true).flatMap((item) =>
-    typeof item === 'string' ? [item] : 'command' in item ? [item.command + (item.enabled === false ? ' off' : '')] : []);
-  assert.deepEqual(names('photo'), ['box-replace-photo', 'box-adjust-crop off', 'box-reset-crop off', 'box-rotate-left off', 'box-rotate-right off', 'box-flip-horizontal off', 'box-flip-vertical off']);
-  assert.ok(names('photo', 'dunes').includes('box-edit-caption'));
-  assert.deepEqual(names('text'), ['box-replace-text']);
-  assert.deepEqual(names('text', 'story'), ['box-edit-text', 'box-replace-text', 'asset-preview', 'box-show-assets', 'asset-open-app', 'box-remove-text']);
+  assert.deepEqual([bar.action({ name: 'done' }), done], [{ ok: false }, ['done', 'format']]);
 });
 
 test('a box is clicked where nothing smaller over it edits something else, and a field is found by its occurrence', () => {

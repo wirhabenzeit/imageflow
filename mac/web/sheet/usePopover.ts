@@ -17,8 +17,7 @@ import { sourceOf, stateOf, templateOf } from './view';
 import type { SheetView, Target } from './view';
 import { sheetOf } from './facts';
 
-/** `caption`: opened to type the caption of the box's photo. */
-type Open = { session: number; spread: string; key: string; owner?: Owner; caption?: boolean };
+type Open = { session: number; spread: string; key: string; owner?: Owner };
 
 /** What the open popover is about, as the book is and as the sheet is drawn. */
 function shownOf(view: SheetView, open: Open, target: Target | undefined) {
@@ -57,7 +56,7 @@ export function usePopover(view: SheetView, queue: EditQueue) {
     /** For a marked node. */
     start: (at: Target) => setOpen({ session: ++sessions.current, spread: at.spread, key: targetKey(at) }),
     /** For a box or element. */
-    startOwner: (spread: string, owner: Owner, caption = false) => setOpen({ session: ++sessions.current, spread, key: '', owner, ...(caption ? { caption } : {}) }),
+    startOwner: (spread: string, owner: Owner) => setOpen({ session: ++sessions.current, spread, key: '', owner }),
     /** Saves values, as the popover says them. */
     save(operations: EditOperations | undefined, label = 'Settings updated'): Promise<boolean> {
       if (!shown || !Array.isArray(operations)) return Promise.resolve(false);

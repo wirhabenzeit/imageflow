@@ -5,7 +5,7 @@ import type { ProjectChange, ProjectSummary } from '../../../src/book-summary';
 import type { TemplateInfo } from '../../../src/template-info';
 import type { RenderProject } from '../../../src/project';
 import { createHostEdits } from './hostEdits';
-import { createHostWindow, createPageMenus } from '../page-menus';
+import { createHostWindow } from '../host-window';
 
 /** The book as the app has it, with the sites it allows the template to reach (`network`): the app asks the user for those, not the page (BookSites.swift). */
 type Book = ProjectSummary & { looks?: string };
@@ -39,6 +39,9 @@ export function createSheetHost(channel: PageChannel) {
     }).catch((error) => console.error('ImageFlow could not read the changed book:', error));
   });
 
+  const templates = new Set<() => void>();
+  channel.onEvent('templateChanged', () => { for (const listener of [...templates]) listener(); });
+
   return {
     channel,
     /** The book as it is now. */
@@ -53,7 +56,8 @@ export function createSheetHost(channel: PageChannel) {
     edits,
     /** A whole book of the app that the page is to show, as far as it does not have it. */
     onBook(listener: (change: ProjectChange) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    ...createPageMenus(channel),
+    /** What the template declares can be read now, or is another, or cannot be read any more. */
+    onTemplate(listener: () => void) { templates.add(listener); return () => { templates.delete(listener); }; },
     ...createHostWindow(channel),
   };
 }

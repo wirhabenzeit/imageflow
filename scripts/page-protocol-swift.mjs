@@ -5,7 +5,7 @@
 export const pageSwiftPath = 'mac/Sources/Protocol/PageProtocol.generated.swift';
 
 // JSON whose content the messages leave open keeps the order of its keys, as a value of BookCore.
-const ofBookCore = { Value: 'Value', EditOperation: 'Record', EditBar: 'Record' };
+const ofBookCore = { Value: 'Value', EditOperation: 'EditOperation', EditDropAddress: 'Record', EditBar: 'Record' };
 const reserved = new Set(['as', 'break', 'case', 'catch', 'class', 'continue', 'default', 'defer', 'do', 'else', 'enum',
   'extension', 'false', 'for', 'func', 'guard', 'if', 'import', 'in', 'init', 'inout', 'internal', 'is', 'let', 'nil',
   'operator', 'private', 'protocol', 'public', 'repeat', 'rethrows', 'return', 'self', 'static', 'struct', 'subscript',
@@ -80,6 +80,52 @@ function struct(name, schema, conformances, indent = '', members = []) {
   return lines.join('\n');
 }
 
+/** One of several objects, told apart by the constant in one of their members: an enum with a case for each, which has the others' values. */
+function union(name, schema, conformances) {
+  const options = schema.oneOf ?? schema.anyOf, constants = (option) => Object.keys(option.properties ?? {}).filter((key) => typeof option.properties[key].const === 'string');
+  const tag = constants(options[0]).find((key) => options.every((option) => constants(option).includes(key) && option.required?.includes(key)));
+  if (!tag) throw new Error('No member tells the ' + name + 's apart.');
+  const cases = options.map((option) => {
+    const nested = [], fields = Object.entries(option.properties).filter(([key]) => key !== tag).map(([key, value]) => {
+      const { type, nullable, generic } = swiftType(value, key, nested);
+      if (nested.length || generic || nullable) throw new Error('No Swift type for ' + name + '.' + key + '.');
+      return { key, type, optional: !(option.required ?? []).includes(key) };
+    });
+    return { value: option.properties[tag].const, fields };
+  });
+  const keys = [...new Set([tag, ...cases.flatMap(({ fields }) => fields.map(({ key }) => key))])];
+  const given = ({ fields }) => fields.length ? '(' + fields.map(({ key }) => 'let ' + identifier(key)).join(', ') + ')' : '';
+  return [
+    'public enum ' + name + ': ' + conformances + ' {',
+    ...cases.map(({ value, fields }) => '    case ' + identifier(value) + (fields.length ? '(' + fields.map(({ key, type, optional }) => key + ': ' + type + (optional ? '? = nil' : '')).join(', ') + ')' : '')),
+    '    /// What the message calls it.',
+    '    public var ' + identifier(tag) + ': String {',
+    '        switch self {',
+    ...cases.map(({ value }) => '        case .' + value + ': ' + JSON.stringify(value)),
+    '        }',
+    '    }',
+    '    enum CodingKeys: String, CodingKey { case ' + keys.map(identifier).join(', ') + ' }',
+    '    public init(from decoder: Decoder) throws {',
+    '        let values = try decoder.container(keyedBy: CodingKeys.self), ' + tag + ' = try values.decode(String.self, forKey: .' + tag + ')',
+    '        switch ' + tag + ' {',
+    ...cases.map(({ value, fields }) => '        case ' + JSON.stringify(value) + ': self = .' + value + (fields.length ? '(' + fields.map(({ key, type, optional }) =>
+      key + ': try values.decode' + (optional ? 'IfPresent' : '') + '(' + type + '.self, forKey: .' + key + ')').join(', ') + ')' : '')),
+    '        default: throw DecodingError.dataCorruptedError(forKey: .' + tag + ', in: values, debugDescription: "There is no ' + name + ' \\(' + tag + ').")',
+    '        }',
+    '    }',
+    '    public func encode(to encoder: Encoder) throws {',
+    '        var values = encoder.container(keyedBy: CodingKeys.self)',
+    '        try values.encode(' + identifier(tag) + ', forKey: .' + tag + ')',
+    '        switch self {',
+    ...cases.flatMap((one) => one.fields.length ? ['        case .' + one.value + given(one) + ':',
+      ...one.fields.map(({ key, optional }) => '            try values.encode' + (optional ? 'IfPresent' : '') + '(' + identifier(key) + ', forKey: .' + key + ')')]
+      : ['        case .' + one.value + ': break']),
+    '        }',
+    '    }',
+    '}',
+  ].join('\n');
+}
+
 /** The Swift types of the messages between the app and the editor page. */
 export function pageSwiftFor({ version, maxMessage, maxRequests, timeoutMs, types, errors, appAsks, pageAsks, renderAsks, pageEvents, appEvents }) {
   const asks = new Map([['AppAsk', appAsks], ['PageAsk', pageAsks], ['RenderAsk', renderAsks]].flatMap(([type, requests]) => requests.map((request) => [request.name, { ...request, type }])));
@@ -98,7 +144,7 @@ export function pageSwiftFor({ version, maxMessage, maxRequests, timeoutMs, type
   for (const [name, schema] of Object.entries(types)) {
     // zod puts what such a value repeats inside itself under `__shared`.
     if (name in ofBookCore || name === '__shared' || asks.has(name)) continue;
-    blocks.push(struct(name, schema, 'Codable, Equatable, Sendable'));
+    blocks.push((schema.oneOf || schema.anyOf ? union : struct)(name, schema, 'Codable, Equatable, Sendable'));
   }
   for (const { kind, name, result, type } of asks.values()) {
     blocks.push(struct(name, types[name], type, '',

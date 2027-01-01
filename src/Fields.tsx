@@ -2,13 +2,11 @@ import { appliesOnReturn, composingKey } from './editor-keys';
 import { createContext, Fragment, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { FittingChoice } from './choice';
-import { splitCompact } from './compact-controls';
 import { visibleControls } from './controls';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import type { Values } from './project';
 import type { ListItem, ListParameter, Parameter, ScalarParameter } from './parameters';
 import { isParameterValue, newItemId, resolveValue, sameValue } from './parameters';
-import { OverflowFlyout, useBarFlyout } from './EditingBar';
 import { Icon } from './Icon';
 import { Slider } from './Slider';
 import { sourcePath } from './source-locations';
@@ -22,10 +20,6 @@ type Value = Values[string];
 export const ProjectFilesContext = createContext<{
   files: Record<string, SourceReference>; importFile?: (accept: string[], mode?: ImportMode) => Promise<string | undefined>;
 }>({ files: {} });
-
-// Lists are drawn in full (rows with their fields) where there is room, and as a "Tracks (3)" button opening the same
-// list in a popover where there is not, such as the inline editor's one-line toolbar.
-export const CompactListsContext = createContext(false);
 
 // One line naming an item: its file's name, its first text, its colour as a swatch, and its other short values.
 function ItemSummary({ param, item, index }: { param: ListParameter; item: ListItem; index: number }) {
@@ -104,21 +98,6 @@ function ListControl({ param, value, apply, autoFocus }: { param: ListParameter;
   </div>;
 }
 
-// The list in a popover from a "Tracks (3)" button, for one-line toolbars. Escape or a click outside closes it.
-function CompactList(props: { param: ListParameter; value: ListItem[]; apply: (value: ListItem[]) => void; autoFocus: boolean }) {
-  const [open, setOpen] = useState(false);
-  const holder = useRef<HTMLDivElement>(null);
-  useBarFlyout(open, holder, (escape) => {
-    setOpen(false);
-    if (escape) holder.current?.querySelector<HTMLElement>('.pc-list-toggle')?.focus({ preventScroll: true });
-  });
-  return <div ref={holder} className="pc-list-compact">
-    <button type="button" className="pc-list-toggle" aria-haspopup="dialog" aria-expanded={open} data-autofocus={props.autoFocus || undefined}
-      onClick={() => setOpen(!open)}>{props.param.label} ({props.value.length})<Icon name="chevron" size={12} /></button>
-    {open && <div className="bar-flyout pc-list-popover" role="dialog" aria-label={props.param.label}><ListControl {...props} autoFocus={false} /></div>}
-  </div>;
-}
-
 // Chooses among the project's files with an accepted extension, adds a new one, or clears the assignment.
 function FileControl({ param, value, apply, autoFocus }: {
   param: Extract<ScalarParameter, { type: 'file' }>; value: string; apply: (value: Value) => void; autoFocus: boolean;
@@ -160,17 +139,15 @@ function FileControl({ param, value, apply, autoFocus }: {
 // One control per parameter type, shared by the Inspector and the click-to-edit popover so a parameter looks and
 // behaves the same in both. Discrete choices call `apply` at once. Typed values stay in `draft` until they are
 // applied: on blur and Enter with `commitOnBlur`, which the Inspector, the popover and the bars all set.
-export function ParamControl({ param, value, draft, setDraft, apply, autoFocus = false, commitOnBlur = false, compact = false }: {
+export function ParamControl({ param, value, draft, setDraft, apply, autoFocus = false, commitOnBlur = false }: {
   param: Parameter; value: Value; draft: Value | undefined; setDraft: (value: Value) => void; apply: (value: Value) => void;
-  autoFocus?: boolean; commitOnBlur?: boolean; compact?: boolean;
+  autoFocus?: boolean; commitOnBlur?: boolean;
 }) {
-  const compactLists = useContext(CompactListsContext);
   const shown = draft ?? value;
   const focusMark = autoFocus || undefined;
   if (param.type === 'list') {
     const items = resolveValue(param, shown) as ListItem[];
-    return compact || compactLists ? <CompactList param={param} value={items} apply={apply} autoFocus={autoFocus} />
-      : <ListControl param={param} value={items} apply={apply} autoFocus={autoFocus} />;
+    return <ListControl param={param} value={items} apply={apply} autoFocus={autoFocus} />;
   }
   const commit = () => { if (draft !== undefined) apply(draft); };
   const blur = commitOnBlur ? commit : undefined;
@@ -194,7 +171,7 @@ export function ParamControl({ param, value, draft, setDraft, apply, autoFocus =
       {param.options.map((option, i) => <button key={option} type="button" role="radio" aria-checked={shown === option}
         data-autofocus={(autoFocus && (shown === option || (!param.options.includes(String(shown)) && i === 0))) || undefined}
         title={param.labels?.[option] ?? option} aria-label={param.labels?.[option] ?? option}
-        onClick={() => apply(option)}>{compact && /^\d+$/.test(option) ? option : param.labels?.[option] ?? option}</button>)}
+        onClick={() => apply(option)}>{param.labels?.[option] ?? option}</button>)}
     </div>} />;
   }
   if (param.type === 'file') return <FileControl param={param} value={String(shown)} apply={apply} autoFocus={autoFocus} />;
@@ -245,7 +222,7 @@ export function ParamControl({ param, value, draft, setDraft, apply, autoFocus =
 
 // A labelled parameter in the Inspector. Typed values apply on blur or Enter; invalid values are not saved.
 // The field keeps its identity when the saved value changes, so typing is never lost to a save completing.
-export function Field({ param, value, change, description, compact = false }: { param: Parameter; value: Value; change: (value: Value) => void; description?: string; compact?: boolean }) {
+export function Field({ param, value, change, description }: { param: Parameter; value: Value; change: (value: Value) => void; description?: string }) {
   const [draft, setDraft] = useState<Value>();
   const [invalid, setInvalid] = useState(false);
   const typing = useRef(false);
@@ -275,17 +252,14 @@ export function Field({ param, value, change, description, compact = false }: { 
     sent.current = { value: next };
     change(next);
   }
-  const compactLists = useContext(CompactListsContext);
-  // A list in a one-line place is its own "Tracks (n)" button, which names it.
-  const listButton = param.type === 'list' && (compact || compactLists);
   // A control's own description shows under the field. Otherwise the parameter's description (written for agents
   // too) is only the field's hover tooltip, so the sidebar stays as plain as the controls themselves.
   const help = !description && param.description ? param.description : undefined;
-  return <div className={compact ? 'field compact-field' : 'field' + (param.type === 'list' ? ' field-list' : '')}
+  return <div className={'field' + (param.type === 'list' ? ' field-list' : '')}
     aria-invalid={invalid || undefined} data-pending={draft !== undefined && !sameValue(draft, value) || undefined}
-    title={compact ? param.label + (help ? '\n' + help : '') : help}>
-    {!compact && !listButton && param.type !== 'boolean' && <span className="field-name">{param.label}</span>}
-    <ParamControl param={param} value={value} draft={draft} setDraft={type} apply={apply} compact={compact} commitOnBlur />
+    title={help}>
+    {param.type !== 'boolean' && <span className="field-name">{param.label}</span>}
+    <ParamControl param={param} value={value} draft={draft} setDraft={type} apply={apply} commitOnBlur />
     {description && <small className="field-description">{description}</small>}
     {invalid && <small className="error-text">Enter a value within the field’s limits.</small>}
   </div>;
@@ -307,29 +281,10 @@ export function ModelList({ nodes, field }: { nodes: readonly InspectorNode[]; f
 // renderer of the description). `nodes` are the section's full tree; the controls to show are those whose conditions hold
 // for `values`, the section's resolved values with whatever the caller has not saved yet laid over them. `update` is
 // given the field, whose `target` is the address of its parameter, and the new value.
-export function ModelFields({ nodes, values, update, compact = false }: {
-  nodes: readonly InspectorNode[]; values: Values; update: (field: FieldNode, value: Value) => void; compact?: boolean;
+export function ModelFields({ nodes, values, update }: {
+  nodes: readonly InspectorNode[]; values: Values; update: (field: FieldNode, value: Value) => void;
 }) {
   const shown = visibleControls(nodes, values);
-  const field = (inline: boolean) => (node: FieldNode, param: Parameter) =>
-    <Field key={node.target.key} compact={inline} param={param} value={values[node.target.key]} description={node.description} change={(next) => update(node, next)} />;
-  if (!compact) return <ModelList nodes={shown} field={field(false)} />;
-  return <div className="compact-fields">
-    <CompactRow items={shown} fits={(node) => node.kind === 'field' && node.compact}
-      draw={(items, inline) => <ModelList nodes={items} field={field(inline)} />} />
-  </div>;
-}
-
-// Controls in a bar's one row (the photo toolbar, a Markdown box's bar): the first four that fit a row (a switch, a
-// number, a choice of up to four), each named by its tooltip, and every other control in full, with its label, under
-// More settings. `draw` draws a run of items for the row (`inline`) or for the flyout; `typing` is OverflowFlyout's,
-// asked about the items in the flyout only.
-export function CompactRow<T>({ items, fits, draw, typing }: {
-  items: T[]; fits: (item: T) => boolean; draw: (items: T[], inline: boolean) => ReactNode; typing?: (items: T[]) => boolean;
-}) {
-  const { inline, overflow } = splitCompact(items, fits);
-  return <>
-    {draw(inline, true)}
-    {overflow.length > 0 && <OverflowFlyout label="More settings" typing={typing && (() => typing(overflow))}>{draw(overflow, false)}</OverflowFlyout>}
-  </>;
+  return <ModelList nodes={shown} field={(node, param) =>
+    <Field key={node.target.key} param={param} value={values[node.target.key]} description={node.description} change={(next) => update(node, next)} />} />;
 }

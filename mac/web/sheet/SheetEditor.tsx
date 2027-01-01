@@ -12,7 +12,7 @@ import { pageSelectionSide } from '../../../src/page-selection';
 import { coverInstance } from '../../../src/project';
 import type { PageSide, SpreadState } from '../../../src/project';
 import type { SheetMetadata } from '../../../src/book-geometry';
-import type { ContextMenuResult } from '../../../src/commands';
+import { createCapture, nextPaint } from './capture';
 import { CropLayer } from './CropLayer';
 import { installEditBar } from './editBar';
 import { createEditQueue } from './edits';
@@ -25,11 +25,11 @@ import type { EditorRequest, LifecycleView } from './lifecycle';
 import { MoveLayer } from './MoveLayer';
 import { PopoverLayer } from './PopoverLayer';
 import { sheetMarks, tellNames, useCanvasInfoReport, useEditingReport, useMarksReport, useSelectionReport } from './report';
-import { sheetCommands, sheetMenuItems, takeSheetMenu } from './sheetMenu';
 import { TemplateEditorLayer } from './TemplateEditorLayer';
 import { TextLayer } from './TextLayer';
 import { installTestHook } from './testHook';
 import { useBook } from './useBook';
+import { cropBlocked } from './useCrop';
 import { useEditors } from './useEditors';
 import { useMove } from './useMove';
 import { useSheetKeys } from './useSheetKeys';
@@ -55,7 +55,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   const [metrics, setMetrics] = useState<SheetMetrics>();
   const [found, setFound] = useState<{ spread: string; box: string; page?: PageSide }>();
   const canvas = useRef<HTMLElement>(null);
-  /** Where the shared editors put their bars, for what opens above them (sheet.css). */
+  /** Where the shared editors put their panels, over the sheet (sheet.css). */
   const [bars, setBars] = useState<HTMLElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
 
@@ -100,8 +100,27 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   const view = useRef<LifecycleView>(undefined!);
   view.current = { facts, sheet, ready: liveReady, failed, held: held.why, open, showFinding: setFound, editors };
   const [lifecycle] = useState(() => createSheetLifecycle(() => view.current, queue));
-  // A wait the page is holding is looked at again whenever its state has changed.
-  useEffect(() => { lifecycle.settle(); });
+  const [capture] = useState(() => createCapture({
+    shown() {
+      const { facts, sheet, ready, editors } = view.current, revision = facts.summary?.id;
+      if (!sheet || !revision || ready?.spread !== sheet.spread || ready.project !== revision || editors.flush().length) return undefined;
+      const frame = stage.current?.querySelector<HTMLIFrameElement>('iframe.canvas-live-frame[data-current][data-ready]');
+      return frame?.dataset.revision === revision ? { frame, spread: sheet.spread, revision } : undefined;
+    },
+    waitFor: lifecycle.waitFor,
+    hideOverlays: (hidden) => { document.documentElement.toggleAttribute('data-capturing', hidden); },
+  }));
+  // A wait the page is holding is looked at again whenever its state has changed, and so is the sheet whose picture is being taken.
+  useEffect(() => { lifecycle.settle(); capture.look(); });
+
+  // The app is told which sheet is on the screen, of which state of its book, once it is painted.
+  const appRevision = interactive ? book?.followed?.revision ?? book?.id : undefined;
+  useEffect(() => {
+    if (!sheetId || appRevision === undefined) return undefined;
+    let isOver = false;
+    void nextPaint().then(nextPaint).then(() => { if (!isOver) host.channel.event('shown', { spread: sheetId, revision: appRevision }); });
+    return () => { isOver = true; };
+  }, [sheetId, appRevision]);
 
   // The app asks for the sheet, its page, its findings and its edits over the channel; the answers are the page's own.
   const savedRef = useRef(saved);
@@ -113,7 +132,9 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
     channel.answer('showFinding', ({ spread, box, page }) => ({ ok: lifecycle.showFinding(spread && box ? { spread, box, page } : undefined) }));
     channel.answer('finishEditing', () => lifecycle.finishEditing());
     channel.answer('discardEdits', () => ({ ok: queue.discard() }));
-    channel.answer('editBarAction', ({ name, payload }) => bar.action(name, payload));
+    channel.answer('editBarAction', ({ action }) => bar.action(action));
+    channel.answer('prepareCapture', (ask) => capture.prepare(ask));
+    channel.answer('endCapture', (ask) => capture.end(ask));
     channel.answer('selectOwner', (owner) => lifecycle.selectOwner(owner));
     const openEditor = async (request: EditorRequest) => ({ opened: await lifecycle.openEditor(request) });
     channel.answer('openEditor', openEditor);
@@ -157,36 +178,21 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
   const move = useMove({ host, queue, view: sheetView, pointerAt, select: open });
   const files = useMemo(() => ({ files: book?.project.files ?? {} }), [book?.project.files]);
 
-  const canvasKeys = useSheetKeys(host, sheetView, { isEditing: editors.isOpen, menu: () => void sheetMenu() });
+  const canvasKeys = useSheetKeys(host, sheetId, { isEditing: editors.isOpen, menu: () => sheetMenu() });
   // An editor that closes leaves the keys to the sheet, where nothing else took them.
   useEffect(() => { if (!editors.isOpen && document.activeElement === document.body) canvas.current?.focus({ preventScroll: true }); }, [editors.isOpen]);
 
-  // The menu of the sheet: its spread's commands and its layouts, shown by the app where the click was.
-  async function sheetMenu(side?: PageSide): Promise<void> {
-    if (!book || !template || !sheetState || !sheetId) return;
-    const spreads = book.project.spreads;
-    const at = spreads.findIndex(spread => spread.id === sheetId);
-    const can = sheetCommands({ spreads, template, sequence: facts.sequence }, sheetState, { isCover: sheetId === coverInstance, isEditing: editors.isOpen });
-    const menu = sheetMenuItems(template, sheetId, sheetState, at, spreads.length, can, side);
-    if (!menu) return;
-    const revision = book.id;
-    const choice: ContextMenuResult | null = await host.showContextMenu(menu.items, can);
-    // A menu stays open as long as the user likes; the book may have changed under it.
-    if (revision !== factsRef.current.summary?.id) return;
-    takeSheetMenu(host, sheetId, menu.layouts, choice);
-  }
-  const contextMenu = useEffectEvent(async (event: { clientX: number; clientY: number; preventDefault(): void }) => {
+  // The app shows the menus, and does what is chosen there.
+  const sheetMenu = (side?: PageSide) => { if (sheetId) host.hostWindow.contextMenu({ spread: sheetId, ...(side ? { page: side } : {}), isEditing: editors.isOpen }); };
+  const contextMenu = (event: { clientX: number; clientY: number; preventDefault(): void }) => {
     event.preventDefault();
-    const located = locatePointer(event);
-    if (!located.sheet) return;
-    const { top } = located;
-    if (top && top.type !== 'element' && template && sheetState) {
-      open(top.spread, located.side);
-      await editors.menu({ spread: top.spread, page: top.page, box: top.id }, top.type === 'photo' ? 'photo' : 'text');
-      return;
-    }
-    await sheetMenu(located.side);
-  });
+    const { sheet: on, top, side } = locatePointer(event);
+    if (!on) return;
+    if (!top || top.type === 'element') { sheetMenu(side); return; }
+    open(top.spread, side);
+    const at = { spread: top.spread, ...(top.page ? { page: top.page } : {}) }, kind = top.type === 'photo' ? 'photo' : 'text';
+    host.hostWindow.contextMenu({ ...at, isEditing: editors.isOpen, box: { id: top.id, kind, canCrop: kind === 'photo' && !cropBlocked(sheetView, { ...at, box: top.id }) } });
+  };
 
   const foundBox = found && found.spread === sheetId
     ? geometry?.boxes.find(({ spread, id, page }) => spread === found.spread && id === found.box && page === found.page) : undefined;
@@ -196,7 +202,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
 
   return <ProjectFilesContext.Provider value={files}><div className="studio sheet-editor">
     <main ref={canvas} className="canvas" aria-label="Book preview" tabIndex={0}
-      onContextMenu={(event) => void contextMenu(event)}
+      onContextMenu={contextMenu}
       onKeyDown={canvasKeys}
       onPointerDown={(event) => {
         // The sheet takes the keys from wherever they were; a click on it is what gives them.
@@ -223,7 +229,7 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
         }}>
         {sheetId && book && <div data-canvas-spread={sheetId} className={'canvas-sheet' + (sheetId === coverInstance ? ' canvas-sheet-cover' : '')}>
           <div className="canvas-sheet-frame" style={{ '--sheet-aspect': ratio } as CSSProperties}>
-            <LiveSheetFrame project={book.id} spread={sheetId} bookKey={book.viewKey ?? book.folder} hold={held.why !== undefined} reloadEpoch={held.epoch}
+            <LiveSheetFrame project={book.id} spread={sheetId} bookKey={book.viewKey} hold={held.why !== undefined} reloadEpoch={held.epoch}
               renderData={host.renderData} cropPreview={crop.preview} emptied={crop.emptied}
               inlineEditing={text.hidden ?? templateEditor.hidden} onInlineEditing={(key) => { if (key === 'null') templateEditor.uncovered(); }}
               accept={(revision) => revision === factsRef.current.summary?.id}
@@ -246,10 +252,10 @@ export function SheetEditor({ host, announce }: { host: SheetHost; announce: () 
         <CanvasHover stage={stage} geometry={geometry} selected spread={sheetId} editKey={text.key ?? popover.key} cropping={crop.isOpen} locate={locatePointer} />
         {foundBox && !move.moving && <div data-canvas-spread={foundBox.spread} className="box-highlight" aria-hidden="true"
           style={{ left: foundBox.x, top: foundBox.y, width: foundBox.width, height: foundBox.height }} />}
-        {crop.shown && <CropLayer view={sheetView} crop={crop} shown={crop.shown} queue={queue} usage={usage} host={bars} />}
-        {text.shown && <TextLayer key={text.shown.session} view={sheetView} text={text} shown={text.shown} usage={usage} host={bars}
+        {crop.shown && <CropLayer view={sheetView} crop={crop} shown={crop.shown} />}
+        {text.shown && <TextLayer key={text.shown.session} view={sheetView} text={text} shown={text.shown} usage={usage}
           step={editors.step} notice={(message) => host.hostWindow.notice(message, false)} />}
-        {popover.shown && <PopoverLayer key={popover.shown.open.session} host={host} view={sheetView} popover={popover} shown={popover.shown} queue={queue} usage={usage} bars={bars}
+        {popover.shown && <PopoverLayer key={popover.shown.open.session} host={host} view={sheetView} popover={popover} shown={popover.shown} bars={bars}
           step={editors.step} openPhoto={(at) => editors.openPhoto(at)} openElement={(element) => editors.openElement(popover.shown!.open.spread, element, popover.shown!.target.page)} />}
         {templateEditor.shown && <TemplateEditorLayer key={templateEditor.shown.session} view={sheetView} templateEditor={templateEditor} shown={templateEditor.shown} stage={stage.current} bars={bars} />}
         {move.moving && book && <MoveLayer summary={book} moving={move.moving} />}

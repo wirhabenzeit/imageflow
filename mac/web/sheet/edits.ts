@@ -30,8 +30,6 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
   /** Those whose turn has not ended, and what ends the wait for the answer of the one that has it. */
   const waiting = new Set<Asked>();
   let giveUp = () => {};
-  /** The captions on their way to the app, by photo, the newest of each. */
-  const captions = new Map<string, string>();
   let said = JSON.stringify({ active: false });
   let timer: ReturnType<typeof setTimeout> | undefined, wait = retryMs;
 
@@ -40,9 +38,6 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
     if (JSON.stringify(state) === said) return;
     said = JSON.stringify(state);
     channel.event('pending', state);
-  }
-  function captionEnded(edit: SheetEdit) {
-    if ('caption' in edit && captions.get(edit.caption.photo) === edit.caption.caption) captions.delete(edit.caption.photo);
   }
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
     const done = last.then(work);
@@ -81,7 +76,6 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
       if (!outcome) break;
       first.outcome = outcome;
       unconfirmed.shift();
-      captionEnded(first.edit);
       tell();
     }
   }
@@ -120,20 +114,17 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
     run(edit: SheetEdit): Promise<boolean> {
       under++;
       tell();
-      if ('caption' in edit) captions.set(edit.caption.photo, edit.caption.caption);
-      const { label } = edit, before = unconfirmed.find((one) => isTry(one.edit, edit));
-      const request: Request = 'caption' in edit ? { ...edit.caption, label } : { operations: edit.operations, label, expects: edit.expects };
+      const { label, draft } = edit, before = unconfirmed.find((one) => isTry(one.edit, edit));
+      const request: Request = 'caption' in edit ? { ...edit.caption, label, ...(draft ? { draft } : {}) }
+        : { operations: edit.operations, label, expects: edit.expects, ...(draft ? { draft } : {}) };
       const asked: Asked = { edit, request, overtaken: false };
       waiting.add(asked);
       return inTurn(() => carryOut(asked, before).finally(() => {
         waiting.delete(asked);
-        if (!unconfirmed.includes(asked)) captionEnded(edit);
         under--;
         tell();
       }));
     },
-    /** The caption typed for a photo that the book does not have yet. */
-    captionUnderWay: (photo: string) => captions.get(photo),
     /** Resolves when every edit is answered, those asked for meanwhile included, or the app has been asked in vain once more. */
     async drain() {
       // An editor that closes saves what is typed in it as it goes, once the page has drawn itself without it.
@@ -155,7 +146,7 @@ export function createEditQueue({ edits, channel, hostWindow }: Host, { confirmM
     },
     /** The user goes on without knowing what became of the edits that have no answer. What was not asked of the app yet is not asked any more. */
     discard() {
-      for (const { edit } of unconfirmed.splice(0)) captionEnded(edit);
+      unconfirmed.length = 0;
       for (const asked of waiting) asked.isGivenUp = true;
       giveUp();
       tell();

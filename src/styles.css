@@ -23,8 +23,6 @@ body { margin: 0; }
 .crop-controls { display: grid; gap: 0; }
 .crop-controls > button { grid-column: 1 / -1; justify-self: start; }
 
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
 /* Book frames: one iframe per render, absolutely placed; the parent sets heights from reported geometry. */
 .book-frame { position: absolute; left: 0; top: 0; width: 100%; height: 0; border: 0; pointer-events: none; background: transparent; }
 /* Keep the candidate painted in Chromium so its first visible frame is ready when it is promoted. */
@@ -74,10 +72,10 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .ep-label { font-size: var(--type-caption); color: var(--muted); }
 
 /* Parameter controls, shared by the Inspector and the popover */
-:is(.inspector, .edit-popover, .bar-flyout) :is(input:not([type]), input[type="text"], input[type="date"], input[type="month"], select, textarea) {
+:is(.inspector, .edit-popover) :is(input:not([type]), input[type="text"], input[type="date"], input[type="month"], select, textarea) {
   width: 100%; min-width: 0;
 }
-:is(.inspector, .edit-popover, .bar-flyout) textarea { resize: vertical; }
+:is(.inspector, .edit-popover) textarea { resize: vertical; }
 .field-name { font-size: var(--type-control); color: var(--muted); }
 .pc-count { justify-self: end; font-size: var(--type-caption); color: var(--muted); }
 .pc-row { display: flex; align-items: center; gap: var(--space-control); min-width: 0; }
@@ -86,7 +84,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* A row too wide for its place is measured and becomes a menu (FittingChoice); it never widens the panel. */
 .pc-choice { min-width: 0; }
 
-/* List parameters: rows collapsed to a summary, expanded to their fields; a popover from a button in toolbars. */
+/* List parameters: rows collapsed to a summary, expanded to their fields. */
 .pc-list { display: grid; gap: 6px; min-width: 0; }
 .pc-list-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .pc-list-item { border: 1px solid var(--control-border); border-radius: 6px; background: var(--field-surface); min-width: 0; }
@@ -101,12 +99,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .studio .pc-list-actions button:disabled { opacity: .35; }
 .pc-list-fields { display: grid; gap: 8px; padding: 6px 8px 8px; border-top: 1px solid var(--control-border); }
 .studio .pc-list-add { justify-self: start; display: flex; align-items: center; gap: 4px; }
-.pc-list-compact { position: relative; }
-.studio .pc-list-toggle { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-/* The toolbar sits under the canvas, so the list opens upwards, over the canvas (.bar-flyout). */
-.pc-list-popover { left: 0; width: 300px; max-width: 80vw; max-height: 60vh; overflow: auto; }
-.inline-editor-fields .pc-list-popover .field { display: grid; gap: 4px; white-space: normal; }
-.inline-editor-fields .pc-list-popover .pc-file .box-photo-info { display: grid; }
 .box-actions + p button.link { all: unset; cursor: default; text-decoration: none; color: var(--accent); font-weight: 600; }
 .box-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 
@@ -128,16 +120,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .crop-editor.settling .crop-window { pointer-events: none; }
 .crop-window img { position: absolute; max-width: none; user-select: none; }
 .crop-editor.settling .crop-window { outline-color: transparent; box-shadow: none; }
-/* The bars shown while editing on the page (photo, text, element and Markdown box; see EditingBar.tsx) share one
-   surface. Their buttons keep the size of the app's push buttons, so neighbours in a bar are the same height. */
-.editing-bar { display: flex; align-items: center; gap: var(--space-control); padding: 6px;
-  pointer-events: auto; border-radius: 9px; background: var(--control-surface); border: 1px solid var(--control-border); box-shadow: 0 8px 26px #0003;
-  white-space: nowrap; font-size: 12px; }
-.studio .editing-bar button:where(:not([role="radio"], .bar-flyout *)) { min-height: 26px; }
-.studio .editing-bar > .primary { flex: none; }
-.studio .crop-toolbar button[aria-label^="Zoom"] { width: 26px; padding: 0; }
-.crop-toolbar input[type="range"] { width: 110px; accent-color: var(--accent); }
-.crop-params { display: flex; align-items: center; gap: 10px; padding-left: 4px; border-left: 1px solid var(--control-border); }
 /* An inline element editor: its frame on the page at the element's printed size, scaled like the sheet, above the
    artwork and below toolbars. Until the editor is ready it is transparent (with the artwork showing), not
    visibility: hidden: Chromium stops rendering a hidden cross-origin frame, so an editor waiting for its first frame
@@ -150,55 +132,10 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
   background: var(--popup-surface); color: var(--text); font-size: 12px; box-shadow: 0 1px 4px #0003; }
 .inline-editor-loading .status-spinner { display: inline-block; }
 .studio .inline-editor-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
-/* Its toolbar: the element's other parameters and the way to the panel, in one row like the crop toolbar. */
-.studio .inline-editor-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: max-content; }
-.inline-editor-bar > :is(button, .inline-editor-title) { flex: none; }
-.inline-editor-title { padding: 0 4px; font-weight: 600; }
-/* Flyouts above a bar open upwards, over the canvas: the text bar's notes, the photo's panels, a list's rows and More
-   settings. One surface, border and shadow for all of them; each rule below adds only its place and size. */
-.bar-flyout { position: absolute; bottom: calc(100% + 8px); z-index: 20; padding: 10px; white-space: normal;
-  background: var(--popup-surface); border: 1px solid var(--control-border); border-radius: 8px; box-shadow: 0 6px 20px #0003; }
-.inline-text-recovery, .inline-text-note { left: 0; width: 420px; max-width: 80vw; }
-.inline-text-recovery textarea { width: 100%; height: 80px; }
-.inline-text-recovery p, .inline-text-note p { margin: 0 0 8px; }
-/* The question Escape asks before discarding typed text, in the flow of a popover or under a caption field. */
+/* The question Escape asks before discarding what was typed in a popover. */
 .discard-prompt-inline { margin-top: 6px; padding: 8px; border: 1px solid var(--control-border); border-radius: 6px; white-space: normal; }
 .discard-prompt-inline p { margin: 0 0 8px; }
 .inline-text-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.inline-text-restore blockquote { margin: 0 0 10px; padding: 6px 8px; max-height: 96px; overflow: auto; white-space: pre-wrap;
-  border-left: 2px solid var(--edge); color: var(--muted); font-size: 12px; }
-/* The key on the primary Done button: white on translucent white in either appearance, not the light control surface. */
-/* It is no taller than the button's own line, so Done is as high as its neighbours. */
-.bar-shortcut { margin-left: 1px; padding-block: 0; font: inherit; font-size: 11px; line-height: 14px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
-/* Formatting buttons for `markdown: 'inline'` text: each letter shows its own style. */
-.inline-text-format { display: flex; flex: none; gap: 2px; }
-.inline-text-format button { min-width: 26px; padding-inline: 6px; font-family: Georgia, serif; }
-.inline-text-format .format-bold { font-weight: 700; }
-.inline-text-format .format-italic { font-style: italic; }
-.inline-text-format .format-strike { text-decoration: line-through; }
-/* Where else a caption typed on the page shows, as it belongs to the photo (UI-019). */
-.inline-caption-elsewhere { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
-/* On a narrow canvas the fields wrap onto a second row, so nothing overlaps; the width only follows the canvas. */
-.inline-editor-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding: 0 0 0 10px;
-  border-width: 0 0 0 1px; min-width: 0; }
-.inline-editor-more { display: contents; }
-.inline-editor-fields .field { display: flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
-.inline-editor-fields .field-name { color: var(--muted); }
-.inline-editor-fields :is(.pc-row, .pc-segmented) { flex-wrap: nowrap; }
-.inline-editor-fields input[type="range"] { width: 80px; }
-.inline-editor-fields .pc-file { display: flex; align-items: center; gap: 6px; margin: 0; }
-.inline-editor-fields .pc-file .content-file-icon { display: none; }
-.inline-editor-fields .pc-file .box-photo-info { display: flex; align-items: center; gap: 8px; }
-.inline-editor-fields .pc-file .box-photo-name { max-width: 140px; }
-.studio .inline-editor-fields .pc-file .box-photo-pick { width: auto; margin: 0; }
-.studio .inline-editor-fields .pc-file button.link { margin: 0; }
-.inline-editor-fields .control-group { display: contents; }
-.inline-editor-fields .control-group > legend, .inline-editor-fields .control-description { display: none; }
-/* A problem shows above the toolbar, so it never resizes the toolbar or moves the page. */
-.inline-editor-status { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); max-width: min(560px, 80vw);
-  margin: 0; padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px;
-  border-radius: 7px; border: 1px solid var(--control-border); background: var(--popup-surface); box-shadow: 0 4px 14px #0002; }
-.crop-params .pc-switch { margin: 0; }
 /* A placed photo being moved to another box */
 .photo-move-ghost { position: fixed; z-index: 20; width: 72px; height: 72px; object-fit: cover; transform: translate(-50%, -50%);
   border-radius: 6px; box-shadow: 0 8px 24px #0005; opacity: .9; pointer-events: none; }
@@ -206,10 +143,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
   transform: translate(-50%, -50%); border-radius: 6px; background: var(--popup-surface); color: var(--text); font-size: 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px #0005; opacity: .95; pointer-events: none; }
 .text-move-ghost .content-kind { flex: none; width: 22px; height: 22px; border: 1px dashed var(--control-border); border-radius: 4px; }
-.crop-zoom { min-width: 34px; font-variant-numeric: tabular-nums; color: var(--muted); }
-.crop-ppi { padding: 1px 6px; border-radius: 4px; background: var(--info-surface); color: var(--info-text); font-weight: 500; font-variant-numeric: tabular-nums; }
-.crop-ppi.fair { background: var(--warning-surface); color: var(--warning-text); }
-.crop-ppi.low { background: var(--error-surface); color: var(--error-text); }
 .crop-values summary { cursor: default; font-size: 12px; color: var(--muted); font-weight: 500; margin-top: 4px; }
 .inspector details.crop-values { border: 0; padding: 2px 0 0; }
 .ep-actions { display: flex; gap: 6px; margin-top: 8px; }
@@ -241,16 +174,16 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 
 /* The same small control family in the Inspector, source strip, popovers and sheets. */
 .studio :is(.ep-close, .link) { box-shadow: none; }
-.studio :is(.inspector, .edit-popover, .bar-flyout) :is(input:not([type]), input[type="text"], input[type="password"], input[type="date"], input[type="month"], select, textarea) {
+.studio :is(.inspector, .edit-popover) :is(input:not([type]), input[type="text"], input[type="password"], input[type="date"], input[type="month"], select, textarea) {
   min-height: 26px; padding: 4px 7px; border: 1px solid var(--control-border); border-radius: 5px;
   background-color: var(--field-surface); color: var(--text); font: var(--type-control)/1.4 var(--ui-font); box-shadow: inset 0 1px 2px #00000004;
 }
-.studio :is(.inspector, .edit-popover, .bar-flyout) select:not([multiple]) {
+.studio :is(.inspector, .edit-popover) select:not([multiple]) {
   appearance: none; padding-right: 25px; background-color: var(--popup-surface);
   background-image: var(--select-arrow);
   background-position: right 8px center; background-repeat: no-repeat;
 }
-.studio :is(.inspector, .edit-popover, .bar-flyout) :is(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 0; }
+.studio :is(.inspector, .edit-popover) :is(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 0; }
 .studio :is(input[type="checkbox"], input[type="range"]) { accent-color: var(--accent); }
 .pc-switch { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: var(--type-control); }
 .pc-switch input { margin: 0; width: 14px; height: 14px; }
@@ -260,10 +193,10 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 }
 .studio button.link:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 .studio button.link:hover:not(:disabled) { text-decoration: underline; }
-.studio :is(.ep-close, .crop-toolbar button[aria-label^="Zoom"]) { display: inline-grid; place-items: center; padding: 0; }
+.studio .ep-close { display: inline-grid; place-items: center; padding: 0; }
 .studio .ep-close { width: 24px; height: 24px; min-height: 24px; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
 .studio .ep-close:hover:not(:disabled) { background: var(--subtle-hover); }
-.studio :is(.edit-popover, .editing-bar) { background: var(--popup-surface); border-color: var(--control-border); box-shadow: 0 8px 28px #00000020, 0 1px 3px var(--subtle-hover); }
+.studio .edit-popover { background: var(--popup-surface); border-color: var(--control-border); box-shadow: 0 8px 28px #00000020, 0 1px 3px var(--subtle-hover); }
 .ep-head { margin-bottom: 9px; }
 .inspector details > summary { display: flex; align-items: baseline; gap: 7px; list-style: none; font-size: 12px; font-weight: 500; }
 .inspector details > summary::-webkit-details-marker { display: none; }
@@ -300,18 +233,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* A box's own content (photo or text) at the top of its popover. */
 .edit-popover .box-content { display: grid; gap: 6px; }
 .edit-popover .box-content .box-photo { margin: 0; }
-/* Photo actions open above the toolbar, without changing its width. */
-.editing-bar { width: max-content; flex-wrap: wrap; justify-content: center; }
-.crop-actions { font-size: 12px; }
-.crop-action-panel { right: 8px; width: 280px; max-width: calc(100cqw - 32px); max-height: max(100px, calc(100cqh - 80px)); overflow-y: auto; }
-.crop-action-panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
-.crop-photo-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.studio .crop-photo-choices button { display: grid; gap: 4px; padding: 4px; min-width: 0; text-align: left; }
-.crop-photo-choices img { width: 100%; height: 68px; object-fit: cover; border-radius: 3px; }
-.crop-photo-choices span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crop-action-panel .crop-values-fields { display: grid; gap: 6px; padding: 4px; }
-.crop-action-panel .field { margin: 0; display: grid; gap: 3px; }
-/* Library windows keep their compact rows and cards within a scrolling content area. */
 .template-preview { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: 124px; border-radius: 5px; background: var(--canvas-surface); overflow: hidden; }
 .template-preview img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; box-shadow: 1px 2px 5px #0002; }
 .studio .content-file-icon { display: grid; place-items: center; font: 500 20px Georgia, serif; color: var(--muted); }
@@ -369,46 +290,11 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .presentation-notice { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
   box-sizing: border-box; margin: 0; padding: 6px 12px; border-radius: 8px; background: #000c; color: #ddd; font-size: 12px;
   text-align: center; pointer-events: none; }
-/* A Markdown box's settings: a bar like the photo's (.editing-bar), at the same place, not the popover's column. */
-.edit-popover-compact { flex-wrap: nowrap; width: max-content; min-width: 0; max-height: none; overflow: visible; }
-.edit-popover-compact > fieldset.ep-compact-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; margin: 0; padding: 0; }
-.edit-popover-compact .ep-field { margin: 0; min-width: 0; max-width: 100%; }
-.compact-field .pc-row input[type="range"] { width: 90px; min-width: 60px; flex: 0 1 90px; }
-.text-source-menu .action-menu-trigger { display: flex; align-items: center; gap: 5px; max-width: 230px; white-space: nowrap; }
-.text-source-menu .action-menu-trigger > span { overflow: hidden; text-overflow: ellipsis; }
-.text-source-menu small { color: var(--muted); }
-.compact-fields { display: flex; align-items: center; gap: 8px; }
-.compact-fields .field { margin: 0; }
-/* More settings: the cog at the end of a bar's row, and its flyout with the controls that do not fit the row. */
-.bar-overflow { position: relative; }
-/* File and settings open menus. Keep their surfaces quiet until the menu is in use. */
-.studio .editing-bar :is(.action-menu-trigger, .bar-overflow-trigger) {
-  padding: 0 6px; background: transparent; box-shadow: none;
-}
-.studio .editing-bar :is(.action-menu-trigger, .bar-overflow-trigger):hover:not(:disabled) { background: var(--hover-surface); }
-.studio .editing-bar .bar-overflow-trigger[aria-expanded="true"] { background: var(--segment-surface); }
-.studio .editing-bar :is(.crop-more .action-menu-trigger, .bar-overflow-trigger) { display: inline-grid; place-items: center; width: 28px; padding: 0; color: var(--icon-color); }
-.ep-compact-row > .text-source-menu { min-width: 0; padding-right: 8px; border-right: 1px solid var(--edge); }
-.ep-compact-row > .text-source-menu .action-menu-trigger { max-width: min(230px, 30cqw); }
-/* Keep the value, filename and Done on one line at the standard minimum canvas width.
-   On smaller canvases let whole field groups wrap together beside Done. */
-@container (max-width: 530px) {
-  .edit-popover-compact, .edit-popover-compact > fieldset.ep-compact-row { gap: 6px; }
-  .ep-compact-row > .text-source-menu { padding-right: 5px; }
-  .ep-compact-row > .text-source-menu .action-menu-trigger { max-width: 82px; }
-  .ep-compact-row .text-source-menu svg:first-child, .edit-popover-compact .bar-shortcut { display: none; }
-  .ep-compact-row .pc-row input[type="range"] { width: 60px; flex-basis: 60px; }
-}
-.bar-overflow-panel { right: 0; width: 260px; max-height: 60vh; overflow: auto; display: grid; gap: 8px; }
-.bar-overflow-panel .field { margin: 0; display: grid; gap: 3px; }
-
-/* Keep push buttons aligned with adjacent pull-downs, including inside compact editing bars. */
-.studio :is(button.primary, .action-menu-trigger) {
+/* Keep push buttons aligned with adjacent pull-downs. */
+.studio button.primary {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: auto; white-space: nowrap;
 }
-.studio .action-menu-trigger svg:last-child:not(:first-child) { width: 10px; height: 10px; margin-right: -3px; color: var(--button-chevron); }
-.studio .action-menu-trigger svg:last-child:not(:first-child) path { stroke-width: 1.8; }
 
 /* Fit stays centred and vertical; temporary zoom exposes panning only above Fit. */
 .canvas:not([data-zoomed]) { overflow-x: hidden; }
@@ -416,20 +302,3 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .canvas[data-panning], .canvas[data-panning] .stage { cursor: grabbing; }
 .canvas[aria-busy] { cursor: progress; }
 .pc-file.is-drop-target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
-.studio .selection-editor {
-  height: 100%; width: 100%; max-height: none; padding: 0 14px 14px; border: 0; border-radius: 0;
-  background: var(--inspector-surface); box-shadow: none; animation: none; font-size: 12px;
-}
-.selection-editor .ep-head {
-  position: sticky; top: 0; z-index: 1; background: var(--inspector-surface); color: var(--text);
-  padding: 12px 0; margin-bottom: 12px; border-bottom: 1px solid var(--edge); font-size: 13px; font-weight: 600;
-}
-.selection-editor .ep-head span { overflow-wrap: anywhere; }
-.selection-editor .ep-head button { flex: none; }
-.selection-editor.edit-popover > fieldset { gap: 14px; grid-template-columns: minmax(0, 1fr); }
-.selection-editor .ep-field { gap: 6px; min-width: 0; }
-.selection-editor .ep-label { font-size: 12px; color: var(--text); }
-.selection-editor .text-source-menu .action-menu-trigger { max-width: none; width: 100%; display: flex; align-items: center; gap: 6px; }
-.selection-editor .text-source-menu { min-width: 0; }
-.selection-editor .text-source-menu span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.selection-editor .text-source-menu svg:last-child { margin-left: auto; }

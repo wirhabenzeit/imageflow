@@ -19,14 +19,14 @@ html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overf
 .sheet-editor .edit-target.active { border-color: transparent; }
 .sheet-editor .crop-window { outline-color: transparent; box-shadow: none; }
 .sheet-editor .inline-editor.showing { box-shadow: none; }
-/* The bars of an open editor are the app's own, below the canvas; they stay laid out, only invisible, so the flyouts
-   anchored to them (a discarded draft, a save that failed) still show on the page. */
-.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *) { visibility: hidden; pointer-events: none; }
-.sheet-editor :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact) .bar-flyout { visibility: visible; pointer-events: auto; }
-.sheet-editor .edit-popover-compact { background: none; border-color: transparent; box-shadow: none; outline: none; pointer-events: none; }
-/* Where the bars are laid out: over the whole sheet, which stays the pointer's but for what opens on it. */
+/* The bar of an open editor is the app's. Where the page has only the keys of one, this takes them (EditPopover). */
+.sheet-editor .bar-keys { position: absolute; width: 1px; height: 1px; opacity: 0; outline: none; pointer-events: none; }
+/* While the app takes a picture of the sheet, nothing is drawn over it (capture.ts). */
+html[data-capturing] .sheet-editor :is(.inline-editor, .inline-editor-loading, .crop-layer, .sheet-bars, .sheet-hover, .edit-target, .box-highlight) { visibility: hidden !important; }
+html[data-capturing], html[data-capturing] body { caret-color: transparent !important; }
+/* Where the panels are laid out: over the whole sheet, which stays the pointer's but for what opens on it. */
 .sheet-editor .sheet-bars { position: absolute; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; container-type: size; }
-.sheet-editor .sheet-bars > :not(.edit-popover-compact, .inline-editor-bar, .crop-toolbar) { pointer-events: auto; }
+.sheet-editor .sheet-bars > :not(.bar-keys) { pointer-events: auto; }
 /* The faded photo around the crop of one page does not reach across the gutter (CropLayer.tsx). */
 .sheet-editor .crop-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .sheet-editor .crop-layer[data-side="left"] { clip-path: inset(0 50% 0 0); }

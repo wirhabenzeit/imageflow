@@ -11,7 +11,7 @@ export type PresentationHost = {
   setPresentationSpread(spread: string): Promise<void>;
   closePresentation(spread?: string): Promise<void>;
 };
-/** What the sheet editor's page has of the app for the text of a box (`createHostWindow` of mac/web/page-menus.ts). */
+/** What the sheet editor's page has of the app for the text of a box (`createHostWindow` of mac/web/host-window.ts). */
 export type TextHost = {
   /** Opens the text in ImageFlow's Markdown editor. */
   showMarkdown(request: { id: string }): Promise<Result<void>>;

@@ -14,9 +14,7 @@ import type { BoxAt, SheetView } from './view';
 
 /** How long the overlay of a selection that ended waits for the sheet at most, when it is never drawn say. */
 const leavingMs = 4000;
-type Open = BoxAt & { layout: string; leaving?: boolean;
-  /** Edit Caption… was asked for; another number asks again. */
-  caption?: number };
+type Open = BoxAt & { layout: string; leaving?: boolean };
 
 /** Why a photo cannot be selected to crop it, for the user; nothing where it can be. */
 export function cropBlocked(view: SheetView, { spread, page, box }: BoxAt): string | undefined {
@@ -47,7 +45,6 @@ export function useCrop(view: SheetView, queue: EditQueue) {
   /** A photo taken out of its box: the sheet on show empties the box at once, before it is drawn anew. */
   const [emptied, setEmptied] = useState<EmptiedBox>();
   const finishRef: FinishRef = useRef<(() => Promise<void>) | null>(null);
-  const asked = useRef(0);
   /** The edits of the selection that the app has not answered. The count is state too, since the overlay waits for it. */
   const under = useRef(0);
   const [, setUnder] = useState(0);
@@ -89,14 +86,13 @@ export function useCrop(view: SheetView, queue: EditQueue) {
     preview, emptied, finishRef, empty,
     setPreview: (placement: Placement | undefined) =>
       setPreview(placement && open && { spread: open.spread, box: open.box, page: open.page, placement }),
-    /** Selects the photo of a box; with `caption`, to type its caption. Answers why it cannot, if so. */
-    start(box: BoxAt, caption = false): string | undefined {
+    /** Selects the photo of a box. Answers why it cannot, if so. */
+    start(box: BoxAt): string | undefined {
       const blocked = cropBlocked(view, box), layout = stateOf(view, box.spread, box.page)?.definition;
       if (blocked || !layout) return blocked ?? 'The book is still rendering.';
-      setOpen({ ...box, layout, ...(caption ? { caption: ++asked.current } : {}) });
+      setOpen({ ...box, layout });
       return undefined;
     },
-    askCaption: () => setOpen((now) => now && { ...now, caption: ++asked.current }),
     /** Ends the selection, as Done does, once what it saved is on the sheet. */
     close: () => setOpen((now) => now && (under.current || !view.interactive ? { ...now, leaving: true } : undefined)),
     /** Ends it at once, for an editor that opens in its place. */
@@ -107,8 +103,6 @@ export function useCrop(view: SheetView, queue: EditQueue) {
     },
     turn(by: Turn) {
       if (!at) return;
-      // The editor of the turned photo is another one, which does not open the caption that was asked for before.
-      setOpen((now) => now && { ...now, caption: undefined });
       void run(turnEdit(at, by));
     },
     remove() {

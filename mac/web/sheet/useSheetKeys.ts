@@ -1,65 +1,41 @@
-// The keys of the sheet while the canvas has them: the arrows step to the next page or sheet, Delete removes the open
-// spread, the menu key opens its menu, and ⇧W shows the book in its presentation. An open editor takes the keys itself.
+// The keys of the sheet while the canvas has them and no editor is open, which would take them itself. The page says which key it was, where the focus is not in a
+// field; what it does is the app's (`canvasKey` of src/page-protocol.ts): the arrows step to the next page or sheet, Delete removes the open spread and ⇧W shows
+// the book in its presentation.
 import { useEffect, useEffectEvent } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { SpreadCommand } from '../../../src/commands';
 import { composingKey } from '../../../src/editor-keys';
-import { coverInstance } from '../../../src/project';
-import { sheetOf } from './facts';
+import type { AppAsks } from '../../../src/page-protocol';
 import type { SheetHost } from './host';
-import { sheetCommands } from './sheetMenu';
-import type { SheetView } from './view';
 
-const arrows: Partial<Record<string, 'up' | 'down' | 'left' | 'right'>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const arrows: Partial<Record<string, AppAsks['canvasKey']['params']['key']>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+type Pressed = Pick<KeyboardEvent, 'key' | 'code' | 'repeat' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
 
-export function useSheetKeys(host: SheetHost, { facts, template, spread }: SheetView, { isEditing, menu }: { isEditing: boolean; menu: () => void }) {
-  const book = facts.summary;
-  // One of the window's own commands for the spread, as the Book menu has it; the window carries it out.
-  const runSpread = (command: SpreadCommand) => {
-    const sheet = sheetOf(facts, spread);
-    if (!book || !template || !sheet || !spread || isEditing) return false;
-    if (!sheetCommands({ spreads: book.project.spreads, template, sequence: facts.sequence }, sheet, { isCover: spread === coverInstance })[command]) return false;
-    void host.spreadCommand(command, spread);
-    return true;
-  };
+/** The key of the canvas that was pressed. */
+export function canvasKey({ key, code, repeat, metaKey, ctrlKey, altKey, shiftKey }: Pressed): AppAsks['canvasKey']['params']['key'] | undefined {
+  if (metaKey || ctrlKey) return undefined;
+  if (shiftKey) return code === 'KeyW' ? altKey ? 'present-from-start' : 'present' : undefined;
+  if (altKey) return undefined;
+  // A key held down removes no more than it was pressed for.
+  return key === 'Backspace' || key === 'Delete' ? repeat ? undefined : 'delete' : arrows[key];
+}
 
-  // Left and right follow pages, up and down sheets: the app, which decides which sheet is shown, steps.
-  const arrowKeys = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || !spread || isEditing) return;
-    if ((event.target as HTMLElement).closest('input, textarea, select, button, [contenteditable], dialog')) return;
-    const key = arrows[event.key];
-    if (key) { event.preventDefault(); host.hostWindow.arrowKey(key); }
-  };
-  const canvasKeys = (event: ReactKeyboardEvent<HTMLElement>) => {
-    // The window's commands for a spread are not the cover's; its arrows step off it.
-    if (spread === coverInstance) return arrowKeys(event);
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); return; }
-    // Delete removes the open spread, as the Book menu's item does. A key held down removes no more than it was pressed for.
-    if (['Backspace', 'Delete'].includes(event.key) && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.defaultPrevented) {
-      const target = event.target as HTMLElement;
-      if (!target.closest('input, textarea, select, [contenteditable]') && target.closest('.canvas') &&
-          !composingKey(event.nativeEvent) && runSpread('delete-spread')) event.preventDefault();
-    }
-    arrowKeys(event);
-  };
-
-  // ⇧W shows the book in its presentation, from the cover when the book has one and it is the sheet shown; with ⌥
-  // from the beginning, as the View menu's two items are.
-  const present = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.defaultPrevented || !event.shiftKey || event.code !== 'KeyW' || event.metaKey || event.ctrlKey) return;
-    if (event.target instanceof Element && event.target.closest('input, textarea, select, button, [contenteditable], iframe, dialog')) return;
-    const cover = !!facts.coverGeometry;
-    const from = cover && (event.altKey || spread === coverInstance) ? coverInstance
-      : event.altKey ? book?.project.spreads[0]?.id ?? '' : spread;
-    if (!book || !from || isEditing) return;
+export function useSheetKeys(host: SheetHost, spread: string | undefined, { isEditing, menu }: { isEditing: boolean; menu: () => void }) {
+  const send = (event: KeyboardEvent, except: string) => {
+    if (event.defaultPrevented || !spread || isEditing || composingKey(event)) return;
+    if (event.target instanceof Element && event.target.closest(except)) return;
+    const key = canvasKey(event);
+    if (!key) return;
     event.preventDefault();
-    void host.channel.request('startPresentation', { spread: from })
-      .then(({ ok }) => { if (!ok) host.hostWindow.notice('The book cannot be presented now.', true); })
-      .catch(() => host.hostWindow.notice('The book cannot be presented now.', true));
-  });
+    host.hostWindow.canvasKey(key, spread);
+  };
+  // The presentation's keys are the window's, wherever its focus is.
+  const present = useEffectEvent((event: KeyboardEvent) => { if (event.shiftKey) send(event, 'input, textarea, select, button, [contenteditable], iframe, dialog'); });
   useEffect(() => {
     window.addEventListener('keydown', present);
     return () => window.removeEventListener('keydown', present);
   }, []);
-  return canvasKeys;
+  return (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); return; }
+    if (!event.shiftKey) send(event.nativeEvent, 'input, textarea, select, button, [contenteditable], dialog');
+  };
 }

@@ -1,4 +1,4 @@
-import { appliesOnReturn, composingKey } from './editor-keys';
+import { appliesOnReturn, composingKey, keysArrived } from './editor-keys';
 import { formattedEditing } from './inline-format';
 import { plainText, splitParagraphs } from './inline-text';
 import type { Parameter } from './parameters';
@@ -73,7 +73,8 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   // holds the caret (render.css); with text it stays inline, so it wraps beside the text around it as on the page.
   if (getComputedStyle(node).display === 'inline') node.dataset.inlineDisplay = '';
   // `markdown: 'inline'` strings show their formatting while typing and keep their own Undo history.
-  const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }, paragraphs) : undefined;
+  const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }, paragraphs,
+    (marks) => post({ type: 'text-marks', marks })) : undefined;
   if (!rich) {
     if (paragraphs) renderPlainParagraphs(node, value);
     else node.replaceChildren(document.createTextNode(value));
@@ -266,7 +267,7 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   // disabling the field or clicking Discard must not race a second commit against a failed save.
   window.addEventListener('message', (event) => {
     if (event.source !== parent || event.origin !== editorOrigin) return;
-    if (event.data?.type === 'editor-flush') finish(event.data.request);
+    if (event.data?.type === 'editor-flush') void keysArrived().then(() => finish(event.data.request));
     else if (event.data?.type === 'text-focus') node.focus({ preventScroll: true });
     else if (event.data?.type === 'text-replace' && typeof event.data.value === 'string') {
       // A restored draft replaces the text as one edit the field's Undo can take back.

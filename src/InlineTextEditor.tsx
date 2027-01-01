@@ -1,43 +1,43 @@
-import { composingKey } from './editor-keys';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { BookGeometry } from './book-geometry';
 import type { ProjectSummary } from './book-summary';
-import type { EditOperations } from './edit-operations';
-import { renderOrigin, renderTarget } from './origins';
+import type { EditOperations, TypedDraft } from './edit-operations';
+import { frameSandbox, renderOrigin, renderTarget } from './origins';
 import type { TemplateInfo } from './template-info';
 import { readEdit, resolveEditPath } from './editing';
-import type { Edit } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
-import { resolveEditBarAction, textBar } from './edit-bar';
-import type { EditBarAction } from './edit-bar';
-import { EditBar, editBarHost, useBarRevision } from './EditBar';
-import { DiscardPrompt } from './EditingBar';
+import { useEditBar } from './edit-bar-host';
+import type { BarState } from './edit-bar-host';
 import { useEditorFrame } from './editor-frame';
-import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
+import { captionElsewhere, captionPhoto, printedCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
-import { backUpInlineDraft, forgetInlineDraft, inlineDraftField, recoverableInlineDraft } from './inline-draft';
-import { captionKey, captionParameter, saveInlineText, textEditorOwner, textProblem } from './inline-text';
+import { captionKey, captionParameter, textEditorOwner, textField, textProblem } from './inline-text';
 import { coverInstance, scopeSpread } from './project';
-import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
 import type { FinishRef } from './editor-session';
+
+/** Bold, italic and strikethrough, for text that takes inline Markdown. */
+const marks = [['bold', 'Bold', 'B'], ['italic', 'Italic', 'I'], ['strike', 'Strikethrough', 'S']] as const;
 
 // The field as the operation `set_parameter` of mac/Sources/Agents/CommandSchemas.swift names it.
 function fieldAddress(spread: string, { scope, page, owner }: EditTarget) {
   if (scope === 'document') return { scope };
   const cover = spread === coverInstance;
-  return { scope: scope === 'spread' && cover ? 'cover' : scope, ...(cover ? scope === 'spread' ? {} : { cover: true } : { spread, ...(page ? { page } : {}) }), ...(owner ? { owner } : {}) };
+  return { scope: scope === 'spread' && cover ? 'cover' as const : scope, ...(cover ? scope === 'spread' ? {} : { cover: true as const } : { spread, ...(page ? { page } : {}) }), ...(owner ? { owner } : {}) };
 }
 
+// The text of a field or caption, typed in place of the text on the sheet. What is typed, the caret and a composition are the browser's. The app keeps a backup of it, offers
+// one of an earlier time, asks before it is discarded and says why it was not saved (mac/Sources/LiveEditor/LivePage.swift): it hears of all this as the state of the bar.
+//
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
 // own entries, and where each is placed, for the hint that the caption changes there too (UI-019).
-export function InlineTextEditor({ projectId, book, project, spread, template, target, zoom, host, canvasReady, blocked,
-  edit, close, step, shown, notice, caption, finishRef }: {
-  // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
+export function InlineTextEditor({ projectId, book, project, spread, template, target, zoom, canvasReady, blocked,
+  save, close, step, shown, notice, caption, finishRef }: {
+  // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): backups are kept under it.
   projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
-  zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
-  edit: (change: Edit, notice?: string, operations?: EditOperations) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
+  zoom: number; canvasReady: boolean; blocked?: string;
+  // `draft` names the backup that goes once the book has the edit. Resolves to false where the app refused it or did not answer.
+  save: (operations: EditOperations, label: string, draft: TypedDraft) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   shown: (showing: boolean) => void;
   notice: (message: string) => void;
   caption?: { summary: ProjectSummary; usage: SourceUsage };
@@ -54,27 +54,24 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       const at: CaptionPlace = { spread: spread.id, ...(target.page ? { page: target.page } : {}), box: target.caption, layout };
       const photo = captionPhoto(project, at);
       return { key: captionKey, param: captionParameter, layout, caption: { at, photo }, before: photo && caption ? printedCaption(caption.summary, photo) : '',
-        backup: inlineDraftField(book, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
+        backup: textField(book, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
     }
     const field = resolveEditPath(template, layout, target.edits[0], target.page, scopeSpread(spread, target.page))!;
     return { key: field.path, param: field.param, layout, field, before: String(readEdit(project, spread, field)),
-      backup: inlineDraftField(book, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
+      backup: textField(book, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
   });
-  // Return adds a line in multi-line text, so saving from the keyboard takes ⌘Return there.
-  const saveKey = opened.param.type === 'string' && opened.param.multiline ? '⌘↩' : '↩';
   const frame = useRef<HTMLIFrameElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
   const draft = useRef(opened.before);
   const [typing, setTyping] = useState(opened.before);
-  // Typing is backed up as it changes, so that no way of closing the editor loses it: opening the field again offers
-  // the newest draft an earlier session left unsaved (see inline-draft).
+  // Each opening has a backup of its own, so that two windows do not write over each other's.
   const [session] = useState(() => crypto.randomUUID());
-  const [recovered, setRecovered] = useState(() => recoverableInlineDraft(opened.backup, session, opened.before));
-  // Escape with unsaved typing asks first; the Discard button does not.
+  // Escape over unsaved typing: the app asks whether it is to go. Its Discard does not.
   const [confirming, setConfirming] = useState(false);
+  const [active, setActive] = useState<string[]>([]);
   const [textHeight, setTextHeight] = useState(0);
-  const [problem, setProblem] = useState('');
+  // Why the last attempt to save did not; typing on does not settle it, another attempt does.
+  const [problem, setProblem] = useState<BarState['problem']>();
   const saving = useRef(false);
   const [finishing, setFinishing] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -105,7 +102,6 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       draft.current = (reported as Record<string, string>)[opened.key];
       setTyping(draft.current);
       setConfirming(false);
-      backUpInlineDraft(opened.backup, { session, text: draft.current, before: opened.before, at: Date.now() });
     }
   };
   const { ready, error, failed, flush, flushing, flushTimedOut } = useEditorFrame(frame, {
@@ -114,43 +110,44 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     cancel: () => requestDiscard(),
     step: (direction, reported) => { text(reported); after.current = () => latestStep.current(direction); void apply(); },
     textSize: setTextHeight,
-  }, 'The text has not finished composing. Your typing is kept. Finish the input and try Done again, or choose Discard to continue.', { focusOnReady: false });
+    textMarks: setActive,
+  }, 'The text has not finished composing.', { focusOnReady: false });
 
   async function apply() {
     if (saving.current || saved) return;
     const invalid = textProblem(opened.param, draft.current);
     if (invalid || blocked || stale || failed) {
-      const message = invalid ? invalid + ' Fix the text or choose Discard to continue.' : 'This text cannot be saved right now. Copy your typing below, then choose Discard to continue.';
-      setProblem(message);
+      setProblem(invalid ? { kind: 'invalid', detail: invalid } : undefined);
       after.current = undefined;
-      settleFinish(new Error(message));
+      settleFinish(new Error(invalid || 'This text cannot be saved right now.'));
       return;
     }
     if (draft.current === opened.before) { close(); after.current?.(); settleFinish(); return; }
     saving.current = true;
     setFinishing(true);
-    setProblem('');
-    const value = draft.current;
-    // A caption saves as Edit Caption… does, switching on Show caption for a photo's first caption (UI-014).
-    const captioned = opened.caption?.photo && caption && { ...opened.caption, photo: opened.caption.photo, summary: caption.summary };
-    const applied = await edit((files) => (captioned
-      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value)
-      : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
-    opened.param.label + ' updated', opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]
-      : captioned ? { caption: { photo: captioned.photo, caption: value, before: opened.before, ...captioned.at } } : undefined);
-    if (applied) {
-      forgetInlineDraft(opened.backup);
+    setProblem(undefined);
+    const saveAs = (value: string, before: string) => {
+      const operations: EditOperations | undefined = opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]
+        : opened.caption?.photo ? { caption: { photo: opened.caption.photo, caption: value, before, ...opened.caption.at } } : undefined;
+      return operations ? save(operations, opened.param.label + ' updated', { field: opened.backup, session }) : Promise.resolve(false);
+    };
+    // A key that was pressed just before the frame stopped taking them comes while the text before it is being saved: it is saved too before the editor closes.
+    let before = opened.before, isSaved: boolean;
+    do {
+      const value = draft.current;
+      isSaved = await saveAs(value, before);
+      before = value;
+    } while (isSaved && draft.current !== before);
+    if (isSaved) {
       setSaved(true);
       if (finishWait.current) close();
       settleFinish();
-    }
-    else {
+    } else {
       saving.current = false;
       setFinishing(false);
-      const message = 'The text could not be saved. Your typing is kept. Try Done again, or copy it below and choose Discard to continue.';
-      setProblem(message);
+      setProblem({ kind: 'not-saved' });
       after.current = undefined;
-      settleFinish(new Error(message));
+      settleFinish(new Error('The text could not be saved.'));
     }
   }
   // Goes the same way as Done, waiting until the frame reports its draft and the save commits.
@@ -189,23 +186,20 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   function requestDiscard() {
     if (saving.current) return;
     if (draft.current === opened.before) close();
+    // Escape once more goes on with the typing.
+    else if (confirming) keepEditing();
     else setConfirming(true);
   }
   function keepEditing() {
     setConfirming(false);
+    takeKeys();
+  }
+  function takeKeys() {
     frame.current?.focus({ preventScroll: true });
     frame.current?.contentWindow?.postMessage({ type: 'text-focus' }, renderTarget());
   }
-  function restore(draft: NonNullable<typeof recovered>) {
-    frame.current?.contentWindow?.postMessage({ type: 'text-replace', value: draft.text }, renderTarget());
-    forgetInlineDraft(opened.backup, draft.session);
-    setRecovered(undefined);
-  }
-  function dismissRestore(draft: NonNullable<typeof recovered>) {
-    forgetInlineDraft(opened.backup, draft.session);
-    setRecovered(undefined);
-    keepEditing();
-  }
+  // A frame with a sandbox does not get the keys by asking for them in itself.
+  useEffect(() => { if (ready) takeKeys(); }, [ready]);
   function requestClose(action?: () => void) {
     if (action) after.current = action;
     if (saving.current || saved || flushing !== undefined) return;
@@ -217,7 +211,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   latestNotice.current = notice;
   useEffect(() => {
     let replaying = false;
-    const inside = (target: EventTarget | null) => panel.current?.contains(target as Node) || inlineBox.current?.contains(target as Node);
+    const inside = (target: EventTarget | null) => inlineBox.current?.contains(target as Node);
     const pointer = (event: Event) => {
       if (inside(event.target)) return;
       // Hold the whole gesture until typing settles. In particular, do not start a photo drag underneath it.
@@ -262,90 +256,49 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   useEffect(() => { onShown(ready && !failed); return () => onShown(false); }, [ready, failed]);
   // A caption belongs to the photo, so typing it here changes it wherever else the photo is placed: say where.
   const elsewhere = opened.caption?.photo && caption ? captionElsewhere(caption.usage, opened.caption.photo, spread.id) : undefined;
-  // After Done the editor stays open until its own save has rendered. That render pauses the held editor in App,
-  // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
-  const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
-    : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
-  // The bar as `textBar` describes it; the question and messages above its actions are the app's own surfaces.
-  const bar = useBarRevision(textBar({
-    field: opened.key, label: opened.param.label, revision: 0, formatting: opened.param.type === 'string' && opened.param.markdown === 'inline',
-    ready, blocked: !!blocked, stale, finishing, flushing: flushing !== undefined, saveKey, elsewhere,
-  }));
-  function act(action: EditBarAction) {
-    const result = resolveEditBarAction(bar, action);
-    if (!result.ok || !('itemId' in result)) return;
-    if (result.itemId === 'discard') close();
-    else if (result.itemId === 'done') requestClose();
-    else frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: result.itemId }, renderTarget());
-  }
-  // The native Mac shell draws this bar itself (window.__imageflowEditBar); in the standalone app nothing listens.
-  // The frame does not report which marks are active at the caret, so formatting buttons never show as pressed.
   const formatting = opened.param.type === 'string' && opened.param.markdown === 'inline';
-  const barRun = useRef<(name: string, payload: Record<string, unknown>) => boolean>(() => false);
-  barRun.current = (name, payload) => {
-    if (name === 'format' && formatting && typeof payload.id === 'string' && ['bold', 'italic', 'strike'].includes(payload.id)) {
-      if (disabled || !ready) return false;
-      frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: payload.id }, renderTarget());
-    } else if (name === 'done') {
-      if (finishing || flushing !== undefined) return false;
-      requestClose();
-    } else if (name === 'discard') {
-      if (finishing) return false;
-      close();
-    } else return false;
-    return true;
-  };
-  // `draft` is for the native shell alone: it keeps what is typed, since this page's own backup (localStorage of a
-  // loopback origin) does not survive the page's renderer ending. Nothing in Electron reads it.
-  const barState = {
-    kind: 'text' as const, label: opened.param.label,
+  // After Done the editor stays open until its own save has rendered. That render pauses the held editor, but it is this
+  // editor's save, not a change to warn about.
+  const shownProblem: BarState['problem'] = problem ?? (stale ? { kind: 'changed' } : blocked && !finishing ? { kind: 'paused', detail: blocked }
+    : flushTimedOut ? { kind: 'no-answer' } : failed || error ? { kind: 'failed', detail: error } : undefined);
+  useEditBar({
+    kind: 'text', label: opened.param.label,
     draft: { field: opened.backup, session, text: typing, before: opened.before },
-    buttons: formatting ? ([['bold', 'Bold', 'B'], ['italic', 'Italic', 'I'], ['strike', 'Strikethrough', 'S']] as const)
-      .map(([id, name, symbol]) => ({ id, label: name, symbol, active: false, disabled: disabled || !ready })) : [],
-  };
-  const barKey = JSON.stringify(barState);
-  useEffect(() => {
-    const bar = editBarHost();
-    if (!bar) return;
-    const run = (name: string, payload: Record<string, unknown>) => barRun.current(name, payload);
-    bar.publish('text', barState, run);
-    return () => bar.retract('text', run);
-  }, [barKey]);
-  const above = confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
-    : message ? <div className="bar-flyout inline-text-recovery" role="alert"><p>{message}</p>
-      <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
-    : recovered && !finishing && <div className="bar-flyout inline-text-note inline-text-restore" role="status">
-      <p>Unsaved text from {draftTime(recovered.at)}{recovered.before !== opened.before ? ', typed before this field last changed' : ''}:</p>
-      <blockquote>{recovered.text.length > 160 ? recovered.text.slice(0, 160) + '…' : recovered.text || '(empty)'}</blockquote>
-      <div className="inline-text-actions">
-        <button type="button" disabled={disabled || !ready} onClick={() => restore(recovered)}>Restore</button>
-        <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
-      </div></div>;
-  const toolbar = host && createPortal(<EditBar className="item-controls editing-bar inline-editor-bar inline-text-bar" ref={panel}
-    bar={bar} onAction={act} surfaces={{ actions: above }} onPointerDown={(event) => event.stopPropagation()}
-    onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key !== 'Escape' || composingKey(event.nativeEvent)) return;
-      event.preventDefault();
-      if (confirming) keepEditing(); else requestDiscard();
-    }} />, host);
-  return <>
+    buttons: formatting ? marks.map(([id, label, symbol]) => ({ id, label, symbol, active: active.includes(id), disabled: disabled || !ready })) : [],
+    ...(confirming && !finishing ? { asksToDiscard: true } : {}), ...(shownProblem ? { problem: shownProblem } : {}),
+    takesText: ready && !disabled, ...(elsewhere ? { elsewhere } : {}),
+  }, (action) => {
+    switch (action.name) {
+      case 'format':
+        if (!formatting || disabled || !ready || !marks.some(([id]) => id === action.mark)) return false;
+        frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: action.mark }, renderTarget());
+        return true;
+      case 'replace':
+        if (disabled || !ready) return false;
+        frame.current?.contentWindow?.postMessage({ type: 'text-replace', value: action.text }, renderTarget());
+        return true;
+      case 'keep':
+        keepEditing();
+        return true;
+      case 'done':
+        if (finishing || flushing !== undefined) return false;
+        requestClose();
+        return true;
+      case 'discard':
+        if (finishing) return false;
+        close();
+        return true;
+      default: return false;
+    }
+  });
+  return (
     <div ref={inlineBox} className={'inline-editor inline-text-editor' + (ready && !failed ? ' showing' : '')}
       style={{ left: target.x, top: target.y, width: target.width / zoom, height: Math.max(target.height / zoom, textHeight),
         transform: 'scale(' + zoom + ')', '--inline-zoom': zoom } as React.CSSProperties}
       onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()} onMouseMove={(event) => event.stopPropagation()}>
-      <iframe ref={frame} title={'Edit ' + opened.param.label + ' on page'} className="inline-editor-frame"
+      <iframe ref={frame} sandbox={frameSandbox} title={'Edit ' + opened.param.label + ' on page'} className="inline-editor-frame"
         src={opened.source} inert={!ready || finishing} />
     </div>
-    {toolbar}
-  </>;
-}
-
-// When a backed-up draft was typed: the time today, else the date and time.
-function draftTime(at: number) {
-  const date = new Date(at);
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  );
 }

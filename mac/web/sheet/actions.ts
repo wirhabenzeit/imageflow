@@ -2,7 +2,7 @@
 // calls the edit, and what it is meant for (`EditBasis`). An edit says what the user did and never what the book then
 // is, so it holds for the book as the app has it by then; the app refuses it where the sheet, its layout, or what the
 // box held is another one (docs/development/native/documents-and-window.md, "Edits from the page").
-import type { CaptionRequest, EditOperation } from '../../../src/edit-operations';
+import type { CaptionRequest, EditOperation, OperationOnBox, TypedDraft } from '../../../src/edit-operations';
 import type { EditBasis } from './hostEdits';
 import type { EditTarget } from '../../../src/editing';
 import { coverInstance, scopeSpread } from '../../../src/project';
@@ -14,14 +14,14 @@ import type { Dimensions, Placement, Turn } from '../../../src/spread';
 export type Place = { spread: string; page?: PageSide; layout: string };
 /** A box there, with the photo or text the user saw in it. */
 export type BoxPlace = Place & { box: string; kind: 'photo' | 'text'; source: string };
-/** `refusals`: what the user is told in place of the app's words, by the code of the refusal. */
-export type SheetEdit = { label: string; refusals?: Partial<Record<string, string>> } & ({ operations: EditOperation[]; expects: EditBasis } | { caption: CaptionRequest });
+/** `draft`: the backup of what was typed for it, which goes once it is in the book. `refusals`: what the user is told in place of the app's words, by the code of the refusal. */
+export type SheetEdit = { label: string; draft?: TypedDraft; refusals?: Partial<Record<string, string>> } & ({ operations: EditOperation[]; expects: EditBasis } | { caption: CaptionRequest });
 
-export const addressOf = ({ spread, page }: Omit<Place, 'layout'>) => spread === coverInstance ? { cover: true } : { spread, ...(page ? { page } : {}) };
+export const addressOf = ({ spread, page }: Omit<Place, 'layout'>) => spread === coverInstance ? { cover: true as const } : { spread, ...(page ? { page } : {}) };
 export const basisOf = ({ spread, page, layout }: Place): EditBasis => ({ sheet: spread, ...(page ? { page } : {}), layout });
 /** An operation on a box, which has the photo or text the user saw in it, or neither (no `source`). */
-export const boxEdit = (at: Omit<BoxPlace, 'source'> & { source?: string }, label: string, operation: EditOperation): SheetEdit => ({ label,
-  operations: [{ ...operation, ...addressOf(at), box: at.box }],
+export const boxEdit = (at: Omit<BoxPlace, 'source'> & { source?: string }, label: string, operation: OperationOnBox): SheetEdit => ({ label,
+  operations: [{ ...operation, ...addressOf(at), box: at.box } as EditOperation],
   expects: { ...basisOf(at), box: { id: at.box, kind: at.kind, ...(at.source === undefined ? {} : { source: at.source }) } } });
 
 /** The crop a gesture left. One that fills the frame as a photo without a crop does is saved as that. */

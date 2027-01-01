@@ -10,6 +10,14 @@ export type Origins = {
   isOpaque?: boolean;
 };
 
+/**
+ * The `sandbox` of a frame that runs template code (ADR 0006): it opens no window, starts no download, shows no dialog and moves no page but its own. It keeps the origin of the render pages,
+ * which is never that of the page around it, so it gets nothing of the app's by that: where the host gives it none (`isOpaque`), its answer's own policy takes this one away too.
+ */
+export const frameSandbox = 'allow-scripts allow-same-origin';
+/** That of an editor a template brings. Its form may be submitted, or it would not even hear of Return in a field; where a frame goes is the app's to decide (mac/Sources/AppSupport/NavigationRule.swift). */
+export const editorFrameSandbox = frameSandbox + ' allow-forms';
+
 let origins: Origins | undefined;
 export function setOrigins(of: Origins) { origins = of; }
 /** An origin that was guessed would only be seen as a book that stays at "Opening…". */
