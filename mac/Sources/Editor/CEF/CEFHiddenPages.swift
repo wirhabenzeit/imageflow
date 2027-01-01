@@ -389,8 +389,7 @@ private final class CEFHiddenPages: HiddenPageHost {
 
     /// Has the page's requests answered without the main thread.
     private static func answer(_ delegate: IFHiddenPageDelegate, _ id: String, _ requests: HiddenPageRequests, _ records: HiddenPageRecords?, _ answer: @escaping HiddenPageAnswer) {
-        delegate.loadsAnywhere = true
-        delegate.load = { @Sendable url, body, type, respond in
+        delegate.loadAnywhere = { url, body, type, respond in
             guard requests.take() else {
                 records?.refused(id, "request", url)
                 return respond(0, nil, nil, nil)
@@ -421,15 +420,15 @@ private final class CEFHiddenPages: HiddenPageHost {
         delegate.proxy = HiddenPageProxy(rule.reachable, route: HiddenPageProxy.systemRoute).preference
         delegate.localNetwork = rule.origins.contains(where: \.isLocal)
         // These three come on CEF's IO thread and must not touch the host.
-        delegate.access = { @Sendable url, method in
+        delegate.access = { url, method in
             switch rule.access(url, method: method) {
             case .refused: .refused
             case .own: .own
             case .network: .network
             }
         }
-        delegate.sentCookie = { @Sendable cookie in records?.cookie(id, cookie) }
-        delegate.refused = { @Sendable [weak self, weak page] kind, url in
+        delegate.sentCookie = { cookie in records?.cookie(id, cookie) }
+        delegate.refused = { [weak self, weak page] kind, url in
             records?.refused(id, kind, url)
             guard kind == "upload" else { return }
             // Refusing a request does not free what the page has already queued in Chromium, and a page can queue
