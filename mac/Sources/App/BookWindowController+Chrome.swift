@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowSyncSetup
 import ImageFlowUI
 
@@ -94,6 +95,10 @@ extension BookWindowController {
                 Follower { [weak self] in self?.showInDock() },
                 Follower { [weak self] in self?.check.refresh() },
                 Follower { [weak self] in
+                    let words = self?.copying?.text
+                    self?.assetManager?.show(progress: words)
+                },
+                Follower { [weak self] in
                     guard let self else { return }
                     emptyBook.isEnabled = acceptsEdits
                 },
@@ -110,8 +115,8 @@ extension BookWindowController {
     @objc private func sheetsOfWindowChanged() { followers?.presentation.again() }
 
     private func showInDock() {
-        showInDock("export", jobs.progress.map { ($0.done, $0.total) })
-        showInDock("import", jobs.importing.map { ($0.done, $0.total) })
+        showInDock("export", editing.exports.progress.map { ($0.done, $0.total) })
+        showInDock("import", editing.copyProgress.now.map { ($0.done, $0.total) })
         showInDock("originals", (sync?.status?.fetching).map { ($0.done, $0.total) })
     }
     private func showInDock(_ task: String, _ progress: (done: Int?, total: Int?)?) { DockProgress.show("\(ObjectIdentifier(self)) " + task, progress) }
@@ -134,7 +139,7 @@ extension BookWindowController {
         chrome.onCancelTask = { [weak self] in
             guard let self else { return }
             // The one that is on show.
-            if jobs.progress != nil { jobs.cancelExport() } else { editing.copying?.cancel() }
+            if editing.exports.progress != nil { editing.exports.cancel() } else { editing.copying?.cancel() }
         }
         chrome.onShowFindings = { [weak self] in self?.check.toggle() }
         chrome.onConvert = { [weak self] in (self?.document as? BookDocument)?.convertBook(nil) }
@@ -155,15 +160,27 @@ extension BookWindowController {
 }
 
 extension BookWindowController: BookChromeSource {
-    private var task: JobProgress? { jobs.progress ?? jobs.importing ?? jobs.previewsLoading }
+    /// The jobs of the book, which all of its windows show. The previews of photos without a file (Apple Photos, Lightroom) while nothing else is on show.
+    private var task: JobProgress? { editing.exports.progress ?? copying ?? previewsLoading }
+    private var copying: JobProgress? {
+        editing.copyProgress.now.map {
+            JobProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
+                        canCancel: $0.stage != .importing)
+        }
+    }
+    private var previewsLoading: JobProgress? {
+        guard let progress = editing.pictures?.progress, progress.total > 0 else { return nil }
+        return JobProgress(text: "Loading previews \(progress.done) of \(progress.total)…", done: progress.done, total: progress.total)
+    }
     /// The spinner, while an editor is opened or closed or pictures are drawn.
-    var isBusy: Bool { isDrawing || jobs.exporting && task == nil }
-    var activeTask: BookChromeState.TaskProgress? { task.map { .init(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true) } }
-    var isExporting: Bool { jobs.exporting }
+    var isBusy: Bool { isDrawing || editing.exports.isRunning && task == nil }
+    var activeTask: BookChromeState.TaskProgress? { task.map { .init(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.canCancel) } }
+    var isExporting: Bool { editing.exports.isRunning }
     var canExportContent: Bool { jobs.canExport(cover: false) }
     var checkBadge: BookChromeState.CheckBadge? {
-        guard jobs.report != nil || jobs.checking else { return nil }
-        return .init(isChecking: jobs.checking, hasReport: jobs.report != nil, text: jobs.badgeText, errorCount: jobs.errorCount, warningCount: jobs.warningCount, isErrorState: jobs.report?.state == "error")
+        let checks = editing.checks, report = checks.report
+        guard report != nil || checks.checking else { return nil }
+        return .init(isChecking: checks.checking, hasReport: report != nil, text: checks.badgeText, errorCount: checks.errorCount, warningCount: checks.warningCount, isErrorState: report?.state == "error")
     }
     var syncWords: SyncWords? { sync?.words }
     var agents: [String]? { AgentsAtWork.shown }

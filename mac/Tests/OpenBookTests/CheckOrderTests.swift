@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowAppSupport
+@testable import ImageFlowOpenBook
 
 /// Which check of the book runs, which is useless, and which need not run at all.
 final class CheckOrderTests: XCTestCase {
@@ -14,6 +14,12 @@ final class CheckOrderTests: XCTestCase {
         if order.isKnown(run, state) { return false }
         order.finished(run, report, isLasting: isLasting)
         return true
+    }
+
+    /// A user asks for a check of the book as it is, and one is begun for them.
+    private func ask(_ state: String, _ inputs: String = "") throws -> Order.Run {
+        guard case .begun(let run) = order.ask(of: state, inputs: inputs, since: order.changes) else { throw CocoaError(.featureUnsupported) }
+        return run
     }
 
     func testEditsInARowShareOneCheck() {
@@ -45,19 +51,52 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertTrue(try check("a", says: "A"), "the stopped check says nothing of its book")
     }
 
-    /// The template may not reach its sites any more: also a check that the user asked for ends, and they get another.
+    /// The template may not reach its sites any more: also a check that the user asked for ends, and its report is not taken.
     func testWithdrawnSitesEndEveryCheck() throws {
-        XCTAssertFalse(order.withdrawn())
         order.changed(at: 0, quiet: 4)
         let own = try XCTUnwrap(order.beginDue(at: 4))
-        XCTAssertFalse(order.withdrawn())
+        order.withdrawn()
         XCTAssertFalse(order.isRunning(own))
-        let asked = try XCTUnwrap(order.beginByHand())
-        XCTAssertFalse(order.isKnown(asked, "a"))
-        XCTAssertTrue(order.withdrawn())
+        let asked = try ask("a")
+        order.withdrawn()
         order.finished(asked, "with its sites", isLasting: true)
         XCTAssertNil(order.report)
-        XCTAssertNotNil(order.beginByHand())
+        XCTAssertNotEqual(try ask("a"), asked, "They get another one")
+    }
+
+    /// Whoever it was begun for, in whichever window.
+    func testWhoAsksGetsTheCheckThatRunsOfTheSameBook() throws {
+        order.changed(at: 0, quiet: 4)
+        let own = try XCTUnwrap(order.beginDue(at: 4))
+        XCTAssertFalse(order.isKnown(own, "a", inputs: "drawn"))
+        XCTAssertEqual(order.ask(of: "a", inputs: "drawn", since: order.changes), .joined(try XCTUnwrap(order.running)))
+        XCTAssertTrue(order.isRunning(own))
+        // It is theirs now: an edit does not end it, and it is not put off.
+        order.outdated()
+        XCTAssertTrue(order.isRunning(own))
+        guard case .joined = order.ask(of: "a", inputs: "drawn", since: order.changes) else { return XCTFail("It still reads the same") }
+        // A picture came that is not drawn yet, or the book is another one: they get the next one.
+        guard case .waits(let current) = order.ask(of: "a", inputs: "a picture more", since: order.changes), case .waits = order.ask(of: "b", inputs: "drawn", since: order.changes) else { return XCTFail("It is of another book") }
+        XCTAssertEqual(current.id, own.id)
+        order.finished(own, "A", isLasting: true)
+        XCTAssertEqual(order.report, "A")
+        // What was said is never the answer.
+        _ = try ask("a")
+    }
+
+    func testACheckOfAnotherBookThatNobodyAskedForMakesRoom() throws {
+        order.changed(at: 0, quiet: 4)
+        let own = try XCTUnwrap(order.beginDue(at: 4)), asked = try ask("a")
+        XCTAssertFalse(order.isRunning(own), "It did not know yet what it is of")
+        XCTAssertTrue(order.isRunning(asked))
+    }
+
+    func testACheckThatIsPutOffIsDueAtOnce() throws {
+        order.changed(at: 0, quiet: 4)
+        let own = try XCTUnwrap(order.beginDue(at: 4))
+        order.postponed(own, at: 5)
+        XCTAssertNil(order.running)
+        XCTAssertNotNil(order.beginDue(at: 5))
     }
 
     func testABookCheckedBeforeIsNotCheckedAgain() throws {
@@ -72,7 +111,7 @@ final class CheckOrderTests: XCTestCase {
 
     func testACheckByHandAlwaysRunsAndToItsEnd() throws {
         try check("a", says: "A")
-        let run = try XCTUnwrap(order.beginByHand())
+        let run = try ask("a")
         XCTAssertFalse(order.isKnown(run, "a"))
         order.changed(at: 10, quiet: 4)
         XCTAssertTrue(order.isRunning(run))
@@ -100,7 +139,7 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertEqual(order.report, "half")
         XCTAssertTrue(order.isDue(at: 4))
         // What the user asked for goes on.
-        let run = try XCTUnwrap(order.beginByHand())
+        let run = try ask("c")
         order.printed("late", state: "a")
         XCTAssertTrue(order.isRunning(run))
         XCTAssertEqual(order.report, "half")

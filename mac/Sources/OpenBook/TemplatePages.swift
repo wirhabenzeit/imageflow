@@ -18,8 +18,6 @@ public final class TemplatePages: TemplateDeclarationsSource {
     /// The compiled template whose declarations the rules have. Its name says what is in it.
     public var bundle: URL? { given }
 
-    /// The built editor app, which `build.sh` puts into the app.
-    private static let editor = Bundle.main.appResource("editor", isDirectory: true)
     private static let limitSeconds = 30, maximumLength = 8 * 1024 * 1024
 
     /// The page itself failed: this says nothing about the template, and the next question opens another one.
@@ -43,7 +41,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let task: Task<(declarations: DefaultFormatDeclarations, answer: Data), Error>
         var isToRepeat = false
     }
-    private let host: HiddenPageHost, origins: PageOrigins
+    private let host: HiddenPageHost, origins: PageOrigins, editor: URL
     private var book: (session: BookSession, template: BookTemplate, rules: SwiftBookRules)?
     private var isEnded = false
     /// There is a book, or there will be none any more.
@@ -54,8 +52,8 @@ public final class TemplatePages: TemplateDeclarationsSource {
     /// The bundle whose declarations the rules have, or are about to have, and the one that `onTemplate` was told of.
     private var given: URL?, told: URL?
 
-    /// `origins`: where the host's pages are.
-    public init(_ host: HiddenPageHost, origins: PageOrigins = .current) { (self.host, self.origins) = (host, origins) }
+    /// `origins`: where the host's pages are. `editor`: the built editor app, which `build.sh` puts into the app.
+    public init(_ host: HiddenPageHost, origins: PageOrigins = .current, editor: URL = SwiftPages.editor) { (self.host, self.origins, self.editor) = (host, origins, editor) }
 
     // MARK: The book
 
@@ -161,9 +159,9 @@ public final class TemplatePages: TemplateDeclarationsSource {
         if let reading, reading.bundle == bundle, reading.templateID == templateID, !reading.isToRepeat { return reading }
         stopReading()
         opened += 1
-        let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host, origins] in
+        let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host, origins, editor] in
             defer { host.close(page) }
-            let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, page)
+            let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, editor, page)
             // Not on the main thread: it can be large.
             return (try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value, answer)
         })
@@ -178,11 +176,11 @@ public final class TemplatePages: TemplateDeclarationsSource {
     }
 
     /// What the page of this template says it declares, in this format or its default one.
-    private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ origins: PageOrigins, _ page: String) async throws -> Data {
+    private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ origins: PageOrigins, _ editor: URL, _ page: String) async throws -> Data {
         guard FileManager.default.fileExists(atPath: editor.appendingPathComponent("index.html").path) else {
             throw Failure(message: "ImageFlow is not built completely: it lacks the editor app. Run `npm run build` and then `bash mac/build.sh`.")
         }
-        let served = await offMain { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format, origin: origins.render) }
+        let served = await offMain { DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format, origin: origins.render) }
         guard let served else { throw Failure(message: "The compiled template cannot be read.") }
         // Its answer is read as it is: template code can have written it (`DefaultFormatDeclarations`).
         let script = try RenderAsksDeclarations().script(programMs: limitSeconds * 1000)
@@ -217,7 +215,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         func ask(_ id: String) async throws -> Data {
             let page = UUID().uuidString.lowercased()
             defer { host.close(page) }
-            let answer = try await answer(of: bundle, id, nil, host, origins, page)
+            let answer = try await answer(of: bundle, id, nil, host, origins, SwiftPages.editor, page)
             _ = try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
             return answer
         }
@@ -239,7 +237,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let page = UUID().uuidString.lowercased()
         defer { host.close(page) }
         opened += 1
-        let other = try await Self.answer(of: bundle, choice?.templateID ?? "", format, host, origins, page)
+        let other = try await Self.answer(of: bundle, choice?.templateID ?? "", format, host, origins, editor, page)
         inFormat = (bundle, format, other)
         return other
     }
@@ -252,7 +250,7 @@ public final class TemplatePages: TemplateDeclarationsSource {
         let page = UUID().uuidString.lowercased(), templateID = await Self.templateID(of: book.session.current.snapshot)
         opened += 1
         defer { host.close(page) }
-        let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, page)
+        let answer = try await Self.answer(of: bundle, templateID, nil, host, origins, editor, page)
         return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
     }
 

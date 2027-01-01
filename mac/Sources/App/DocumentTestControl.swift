@@ -169,10 +169,10 @@ final class DocumentTestControl {
             book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             return ["spreadId": form.state.spreadId, "fields": Self.fields(form.visibleFields)]
         case "check":
-            let jobs = book.jobs
-            if command["op"] as? String == "run" { jobs.runCheck() }
-            return ["ready": jobs.report != nil, "checking": jobs.checking, "state": jobs.report?.state ?? "",
-                    "findings": jobs.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity] }]
+            let checks = book.editing.checks
+            if command["op"] as? String == "run" { book.jobs.runCheck() }
+            return ["ready": checks.report != nil, "checking": checks.checking, "state": checks.report?.state ?? "",
+                    "findings": checks.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity] }]
         case "export":
             let jobs = book.jobs
             if command["op"] as? String == "run" {

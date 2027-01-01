@@ -85,10 +85,9 @@ extension BookSyncModel {
 }
 
 extension BookWindowController {
-    /// The user has begun something that is not in the book yet: a text that is open, an editor or a drag in the page, a drag in a list, or an export, which reads the
-    /// folder as it goes.
+    /// The user has begun something here that is not in the book yet: a text that is open, an editor or a drag in the page, or a drag in a list.
     var isUserAtWork: Bool {
-        editorBridge.pageTyping || editorBridge.pageEditing != nil || editorBridge.pageHasEdits || isDraggingInList || jobs.exporting
+        editorBridge.pageTyping || editorBridge.pageEditing != nil || editorBridge.pageHasEdits || isDraggingInList
     }
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.

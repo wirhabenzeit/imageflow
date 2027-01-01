@@ -180,7 +180,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         defer { jobs.proofChoices = choices }
         try await wait(for: "a book that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: false) }
         let spreads = ids(book).filter { !$0.hasPrefix(".") }.count
-        XCTAssertEqual([choices.spreadsPerSheet, choices.includesCover ? 1 : 0, jobs.info?.hasCover == true ? 1 : 0], [4, 1, 1])
+        XCTAssertEqual([choices.spreadsPerSheet, choices.includesCover ? 1 : 0, book.workspace.shownSheets?.info.hasCover == true ? 1 : 0], [4, 1, 1])
 
         // Four spreads to a page, after the cover on its own.
         let proof = folder.appendingPathComponent("proof.pdf")
@@ -222,7 +222,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         let content = folder.appendingPathComponent("content.pdf")
         jobs.export(to: content)
         XCTAssertTrue(jobs.exporting)
-        jobs.cancelExport()
+        book.editing.exports.cancel()
         try await ended(book)
         XCTAssertEqual(jobs.lastOutcome, "cancelled")
         XCTAssertFalse(FileManager.default.fileExists(atPath: content.path), "Nothing is saved")
@@ -239,7 +239,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         try await wait(for: "the photo is missed") { book.assets?[AssetKey(.photo, photo)]?.isAvailable == false }
         // An export ends when the book changes under it: a check that knows of the loss has run to its end first.
         jobs.runCheck()
-        try await wait(for: "the Book check", within: 120) { jobs.report != nil && !jobs.checking && jobs.findings.contains { $0.code == "source-unavailable" } }
+        try await wait(for: "the Book check", within: 120) { book.editing.checks.report != nil && !book.editing.checks.checking && book.editing.checks.findings.contains { $0.code == "source-unavailable" } }
         try await drawn(book)
         jobs.asksInChecks = true
         jobs.export(to: file)
@@ -259,10 +259,10 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         XCTAssertEqual(jobs.lastOutcome, "saved:" + print.path)
         XCTAssertNotNil(book.statusText.range(of: #"^PDF saved\. .*in Book check\."#, options: .regularExpression), book.statusText)
         XCTAssertGreaterThan(try pdf(print).pageCount, ids(book).filter { !$0.hasPrefix(".") }.count, "Spreads of two pages each")
-        try await wait(for: "no check that still runs", within: 120) { !jobs.checking }
-        XCTAssertTrue(jobs.findings.contains { $0.code == "source-unavailable" && $0.severity == "error" })
+        try await wait(for: "no check that still runs", within: 120) { !book.editing.checks.checking }
+        XCTAssertTrue(book.editing.checks.findings.contains { $0.code == "source-unavailable" && $0.severity == "error" })
         // It is listed as a check lists it: a problem by its title, with the sheets it is on.
-        let missing = try XCTUnwrap(jobs.rows.first { row in row.level == .error && row.items.contains { $0.target != nil } }, "\(jobs.rows)")
+        let missing = try XCTUnwrap(book.editing.checks.rows.first { row in row.level == .error && row.items.contains { $0.target != nil } }, "\(book.editing.checks.rows)")
         XCTAssertNotEqual(missing.title, "Source unavailable")
         try await wait(for: "the question goes") { book.bookWindow.attachedSheet == nil }
     }

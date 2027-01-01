@@ -27,10 +27,16 @@ final class Observers<Handlers> {
         @MainActor var isActive: Bool { token?.isActive == true }
     }
     private var entries: [Entry] = []
+    /// One has come, or was taken away.
+    var onChange: (() -> Void)?
 
     func add(_ handlers: Handlers) -> ObservationToken {
-        let token = ObservationToken { [weak self] token in self?.entries.removeAll { $0.token === token || $0.token == nil } }
+        let token = ObservationToken { [weak self] token in
+            self?.entries.removeAll { $0.token === token || $0.token == nil }
+            self?.onChange?()
+        }
         entries.append(Entry(token: token, handlers: handlers))
+        onChange?()
         return token
     }
     func removeAll() { entries = [] }
@@ -42,6 +48,7 @@ final class Observers<Handlers> {
     }
     var isEmpty: Bool { current.isEmpty }
     var first: ObservationToken? { current.first?.token }
+    func contains(where isSo: (Handlers) -> Bool) -> Bool { current.contains { isSo($0.handlers) } }
 
     /// One who is taken away by an earlier one's answer is not told.
     func each(_ tell: (Handlers) -> Void) { for entry in current where entry.isActive { tell(entry.handlers) } }

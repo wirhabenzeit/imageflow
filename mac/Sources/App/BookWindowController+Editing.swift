@@ -25,13 +25,8 @@ extension BookWindowController {
         }
         book.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
         book.releaseTexts = { [weak self] in self?.textEditors.release() }
-        book.onCopied = { [weak self] progress in
-            self?.jobs.importing = progress.map {
-                JobProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
-                                cancel: $0.stage != .importing)
-            }
-            self?.assetManager?.show(progress: self?.jobs.importing?.text)
-        }
+        book.work = { [weak self] in self?.work ?? WindowWork() }
+        book.hasInput = { [weak self] in self?.hasInput == true }
         book.onRefusal = { [weak self] message in
             self?.report(.refusal(message))
             QuietChecks.beep()
@@ -67,8 +62,6 @@ extension BookWindowController {
             return await self.trustQuestion.ask(sites, in: self.bookWindow)
         }
         sites.onNotice = { [weak self] in self?.report($0) }
-        var pictures = PicturesObserver()
-        pictures.onProgress = { [weak self] in self?.jobs.previewProgress(done: $0?.done, total: $0?.total) }
         var drawings = DrawingObserver()
         drawings.onProblem = { [weak self] message in
             guard let self, !self.editorBridge.coordinator.isClosing else { return }
@@ -79,7 +72,7 @@ extension BookWindowController {
             guard let self, !self.editorBridge.coordinator.isClosing, self.chrome.shows(.drawingProblem(message)) else { return }
             self.report("Loaded the book as it changed on disk.")
         }
-        otherObservations = [editing.sites.observe(sites), editing.drawings.observe(drawings)] + [editing.pictures?.observe(pictures)].compactMap { $0 }
+        otherObservations = [editing.sites.observe(sites), editing.drawings.observe(drawings)]
 
         // What was being written into an original outside the book when the app ended.
         Task { [weak self, editing] in
@@ -181,7 +174,6 @@ extension BookWindowController {
 
     /// The previews of these sheets are out of date (nil: all). They are drawn again once whoever draws them has the book, by its number.
     private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
-        jobs.bookOutdated()
         previews.bookChanged(number, sheets)
         sync?.lookAtWork()
         guard !editorBridge.coordinator.isClosing else { return }
@@ -208,8 +200,7 @@ extension BookWindowController {
         // Before the window has the book, and after it had a later one.
         guard !editorBridge.coordinator.isClosing, let before = workspace.sheets, sheets.number >= workspace.shownSheets?.number ?? 0 else { return }
         let page = workspace.requestedPage
-        jobs.note(revision: nil, info: sheets.info)
-        showSheetWidth()
+        showSheetWidth(of: sheets.info)
         let ids = sheets.state.ids, isOther = ids != before.ids
         if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number, for: observation), !hasSelectedSinceEdit { sheetToSelect = id }
         if sheets.state != before {
@@ -251,7 +242,6 @@ extension BookWindowController {
         let isListed = drawing.number <= workspace.shownSheets?.number ?? 0
         workspace.markDirty(dirty.map { isListed ? $0.intersection(ids) : $0 })
         findPreviews()
-        jobs.note(revision: drawing.id, info: nil, isEdit: drawing.followsEdit)
         editorBridge.coordinator.bookLoaded()
         if canvas.document.sheets.isEmpty {
             // The pass that draws the first preview is not begun again: pictures that come a moment after the book opened leave it mostly as it was.

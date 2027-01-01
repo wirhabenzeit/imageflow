@@ -159,16 +159,16 @@ final class PictureFactsAppTests: AppTestCase {
             // A page that has just come may miss the first click.
             if asked % 50 == 0 { contents.onSelect?(heading) }
             asked += 1
-            return book.isEditingInPage
+            return book.editorBridge.isEditingInPage
         }
         let heard = drawn(book).count, fetched = place.lightroom.fetched.count
         try await place.lightroom.edit(1, "#20c040")
         try await wait(for: "the picture to be fetched") { place.lightroom.fetched.count == fetched + 1 }
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(drawn(book).count, heard, "Nothing is drawn while the user edits")
-        XCTAssertTrue(book.isEditingInPage, "And nothing ends it")
+        XCTAssertTrue(book.editorBridge.isEditingInPage, "And nothing ends it")
         book.performEditBarAction(.discard)
-        try await wait(for: "the end of the editing") { !book.isEditingInPage }
+        try await wait(for: "the end of the editing") { !book.editorBridge.isEditingInPage }
         let edited = try self.sheet(of: "lr1", place.folder)
         try await wait(for: "the change after it") { self.drawn(book).dropFirst(heard).contains([edited]) }
     }

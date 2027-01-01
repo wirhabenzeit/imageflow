@@ -3,7 +3,6 @@ import ImageFlowBook
 import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowEditing
-import ImageFlowPageChannel
 import ImageFlowBookCheck
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
@@ -22,8 +21,8 @@ public struct DrawingObserver {
     public init() {}
 }
 
-/// The drawings of the book the app edits: after each change of it, or of what else its pages show, it has new pages made (`SwiftPages`) and tells the window where
-/// each sheet is drawn, and the live page that there is another book. The page hears of an edit before that, by itself (`BookEditing`).
+/// The drawings of the book the app edits: after each change of it, or of what else its pages show, it has new pages made (`SwiftPages`) and tells the windows where
+/// each sheet is drawn, and the live pages that there is another book. The page hears of an edit before that, by itself (`BookEditing`).
 @MainActor
 public final class LocalDrawings {
     private let observers = Observers<DrawingObserver>()
@@ -35,8 +34,8 @@ public final class LocalDrawings {
     }
     /// The newest drawing.
     public private(set) var drawing: ShownDrawing?
-    /// The live page is to have this book, unless it has it already.
-    public var onBook: ((AppBookChanged) -> Void)?
+    /// The book is drawn, for the first time or again, before the windows are told (`BookEditing`).
+    var onDrawn: ((ShownDrawing) -> Void)?
     /// Returns when the page has been told of this book. A whole book that came before the change itself would load the page again, and take the open crop and
     /// the edits that wait in the page with it.
     public var pageHas: ((_ number: Int) async -> Void)?
@@ -101,6 +100,7 @@ public final class LocalDrawings {
         isOpen = true
         loads += 1
         take(book)
+        if let drawing { onDrawn?(drawing) }
         listen(to: books)
         lookAtTemplate()
         look()
@@ -184,8 +184,10 @@ public final class LocalDrawings {
         guard isOpen else { return }
         take(next, isEdit: next.number > before.number && shown.isEmpty, redraw: redraw)
         if isOther || refused != nil { lookAtTemplate() }
-        onBook?(AppBookChanged(id: next.id, order: next.number))
-        if let drawing { observers.each { $0.onDrawing?(drawing) } }
+        if let drawing {
+            onDrawn?(drawing)
+            observers.each { $0.onDrawing?(drawing) }
+        }
         changes.note()
     }
     private func take(_ book: PageBook, isEdit: Bool = false, redraw: Set<String>? = nil) {
@@ -288,9 +290,10 @@ public final class LocalDrawings {
     private var changedPictures: (waiting: Set<String>, shown: Set<String>, linked: Set<String>) = ([], [], [])
     /// One telling at a time. While previews come, soon for the first ones, then less often: each telling draws the sheets again that show them. The last
     /// ones do not wait.
-    private var tellings = 0
+    private var tellings = 0, picturesHeard = 0
     private static let pauses: [Duration] = [.milliseconds(1500), .seconds(5), .seconds(10)]
     private func picturesChanged(_ ids: Set<String>) {
+        picturesHeard += 1
         changedPictures.waiting.formUnion(ids)
         guard !isTold else { return }
         isTold = true
@@ -316,6 +319,11 @@ public final class LocalDrawings {
     public func checkedState() async -> String {
         let loads = loads
         return await "\(loads) " + Self.contents(session.current.snapshot)
+    }
+    /// What else a check reads that is begun now: also what is changed and not drawn yet, as it is heard of. Two checks of one state are the same only if they have this in common too.
+    func inputs() async -> String {
+        let counts = "\(pages.changes) \(picturesHeard)", linked = await pictures?.linked() ?? [:]
+        return linked.map { $0.key + " " + ($0.value.digest ?? "\($0.value.state)") }.sorted().reduce(into: counts) { $0 += "\n" + $1 }
     }
     /// Not on the main thread: it reads the whole book.
     @concurrent nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }

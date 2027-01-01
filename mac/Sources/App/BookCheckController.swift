@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowBookCheck
 import ImageFlowUI
@@ -12,13 +13,15 @@ final class BookCheckPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { close() }
 }
 
-/// Keeps the panel's state as the book's check has it, and does in the book what is asked for in the panel.
+/// Keeps the panel's state as the book's check has it (`BookChecks`), which the panels of its other windows show too, and does in the book what is asked for in the panel.
 @MainActor
 final class BookCheckController: NSObject, NSWindowDelegate {
     let state = BookCheckState()
-    private let workspace: BookWorkspace, jobs: BookJobs, bookWindow: NSWindow
+    private let workspace: BookWorkspace, checks: BookChecks, bookWindow: NSWindow
     /// Has a mark at each sheet with a problem.
     private let sheets: SheetListModel
+    /// Has the book checked for this window, about this sheet.
+    var onCheck: (_ sheet: String) -> Void = { _ in }
     /// What is done in the window with a finding.
     var goToSheet: (String) -> Void = { _ in }
     var page: () -> PageChannel? = { nil }
@@ -26,8 +29,8 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The page outlines a box.
     private var isOutlining = false
 
-    init(workspace: BookWorkspace, jobs: BookJobs, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool) {
-        (self.workspace, self.jobs, self.sheets, self.bookWindow) = (workspace, jobs, sheets, bookWindow)
+    init(workspace: BookWorkspace, checks: BookChecks, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool) {
+        (self.workspace, self.checks, self.sheets, self.bookWindow) = (workspace, checks, sheets, bookWindow)
         super.init()
         state.canLocate = !isReadOnly
         state.onGo = { [weak self] in self?.go(to: $0) }
@@ -66,12 +69,12 @@ final class BookCheckController: NSObject, NSWindowDelegate {
 
     /// Reads the check and the book into the panel's state; with every change of what the window shows.
     func refresh() {
-        state.update(rows: jobs.rows, checking: jobs.checking, hasReport: jobs.report != nil)
+        state.update(rows: checks.rows, checking: checks.checking, hasReport: checks.report != nil)
         let numbers = Dictionary((workspace.sheets?.rows ?? []).map { ($0.id.text, $0.pages) }, uniquingKeysWith: { first, _ in first })
         if state.pageNumbers != numbers { state.pageNumbers = numbers }
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }
-        let marks = jobs.rows.marks
+        let marks = checks.rows.marks
         if sheets.marks != marks { sheets.marks = marks }
     }
 
@@ -101,7 +104,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The page's sheet menu, with Check This Spread before Delete where the selected sheet has findings. The page's own
     /// findings are those of what it has drawn; the app's are the whole book's.
     func added(to ask: AppAsksShowMenu) -> AppAsksShowMenu {
-        guard ask.sheet == true, let sheet = selectedSheet, jobs.rows.marks[sheet] != nil else { return ask }
+        guard ask.sheet == true, let sheet = selectedSheet, checks.rows.marks[sheet] != nil else { return ask }
         var items = ask.items
         let end = items.lastIndex { $0.id == nil && $0.submenu == nil } ?? items.count
         items.insert(contentsOf: [PageMenuItem(), PageMenuItem(id: Self.checkSpread, label: "Check This Spread")], at: end)
@@ -111,7 +114,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The entry that was chosen is the app's own, and done.
     func takes(_ chosen: String?) -> Bool {
         guard chosen == Self.checkSpread, let sheet = selectedSheet else { return false }
-        jobs.checkByHand(scope: sheet)
+        onCheck(sheet)
         return true
     }
 

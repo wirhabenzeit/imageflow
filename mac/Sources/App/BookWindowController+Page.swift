@@ -105,7 +105,6 @@ extension BookWindowController {
     func editorCoordinatorDidChange() {
         historyChanged()
         stateChanges.note()
-        jobs.checkSoon()
         previews.windowChanged()
     }
     /// The user has selected a sheet: another one, or the same again.
@@ -129,7 +128,6 @@ extension BookWindowController {
         previews.windowChanged()
         inspector?.updateEditBarState(state)
     }
-    func editorPageEditingEnded() { jobs.checkIfQuiet() }
     /// The selection went back to the live sheet, which the editor could not leave.
     func editorSyncSidebar() {
         sidebar.sync()
@@ -188,19 +186,22 @@ extension BookWindowController {
     }
 }
 
-/// What `BookJobs` asks of its window.
+/// What the jobs of the book ask of its window.
 extension BookWindowController {
-    /// The user has something open on the page, or is typing or dragging there.
-    var isEditingInPage: Bool { editorBridge.isEditingInPage }
-    /// The editor opens or leaves a sheet, or pictures are drawn: a check that nobody asked for waits for that.
+    /// What the user is in the middle of here (`BookObserver.work`). All of it is observable.
+    var work: WindowWork {
+        guard !editorBridge.coordinator.isClosing else { return WindowWork() }
+        return WindowWork(isEditing: editorBridge.isEditingInPage, isDrawing: !isBookOpen || isDrawing)
+    }
+    /// Something is typed here that is not in the book. Where the window takes no edit, it stays in its field, and the user was told (`settle`).
+    var hasInput: Bool {
+        acceptsEdits && (inspector.uncommittedNotice != nil || editorBridge.pageTyping || editorBridge.pageHasEdits) || textEditors.windows.values.contains { $0.model.isEdited }
+    }
+    /// The editor opens or leaves a sheet, or pictures are drawn.
     var isDrawing: Bool { editorBridge.pending != nil || previews.previewTask != nil || previews.renderingLayoutKey != nil }
     /// The book is open, and is not being closed.
     var isBookOpen: Bool { editorBridge.coordinator.ready && !editorBridge.coordinator.isClosing }
-    /// No version of another Mac comes into the book while it is printed.
-    func holdSyncBack() async { await sync?.holdBack() }
     func showCheck(scope: String?) { check.show(scope: scope) }
-    /// An export has begun or ended.
-    func exportingChanged() { sync?.lookAtWork() }
 }
 
 /// What `CanvasController` asks of its window.
@@ -221,8 +222,6 @@ extension BookWindowController {
     /// Whether the sidebar shows this sheet, or nearly.
     func isNearInSidebar(_ index: Int) -> Bool { sidebar.sheets.isNear(index) }
     func show(tiles: [String: CGImage], for key: String) { inspector.layoutPicker.applyImages(tiles, for: key) }
-    /// A pass or a batch of tiles has begun or ended.
-    func previewWorkChanged() { jobs.checkSoon() }
 }
 
 /// A SwiftUI view over others: it takes the clicks on what it shows, and none beside it.

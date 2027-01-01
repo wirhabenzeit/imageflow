@@ -33,8 +33,8 @@ final class TemplateAndTrustAppTests: DrawnBookTestCase {
     /// Runs the Book check of the book as it is now.
     private func check(_ book: BookWindowController) async throws -> CheckReport {
         book.jobs.runCheck()
-        try await wait(for: "the Book check", within: 120) { book.jobs.report != nil && !book.jobs.checking }
-        return try XCTUnwrap(book.jobs.report)
+        try await wait(for: "the Book check", within: 120) { book.editing.checks.report != nil && !book.editing.checks.checking }
+        return try XCTUnwrap(book.editing.checks.report)
     }
     private func codes(_ report: CheckReport) -> [String] { report.found.compactMap(\.code) }
     /// Changes `template/index.tsx`, whatever it is now.

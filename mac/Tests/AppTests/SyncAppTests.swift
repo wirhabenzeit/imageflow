@@ -201,7 +201,7 @@ final class SyncAppTests: AppTestCase {
         try await wait(for: "the photo is missed") { book.assets?[AssetKey(.photo, photo)]?.isAvailable == false }
         // An export ends when the book changes under it: a check that knows of the loss has run to its end first.
         jobs.runCheck()
-        try await wait(for: "the Book check", within: 120) { jobs.report != nil && !jobs.checking && jobs.findings.contains { $0.code == "source-unavailable" } }
+        try await wait(for: "the Book check", within: 120) { book.editing.checks.report != nil && !book.editing.checks.checking && book.editing.checks.findings.contains { $0.code == "source-unavailable" } }
         try await wait(for: "the pictures are drawn", within: 60) { !book.isDrawing && !book.previews.hasChangesToDraw }
         jobs.asksInChecks = true
         jobs.export(to: self.folder.appendingPathComponent("print.pdf"))

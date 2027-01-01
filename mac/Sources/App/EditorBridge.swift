@@ -672,7 +672,6 @@ final class EditorBridge {
         guard active != isEditingInPage else { return }
         isEditingInPage = active
         editing.pictures?.setEditing(active, in: host)
-        if !active { host.editorPageEditingEnded() }
     }
 
     /// The status line's editing hint shows only while the editor is live and nothing in it is selected.
