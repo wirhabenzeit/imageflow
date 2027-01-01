@@ -3,9 +3,8 @@
 /// Every piece is a task of its own: it is done whether or not anybody waits for it, and who waits and is cancelled takes nothing from it or from those behind it. Cancelling the task that `add`
 /// returns cancels that piece alone, which still has its turn and sees for itself what to do then. It runs where whoever added it does.
 public struct OneByOne: Sendable {
-    /// Ends with the newest piece. It does not keep what that returned.
+    /// Ends with the newest piece, and cancels it when it is cancelled itself. It keeps the piece only until that is done, and so nothing of what the piece returned or of how it failed.
     private var last: Task<Void, Never>?
-    private var cancelLast: (@Sendable () -> Void)?
 
     public init() {}
 
@@ -17,7 +16,7 @@ public struct OneByOne: Sendable {
             await before?.value
             return await work()
         }
-        (last, cancelLast) = (Task { _ = await task.value }, { task.cancel() })
+        last = Task { await withTaskCancellationHandler { _ = await task.result } onCancel: { task.cancel() } }
         return task
     }
 
@@ -30,12 +29,12 @@ public struct OneByOne: Sendable {
             await before?.value
             return try await work()
         }
-        (last, cancelLast) = (Task { _ = await task.result }, { task.cancel() })
+        last = Task { await withTaskCancellationHandler { _ = await task.result } onCancel: { task.cancel() } }
         return task
     }
 
     /// Returns when all that was added so far is done.
     public func ended() async { await last?.value }
     /// Cancels the newest piece alone, as the task that `add` returned would.
-    public func cancelNewest() { cancelLast?() }
+    public func cancelNewest() { last?.cancel() }
 }

@@ -39,6 +39,33 @@ final class OneByOneTests: XCTestCase {
         XCTAssertEqual(next, "next")
     }
 
+    /// Of work that can fail, too, it is what it returned that is looked at: the test runner itself keeps an error that was thrown in it, which a program of its own does not.
+    func testNothingIsKeptOfWhatIsDone() async {
+        final class Kept: Sendable {}
+        var turns = OneByOne()
+        weak var added: Kept?, attempted: Kept?
+        do {
+            let value = Kept()
+            added = value
+            turns.add { value }
+        }
+        await turns.ended()
+        for _ in 0..<20 where added != nil { await Task.yield() }
+        XCTAssertNil(added, "what the newest piece returned is kept after it is done")
+        do {
+            let value = Kept()
+            attempted = value
+            turns.attempt { () async throws -> Kept in value }
+        }
+        await turns.ended()
+        for _ in 0..<20 where attempted != nil { await Task.yield() }
+        XCTAssertNil(attempted, "what the newest piece that could fail returned is kept after it is done")
+        // Cancelling when all is done does nothing, and the next piece is not cancelled by it.
+        turns.cancelNewest()
+        let cancelled = await turns.add { Task.isCancelled }.value
+        XCTAssertFalse(cancelled)
+    }
+
     func testTheFirstOfSeveralCallbacksCounts() async throws {
         let value = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, any Error>) in
             let once = Once(continuation)
