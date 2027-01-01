@@ -16,9 +16,9 @@ type Fixture = {
   covers: { format: string; pages: number; provisional?: boolean; madeFor?: number; geometry?: object }[];
   sequences: { format: string; runs: [Span, Sides, number][]; shown: string; pages: string; count: number; issues: object[]; shortfall?: object }[];
 };
-const folder = new URL('../mac/Tests/BookCoreTests/Fixtures/', import.meta.url);
-const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(path, folder), 'utf8'));
-const named = (kind: string) => readdirSync(new URL(kind, folder)).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5));
+const folder = 'mac/Tests/BookCoreTests/Fixtures/';
+const read = <T>(path: string): T => JSON.parse(readFileSync(folder + path, 'utf8'));
+const named = (kind: string) => readdirSync(folder + kind).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5));
 /** As JSON has it: without the fields that are undefined. */
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const templates = named('template').map((name) => ({ name, ...read<Fixture>('template/' + name + '.json') }));

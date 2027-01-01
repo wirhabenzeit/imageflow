@@ -1,5 +1,4 @@
-// `fontCoverage` (desktop/fonts.ts) with DataView instead of Buffer and the browser's DecompressionStream instead of
-// zlib: what each bundled font can set, for `fonts` in templates. WOFF2 needs Brotli, which only some browsers decompress.
+// `FontFile` of the app (mac/Sources/BookPages/FontFile.swift) in the browser: what each bundled font can set, for `fonts` in templates. WOFF2 needs Brotli, which only some browsers decompress.
 
 async function decompress(bytes: Uint8Array, format: string) {
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream(format as CompressionFormat));

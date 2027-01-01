@@ -6,6 +6,7 @@ import type { PhotoIndex, Project, ProjectFile, RenderProject } from '../src/pro
 import type { ProjectSummary } from '../src/book-summary';
 import { bookOf, type State } from './sync-format';
 import { assetTypes, buildTemplate, type BuiltTemplate } from './template-build';
+import { bundleRecord, readBundle, templateHash } from './template-bundle';
 import { bundledFontCoverage } from './font-coverage';
 import { renderAt } from './origins';
 import { renderId } from './policy';
@@ -74,14 +75,14 @@ export async function compileBook(bookId: string, state: State, store: Store, re
     files[fileId] = { name: readableFileName(path), extension: /\.[^./]+$/.exec(path)?.[0].toLowerCase() ?? '', ...(text !== undefined ? { text } : {}) };
   }
 
-  // The template, compiled here.
+  // The template: as a Mac compiled it, else compiled here.
   const sources = new Map<string, Uint8Array>();
   for (const [path, digest] of Object.entries(content)) {
     const bytes = path.startsWith('template/') ? blob(digest) : undefined;
     if (bytes) sources.set(path.slice('template/'.length), bytes);
   }
-  const template = await buildTemplate(sources);
-  store.log(`template: ${sources.size} files compiled in ${template.ms} ms to ${template.files.size} files` + (template.warnings.length ? `, warnings: ${template.warnings.join('; ')}` : ''));
+  const template = await syncedTemplate(bookId, sources, store) ?? await buildTemplate(sources);
+  store.log(`template: ${sources.size} files ${template.ms === undefined ? 'came compiled' : `compiled in ${template.ms} ms`} to ${template.files.size} files` + (template.warnings.length ? `, warnings: ${template.warnings.join('; ')}` : ''));
   t = performance.now();
   const fonts = await bundledFontCoverage(template.files);
   store.log(`font coverage of ${Object.keys(fonts).length} fonts in ${Math.round(performance.now() - t)} ms`);
@@ -106,6 +107,17 @@ export async function compileBook(bookId: string, state: State, store: Store, re
   }
 
   return { bookId, revision, project, photoIndex, texts, files, template, fonts, photos, previews, records };
+}
+
+/** The compiled template that a Mac stored beside the book. One that is missing, damaged or cannot be had is made here. */
+async function syncedTemplate(bookId: string, sources: Map<string, Uint8Array>, store: Store): Promise<BuiltTemplate | undefined> {
+  try {
+    const hash = await templateHash(sources), name = hash && bundleRecord(hash);
+    const encoded = name && (await store.bytes(bookId, [name])).get(name);
+    return encoded ? await readBundle(encoded, hash!) : undefined;
+  } catch (error) {
+    store.log('compiled template: ' + (error instanceof Error ? error.message : String(error)));
+  }
 }
 
 /** Packages a compiled book for a render ID with `network` origins, producing entries and transferable buffers. */
