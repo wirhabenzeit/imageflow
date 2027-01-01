@@ -298,7 +298,7 @@ public final class HiddenPagePreviewRenderer: PreviewRenderer {
         throw EditorError("Timed out preparing the layout previews: \(problem)")
     }
 
-    /// The viewport width a batch starts at. The page lays its previews out in a grid of four columns (`bookLayout.layouts` in src/book-geometry.ts), so this width draws
+    /// The viewport width a batch starts at. The page lays its previews out in a grid of four columns (`previewColumns` of src/render.tsx), so this width draws
     /// each one-page tile about `tilePixelWidth` device pixels wide; growth aside, a capture is a mild resample at worst.
     private static func viewportWidth(tilePixelWidth: Int, backingScale: Double) -> CGFloat {
         let column = CGFloat(max(1, tilePixelWidth)) / max(1, CGFloat(backingScale))

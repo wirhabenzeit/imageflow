@@ -8,12 +8,14 @@ public protocol RenderAsk: Codable, Equatable, Sendable {
 }
 
 extension RenderAsk {
-    /// The call, whose answer is for `reply`. The document is there before its program is: after `programMs` without one the page answers that it has none.
+    /// The call, whose answer is for `reply`. The document is there before its program is: after `programMs` without one the page answers that it has none. An ask with a `timeoutMs` has that long in all, the wait for the program included.
     public func script(programMs: Int) throws -> String {
         """
         (async () => {
-          for (const until = Date.now() + \(programMs); !window.imageflowRender; await new Promise((next) => setTimeout(next, 10))) if (Date.now() >= until) return 'null';
-          return JSON.stringify(await window.imageflowRender.\(Self.operation)(\(try Value(encoding: self).jsonText)));
+          const ask = \(try Value(encoding: self).jsonText), began = Date.now();
+          for (; !window.imageflowRender; await new Promise((next) => setTimeout(next, 10))) if (Date.now() >= began + \(programMs)) return 'null';
+          if (ask.timeoutMs) ask.timeoutMs -= Date.now() - began;
+          return JSON.stringify(await window.imageflowRender.\(Self.operation)(ask));
         })()
         """
     }
