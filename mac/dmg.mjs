@@ -20,7 +20,8 @@ export async function createMacDmg(app, image, work) {
     '-out', join(contents, '.background.tiff')]);
   // The layout refers to /.background.tiff on a volume named ImageFlow; keep -volname in step with it.
   await copyFile(join(dmg, 'DS_Store'), join(contents, '.DS_Store'));
-  await run('hdiutil', ['create', '-volname', 'ImageFlow', '-srcfolder', contents, '-fs', 'HFS+', '-format', 'UDZO', image]);
+  // The file system of the Macs that the app runs on, which all have macOS 15 or later. No update is installed from an image: those are the ZIP (artifacts.mjs).
+  await run('hdiutil', ['create', '-volname', 'ImageFlow', '-srcfolder', contents, '-fs', 'APFS', '-format', 'UDZO', image]);
   return image;
 }
 

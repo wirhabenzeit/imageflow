@@ -19,7 +19,7 @@ DMG = os.path.join(ROOT, 'resources', 'dmg')
 
 # Keep in step with resources/brand/dmg-background.svg (660 × 420, icons centred at x 170 and 490, y 215).
 SETTINGS = {
-    'format': 'UDRW', 'filesystem': 'HFS+',
+    'format': 'UDRW', 'filesystem': 'HFS+',  # only of the image that the layout is taken from; the release's is APFS, and a layout does for both
     'files': [], 'symlinks': {'Applications': '/Applications'},
     'background': None,  # set below
     'window_rect': ((200, 120), (660, 420)),

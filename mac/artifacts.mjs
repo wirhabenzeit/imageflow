@@ -37,7 +37,11 @@ export async function notarizeMacRelease({ verify, ...options }) {
   }
 }
 
-/** The archive that updates are installed from: ImageFlow.app is the one thing in it, where Squirrel.Mac (the bridge) and Sparkle (the native app, `ArchiveCheck`) look for it. */
+/**
+ * The archive that updates are installed from: ImageFlow.app is the one thing in it, where Sparkle (the native app, `ArchiveCheck`) looks for it, and Squirrel.Mac in the bridge (Electron
+ * 1.1), which installs the pinned release (scripts/handover-pin.mjs). Any release that still imports the data of 1.1 can become the pinned one, so what Squirrel needs holds for each of
+ * them, up to 1.3.0 (docs/development/native-release.md, What the bridge asks of a release).
+ */
 export async function createMacZip(app, archive) {
   await run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
   return archive;

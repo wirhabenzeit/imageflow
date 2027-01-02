@@ -11,6 +11,7 @@ node mac/sign-update.mjs             # signs that ZIP for updates and writes its
 node mac/release.mjs --rehearsal     # a ZIP and a DMG of what is there, not notarized, into .build/mac-release/rehearsal/out/
 node mac/checks/upgrade.mjs          # updates one throwaway app to the next with the real Sparkle; also in mac/checks/run.mjs
 node mac/checks/release.mjs          # launches copies with an ID of their own under the hardened runtime; also in mac/checks/run.mjs
+node mac/checks/archive.mjs          # whether an archive of Xcode is the same app
 ```
 
 ## What a release build is
@@ -23,9 +24,21 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 | `.imageflow` books and templates | imported types, `Alternate` | exported types, `Owner`, with the document icons of the Electron app |
 | Commands of checks, the stand-in for Photos, `IMAGEFLOW_…` variables, `--work`, `--settings`, `--state`, `--copies`, Chromium's switches | yes | not compiled in, or without effect (`AppRun.swift`, `AppServices+Checks.swift`). `--user-data` and `--book` remain |
 
-The ID and the versions are build settings of Xcode (`mac/Config`, with `Version.xcconfig` generated from `package.json` by `scripts/generate-version.mjs`); `mac/identity.mjs` holds the build to them and writes the rest: the documents, the icons, the key of the updates, and the property lists of the helpers, whole and in one step. In Xcode, **Release** is the release build and **Profile** an optimized development build.
+All of it is in the Xcode project: the property lists (`mac/Info.plist` and those of the helpers and the extension) and the build settings of each configuration (`mac/Config`, with `Version.xcconfig` generated from `package.json` by `scripts/generate-version.mjs`). `mac/identity.mjs` has the same once more, as what an app has to say: the signing refuses a release that says something else, and a unit test (`tests/mac-project.test.ts`) compares the project with it. In Xcode, **Release** is the release build and **Profile** an optimized development build.
 
-**Do not build Release in Xcode on a Mac where ImageFlow is used.** Xcode registers what it builds with Launch Services, so macOS may open books with it. `mac/build.sh --release` builds with `xcodebuild` too, in `.build/xcode`, and takes the registration back, so it leaves nothing registered. Launching its app does, as does unpacking the ZIP.
+**Do not launch a release build on a Mac where ImageFlow is used.** It would be taken for the installed app, and macOS may from then on open books with it; unpacking the ZIP does that too. Building is no danger: Xcode registers what it builds with Launch Services, and the scheme takes that back for the Release configuration, in Xcode, in `mac/build.sh --release` and for an archive.
+
+### An archive is the same app
+
+Product → Archive in Xcode and `mac/build.sh --release` give the same bundle. `node mac/checks/archive.mjs` makes both, the archive from an empty folder, and compares every file, folder, link and mode; the nightly run does it on a hosted Mac. Then `node mac/checks/release.mjs --built .build/mac-archive/ImageFlow.app` runs the checks of a release on the archive. What differs, and why:
+
+| | |
+|---|---|
+| The UUID of each program | the linker makes it from the paths of the object files too. The debug information of a build has the same ones, so a crash report is read with that of its own build |
+| The bytes of the ad-hoc signatures of the helpers and the extension | they sign the program with its UUID. Identifier, flags and entitlements are the same |
+| The debug information | an archive has one for each of the five helpers in `dSYMs/`; `mac/build.sh` keeps one, `ImageFlow Helper.dSYM`. The five are one program with one UUID, so it is that of each |
+
+In neither is the app itself signed, and both are stripped by Xcode of what points at the files of the build (`strip -S`), with the names of functions left. Releases are still made by the scripts: the archive is not exported or notarized from Xcode, as `mac/sign.mjs` gives each program its own entitlements, and the secrets stay in a job that builds nothing.
 
 ### What it reads and writes of the user
 
@@ -168,6 +181,17 @@ If the download fails or Squirrel refuses the native app, Settings says that the
 `HANDOVER.json` has the shape of `RELEASES.json`, and names [the pinned release](#the-pinned-release).
 
 **No Electron release may be numbered like the first native one or above: only 1.1.x.** As long as the native feed answers, the app does not take such a release. But if that feed fails for one check, it does, and then no native release below it is an update: that Mac stays with the Electron app.
+
+### What the bridge asks of a release
+
+The bridge installs one native release, the [pinned](#the-pinned-release) one. A later one can take its place as long as it still imports what 1.1 left, which is planned to end with 1.3.0. Until then these hold for every release, whether the bridge ever gets it or not:
+
+- **The ZIP has `ImageFlow.app` and nothing beside it**, made with `ditto --keepParent` (`createMacZip`). Sparkle and `ArchiveCheck` want the same, so this stays.
+- **Every file of the app can be written by its owner.** Squirrel takes the quarantine off each file, and gives the whole update up at one that it cannot write. Licences that come from SwiftPM's checkouts are read-only, so `mac/bundle.sh` changes that; `mac/checks/release.mjs` looks at all files.
+- **The bundle ID, the team and the name `ImageFlow.app`** are those of 1.1.
+- **An `update.json`** in the shape that Squirrel reads, for the pinned release alone.
+
+The disk image is for people and no updater reads it, so nothing of this is about it. It is APFS, as the app needs macOS 15 anyway.
 
 ### What Squirrel does not do
 
