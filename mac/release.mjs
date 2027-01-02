@@ -26,10 +26,10 @@ const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
 /**
  * The debug information of this build (mac/build.sh), beside the ZIP it belongs to: without it a crash report of this release has no files and lines. That of the app, and that of
- * the program of Chromium's helpers, for a renderer, the GPU or the network process, and that of the extension for the Finder.
+ * the program of Chromium's helpers, for a renderer, the GPU or the network process, and that of the two extensions for the Finder.
  */
 async function keepSymbols(to) {
-  const others = [['ImageFlow Helper.dSYM', 'the helpers'], ['ImageFlowThumbnail.appex.dSYM', 'the thumbnail extension']], work = await mkdtemp(join(tmpdir(), 'imageflow-symbols-'));
+  const others = [['ImageFlow Helper.dSYM', 'the helpers'], ['ImageFlowThumbnail.appex.dSYM', 'the extensions for the Finder']], work = await mkdtemp(join(tmpdir(), 'imageflow-symbols-'));
   try {
     // Of a folder, as ditto takes only one: all lie side by side in the archive.
     await cp(releaseApp + '.dSYM', join(work, basename(releaseApp) + '.dSYM'), { recursive: true });

@@ -34,7 +34,8 @@
 
 /* Begin PBXBuildFile section */
 		1F1000000000000000000018 /* ImageFlowModules in Frameworks */ = {isa = PBXBuildFile; productRef = 1F1000000000000000000017 /* ImageFlowModules */; };
-		1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the thumbnail extension */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000091 /* ImageFlowThumbnail.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the extensions for the Finder */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000091 /* ImageFlowThumbnail.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1F1000000000000000000809 /* ImageFlowPreview.appex in Embed the extensions for the Finder */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000801 /* ImageFlowPreview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1F1000000000000000000202 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
 		1F1000000000000000000204 /* ImageFlow Helper.app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000020E /* ImageFlow Helper.app */; };
 		1F1000000000000000000302 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
@@ -87,6 +88,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 1F1000000000000000000090;
 			remoteInfo = ImageFlowThumbnail;
+		};
+		1F100000000000000000080B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000800;
+			remoteInfo = ImageFlowPreview;
 		};
 		1F1000000000000000000209 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -168,15 +176,16 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		1F1000000000000000000098 /* Embed the thumbnail extension */ = {
+		1F1000000000000000000098 /* Embed the extensions for the Finder */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the thumbnail extension */,
+				1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the extensions for the Finder */,
+				1F1000000000000000000809 /* ImageFlowPreview.appex in Embed the extensions for the Finder */,
 			);
-			name = "Embed the thumbnail extension";
+			name = "Embed the extensions for the Finder";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		1F1000000000000000000730 /* Embed Chromium, its helpers and Sparkle */ = {
@@ -237,7 +246,9 @@
 		1F100000000000000000008B /* libImageFlowCEFHelper.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libImageFlowCEFHelper.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000008C /* CEFHelper.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelper.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000091 /* ImageFlowThumbnail.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ImageFlowThumbnail.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F1000000000000000000801 /* ImageFlowPreview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ImageFlowPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F1000000000000000000092 /* ThumbnailExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ThumbnailExtension.xcconfig; sourceTree = "<group>"; };
+		1F1000000000000000000802 /* PreviewExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = PreviewExtension.xcconfig; sourceTree = "<group>"; };
 		1F10000000000000000000AA /* AppTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppTests.xcconfig; sourceTree = "<group>"; };
 		1F10000000000000000000AB /* CEFHelperCode.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelperCode.xcconfig; sourceTree = "<group>"; };
 		1F100000000000000000020E /* ImageFlow Helper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -287,6 +298,21 @@
 			membershipExceptions = (
 				BookThumbnailRenderer.swift,
 				ThumbnailProvider.swift,
+			);
+			target = 1F1000000000000000000079 /* ImageFlowAppTests */;
+		};
+		1F1000000000000000000810 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowPreview" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				BookThumbnailRenderer.swift,
+			);
+			target = 1F1000000000000000000800 /* ImageFlowPreview */;
+		};
+		1F1000000000000000000805 /* Exceptions for "PreviewExtension" folder in "ImageFlowAppTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				BookPages.swift,
+				PreviewProvider.swift,
 			);
 			target = 1F1000000000000000000079 /* ImageFlowAppTests */;
 		};
@@ -357,8 +383,17 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				1F1000000000000000000095 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowAppTests" target */,
+				1F1000000000000000000810 /* Exceptions for "ThumbnailExtension" folder in "ImageFlowPreview" target */,
 			);
 			path = ThumbnailExtension;
+			sourceTree = "<group>";
+		};
+		1F1000000000000000000803 /* PreviewExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				1F1000000000000000000805 /* Exceptions for "PreviewExtension" folder in "ImageFlowAppTests" target */,
+			);
+			path = PreviewExtension;
 			sourceTree = "<group>";
 		};
 		1F10000000000000000000A8 /* PhotosFake */ = {
@@ -397,6 +432,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		1F1000000000000000000097 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000807 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -476,6 +518,7 @@
 				1F100000000000000000050E /* ImageFlow Helper (Plugin).app */,
 				1F100000000000000000060E /* ImageFlow Helper (Alerts).app */,
 				1F1000000000000000000091 /* ImageFlowThumbnail.appex */,
+				1F1000000000000000000801 /* ImageFlowPreview.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -487,6 +530,7 @@
 				1F1000000000000000000004 /* Editor */,
 				1F10000000000000000000A8 /* PhotosFake */,
 				1F10000000000000000000A9 /* UIChecks */,
+				1F1000000000000000000803 /* PreviewExtension */,
 				1F1000000000000000000093 /* ThumbnailExtension */,
 			);
 			name = "App sources";
@@ -501,6 +545,7 @@
 				1F100000000000000000008C /* CEFHelper.xcconfig */,
 				1F10000000000000000000AB /* CEFHelperCode.xcconfig */,
 				1F1000000000000000000062 /* Debug.xcconfig */,
+				1F1000000000000000000802 /* PreviewExtension.xcconfig */,
 				1F1000000000000000000063 /* Profile.xcconfig */,
 				1F1000000000000000000064 /* Release.xcconfig */,
 				1F1000000000000000000092 /* ThumbnailExtension.xcconfig */,
@@ -534,7 +579,7 @@
 			buildPhases = (
 				1F1000000000000000000010 /* Sources */,
 				1F1000000000000000000011 /* Frameworks */,
-				1F1000000000000000000098 /* Embed the thumbnail extension */,
+				1F1000000000000000000098 /* Embed the extensions for the Finder */,
 				1F1000000000000000000730 /* Embed Chromium, its helpers and Sparkle */,
 				1F1000000000000000000733 /* Resources */,
 				1F1000000000000000000731 /* What agents and Claude Desktop are offered */,
@@ -555,6 +600,7 @@
 				1F100000000000000000060A /* PBXTargetDependency */,
 				1F1000000000000000000756 /* PBXTargetDependency */,
 				1F100000000000000000009A /* PBXTargetDependency */,
+				1F100000000000000000080A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1F1000000000000000000001 /* App */,
@@ -624,6 +670,25 @@
 			name = ImageFlowThumbnail;
 			productName = ImageFlowThumbnail;
 			productReference = 1F1000000000000000000091 /* ImageFlowThumbnail.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		1F1000000000000000000800 /* ImageFlowPreview */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F100000000000000000080F /* Build configuration list for PBXNativeTarget "ImageFlowPreview" */;
+			buildPhases = (
+				1F1000000000000000000806 /* Sources */,
+				1F1000000000000000000807 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1F1000000000000000000803 /* PreviewExtension */,
+			);
+			name = ImageFlowPreview;
+			productName = ImageFlowPreview;
+			productReference = 1F1000000000000000000801 /* ImageFlowPreview.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 		1F1000000000000000000200 /* ImageFlow Helper */ = {
@@ -752,6 +817,7 @@
 				1F1000000000000000000080 /* ImageFlowCEFHelper */,
 				1F1000000000000000000750 /* ImageFlowAgentHelper */,
 				1F1000000000000000000090 /* ImageFlowThumbnail */,
+				1F1000000000000000000800 /* ImageFlowPreview */,
 				1F1000000000000000000013 /* Prepare */,
 			);
 		};
@@ -944,6 +1010,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1F1000000000000000000806 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		1F1000000000000000000201 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1002,6 +1075,11 @@
 			isa = PBXTargetDependency;
 			target = 1F1000000000000000000090 /* ImageFlowThumbnail */;
 			targetProxy = 1F100000000000000000009B /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000080A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000800 /* ImageFlowPreview */;
+			targetProxy = 1F100000000000000000080B /* PBXContainerItemProxy */;
 		};
 		1F1000000000000000000208 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1171,6 +1249,13 @@
 			};
 			name = Debug;
 		};
+		1F100000000000000000080C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F1000000000000000000802 /* PreviewExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
 		1F100000000000000000009D /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 1F1000000000000000000092 /* ThumbnailExtension.xcconfig */;
@@ -1178,9 +1263,23 @@
 			};
 			name = Release;
 		};
+		1F100000000000000000080D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F1000000000000000000802 /* PreviewExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 		1F100000000000000000009E /* Profile */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 1F1000000000000000000092 /* ThumbnailExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F100000000000000000080E /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F1000000000000000000802 /* PreviewExtension.xcconfig */;
 			buildSettings = {
 			};
 			name = Profile;
@@ -1370,6 +1469,16 @@
 				1F100000000000000000009C /* Debug */,
 				1F100000000000000000009D /* Release */,
 				1F100000000000000000009E /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F100000000000000000080F /* Build configuration list for PBXNativeTarget "ImageFlowPreview" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F100000000000000000080C /* Debug */,
+				1F100000000000000000080D /* Release */,
+				1F100000000000000000080E /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

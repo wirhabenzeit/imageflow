@@ -15,6 +15,11 @@ public struct PreviewCache: Sendable {
         public let bookKey: String
         public let contentKey: String
         public let templateHash: String?
+        public init(bookKey: String, contentKey: String, templateHash: String?) { (self.bookKey, self.contentKey, self.templateHash) = (bookKey, contentKey, templateHash) }
+    }
+    /// The name of the folder for a book. The extension for Quick Look finds the previews by it, and by what their names begin with (`BookPages` in Sources/PreviewExtension): with another rule here it would show none.
+    public static func bookKey(title: String, templateID: String, templateVersion: String, folderName: String) -> String {
+        hash((try? JSONSerialization.data(withJSONObject: ["title": title, "templateId": templateID, "templateVersion": templateVersion, "folder": folderName], options: [.sortedKeys])) ?? Data())
     }
 
     let root: URL, engine: String
@@ -30,8 +35,7 @@ public struct PreviewCache: Sendable {
 
     /// The cache identity of a book. Not for the main thread.
     public func identity(of book: PageBook) -> Identity {
-        let names: [String: Any] = ["title": book.title, "templateId": book.templateID, "templateVersion": book.templateVersion, "folder": book.folderName]
-        return Identity(bookKey: Self.hash((try? JSONSerialization.data(withJSONObject: names, options: [.sortedKeys])) ?? Data()), contentKey: book.contentDigest, templateHash: book.template.hash)
+        Identity(bookKey: Self.bookKey(title: book.title, templateID: book.templateID, templateVersion: book.templateVersion, folderName: book.folderName), contentKey: book.contentDigest, templateHash: book.template.hash)
     }
 
     public func url(index: Int, spread: String?, identity: Identity) -> URL {

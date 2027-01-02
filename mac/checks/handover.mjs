@@ -28,7 +28,7 @@ import { nativeUpdateURL } from '../../scripts/update-feed.ts';
 import { appcast, signAppcast } from '../appcast.mjs';
 import { createMacZip } from '../artifacts.mjs';
 import { bridgeCheckout } from './bridge.mjs';
-import { buildNumber, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
+import { buildNumber, extensionId, extensions, helperId, helperSuffixes, setKeys } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
 import { macBuildOptions, run } from '../signing.mjs';
 import { signUpdate, throwawayKey } from '../update-key.mjs';
@@ -85,7 +85,7 @@ async function makeNative(version) {
   const versions = { CFBundleShortVersionString: version, CFBundleVersion: buildNumber(version) };
   setKeys(join(next, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: id, SUPublicEDKey: key.publicKey, NSAppTransportSecurity: { NSAllowsLocalNetworking: true }, LSUIElement: true, CFBundleDocumentTypes: undefined, UTImportedTypeDeclarations: undefined });
   for (const suffix of helperSuffixes) setKeys(join(next, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { ...versions, CFBundleIdentifier: helperId(id, suffix) });
-  setKeys(join(next, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: thumbnailExtensionId(id) });
+  for (const one of extensions) setKeys(join(next, 'Contents', one.path, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: extensionId(id, one) });
   const home = join(work, 'home');
   await mkdir(home, { recursive: true });
   await writeFile(join(next, 'Contents/Resources/update-fixture.json'), JSON.stringify({ base: web + '/updates/native', state,

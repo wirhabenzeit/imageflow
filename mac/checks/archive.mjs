@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import { bundleId, helperSuffixes } from '../identity.mjs';
+import { bundleId, extensions, helperSuffixes } from '../identity.mjs';
 
 const built = resolve('.build/mac-release'), made = resolve('.build/mac-archive'), xcode = resolve('.build/xcode/archive'), archive = join(xcode, 'ImageFlow.xcarchive'), log = join(xcode, 'archive.log');
 const run = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -71,9 +71,9 @@ const { status } = spawnSync('bash', ['-c', `exec xcodebuild -project mac/ImageF
 assert.equal(status, 0, 'The archive could not be made: ' + log);
 const app = join(archive, 'Products/Applications/ImageFlow.app'), symbols = join(archive, 'dSYMs');
 assert.deepEqual(await readdir(join(archive, 'Products/Applications')), ['ImageFlow.app'], 'An archive has the app alone, and its parts within it');
-assert.deepEqual((await readdir(symbols)).sort(), ['ImageFlow.app', ...helperSuffixes.map((suffix) => `ImageFlow Helper${suffix}.app`), 'ImageFlowThumbnail.appex'].map((name) => name + '.dSYM').sort());
+assert.deepEqual((await readdir(symbols)).sort(), ['ImageFlow.app', ...helperSuffixes.map((suffix) => `ImageFlow Helper${suffix}.app`), ...extensions.map(({ name }) => name + '.appex')].map((name) => name + '.dSYM').sort());
 const { files, programs } = await compare(app, join(built, 'ImageFlow.app'));
-for (const program of ['Contents/MacOS/ImageFlow', 'Contents/Helpers/imageflow-mcp', 'Contents/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail',
+for (const program of ['Contents/MacOS/ImageFlow', 'Contents/Helpers/imageflow-mcp', ...extensions.map(({ name, path }) => `Contents/${path}/Contents/MacOS/${name}`),
   ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`)]) assert.ok(programs.includes(program), 'Not compared: ' + program);
 console.log(`ok   an archive is the app of mac/build.sh --release: ${files} files, ${programs.length} of them programs, which differ in their UUID alone`);
 
@@ -86,4 +86,5 @@ console.log('ok   Launch Services knows neither');
 await rm(made, { recursive: true, force: true });
 await mkdir(made);
 for (const [from, to] of [[app, 'ImageFlow.app'], [join(symbols, 'ImageFlow.app.dSYM'), 'ImageFlow.app.dSYM'], [join(symbols, 'ImageFlow Helper.app.dSYM'), 'ImageFlow Helper.dSYM'],
-  [join(symbols, 'ImageFlowThumbnail.appex.dSYM'), 'ImageFlowThumbnail.appex.dSYM']]) run('cp', '-Rc', from, join(made, to));
+  [join(symbols, 'ImageFlowThumbnail.appex.dSYM'), 'ImageFlowThumbnail.appex.dSYM'],
+  [join(symbols, 'ImageFlowPreview.appex.dSYM/Contents/Resources/DWARF/ImageFlowPreview'), 'ImageFlowThumbnail.appex.dSYM/Contents/Resources/DWARF/ImageFlowPreview']]) run('cp', '-Rc', from, join(made, to));

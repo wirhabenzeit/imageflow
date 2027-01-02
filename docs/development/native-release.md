@@ -18,7 +18,7 @@ node mac/checks/archive.mjs          # whether an archive of Xcode is the same a
 
 | | Development (`mac/build.sh`) | Release (`mac/build.sh --release`) |
 |---|---|---|
-| Bundle ID | `ch.wirhabenzeit.imageflow.native` | `ch.wirhabenzeit.imageflow`, that of the Electron app; the helpers are `….helper`, `….helperGPU`, `….helperRenderer`, `….helperPlugin`, `….helperAlerts`, and the Quick Look thumbnail extension is `….thumbnail` |
+| Bundle ID | `ch.wirhabenzeit.imageflow.native` | `ch.wirhabenzeit.imageflow`, that of the Electron app; the helpers are `….helper`, `….helperGPU`, `….helperRenderer`, `….helperPlugin`, `….helperAlerts`, and the Quick Look extensions are `….thumbnail` and `….preview` |
 | Version | that of `package.json` | the same |
 | Build number (`CFBundleVersion`) | 1 | from the version: `major.minor.(patch × 1000 + n)`, n being N of `-beta.N`, and 999 for a final version. 1.1.0-beta.7 is 1.1.7, 1.1.0 is 1.1.999, 1.1.1-beta.1 is 1.1.1001. Other prereleases, which are never published, have 0 |
 | `.imageflow` books and templates | imported types, `Alternate` | exported types, `Owner`, with the document icons of the Electron app |
@@ -61,6 +61,7 @@ A development build differs in the second line only, where it has its own ID. An
 | `ImageFlow Helper (Renderer)`, `(GPU)` | `cs.allow-jit` | they compile JavaScript and shaders |
 | `ImageFlow Helper`, `(Plugin)`, `(Alerts)` | none | they compile nothing |
 | `ImageFlowThumbnail.appex` | `app-sandbox` | Quick Look thumbnail extension that draws `.imageflow` book covers in Finder |
+| `ImageFlowPreview.appex` | `app-sandbox`, and read-only the `previews` folders of a release and of a development build in `~/Library/Caches` (`temporary-exception.files.home-relative-path.read-only`) | shows the pages of a book in Quick Look. It can draw none, so it reads the pictures that the app kept |
 | `esbuild`, `tsc`, `imageflow-mcp` | none | Go and Swift programs that compile nothing at run time |
 | Chromium's framework and its libraries, Sparkle's framework | none | libraries have none |
 | Sparkle's `Autoupdate` and `Updater.app` | none | they verify an update, put it in the place of the app and open it |
@@ -117,7 +118,7 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 | `ImageFlow-<version>-appcast-stable.xml`, `ImageFlow-<version>-appcast-beta.xml` | the feed: the signed appcast of each channel while this release is the newest. That of a beta for the stable channel has no release in it, and both of a rehearsal have none |
 | `ImageFlow-<version>-native-mac-arm64.json` | the feed, if this release is [pinned](#the-pinned-release): the EdDSA signature, the build number and the oldest macOS of that ZIP, and whether it has the import |
 | `ImageFlow-<version>-native-arm64.dmg` | the first installation |
-| `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM`, `ImageFlow Helper.dSYM`, and `ImageFlowThumbnail.appex.dSYM` beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
+| `ImageFlow-<version>-native-mac-arm64.dSYM.zip` | nobody's download: the debug information of that build (`mac/build.sh` writes `ImageFlow.app.dSYM`, `ImageFlow Helper.dSYM`, and `ImageFlowThumbnail.appex.dSYM`, which has the files of both extensions, beside the app), with which a crash report of the release gets its files and lines (`atos -o …dSYM/Contents/Resources/DWARF/ImageFlow -l <load address> <addresses>`) |
 
 The website is published without the key. So each release brings its appcasts signed, and the website has those of the newest one, byte for byte.
 

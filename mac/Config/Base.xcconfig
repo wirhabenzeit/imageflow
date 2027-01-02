@@ -13,7 +13,7 @@ CLANG_CXX_LANGUAGE_STANDARD = c++20
 CLANG_ENABLE_OBJC_ARC = YES
 ALWAYS_SEARCH_USER_PATHS = NO
 
-// Xcode signs the parts of the app ad hoc (CEFHelper.xcconfig, ThumbnailExtension.xcconfig) and leaves the app itself to mac/sign.mjs. The script phases write into .build.
+// Xcode signs the parts of the app ad hoc (CEFHelper.xcconfig, ThumbnailExtension.xcconfig, PreviewExtension.xcconfig) and leaves the app itself to mac/sign.mjs. The script phases write into .build.
 CODE_SIGNING_ALLOWED = NO
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 // What is copied into the app is not changed: it is signed, or comes from another project as it was verified.

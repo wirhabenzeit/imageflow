@@ -33,9 +33,11 @@ if ! xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -configuratio
   exit 1
 fi
 # A copy that shares its blocks with Xcode's, which stays whole for the next build. The debug information is beside the app and never in it: mac/release.mjs keeps that of a
-# release with it, for crash reports. ImageFlow Helper.dSYM is of the one program that all five helper apps are, and ImageFlowThumbnail.appex.dSYM of the extension for the Finder.
+# release with it, for crash reports. ImageFlow Helper.dSYM is of the one program that all five helper apps are, and ImageFlowThumbnail.appex.dSYM of both
+# extensions for the Finder: the files that go from one job of a release to the next are named in its workflow.
 rm -rf "$out/ImageFlow.app" "$out/ImageFlow.app.dSYM" "$out/ImageFlow Helper.dSYM" "$out/ImageFlowThumbnail.appex.dSYM"
 cp -Rc "$products/ImageFlow.app" "$products/ImageFlow.app.dSYM" "$products/ImageFlowThumbnail.appex.dSYM" "$out/"
+cp -c "$products/ImageFlowPreview.appex.dSYM/Contents/Resources/DWARF/ImageFlowPreview" "$out/ImageFlowThumbnail.appex.dSYM/Contents/Resources/DWARF/"
 cp -Rc "$products/ImageFlow Helper.app.dSYM" "$out/ImageFlow Helper.dSYM"
 # A throwaway key of a rehearsal (mac/update-key.mjs). Into the copy, whose own signature comes later: as a build setting it would compile every module anew whenever it changes.
 if [[ -n "${SPARKLE_ED_PUBLIC_KEY:-}" ]]; then plutil -replace SUPublicEDKey -string "$SPARKLE_ED_PUBLIC_KEY" "$out/ImageFlow.app/Contents/Info.plist"; fi

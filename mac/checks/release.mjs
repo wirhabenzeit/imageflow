@@ -20,7 +20,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { buildNumber, bundleId, copyright, helperId, helperSuffixes, iconFiles, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
+import { buildNumber, bundleId, copyright, extensionId, extensions, helperId, helperSuffixes, iconFiles, identity, setKeys } from '../identity.mjs';
 import { throwawayKey, updatePublicKey } from '../update-key.mjs';
 import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp, webFiles } from '../sign.mjs';
 import { builtWith, pinned } from '../../scripts/select-xcode.mjs';
@@ -48,7 +48,7 @@ async function rehearsal(source, name, opensNone = false, { uiElement = true } =
   setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, ...(uiElement ? { LSUIElement: true } : {}),
     ...opensNone ? developmentDocuments({ UTImportedTypeDeclarations }) : {} });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(id, suffix) });
-  setKeys(join(app, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { CFBundleIdentifier: thumbnailExtensionId(id) });
+  for (const one of extensions) setKeys(join(app, 'Contents', one.path, 'Contents/Info.plist'), { CFBundleIdentifier: extensionId(id, one) });
   await signApp(app);
   return app;
 }
@@ -77,16 +77,17 @@ async function inspect(app, key) {
     const helper = plist(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'));
     assert.deepEqual([helper.CFBundleIdentifier, helper.CFBundleVersion], [helperId(bundleId, suffix), buildNumber(version)]);
   }
-  const extension = join(app, 'Contents', thumbnailExtension), about = plist(join(extension, 'Contents/Info.plist'));
-  assert.deepEqual([about.CFBundleIdentifier, about.CFBundleShortVersionString, about.CFBundleVersion, about.LSMinimumSystemVersion], [thumbnailExtensionId(bundleId), version, buildNumber(version), '15.0']);
-  assert.deepEqual([about.NSExtension.NSExtensionPointIdentifier, about.NSExtension.NSExtensionPrincipalClass], ['com.apple.quicklook.thumbnail', 'ImageFlowThumbnail.ThumbnailProvider']);
-  assert.ok(about.NSExtension.NSExtensionAttributes.QLSupportedContentTypes.includes(bundleId + '.book'), 'The extension draws no covers of books');
-  const extensionProgram = join(extension, 'Contents/MacOS/ImageFlowThumbnail');
-  const extensionSymbols = execFileSync('xcrun', ['swift-demangle'], { input: execFileSync('nm', [extensionProgram], { encoding: 'utf8', maxBuffer: 1 << 24 }), encoding: 'utf8', maxBuffer: 1 << 24 });
-  assert.match(extensionSymbols, /ImageFlowThumbnail\.ThumbnailProvider\.provideThumbnail/, 'The thumbnail extension binary lacks ThumbnailProvider.provideThumbnail');
-  const extensionLibs = execFileSync('otool', ['-L', extensionProgram], { encoding: 'utf8' });
-  assert.match(extensionLibs, /QuickLookThumbnailing\.framework/, 'The thumbnail extension must link QuickLookThumbnailing');
-  assert.doesNotMatch(extensionLibs, /Chromium|Sparkle/, 'The thumbnail extension must not link Chromium or Sparkle');
+  for (const one of extensions) {
+    const extension = join(app, 'Contents', one.path), about = plist(join(extension, 'Contents/Info.plist')), its = join(extension, 'Contents/MacOS', one.name);
+    assert.deepEqual([about.CFBundleIdentifier, about.CFBundleShortVersionString, about.CFBundleVersion, about.LSMinimumSystemVersion], [extensionId(bundleId, one), version, buildNumber(version), '15.0']);
+    assert.deepEqual([about.NSExtension.NSExtensionPointIdentifier, about.NSExtension.NSExtensionPrincipalClass], [one.point, one.name + '.' + one.principal]);
+    assert.ok(about.NSExtension.NSExtensionAttributes.QLSupportedContentTypes.includes(bundleId + '.book'), one.name + ' is not for books');
+    const symbols = execFileSync('xcrun', ['swift-demangle'], { input: execFileSync('nm', [its], { encoding: 'utf8', maxBuffer: 1 << 24 }), encoding: 'utf8', maxBuffer: 1 << 24 });
+    assert.match(symbols, new RegExp(`${one.name}\\.${one.principal}\\.provide(Thumbnail|Preview)`), one.name + ' answers nothing');
+    const libraries = execFileSync('otool', ['-L', its], { encoding: 'utf8' });
+    assert.match(libraries, /QuickLook(Thumbnailing|UI)\.framework/, one.name + ' must link Quick Look');
+    assert.doesNotMatch(libraries, /Chromium|Sparkle/, one.name + ' must link neither Chromium nor Sparkle');
+  }
   const program = join(app, 'Contents/MacOS/ImageFlow'), read = (tool, ...args) => execFileSync(tool, [...args, program], { encoding: 'utf8', maxBuffer: 1 << 29 });
   const names = read('nm').split('\n'), words = read('strings', '-a').split('\n');
   assert.ok(names.some((name) => name.includes('BookWindowController')), 'the program has its symbols');
@@ -112,7 +113,7 @@ async function inspect(app, key) {
     const symbols = join(dirname(app), 'ImageFlow Helper.dSYM');
     for (const suffix of helperSuffixes) same(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/MacOS/ImageFlow Helper' + suffix), symbols);
     assert.match(execFileSync('xcrun', ['dwarfdump', '--name', 'EnterSandbox', symbols], { encoding: 'utf8' }), /Helper\.mm/, 'The debug information of the helpers has no files and lines');
-    same(join(extension, 'Contents/MacOS/ImageFlowThumbnail'), join(dirname(app), 'ImageFlowThumbnail.appex.dSYM'));
+    for (const { name, path } of extensions) same(join(app, 'Contents', path, 'Contents/MacOS', name), join(dirname(app), 'ImageFlowThumbnail.appex.dSYM/Contents/Resources/DWARF', name));
   }
   console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks' + (signed ? '' : ', and the debug information is of its programs'));
 }

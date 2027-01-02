@@ -53,9 +53,13 @@ export const developmentId = bundleId + '.native';
 export const helperSuffixes = ['', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)'];
 export const helperId = (app, suffix) => app + '.helper' + suffix.replace(/[^a-zA-Z]/g, '');
 
-/** The extension that draws the covers of books for the Finder. macOS takes one only if its ID begins with that of its app. */
-export const thumbnailExtensionId = (app) => app + '.thumbnail';
-export const thumbnailExtension = 'PlugIns/ImageFlowThumbnail.appex';
+/** The extensions for the Finder and Quick Look: the covers of books, and their pages. Each is the name of the target, of its program and of its module. */
+export const extensions = [
+  { name: 'ImageFlowThumbnail', suffix: '.thumbnail', entitlements: 'thumbnail-extension', point: 'com.apple.quicklook.thumbnail', principal: 'ThumbnailProvider' },
+  { name: 'ImageFlowPreview', suffix: '.preview', entitlements: 'preview-extension', point: 'com.apple.quicklook.preview', principal: 'PreviewProvider' },
+].map((one) => ({ ...one, path: `PlugIns/${one.name}.appex` }));
+/** macOS takes an extension only if its ID begins with that of its app. */
+export const extensionId = (app, { suffix }) => app + suffix;
 
 export function identity(configuration, version) {
   const isRelease = configuration === 'release';
