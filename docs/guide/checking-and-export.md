@@ -32,6 +32,10 @@ A book with a cover also offers **Include cover**, on by default. The proof then
 
 A proof is much quicker than the print PDF. It shows the book as it is on screen, uses screen-sized photos, and skips the print checks. Don't send it to a printer: export the print PDF for that, and **Export Cover PDF…** for the cover.
 
+## Print a proof
+
+To have the proof on paper, choose **File → Print…** (⌘P), pick the spreads per sheet and whether to include the cover, and click **Print…**. The print dialog of macOS follows, with the printer, copies and paper. Pages are made smaller where a printer cannot print to the edge. For the finished book, export the print PDF and send it to your print service.
+
 ## Print formats
 
 Choose the format in the book settings in the sidebar. The template defines trim size, bleed, safe area and output requirements.

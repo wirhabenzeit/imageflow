@@ -269,7 +269,9 @@ struct MenuBar {
 @MainActor
 final class Answers {
     var places: [URL] = [], place: URL?, button = NSApplication.ModalResponse.alertFirstButtonReturn
-    private(set) var openings: [AppPorts.Opening] = [], savings: [AppPorts.Saving] = [], handed: [AppPorts.Handing] = [], alerts: [String] = []
+    private(set) var openings: [AppPorts.Opening] = [], savings: [AppPorts.Saving] = [], handed: [AppPorts.Handing] = [], alerts: [String] = [], printed: [AppPorts.Printing] = []
+    /// How a print ends: nothing is ever printed.
+    var printing = AppPorts.Printed.printed
 
     /// Runs `body` with these answers. It waits for what it starts.
     func whileAsked<Result>(_ body: @MainActor () async throws -> Result) async rethrows -> Result {
@@ -290,7 +292,23 @@ final class Answers {
                 alerts.append(alert.messageText)
                 answer(button)
             }
+            ports.showNews = { [self] alert, _ in alerts.append(alert.messageText) }
+            ports.print = { [self] asked, _, ended in
+                printed.append(asked)
+                ended(printing)
+            }
         }, body)
+    }
+}
+
+extension AppTestCase {
+    /// Answers the question before a print, once it is there.
+    func answer(_ prints: Bool, toPrintIn book: BookWindowController, _ choose: (ProofOptionsState) -> Void = { _ in }) async throws {
+        func question() -> ProofOptionsState? { book.bookWindow.attachedSheet?.sheetState(ProofOptionsState.self) }
+        try await wait(for: "the question before the print") { question() != nil }
+        let state = try XCTUnwrap(question())
+        choose(state)
+        state.answer(prints)
     }
 }
 

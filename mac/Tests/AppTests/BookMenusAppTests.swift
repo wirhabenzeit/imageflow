@@ -12,7 +12,7 @@ final class BookMenusAppTests: AppTestCase {
         "Window › Minimize": "⌘M", "Window › Welcome to ImageFlow": "⇧⌘1", "Window › Templates": "", "Window › Synced Books": "⌃⌘4", "Help › ImageFlow Help": "⌘?", "Help › Acknowledgements": "",
     ]
     private static let ofBook = [
-        "File › Save": "⌘S", "File › Duplicate…": "⇧⌘S", "File › Show in Finder": "", "File › Revert To › Last Opened…": "", "File › Export PDF…": "⌘E", "File › Export Proof…": "⌥⌘E",
+        "File › Save": "⌘S", "File › Duplicate…": "⇧⌘S", "File › Show in Finder": "", "File › Revert To › Last Opened…": "", "File › Export PDF…": "⌘E", "File › Export Proof…": "⌥⌘E", "File › Print…": "⌘P",
         "Book › New Spread": "⇧⌘N", "Book › Duplicate Spread": "⌘D", "Book › Delete Spread": "", "Book › Move Up": "⌥⌘↑", "Book › Move Down": "⌥⌘↓", "Book › Swap Pages": "⌥⌘S", "Edit › Find › Find…": "⌘F", "Edit › Find › Find and Replace…": "⌥⌘F", "Book › Check Book": "⇧⌘K",
         "Assets › Import…": "⇧⌘I", "Assets › Copy Imported Files into Book": "", "View › Hide Sidebar": "⌃⌘S", "View › Hide Inspector": "⌥⌘I", "View › Hide Assets": "⌥⌘3", "View › Zoom In": "⌘+", "View › Presentation": "⇧W",
     ]

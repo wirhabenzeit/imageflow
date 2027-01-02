@@ -13,7 +13,7 @@ public final class BookExports {
         /// `title`: stands on its sheets.
         case proof(title: String, spreadsPerSheet: Int, cover: Bool)
 
-        var isProof: Bool { if case .proof = self { true } else { false } }
+        public var isProof: Bool { if case .proof = self { true } else { false } }
         var firstStage: String {
             switch self {
             case .content: "Preparing export…"

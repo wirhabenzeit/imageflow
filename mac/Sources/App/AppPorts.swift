@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowSyncSetup
+import PDFKit
 import UniformTypeIdentifiers
 
 /// What the app asks of the user by a panel or an alert, what it hands to other programs, and what it lets the user hear. The app has one, which its windows and documents are given: with the panels, alerts
@@ -38,6 +39,9 @@ final class AppPorts {
         var words: String { switch self { case .open(let url): url.isFileURL ? url.path : url.absoluteString; case .show(let files): files.map(\.path).joined(separator: "\n") } }
     }
 
+    struct Printing { let document: PDFDocument, title: String }
+    enum Printed { case printed, cancelled, failed }
+
     // The answers come by a call and not from an `async` function: one that is there already is taken at once, as the checks of the settings expect.
     struct Actions {
         /// Answers nil where the user cancels.
@@ -49,6 +53,8 @@ final class AppPorts {
         var presentAlert: @MainActor (NSAlert, NSWindow, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void
         /// An alert that only says something, and that nothing waits for.
         var showNews: @MainActor (NSAlert, NSWindow) -> Void
+        /// Asks for the printer and the copies, and prints.
+        var print: @MainActor (Printing, NSWindow, @escaping @MainActor (Printed) -> Void) -> Void
         /// Shows a menu at a point of the screen, and says when it is gone.
         var popUp: @MainActor (NSMenu, NSPoint, @escaping @MainActor () -> Void) -> Void
         /// Onto the pasteboard.
@@ -110,6 +116,10 @@ extension AppPorts.Actions {
         alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answer(response) } }
     }, showNews: { alert, window in
         alert.beginSheetModal(for: window)
+    }, print: { asked, window, ended in
+        guard let operation = PrintRun.operation(for: asked) else { return ended(.failed) }
+        // From the run loop, as `popUp`: the system prints in a loop of its own.
+        onRunLoop { PrintRun(ended).start(operation, on: window) }
     }, popUp: { menu, point, closed in
         // From the run loop and not in a task: while a menu is open, the main queue then goes on, and with it the book and the page.
         onRunLoop {
@@ -151,6 +161,7 @@ extension AppPorts {
     @discardableResult func open(_ url: URL) -> Bool { actions.openOutside(.open(url)) }
     func show(_ files: [URL]) { _ = actions.openOutside(.show(files)) }
     func show(_ file: URL) { show([file]) }
+    func print(_ asked: Printing, on window: NSWindow, _ ended: @escaping @MainActor (Printed) -> Void) { actions.print(asked, window, ended) }
     func popUp(_ menu: NSMenu, at point: NSPoint, closed: @escaping @MainActor () -> Void) { actions.popUp(menu, point, closed) }
     func copy(_ text: String) { actions.copy(text) }
     /// What was asked for cannot be done now.

@@ -256,6 +256,11 @@ picture and a revision (`PictureRevisions.printKey`):
 larger than they show there. `SwiftPages.proof` draws the spreads, then the cover, in one hidden page after the other, and `PrintedBook.bind` puts the cover first. A cover that cannot be drawn is left out, which the
 notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view of an `NSSavePanel`, since SwiftUI's `fileExporter` has no place for choices; `ProofChoices` remembers them.
 
+**Print…** (⌘P) is that proof on paper (`BookJobs.printProof`). It asks the same choices in a sheet (`ProofPrintView`), makes the proof as an export does, so all that is typed is in it and a cancel ends it, and hands its PDF to the
+system's print panel with the pages fitted to what the printer can print on (`PrintRun`, an `NSPrintOperation` of PDFKit). The panel has the printer, the copies, the paper and the system's own preview. The PDF is in the window's own folder
+only until it is read. The window says how it ended: printed, cancelled, or why not. The print format of the book is not printed this way: it has bleed and sizes that are for a print service, whose file is the exported PDF.
+What the app asks of the system is a port (`AppPorts.print`), which notes the job in a check and prints nothing; the test of the operation writes it into a file.
+
 **The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it have their words from `ExportReport` (`Sources/BookCheck`). Originals that cannot be had are
 one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book, with the rows for its panel (`ExportReport.exportCheck`, `CheckPanel`; a text is named after its file there); what the last check said of the cover and of the template's types
 stays (`BookChecks.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.

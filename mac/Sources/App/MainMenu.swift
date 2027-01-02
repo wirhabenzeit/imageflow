@@ -141,6 +141,8 @@ enum MainMenu {
             fileMenu.addItem(withTitle: "Export Cover PDF…", action: #selector(BookJobs.exportCoverPDF(_:)), keyEquivalent: "")
             add("Export Proof…", #selector(BookJobs.exportProofPDF(_:)), "e", [.command, .option], to: fileMenu)
             fileMenu.addItem(.separator())
+            fileMenu.addItem(withTitle: "Print…", action: #selector(BookJobs.printBook(_:)), keyEquivalent: "p")
+            fileMenu.addItem(.separator())
             fileMenu.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = syncMenu()
         } else {
             fileMenu.addItem(.separator())

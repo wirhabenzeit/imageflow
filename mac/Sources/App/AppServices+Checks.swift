@@ -76,6 +76,11 @@ extension AppPorts.Actions {
             return true
         }
         actions.showNews = { _, _ in }
+        // Nothing of a check comes out of a printer, nor is a panel left open.
+        actions.print = { asked, _, ended in
+            record.note("print \(asked.title), \(asked.document.pageCount) pages")
+            ended(.printed)
+        }
         // A check chooses from it, without a menu over what the user is doing.
         actions.popUp = { _, _, _ in }
         actions.copy = record.copy

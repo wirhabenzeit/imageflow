@@ -30,7 +30,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
   `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
-- **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
+- **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Page Setup, Export as PDF, Share. **Print…** is the window's, which prints [a proof](pictures.md#print-and-export); the document still refuses AppKit's own way to it, by which a script would print without the questions, and the Finder’s Print does nothing. Rename and Move To work.
 - **The type.** A release exports `ch.wirhabenzeit.imageflow.book` and is its Owner (`mac/Info.plist`, `mac/Config/Release.xcconfig`). A build of a checkout only imports the type, with rank Alternate: as an owner it could become what the Finder opens books with.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
@@ -97,7 +97,8 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 
 - **Duplicate…** (⇧⌘S) copies the book as it is shown, with what is not saved yet, and opens the copy. “Include all files” is there if the book links files or has photos from Photos or Lightroom. `OpenBookPictures.collect` then gets every original, all or none, and
   `DuplicatedBook` writes into the copy's manifests where they are; the user's permission for the files elsewhere does not go along. The copy is written whole or not at all.
-- **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too.
+- **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too. They stand where AppKit puts *Revert To*, below Move To, as a Mac user looks for them there. There is no Browse All Versions: the versions of `NSDocument`
+  would copy the whole folder behind the store ([ADR 0018](../../decisions/0018-native-app-swift-session.md)).
 - **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
   they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
 - **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.

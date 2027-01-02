@@ -178,7 +178,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         for document in controller.books { Task { await document.session.checkOutside() } }
     }
 
-    /// The Finder's Print. There is no printing yet, and AppKit would open the book to print it by itself.
+    /// The Finder's Print. A proof is asked for in the window of the book; AppKit would open the book without one, and print by itself.
     func application(_ application: NSApplication, printFiles files: [String], withSettings settings: [NSPrintInfo.AttributeKey: Any],
                      showPrintPanels: Bool) -> NSApplication.PrintReply {
         return .printingCancelled
