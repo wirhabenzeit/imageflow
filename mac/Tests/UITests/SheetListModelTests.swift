@@ -225,6 +225,63 @@ final class SheetListModelTests: XCTestCase {
         XCTAssertLessThan(list.height, 600)
     }
 
+    /// Each sheet goes from its place in the list to that in the rail, and the sidebar can turn round anywhere.
+    func testTheTilesGoBetweenTheListAndTheRail() throws {
+        show("abcdefghijklmnopqrstuvwxyz", selected: 18)
+        (list.frame, list.headerHeight) = (CGRect(x: 0, y: 130, width: 220, height: 500), 130)
+        list.reveal(18)
+        func rest(_ index: Int) -> CGRect { let row = list.layout.rows[index]; return CGRect(x: 0, y: row.y - list.offset + list.frame.minY, width: list.viewport.width, height: row.height) }
+        func assertSame(_ a: CGRect?, _ b: CGRect?, _ what: String, line: UInt = #line) throws {
+            let (a, b) = (try XCTUnwrap(a), try XCTUnwrap(b))
+            for (x, y) in [(a.minX, b.minX), (a.minY, b.minY), (a.width, b.width), (a.height, b.height)] { XCTAssertEqual(x, y, accuracy: 0.01, what, line: line) }
+        }
+        func slide(_ opening: CGFloat) { list.slides(PanelSlide(opening: opening, width: 220)) }
+        XCTAssertNil(list.spot(of: 18))
+        let full = (0...26).map(rest), art = list.layout.rows[18].art.size, seen = list.made.filter { full[$0.index].maxY > 130 && full[$0.index].minY < 630 }.map(\.index)
+
+        workspace.sidebarMode = .compact
+        slide(1)
+        sidebar.modeChanged()
+        for index in 0...26 { try assertSame(list.spot(of: index)?.frame, full[index], "\(index) begins where it was") }
+        XCTAssertEqual(list.spot(of: 18)?.art, art)
+        XCTAssertTrue(Set(seen).isSubset(of: list.made.map(\.index)), "those that were in sight are still drawn")
+        slide(0.4)
+        let middle = try XCTUnwrap(list.spot(of: 18))
+        XCTAssertTrue(middle.art.width < art.width && middle.art.width > 56, "\(middle.art)")
+        XCTAssertEqual(middle.frame.midY, full[18].midY, accuracy: 5, "the selected one stays about where it is")
+        // Back again, from where it is.
+        workspace.sidebarMode = .expanded
+        slide(0.4)
+        try assertSame(list.spot(of: 18)?.frame, middle.frame, "no jump")
+        slide(1)
+        for index in seen { try assertSame(list.spot(of: index)?.frame, full[index], "\(index) is back") }
+        workspace.sidebarMode = .compact
+        slide(1)
+        slide(0)
+        let rail = (0...26).map { list.spot(of: $0)?.frame }, offset = list.offset
+        XCTAssertEqual(list.spot(of: 18)?.art.width, 56)
+        list.widthChanges(to: 88)
+        list.slides(nil)
+        XCTAssertEqual(list.offset, offset)
+        XCTAssertEqual(list.frame.minY, 0)
+        for index in 0...26 { try assertSame(rest(index), rail[index], "\(index) stays as the rail is at rest") }
+        // The list comes back as it was.
+        workspace.sidebarMode = .expanded
+        slide(0)
+        slide(1)
+        list.slides(nil)
+        for index in seen { try assertSame(rest(index), full[index], "\(index) after the rail") }
+        // At its beginning it stays there.
+        list.click(1)
+        list.scrolled(to: 0)
+        for mode in [PanelMode.compact, .expanded] {
+            workspace.sidebarMode = mode
+            slide(mode == .compact ? 1 : 0)
+            list.slides(nil)
+            XCTAssertEqual(list.offset, 0)
+        }
+    }
+
     func testOnlyTilesNearbyAreMade() {
         show(String((0..<200).map { Character(UnicodeScalar(0x4E00 + $0)!) }), selected: 100)
         XCTAssertLessThan(list.made.count, 12)

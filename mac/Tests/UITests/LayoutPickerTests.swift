@@ -57,6 +57,16 @@ final class LayoutPickerTests: XCTestCase {
         XCTAssertEqual(chosen, ["b"])
     }
 
+    /// Between the grid and the rail each layout goes from its place in the one to that in the other, at the trailing edge of the Inspector.
+    func testTheTilesGoBetweenTheGridAndTheRail() {
+        let choices = [choice("a"), choice("b", span: .page), choice("c", span: .page)]
+        func frames(_ opening: CGFloat) -> [CGRect] { LayoutGrid(choices: choices, isCompact: false, slide: PanelSlide(opening: opening, width: 280)).tiles(width: 256).map(\.frame) }
+        let full = LayoutGrid(choices: choices, isCompact: false).tiles(width: 256).map(\.frame), rail = LayoutGrid(choices: choices, isCompact: true).tiles(width: 88).map { $0.frame.offsetBy(dx: 280 - 88 - 12, dy: 0) }
+        XCTAssertEqual(frames(1), full)
+        XCTAssertEqual(frames(0), rail)
+        for (half, (a, b)) in zip(frames(0.5), zip(full, rail)) { XCTAssertEqual(half.midX, (a.midX + b.midX) / 2, accuracy: 0.01) }
+    }
+
     func testASpreadIsTwoColumnsWideAndTheTilesOfARowAreEquallyTall() {
         let choices = [choice("a", span: .page), choice("b"), choice("c"), choice("d", span: .page)]
         let tiles = LayoutGrid(choices: choices, isCompact: false).tiles(width: 236)

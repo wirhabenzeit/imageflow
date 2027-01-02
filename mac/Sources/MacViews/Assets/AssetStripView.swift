@@ -78,10 +78,27 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         get { model.isCompact }
         set {
             guard newValue != compact else { return }
-            barView.isHidden = newValue
-            barHeightConstraint.constant = newValue ? 0 : Metrics.barHeight
             tiles.setCompact(newValue)
+            arrange()
         }
+    }
+
+    /// The strip turns into the compact row (0) or back (1), and is that far; nil once it is there. Its tiles go from their place in the one to that in the other, over the bar, which fades.
+    /// `height`: of the strip once it is there.
+    public func turns(_ opening: CGFloat?, to height: CGFloat = 0) {
+        tiles.turns(opening, header: Metrics.barHeight)
+        coming = opening == nil ? nil : height
+        arrange()
+        needsLayout = true
+    }
+    /// The height that the strip will have, while it turns.
+    private var coming: CGFloat?
+    private func arrange() {
+        let opening = tiles.opening
+        barView.isHidden = compact && opening == nil
+        barView.alphaValue = opening.map { max(0, 2 * $0 - 1) } ?? 1
+        barHeightConstraint.constant = barView.isHidden ? 0 : Metrics.barHeight
+        tilesTop.constant = opening == nil ? 0 : -Metrics.barHeight
     }
 
     private enum Metrics {
@@ -105,6 +122,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     private let dropHint = NSTextField(labelWithString: "")
     private let drops = DropReader<DroppedFiles>()
     private var barHeightConstraint: NSLayoutConstraint!
+    private lazy var tilesTop = tilesHost.topAnchor.constraint(equalTo: barView.bottomAnchor)
     /// The Quick Look panel while this strip is its controller.
     private var previewPanel: QLPreviewPanel?
 
@@ -186,7 +204,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
             barHost.leadingAnchor.constraint(equalTo: barView.leadingAnchor),
             barHost.trailingAnchor.constraint(equalTo: barView.trailingAnchor),
 
-            tilesHost.topAnchor.constraint(equalTo: barView.bottomAnchor),
+            tilesTop,
             tilesHost.leadingAnchor.constraint(equalTo: leadingAnchor),
             tilesHost.trailingAnchor.constraint(equalTo: trailingAnchor),
             tilesHost.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -216,7 +234,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     /// The tiles follow the strip's height, with what is in the middle staying there. They are told before they are drawn at the new size, so that both come at once.
     public override func layout() {
-        tiles.resize(to: CGSize(width: bounds.width, height: bounds.height - 1 - (compact ? 0 : Metrics.barHeight)),
+        tiles.resize(to: CGSize(width: bounds.width, height: (coming ?? bounds.height) - 1 - (compact ? 0 : Metrics.barHeight)),
                      scroller: NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
         super.layout()
     }

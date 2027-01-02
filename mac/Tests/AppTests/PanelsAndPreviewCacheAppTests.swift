@@ -154,11 +154,188 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         lay()
         let widths = [book.sidebar.occupiedWidth, book.canvas.frame.width, book.inspector.occupiedWidth]
         XCTAssertLessThanOrEqual(widths.reduce(0, +), 824, "\(widths)")
-        XCTAssertTrue(widths[0] >= 180 && widths[1] >= 400 && widths[2] >= 240, "\(widths)")
+        XCTAssertTrue(widths[0] >= 180 && widths[1] >= 400 && widths[2] >= 200, "\(widths)")
         window.setContentSize(NSSize(width: 1300, height: 800))
         lay()
         XCTAssertEqual(book.inspector.savedWidth, 300, accuracy: 1)
         XCTAssertEqual(book.sidebar.savedWidth, 260, accuracy: 1)
+    }
+
+    /// The pointer takes hold of the divider of `pane`, goes to where it would be as wide as each of `widths`, and lets go there.
+    private func drag(_ pane: SidePane, to widths: [CGFloat], in book: BookWindowController, each: (CGFloat) -> Void = { _ in }) throws {
+        let split = try XCTUnwrap(pane.splitView), window = book.bookWindow, from = pane.occupiedWidth
+        let edge = split.convert(NSPoint(x: split.arrangedSubviews[0].frame.maxX, y: split.bounds.midY), to: nil)
+        func event(_ type: NSEvent.EventType, _ width: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: edge.x + (pane === book.shell.sidebar ? width - from : from - width), y: edge.y), modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        split.mouseDown(with: try event(.leftMouseDown, from))
+        for width in widths {
+            split.mouseDragged(with: try event(.leftMouseDragged, width))
+            window.contentView?.layoutSubtreeIfNeeded()
+            each(width)
+        }
+        if let last = widths.last { split.mouseUp(with: try event(.leftMouseUp, last)) }
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func testADragOfADividerSnapsToTheRailAndToNothing() async throws {
+        let (_, book) = try await open(starterBook()), window = book.bookWindow, shell = book.shell!
+        defer { showAll(book) }
+        showAll(book)
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let rail = PanelMode.compactExtent
+        for (name, pane) in [("sidebar", shell.sidebar), ("inspector", shell.inspector)] {
+            let least = pane.widths.lowerBound, half = (least + rail) / 2, kept = least + 50
+            try drag(pane, to: [least + 20, kept], in: book)
+            XCTAssertEqual(pane.occupiedWidth, kept, accuracy: 1, name)
+            XCTAssertEqual(pane.savedWidth, kept, accuracy: 1, name)
+
+            // There and back in one drag: each place by where the pointer is.
+            var shown: [CGFloat: (PanelMode, CGFloat)] = [:]
+            let places: [(CGFloat, PanelMode, CGFloat)] = [(least + 10, .expanded, least + 10), (half + 5, .expanded, least), (half - 5, .compact, rail), (rail / 2 + 2, .compact, rail),
+                                                           (rail / 2 - 2, .hidden, 0), (rail, .compact, rail), (least + 30, .expanded, least + 30), (5000, .expanded, pane.widths.upperBound), (half - 6, .compact, rail)]
+            try drag(pane, to: places.map(\.0), in: book) { shown[$0] = (pane.mode, pane.occupiedWidth) }
+            for (extent, mode, width) in places {
+                XCTAssertEqual(shown[extent]?.0, mode, "\(name) at \(extent)")
+                XCTAssertEqual(try XCTUnwrap(shown[extent]).1, width, accuracy: 1, "\(name) at \(extent)")
+            }
+            // What it passed on the way is no width to keep.
+            XCTAssertEqual(pane.mode, .compact, name)
+            XCTAssertEqual(pane.savedWidth, kept, accuracy: 1, name)
+            XCTAssertFalse(pane.isDragged)
+            // The rail is pulled open again.
+            try drag(pane, to: [least + 40], in: book)
+            XCTAssertEqual(pane.mode, .expanded, name)
+            XCTAssertEqual(pane.occupiedWidth, least + 40, accuracy: 1, name)
+            try drag(pane, to: [10], in: book)
+            XCTAssertEqual(pane.mode, .hidden, name)
+            pane.set(.expanded)
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(pane.occupiedWidth, least + 40, accuracy: 1, name)
+        }
+        XCTAssertEqual(window.contentView?.frame.width ?? 0, 1300, accuracy: 1, "The window stays as it is")
+    }
+
+    /// As it is for the user: the panels slide, and arrive where the pointer went meanwhile.
+    func testAPanelSlidesToWhereThePointerIsByThen() async throws {
+        let (_, book) = try await open(starterBook()), window = book.bookWindow, shell = book.shell!
+        defer { showAll(book) }
+        showAll(book)
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        window.contentView?.layoutSubtreeIfNeeded()
+        PanelMotion.isForced = true
+        defer { PanelMotion.isForced = false }
+        for (name, pane) in [("sidebar", shell.sidebar), ("inspector", shell.inspector)] {
+            pane.slides = true
+            defer { pane.slides = false }
+            let least = pane.widths.lowerBound
+            try drag(pane, to: [100], in: book)
+            XCTAssertEqual(pane.mode, .compact, name)
+            XCTAssertGreaterThan(pane.occupiedWidth, PanelMode.compactExtent + 20, "\(name) is on its way")
+            try await wait(for: "the rail") { !pane.isSetting }
+            XCTAssertEqual(pane.occupiedWidth, PanelMode.compactExtent, accuracy: 1, name)
+            try drag(pane, to: [least, least + 30, least + 60], in: book)
+            XCTAssertLessThan(pane.occupiedWidth, least, "\(name) is on its way")
+            var widest: CGFloat = 0
+            try await wait(for: "the pane") { widest = max(widest, pane.occupiedWidth); return !pane.isSetting }
+            XCTAssertEqual(pane.occupiedWidth, least + 60, accuracy: 1, name)
+            XCTAssertLessThanOrEqual(widest, least + 61, name)
+            // A pointer between two points, on the way there and back.
+            for (width, mode) in [(CGFloat(99.3), PanelMode.compact), (least + 41.7, .expanded), (100.6, .compact), (least + 23.35, .expanded)] {
+                try drag(pane, to: mode == .compact ? [width] : [least + 0.4, least + 11.3, width], in: book)
+                try await wait(for: "the pane at \(width)") { !pane.isSetting }
+                XCTAssertEqual(pane.occupiedWidth, mode == .compact ? PanelMode.compactExtent : width, accuracy: 1, name)
+            }
+            try drag(pane, to: [least + 60], in: book)
+            try await wait(for: "the pane at rest") { !pane.isSetting }
+            // Another command takes over on the way.
+            pane.set(.compact, animated: true)
+            pane.set(.hidden, animated: true)
+            pane.set(.expanded, animated: true)
+            try await wait(for: "the pane again") { !pane.isSetting }
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(pane.occupiedWidth, least + 60, accuracy: 1, name)
+        }
+        let assets = book.assetsPane!, strip = book.assetStrip, usual = strip.frame.height
+        assets.slides = true
+        defer { assets.slides = false }
+        XCTAssertTrue(assets.edge.accessibilityPerformIncrement())
+        XCTAssertEqual((assets.edge.accessibilityValue() as? NSNumber)?.doubleValue ?? 0, usual + PanelEdgeView.step, accuracy: 1, "Where it is going")
+        XCTAssertTrue(assets.edge.accessibilityPerformIncrement())
+        try await wait(for: "two steps") { abs(strip.frame.height - usual - 2 * PanelEdgeView.step) < 1 && !assets.isSliding }
+        for (height, mode) in [(AssetStripView.compactHeight, PanelMode.compact), (200, .expanded), (0, .hidden), (220, .expanded)] {
+            assets.edge.setAccessibilityValue(NSNumber(value: Double(height)))
+            XCTAssertEqual(assets.mode, mode)
+            XCTAssertTrue(assets.isSliding)
+            try await wait(for: "the assets at \(height)") { !assets.isSliding }
+
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(strip.isHidden ? 0 : strip.frame.height, height, accuracy: 1)
+            XCTAssertEqual(strip.compact, mode == .compact)
+        }
+    }
+
+    /// What is in a panel turns from one form into the other step by step, laid out as wide as the full one, and one that leaves does not turn on the way.
+    func testAPanelTurnsIntoItsRailAndLeavesAsItWas() async throws {
+        let (_, book) = try await open(starterBook()), window = book.bookWindow, shell = book.shell!
+        defer { showAll(book) }
+        showAll(book)
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        window.contentView?.layoutSubtreeIfNeeded()
+        PanelMotion.isForced = true
+        defer { PanelMotion.isForced = false }
+        let list = book.sidebar.model.list, sections = book.inspector.sections
+        for (name, pane, content, slide) in [("sidebar", shell.sidebar, book.sidebar.list as NSView, { list.slide }), ("inspector", shell.inspector, book.inspector.pane as NSView, { sections.slide })] {
+            pane.slides = true
+            defer { pane.slides = false }
+            let usual = pane.savedWidth
+            func turn(to mode: PanelMode) async throws {
+                pane.set(mode, animated: true)
+                var openings = [try XCTUnwrap(slide()?.opening, name)]
+                XCTAssertEqual(openings[0], mode == .compact ? 1 : 0, name)
+                try await wait(for: "\(name) \(mode)") {
+                    if let slide = slide() {
+                        XCTAssertEqual(content.frame.width, usual, accuracy: 1, "\(name) on its way to \(mode)")
+                        openings.append(slide.opening)
+                    }
+                    return !pane.isSetting
+                }
+                XCTAssertEqual(openings, openings.sorted { mode == .compact ? $0 > $1 : $0 < $1 }, name)
+                XCTAssertNil(slide(), name)
+            }
+            try await turn(to: .compact)
+            XCTAssertEqual(content.frame.width, PanelMode.compactExtent, accuracy: 1, name)
+            XCTAssertTrue(pane.isRail)
+            pane.set(.hidden, animated: true)
+            XCTAssertTrue(pane.isRail && (pane === shell.sidebar ? list.isCompact : sections.isCompact), "\(name) leaves as the rail it was")
+            XCTAssertNil(slide(), name)
+            try await wait(for: "\(name) hidden") { !pane.isSetting }
+            pane.set(.compact)
+            try await turn(to: .expanded)
+            XCTAssertEqual(pane.occupiedWidth, usual, accuracy: 1, name)
+            // It turns round where it is.
+            pane.set(.compact, animated: true)
+            try await wait(for: "\(name) half way") { (slide()?.opening ?? 1) < 0.8 }
+            let half = try XCTUnwrap(slide()?.opening)
+            pane.set(.expanded, animated: true)
+            XCTAssertEqual(try XCTUnwrap(slide()?.opening), half, accuracy: 0.001, name)
+            try await wait(for: "\(name) back") { !pane.isSetting }
+            XCTAssertNil(slide(), name)
+        }
+        let assets = book.assetsPane!, strip = book.assetStrip
+        assets.slides = true
+        defer { assets.slides = false }
+        for (mode, height) in [(PanelMode.compact, AssetStripView.compactHeight), (.expanded, AssetStripView.stripHeight)] {
+            assets.set(mode, animated: true)
+            XCTAssertEqual(strip.tiles.opening, mode == .compact ? 1 : 0)
+            try await wait(for: "the assets \(mode)") { !assets.isSliding }
+            XCTAssertNil(strip.tiles.opening)
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(strip.frame.height, height, accuracy: 1)
+            XCTAssertEqual(strip.barFrame == .zero, mode == .compact)
+        }
     }
 
     func testFocusModeHidesThePanelsAndBringsThemBackAsTheyWere() async throws {

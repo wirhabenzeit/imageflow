@@ -4,18 +4,6 @@ import ImageFlowMacViews
 import ImageFlowUI
 import QuartzCore
 
-/// How the sidebar, the assets and the Inspector open, close and change their mode: alike, with the time and curve that the system's
-/// own Inspector takes. Nothing moves in a window that nobody sees or
-/// with Reduce Motion (`AppPorts.isAttended`: a check reads the layout right after a change).
-@MainActor
-enum PanelMotion {
-    static let duration: TimeInterval = 0.25
-
-    static func isOn(in window: NSWindow?) -> Bool {
-        window?.occlusionState.contains(.visible) == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-}
-
 /// One side pane, the sidebar or the Inspector, backed directly by an AppKit `NSSplitViewItem`. The window's `BookWorkspace` has its mode and its width.
 @MainActor
 final class SidePane {
@@ -23,7 +11,7 @@ final class SidePane {
     private let isLeading: Bool
     private let workspace: BookWorkspace
     /// Whether it may move as it opens and closes.
-    private let slides: Bool
+    var slides: Bool
     private let usual: CGFloat
     private weak var contentView: NSView?
     weak var splitItem: NSSplitViewItem?
@@ -35,7 +23,7 @@ final class SidePane {
         set { if mode != newValue { workspace[keyPath: modeOfPane] = newValue } }
     }
     private var modeOfPane: ReferenceWritableKeyPath<BookWorkspace, PanelMode> { isLeading ? \.sidebarMode : \.inspectorMode }
-    private var lastVisibleMode = PanelMode.expanded
+    private var lastVisibleMode: PanelMode { isLeading ? workspace.lastSidebarMode : workspace.lastInspectorMode }
     /// The width of the expanded pane, also while it is not.
     private(set) var savedWidth: CGFloat {
         get { workspace[keyPath: widthOfPane] ?? usual }
@@ -48,12 +36,24 @@ final class SidePane {
     private var transitionGeneration = 0
     /// The width of the column while it slides from one mode to another.
     private var slide: NSLayoutConstraint?
+    private let glide = PanelGlide()
+    /// How much of its full form the pane has, from 0 as a rail, and as wide as what it is laid out. Between the two only while it turns from one into the other.
+    private var form = PanelSlide(opening: 1, width: 0)
+    private var isTurning = false
+    /// While the divider is dragged: the width that the window gave the pane before, nil for the usual one.
+    private var widthBeforeDrag: CGFloat?
+    private(set) var isDragged = false
+    private var widthAtDrag: CGFloat = 0
+    /// The most that the canvas can leave the pane.
+    var room: () -> CGFloat = { .infinity }
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
     /// The pane has another mode or another width to keep.
     var onLayout: (() -> Void)?
     var onSettled: (() -> Void)?
+    /// How far the pane has turned into its rail or back; nil once it is there.
+    var onTurn: ((PanelSlide?) -> Void)?
 
     init(in workspace: BookWorkspace, slides: Bool, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
         self.workspace = workspace
@@ -64,10 +64,12 @@ final class SidePane {
         self.usual = usual
     }
 
-    var width: CGFloat { contentView?.frame.width ?? (mode == .compact ? PanelMode.compactExtent : savedWidth) }
+    /// The content has its own while the pane slides.
+    var width: CGFloat { splitItem?.viewController.view.frame.width ?? (mode == .compact ? PanelMode.compactExtent : savedWidth) }
     var occupiedWidth: CGFloat { mode == .hidden ? 0 : width }
     var isShown: Bool { mode != .hidden }
-    var isRail: Bool { (isShown ? mode : lastVisibleMode) == .compact }
+    var isRail: Bool { lastVisibleMode == .compact }
+    private var stage: DropPaneViewController? { splitItem?.viewController as? DropPaneViewController }
 
     /// As a layout has it. `width`: nil for the usual one.
     func show(_ mode: PanelMode, width: Double?) {
@@ -84,12 +86,10 @@ final class SidePane {
         let generation = transitionGeneration
         willChange?(next)
         isSetting = true
-        let isOther = mode != next
-        if next != .hidden { lastVisibleMode = next }
+        let isOther = mode != next, allowAnimation = animated && slides && PanelMotion.isOn(in: contentView?.window)
         mode = next
         onLayout?()
 
-        let allowAnimation = animated && slides && PanelMotion.isOn(in: contentView?.window)
         applyToSplitView(next, animated: allowAnimation, generation: generation)
 
         if isOther { onMode?(next) }
@@ -104,13 +104,12 @@ final class SidePane {
         guard let item = splitItem else { return }
         // A slide on its way ends where it is.
         let column = item.viewController.view, from = column.frame.width
-        slide?.isActive = false
-        slide = nil
+        endSlide()
 
         let settle: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            self.slide?.isActive = false
-            self.slide = nil
+            self.endSlide()
+            self.endTurn()
             if next == .hidden { return item.isCollapsed = true }
             let limits = next == .compact ? PanelMode.compactExtent...PanelMode.compactExtent : self.widths
             (item.minimumThickness, item.maximumThickness) = (limits.lowerBound, limits.upperBound)
@@ -118,35 +117,90 @@ final class SidePane {
             self.placeDivider(width: next == .compact ? PanelMode.compactExtent : self.savedWidth)
         }
         guard animated else { return settle() }
+        let end: @MainActor () -> Void = { [weak self] in
+            guard let self, self.transitionGeneration == generation else { return }
+            settle()
+            self.isSetting = false
+            self.onSettled?()
+        }
+
+        if next != .hidden, !item.isCollapsed {
+            // The limits of the new mode would hold at once, and the pane jump to them: until it is there it may have every width between.
+            (item.minimumThickness, item.maximumThickness) = (min(from, PanelMode.compactExtent), max(from, widths.upperBound))
+            let width = column.widthAnchor.constraint(equalToConstant: from)
+            width.priority = NSLayoutConstraint.Priority(999)
+            width.isActive = true
+            slide = width
+            let target = { [weak self] in next == .compact ? PanelMode.compactExtent : self?.savedWidth ?? from }
+            // As a rail it has no full width yet; one that turns round on its way keeps what it has until it is there.
+            if !isTurning { form.width = (next == .compact ? from : target()).rounded() }
+            let start = form, opening: CGFloat = next == .compact ? 0 : 1
+            isTurning = isTurning || start.opening != opening
+            // In whole points: AppKit aligns the frame of a pane to pixels, and a content of any other width would be placed again and again, without end.
+            let turn = { [weak self] (part: CGFloat) in
+                guard let self, self.isTurning else { return }
+                self.form = PanelSlide(opening: start.opening + (opening - start.opening) * part,
+                                       width: next == .compact ? start.width : (start.width + (target() - start.width) * part).rounded())
+                self.onTurn?(self.form)
+                self.stage?.hold(width: self.form.width)
+            }
+            turn(0)
+            return glide.run(in: column, from: from, to: target, place: { size, part in
+                width.constant = size
+                turn(part)
+            }, end: end)
+        }
 
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = PanelMotion.duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             if next == .hidden {
+                // One that was turning leaves as far as it came.
                 item.animator().isCollapsed = true
-            } else if item.isCollapsed {
+            } else {
+                endTurn()
                 // Its width is that of the new mode from the start, and AppKit slides it in as a whole.
                 let width = next == .compact ? PanelMode.compactExtent : savedWidth
                 (item.minimumThickness, item.maximumThickness) = (width, width)
                 item.animator().isCollapsed = false
-            } else {
-                // The limits of the new mode would hold at once, and the pane jump to them: until it is there it may have every width between.
-                let to = next == .compact ? PanelMode.compactExtent : savedWidth
-                (item.minimumThickness, item.maximumThickness) = (min(from, to), max(from, to))
-                let width = column.widthAnchor.constraint(equalToConstant: from)
-                width.priority = NSLayoutConstraint.Priority(999)
-                width.isActive = true
-                slide = width
-                width.animator().constant = to
             }
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.transitionGeneration == generation else { return }
-                settle()
-                self.isSetting = false
-                self.onSettled?()
+                // The pointer went on meanwhile.
+                if next == .expanded, abs(column.frame.width - self.savedWidth) > 1 { self.applyToSplitView(next, animated: true, generation: generation) } else { end() }
             }
         })
+    }
+    private func endTurn() {
+        form.opening = isRail ? 0 : 1
+        stage?.release()
+        guard isTurning else { return }
+        isTurning = false
+        onTurn?(nil)
+    }
+    private func endSlide() {
+        glide.stop()
+        slide?.isActive = false
+        slide = nil
+    }
+
+    /// The divider is dragged, and is `distance` to the right of where the drag began.
+    func drag(by distance: CGFloat, ended: Bool) {
+        if !isDragged { widthAtDrag = occupiedWidth }
+        drag(to: widthAtDrag + (isLeading ? distance : -distance), ended: ended)
+    }
+    /// A drag of the divider to where the pane would be `extent` wide: the pane follows it down to its least width, and then slides to the rail and to nothing
+    /// (`PanelMode.dragged`), as the assets do. One that ends there leaves the width as it was, for when the pane is expanded again.
+    func drag(to extent: CGFloat, ended: Bool) {
+        if !isDragged { (isDragged, widthBeforeDrag) = (true, workspace[keyPath: widthOfPane]) }
+        let (next, points) = PanelMode.dragged(extent: extent, minimum: widths.lowerBound, compact: PanelMode.compactExtent)
+        if next == .expanded { savedWidth = min(points, room()).rounded(.down) } else { workspace[keyPath: widthOfPane] = widthBeforeDrag }
+        // One that slides asks for the width with every frame.
+        if next != mode { set(next, animated: true) } else if next == .expanded, !isSetting { placeDivider(width: savedWidth) }
+        guard ended else { return }
+        (isDragged, widthBeforeDrag) = (false, nil)
+        onLayout?()
     }
 
     func placeDivider(width: CGFloat) {
@@ -166,7 +220,6 @@ final class SidePane {
         guard !isSetting, collapsed != (mode == .hidden) else { return }
         let next = collapsed ? PanelMode.hidden : lastVisibleMode
         willChange?(next)
-        if next != .hidden { lastVisibleMode = next }
         mode = next
         onLayout?()
         onMode?(next)
@@ -250,7 +303,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         self.statusBarContent = statusBar
 
         self.sidebar = SidePane(in: book.workspace, slides: book.ports.isAttended, content: list, isLeading: true, widths: 180...340, usual: 220)
-        self.inspector = SidePane(in: book.workspace, slides: book.ports.isAttended, content: pane, isLeading: false, widths: 240...360, usual: 280)
+        self.inspector = SidePane(in: book.workspace, slides: book.ports.isAttended, content: pane, isLeading: false, widths: 200...360, usual: 280)
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }
@@ -260,7 +313,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 
         let sidebarVC = DropPaneViewController(content: list, width: self.sidebar.savedWidth, isBelowToolbar: true, setupDrop: setupDrop)
         let canvasVC = DropPaneViewController(content: content, width: Self.minimumCanvasWidth, setupDrop: setupDrop)
-        let inspectorVC = DropPaneViewController(content: pane, width: self.inspector.savedWidth, setupDrop: setupDrop)
+        let inspectorVC = DropPaneViewController(content: pane, width: self.inspector.savedWidth, isTrailing: true, setupDrop: setupDrop)
         let statusBarHost = FileDropView(frame: .zero)
         statusBar.translatesAutoresizingMaskIntoConstraints = true
         statusBar.autoresizingMask = [.width, .height]
@@ -311,6 +364,10 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         self.inspector.splitItem = inspectorItem
         self.inspector.splitView = innerSplit.splitView
 
+        for (pane, split) in [(self.sidebar, outerSplit), (self.inspector, innerSplit)] {
+            pane.room = { [weak pane, weak content] in (pane?.occupiedWidth ?? 0) + (content?.frame.width ?? .infinity) - Self.minimumCanvasWidth }
+            split.divider.onDrag = { [weak pane] distance, ended in pane?.drag(by: distance, ended: ended) }
+        }
         outerSplit.onResize = { [weak self] split in self?.handleSplitResize(split) }
         innerSplit.onResize = { [weak self] split in self?.handleSplitResize(split) }
 
@@ -627,10 +684,59 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 @MainActor
 private final class ObservedSplitViewController: NSSplitViewController {
     var onResize: ((NSSplitView) -> Void)?
+    let divider = DraggedSplitView()
+
+    /// In place from the start: whoever asks for the split view before it is loaded would get one of AppKit's.
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        divider.isVertical = true
+        divider.dividerStyle = .thin
+        splitView = divider
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
         onResize?(splitView)
+    }
+}
+
+/// A split view of two that hands on where its divider is dragged to: AppKit's own drag stops at a pane's least width and says no more of the pointer, so the pane could not snap to its rail.
+final class DraggedSplitView: NSSplitView {
+    /// How far to the right of where it took hold of the divider the pointer is, and whether it let go there.
+    var onDrag: ((CGFloat, Bool) -> Void)?
+    /// Where the pointer took hold of the divider, nil if it did not: a press alone moves nothing.
+    private var hold: CGFloat?
+    private var isDragged = false
+    /// How far beside a thin divider it can be taken hold of.
+    private static let reach: CGFloat = 8
+
+    /// AppKit's cursor goes by the limits that the pane has now, and would say of a rail that it cannot get wider.
+    override func addCursorRect(_ rect: NSRect, cursor: NSCursor) { super.addCursorRect(rect, cursor: .resizeLeftRight) }
+
+    override func mouseDown(with event: NSEvent) {
+        let place = convert(event.locationInWindow, from: nil)
+        // What nothing in a pane took comes here as well.
+        guard hitTest(superview?.convert(event.locationInWindow, from: nil) ?? place) === self, arrangedSubviews.count == 2,
+              abs(place.x - arrangedSubviews[0].frame.maxX) <= Self.reach else { return super.mouseDown(with: event) }
+        (hold, isDragged) = (event.locationInWindow.x, false)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard hold != nil else { return super.mouseDragged(with: event) }
+        isDragged = true
+        report(event, ended: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard hold != nil else { return super.mouseUp(with: event) }
+        if isDragged { report(event, ended: true) }
+        (hold, isDragged) = (nil, false)
+    }
+
+    private func report(_ event: NSEvent, ended: Bool) {
+        guard let hold else { return }
+        onDrag?(event.locationInWindow.x - hold, ended)
     }
 }
 
@@ -643,10 +749,15 @@ private final class DropPaneViewController: NSViewController {
     /// The canvas and the Inspector scroll under the toolbar, and keep their beginning clear of it themselves.
     private let isBelowToolbar: Bool
     private let setupDrop: (FileDropView) -> Void
+    /// The outer edge, where the content stays while the pane slides.
+    private let isTrailing: Bool
+    /// The width of the content while the pane turns into a rail or back: that of the full form. The edge of the pane uncovers it.
+    private var heldWidth: CGFloat?
 
-    init(content: NSView, width: CGFloat, isBelowToolbar: Bool = false, setupDrop: @escaping (FileDropView) -> Void) {
+    init(content: NSView, width: CGFloat, isBelowToolbar: Bool = false, isTrailing: Bool = false, setupDrop: @escaping (FileDropView) -> Void) {
         self.content = content
         self.isBelowToolbar = isBelowToolbar
+        self.isTrailing = isTrailing
         self.initialWidth = width
         self.setupDrop = setupDrop
         super.init(nibName: nil, bundle: nil)
@@ -665,11 +776,39 @@ private final class DropPaneViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        guard isBelowToolbar else { return }
+        place()
+    }
+    private func place() {
         var place = view.bounds
-        place.size.height = max(0, place.height - view.safeAreaInsets.top)
-        if view.isFlipped { place.origin.y = view.bounds.height - place.height }
+        if isBelowToolbar {
+            place.size.height = max(0, place.height - view.safeAreaInsets.top)
+            if view.isFlipped { place.origin.y = view.bounds.height - place.height }
+        }
+        if let heldWidth {
+            if isTrailing { place.origin.x = place.maxX - heldWidth }
+            place.size.width = heldWidth
+        }
         if content.frame != place { content.frame = place }
+    }
+
+    // MARK: While it slides
+
+    private var outerEdge: NSView.AutoresizingMask { isTrailing ? .minXMargin : .maxXMargin }
+
+    func hold(width: CGFloat) {
+        guard heldWidth != width else { return }
+        heldWidth = width
+        content.autoresizingMask = [.height, outerEdge]
+        view.clipsToBounds = true
+        place()
+    }
+    /// The pane is at rest.
+    func release() {
+        guard heldWidth != nil else { return }
+        heldWidth = nil
+        content.autoresizingMask = [.width, .height]
+        view.clipsToBounds = false
+        place()
     }
 }
 

@@ -47,10 +47,23 @@ public final class SheetListModel {
     /// The sheets the Book check found something on.
     public var marks: [String: BookCheckRow.Level] = [:]
     /// A rail of pictures alone.
-    public var isCompact: Bool { workspace.sidebarMode == .compact }
+    public var isCompact: Bool { workspace.lastSidebarMode == .compact }
     /// Keys go to the list.
     public var hasKeys = false
     var position = ScrollPosition()
+    /// While the sidebar turns into its rail or back.
+    public private(set) var slide: PanelSlide?
+    /// What the list was before it turned: its tiles go from there to where `layout` has them.
+    @ObservationIgnored private var former: Former?
+    private struct Former {
+        let layout: SheetListLayout, offset: CGFloat
+        /// Where the list began in the sidebar.
+        let top: CGFloat
+    }
+    /// What the full list was scrolled to as it became a rail, and the rail then: unless the user goes elsewhere in the rail, the list comes back as it was.
+    @ObservationIgnored private var left: (offset: CGFloat, rail: CGFloat, current: String?)?
+    /// Of what stands above the list in the sidebar that is no rail.
+    @ObservationIgnored var headerHeight: CGFloat = 0
 
     /// Several spreads can be selected together.
     @ObservationIgnored var selectsSeveral = false
@@ -120,7 +133,9 @@ public final class SheetListModel {
     }
 
     private func place() {
-        let next = SheetListLayout(aspects: sheets.map(\.item.aspectRatio), width: viewport.width, isCompact: isCompact)
+        // On the way the list is as wide as the full one.
+        let width = slide != nil && isCompact ? PanelMode.compactExtent - scroller : viewport.width
+        let next = SheetListLayout(aspects: sheets.map(\.item.aspectRatio), width: width, isCompact: isCompact)
         if next.isCompact != layout.isCompact { keepsCurrent = true }
         if next != layout { layout = next }
         make()
@@ -131,10 +146,14 @@ public final class SheetListModel {
         near = layout.rows(from: offset, to: offset + viewport.height, margin: 3)
         let old = Set(made.map(\.id)), all = makesAll ? layout.rows.indices : near
         var indices = Array(all)
+        if let former, !makesAll {
+            let seen = former.layout.rows(from: former.offset, to: former.offset + viewport.height + headerHeight, margin: 1).clamped(to: sheets.indices)
+            indices = Set(indices).union(seen).sorted()
+        }
         if !before.isEmpty { indices += old.compactMap { places[$0] }.filter { !all.contains($0) } }
         made = indices.map { index in
             let sheet = sheets[index], row = layout.rows[index]
-            return Made(sheet: sheet, index: index, row: row, slide: old.contains(sheet.id) ? 0 : before[sheet.id].map { $0 - row.y } ?? 0, isNear: near.contains(index))
+            return Made(sheet: sheet, index: index, row: row, slide: old.contains(sheet.id) ? 0 : before[sheet.id].map { $0 - row.y } ?? 0, isNear: near.contains(index) || former != nil)
         }
     }
 
@@ -143,6 +162,46 @@ public final class SheetListModel {
         guard isCompact != layout.isCompact else { return }
         place()
         if let row = currentIndex { reveal(row) }
+    }
+
+    // MARK: - Between the list and the rail
+
+    /// The sidebar is that far between its rail and its full form; nil once it is there. Said first when the workspace has the new mode already.
+    public func slides(_ slide: PanelSlide?) {
+        guard let slide else {
+            (self.slide, former) = (nil, nil)
+            return make()
+        }
+        self.slide = slide
+        if isCompact != layout.isCompact { turn(width: slide.width - scroller) }
+    }
+    /// The list becomes the other one, scrolled so that the selected sheet, or the one in the middle if that is not in sight, stays where it is.
+    private func turn(width: CGFloat) {
+        let old = Former(layout: layout, offset: offset, top: frame.minY), back = former
+        former = old
+        frame.origin.y = isCompact ? 0 : headerHeight
+        viewport = CGSize(width: width, height: max(1, viewport.height + old.top - frame.minY))
+        place()
+        let seen = old.layout.rows(from: old.offset, to: old.offset + viewport.height + frame.minY - old.top)
+        if let back { scroll(to: back.offset) } else if !isCompact, let left, left.rail == old.offset, left.current == current { scroll(to: left.offset) } else if old.offset <= 0 { scroll(to: 0) } else if let kept = currentIndex.flatMap({ seen.contains($0) ? $0 : nil }) ?? (seen.isEmpty ? nil : (seen.lowerBound + seen.upperBound) / 2) {
+            scroll(to: layout.rows[kept].middle + frame.minY - (old.layout.rows[kept].middle - old.offset + old.top))
+        }
+        if let row = currentIndex { reveal(row) }
+        left = isCompact ? (old.offset, offset, current) : nil
+        make()
+    }
+
+    /// A tile on its way, in the sidebar, and its picture's size; nil while the list is at rest.
+    func spot(of index: Int) -> (frame: CGRect, art: CGSize)? {
+        guard let slide, layout.rows.indices.contains(index) else { return nil }
+        func place(_ layout: SheetListLayout, _ offset: CGFloat, _ top: CGFloat) -> (CGRect, CGSize) {
+            let row = layout.rows[index], width = layout.isCompact ? PanelMode.compactExtent - scroller : slide.width - scroller
+            return (CGRect(x: 0, y: row.y - offset + top, width: width, height: row.height), row.art.size)
+        }
+        let now = place(layout, offset, frame.minY)
+        guard let former, former.layout.rows.count == layout.rows.count else { return now }
+        let was = place(former.layout, former.offset, former.top), part = layout.isCompact ? 1 - slide.opening : slide.opening
+        return (was.0.blended(with: now.0, part), CGSize(width: was.1.width.blended(with: now.1.width, part), height: was.1.height.blended(with: now.1.height, part)))
     }
 
     /// Whether the picture of a sheet is on show or will be soon.

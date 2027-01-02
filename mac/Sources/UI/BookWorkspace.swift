@@ -206,9 +206,12 @@ public final class BookWorkspace {
     // MARK: - The layout of the window
 
     // Where AppKit has the panes, they are set through those (`SidePane`, `AssetStripController`), which move them too.
-    public var sidebarMode = PanelMode.expanded
+    public var sidebarMode = PanelMode.expanded { didSet { if sidebarMode != .hidden { lastSidebarMode = sidebarMode } } }
     public var assetsMode = PanelMode.expanded
-    public var inspectorMode = PanelMode.expanded
+    public var inspectorMode = PanelMode.expanded { didSet { if inspectorMode != .hidden { lastInspectorMode = inspectorMode } } }
+    /// As which a pane was last there: that is how it looks while it slides away, and comes back.
+    public private(set) var lastSidebarMode = PanelMode.expanded
+    public private(set) var lastInspectorMode = PanelMode.expanded
     /// Of the expanded panes; nil for one that has its usual width.
     public var sidebarWidth: CGFloat?
     public var inspectorWidth: CGFloat?

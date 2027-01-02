@@ -4,21 +4,24 @@ import SwiftUI
 public struct LayoutPickerView: View {
     let model: LayoutPickerModel
     let isCompact: Bool
+    let slide: PanelSlide?
 
-    public init(model: LayoutPickerModel, isCompact: Bool = false) { (self.model, self.isCompact) = (model, isCompact) }
+    /// `slide`: while the Inspector turns into a rail or back.
+    public init(model: LayoutPickerModel, isCompact: Bool = false, slide: PanelSlide? = nil) { (self.model, self.isCompact, self.slide) = (model, isCompact, slide) }
 
     // A label is as wide as its tile: larger still, no more than a letter of it would be left.
-    public var body: some View { LayoutChoices(model: model, isCompact: isCompact).compactTextSize() }
+    public var body: some View { LayoutChoices(model: model, isCompact: isCompact, slide: slide).compactTextSize() }
 }
 
 private struct LayoutChoices: View {
     let model: LayoutPickerModel
     let isCompact: Bool
+    let slide: PanelSlide?
     /// A line of a label as it is drawn here. It grows with the text size the reader chose, and it is taller at every size where one of the reader's languages has tall letters, as Thai
     /// and Arabic have, whatever the language of the label.
     @State private var labelHeight = LayoutGrid.labelHeight
 
-    init(model: LayoutPickerModel, isCompact: Bool) { (self.model, self.isCompact) = (model, isCompact) }
+    init(model: LayoutPickerModel, isCompact: Bool, slide: PanelSlide?) { (self.model, self.isCompact, self.slide) = (model, isCompact, slide) }
 
     var body: some View {
         let state = model.state
@@ -26,10 +29,10 @@ private struct LayoutChoices: View {
             Text(isCompact || state.spreadId.isEmpty ? "" : "No layouts for this page").font(.subheadline).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, minHeight: 40)
         } else {
-            LayoutGrid(choices: state.choices, isCompact: isCompact, labelHeight: labelHeight) {
+            LayoutGrid(choices: state.choices, isCompact: isCompact, labelHeight: labelHeight, slide: slide) {
                 ForEach(state.choices) { choice in
                     let (look, image) = model.look(of: choice.id)
-                    LayoutTile(choice: choice, isCurrent: choice.id == state.current, look: look, image: image, isCompact: isCompact, labelHeight: labelHeight) { model.choose(choice) }
+                    LayoutTile(choice: choice, isCurrent: choice.id == state.current, look: look, image: image, opening: slide?.opening ?? (isCompact ? 0 : 1), labelHeight: labelHeight) { model.choose(choice) }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { model.width = $0 }
@@ -61,9 +64,13 @@ public struct LayoutGrid: Layout {
     let choices: [LayoutChoice]
     let isCompact: Bool
     let labelHeight: CGFloat
-    public init(choices: [LayoutChoice], isCompact: Bool, labelHeight: CGFloat = LayoutGrid.labelHeight) {
-        (self.choices, self.isCompact, self.labelHeight) = (choices, isCompact, labelHeight)
+    let slide: PanelSlide?
+    /// `slide`: between the rail and the grid each tile goes from its place in the one to that in the other.
+    public init(choices: [LayoutChoice], isCompact: Bool, labelHeight: CGFloat = LayoutGrid.labelHeight, slide: PanelSlide? = nil) {
+        (self.choices, self.isCompact, self.labelHeight, self.slide) = (choices, isCompact, labelHeight, slide)
     }
+    /// What the grid has beside it in the Inspector: the previews begin where the words do, with the ring of the current one around them.
+    static let beside = PanelMetrics.inset - inset
 
     private var margin: CGFloat { isCompact ? 13 : 0 }
 
@@ -73,7 +80,18 @@ public struct LayoutGrid: Layout {
     }
 
     /// Where each choice is, in their order.
-    public func tiles(width: CGFloat) -> [Tile] {
+    public func tiles(width: CGFloat) -> [Tile] { arranged(width: width).tiles }
+    private func arranged(width: CGFloat) -> (tiles: [Tile], height: CGFloat) {
+        guard let slide else {
+            let tiles = tilesAtRest(width: width)
+            return (tiles, (tiles.last?.frame.maxY ?? 0) + margin)
+        }
+        func look(_ isCompact: Bool, _ width: CGFloat) -> (tiles: [Tile], height: CGFloat) { Self(choices: choices, isCompact: isCompact, labelHeight: labelHeight).arranged(width: width) }
+        let edge = slide.railEdge - Self.beside, rail = look(true, width + Self.beside - edge), full = look(false, width)
+        let tiles = zip(rail.tiles, full.tiles).map { Tile(span: $1.span, row: $1.row, frame: $0.frame.offsetBy(dx: edge, dy: 0).blended(with: $1.frame, slide.opening)) }
+        return (tiles, slide.between(rail.height, full.height))
+    }
+    private func tilesAtRest(width: CGFloat) -> [Tile] {
         let columns = columns(width: width)
         let unit = max(24, ((max(0, width - 2 * margin) - Self.spacing * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down))
         var tiles: [Tile] = [], row: [Tile] = [], used = 0, top = margin
@@ -98,7 +116,7 @@ public struct LayoutGrid: Layout {
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 228
-        return CGSize(width: width, height: (tiles(width: width).last?.frame.maxY ?? 0) + margin)
+        return CGSize(width: width, height: arranged(width: width).height)
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -113,18 +131,19 @@ private struct LayoutTile: View {
     let isCurrent: Bool
     let look: LayoutPickerModel.Look
     let image: CGImage?
-    let isCompact: Bool
+    /// 0 in a rail, without a label; 1 in the grid.
+    let opening: CGFloat
     let labelHeight: CGFloat
     let choose: () -> Void
 
     var body: some View {
         Button(action: choose) {
-            if !isCompact {
+            if opening > 0 {
                 Text(choice.label).font(.caption).lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(!choice.allowed ? .tertiary : isCurrent ? .primary : .secondary)
             }
         }
-        .buttonStyle(LayoutTileStyle(isCurrent: isCurrent, isAllowed: choice.allowed, look: look, image: image, isCompact: isCompact, labelHeight: labelHeight))
+        .buttonStyle(LayoutTileStyle(isCurrent: isCurrent, isAllowed: choice.allowed, look: look, image: image, opening: opening, labelHeight: labelHeight))
         .disabled(!choice.allowed)
         // The label is cut to one line, and a rail has none.
         .help(choice.consequence.isEmpty ? choice.label : choice.label + "\n" + choice.consequence)
@@ -138,11 +157,11 @@ private struct LayoutTileStyle: ButtonStyle {
     let isCurrent: Bool, isAllowed: Bool
     let look: LayoutPickerModel.Look
     let image: CGImage?
-    let isCompact: Bool
+    let opening: CGFloat
     let labelHeight: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: LayoutGrid.labelSpacing) {
+        VStack(spacing: LayoutGrid.labelSpacing * opening) {
             preview
                 .background {
                     let ring = RoundedRectangle(cornerRadius: 5)
@@ -150,7 +169,7 @@ private struct LayoutTileStyle: ButtonStyle {
                     if isCurrent { ring.stroke(Color.accentColor, lineWidth: 2).padding(-2.5) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !isCompact { configuration.label.frame(height: labelHeight).padding(.horizontal, 1 - LayoutGrid.inset) }
+            if opening > 0 { configuration.label.frame(height: labelHeight * opening).padding(.horizontal, 1 - LayoutGrid.inset).opacity(PanelSlide.words(at: opening)) }
         }
         .padding(LayoutGrid.inset)
         .contentShape(.rect)

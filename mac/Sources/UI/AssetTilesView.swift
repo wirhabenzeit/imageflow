@@ -16,13 +16,17 @@ public struct AssetTilesView: View {
                     .onTapGesture { model.clickBeside() }
                     .accessibilityHidden(true)
                 ForEach(model.shown) { tile in
+                    let spot = model.spot(of: tile)
                     AssetTileButton(tile: tile, model: model)
-                        .frame(width: tile.place.width, height: layout.tileHeight)
-                        .offset(x: tile.place.x, y: layout.top)
+                        .frame(width: spot?.width ?? tile.place.width, height: spot?.height ?? layout.tileHeight)
+                        // By where the strip is drawn, which may not be scrolled to its new place yet.
+                        .visualEffect { [x = spot?.minX] tile, place in tile.offset(x: x.map { $0 - place.frame(in: .scrollView).minX } ?? 0) }
+                        .offset(x: tile.place.x, y: spot?.minY ?? layout.top)
                 }
                 ForEach(model.shownRuns, id: \.section) { run in
-                    AssetRunHeading(run: run) { model.selectSection(run.section) }.offset(x: run.x)
+                    AssetRunHeading(run: run) { model.selectSection(run.section) }.offset(x: run.x + model.headingShift, y: model.headingTop)
                 }
+                .opacity(Double(model.opening.map(PanelSlide.words) ?? 1))
             }
         }
         .scrollPosition($model.position)

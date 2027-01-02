@@ -61,6 +61,43 @@ final class AssetTilesModelTests: XCTestCase {
         }
     }
 
+    /// Each tile goes from its place in the one form to that in the other, whatever the two are scrolled to, and the strip can turn round anywhere.
+    func testTheTilesGoBetweenTheFullStripAndTheRow() throws {
+        let tiles = model((0..<60).map { photo("p\($0)", 1.5, day: 1 + $0 / 10) }, grouping: .day)
+        tiles.scroll(by: 3000)
+        func rest() -> [AssetKey: CGRect] { Dictionary(uniqueKeysWithValues: tiles.inSight.map { ($0.id, tiles.frame(of: $0.place).offsetBy(dx: 0, dy: tiles.list.isCompact ? 0 : 36)) }) }
+        func spots() -> [AssetKey: CGRect] { Dictionary(uniqueKeysWithValues: tiles.shown.compactMap { tile in tiles.spot(of: tile).map { (tile.id, $0) } }) }
+        func assertSame(_ a: [AssetKey: CGRect], _ b: [AssetKey: CGRect], _ what: String, line: UInt = #line) throws {
+            XCTAssertFalse(b.isEmpty, line: line)
+            for (id, b) in b {
+                let a = try XCTUnwrap(a[id], what, line: line)
+                for (x, y) in [(a.minX, b.minX), (a.minY, b.minY), (a.width, b.width), (a.height, b.height)] { XCTAssertEqual(x, y, accuracy: 0.01, what, line: line) }
+            }
+        }
+        let full = rest(), headings = tiles.shownRuns
+        XCTAssertTrue(spots().isEmpty)
+        tiles.turns(1, header: 36)
+        tiles.setCompact(true)
+        tiles.resize(to: CGSize(width: 300, height: 71))
+        try assertSame(spots(), full, "it begins where it was")
+        XCTAssertFalse(tiles.shownRuns.isEmpty)
+        XCTAssertTrue(Set(tiles.shownRuns.map(\.section)).isSubset(of: headings.map(\.section)))
+        tiles.turns(0.4, header: 36)
+        let half = spots()
+        tiles.setCompact(false)
+        tiles.resize(to: CGSize(width: 300, height: 113))
+        try assertSame(spots(), half.filter { full[$0.key] != nil }, "no jump")
+        tiles.turns(1, header: 36)
+        try assertSame(spots(), full, "back")
+        tiles.setCompact(true)
+        tiles.resize(to: CGSize(width: 300, height: 71))
+        tiles.turns(0, header: 36)
+        let row = spots()
+        tiles.turns(nil)
+        try assertSame(row, rest(), "as the row is at rest")
+        XCTAssertTrue(tiles.shownRuns.isEmpty)
+    }
+
     func testAScrollerThatIsAlwaysShownHasItsRoom() {
         let tiles = model([photo("a")])
         tiles.resize(to: CGSize(width: 300, height: 113), scroller: 17)
