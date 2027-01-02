@@ -10,7 +10,6 @@ import Foundation
 /// is the user's.
 ///
 /// Builds up to 1.2.0 had everything in `preferences.json`. What of it belongs in the defaults is copied there once (`migrate`), and stays in the file as it was then, for such a build.
-/// Builds before 1.2.0-beta.1 called that file `native-settings.json`: one of those is taken over under the new name.
 public struct NativeSettings: Sendable {
     public var file: URL { stored.file }
     private let stored: SettingsFile, defaults: PreferenceDefaults?
@@ -19,15 +18,8 @@ public struct NativeSettings: Sendable {
     /// `onProblem`: is told, for the log, when the file was put aside or not written, or the preferences could not be copied from it.
     public init(userData: URL, defaults: UserDefaults? = nil, onProblem: @escaping @Sendable (String) -> Void = { fputs($0 + "\n", stderr) }) {
         let file = userData.appendingPathComponent("preferences.json")
-        Self.adopt(userData.appendingPathComponent("native-settings.json"), as: file)
         (stored, self.defaults, self.onProblem) = (SettingsFile.at(file), defaults.map(PreferenceDefaults.init), onProblem)
         migrate()
-    }
-
-    /// Gives a file of an earlier name its present one, unless there is one of that name already.
-    private static func adopt(_ old: URL, as file: URL) {
-        let files = FileManager.default
-        if (try? files.attributesOfItem(atPath: file.path)) == nil, (try? files.attributesOfItem(atPath: old.path)) != nil { try? files.moveItem(at: old, to: file) }
     }
 
     public struct Unreadable: LocalizedError { public let errorDescription: String? = "ImageFlow cannot read its settings, so it did not change them." }

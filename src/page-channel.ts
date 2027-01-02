@@ -1,7 +1,7 @@
 // The editor page's end of the message channel between the page and the native Mac app (src/page-protocol.ts names the
 // messages; docs/development/native/pages-and-editor.md, "The channel between the page and the app", explains it). The app's end is
-// mac/Sources/Protocol/PageChannel.swift. It knows nothing of a browser: `post` hands one text to the app and `receive`
-// takes one from it. The standalone (Electron) app never makes one.
+// mac/Sources/Protocol/PageChannel.swift on the app's side. It knows nothing of a browser: `post` hands one text to the
+// app and `receive` takes one from it.
 //
 // Either side sends requests under IDs of its own, each answered exactly once with a reply or an error, and events.
 // An event carries the *present state* of its kind: only one of a kind is on its way at a time, and a newer one replaces

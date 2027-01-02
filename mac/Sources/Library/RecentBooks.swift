@@ -32,9 +32,6 @@ public final class RecentBooks {
 
     public init(folder: URL) {
         (file, covers) = (folder.appendingPathComponent("recents.json"), folder.appendingPathComponent("Recent Covers", isDirectory: true))
-        // The name of builds before 1.2.0-beta.1.
-        let old = folder.appendingPathComponent("native-recents.json")
-        if !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: old.path) { try? FileManager.default.moveItem(at: old, to: file) }
         read()
     }
 
