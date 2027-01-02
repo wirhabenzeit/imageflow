@@ -23,24 +23,24 @@ See [Getting started](https://imageflow.uk/guide/getting-started) for your first
 
 ## Develop
 
-Use Node.js 22.20+ or 24.12+ on macOS.
+You need a Mac with Xcode 26.6 or later, and Node.js 22.20+ or 24.12+. The app is written in Swift and needs no Node to run. Node is for the build and the tests: the pages of a book and the editor on them are TypeScript and React.
 
 ```sh
 npm ci
-npm run build          # the type checks of the pages the app embeds, of the app, the templates and the API examples
 npm run start:mac      # builds the app and opens it with a copy of the Photobook starter
 ```
 
-Edits to that copy are disposable. [`mac/README.md`](mac/README.md) has the other ways to run the app and its tests.
+Edits to that copy are disposable. After `npm ci` you can also build and run the app from `mac/ImageFlow.xcodeproj` in Xcode. [`mac/README.md`](mac/README.md) has the other ways to run the app and its tests.
 
 ```sh
+npm run build          # the type checks of the TypeScript: the pages, the templates and the API examples
 npm run test:unit      # the tests of the code in TypeScript
 npm run test:unit -- layouts edit-bar   # only tests/layouts.test.ts and tests/edit-bar.test.ts
 npm run test:pr        # before a pull request that touches Swift code: the Mac tests it needs, with the result on its commit
 npm run test:mac       # all Swift tests and all checks of the app
 ```
 
-The app is written in Swift (`mac/`) and draws the pages of a book with embedded Chromium, by the code in `src/`. ImageFlow 1.0 and 1.1 were an Electron app, which has its own branch, [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1) ([Two release lines](docs/development/native-release.md#two-release-lines)). Where a comment names a file in `desktop/`, or a smoke test, it is one of that branch.
+The Swift code is in `mac/`, and the code that draws the pages of a book in `src/`. The pages are shown by embedded Chromium or, as an experiment in Settings, by WebKit. [How the native app works](docs/development/native/index.md) has the details. ImageFlow 1.0 and 1.1 were an Electron app, which has its own branch, [`maintenance/1.1`](https://github.com/wirhabenzeit/imageflow/tree/maintenance/1.1).
 
 See [Setup](docs/development/setup.md), [Testing and CI](docs/development/testing.md), and [Releasing](docs/releasing.md) for packaging, signing and release checks.
 
