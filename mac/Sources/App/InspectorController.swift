@@ -128,6 +128,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             self.book.panelModeChanged()
             self.tilesMayBeDue()
         }
+        side.onTurn = { [weak self] in self?.sections.slides($0) }
         side.onSettled = { [weak self] in self?.book.panelsResized() }
     }
 

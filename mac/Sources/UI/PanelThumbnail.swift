@@ -113,7 +113,8 @@ struct ThumbnailReader<Content: View>: View {
 struct FileThumbnail: View {
     let path: String?, symbol: String
     var isWarning = false
-    var size = CGSize(width: 36, height: 27)
+    static let usualSize = CGSize(width: 36, height: 27)
+    var size = usualSize
     var version = 0
     /// Of a thumbnail on disk. The largest of these views fills 144 pixels with the shorter side of its photo.
     static let pixels = 240

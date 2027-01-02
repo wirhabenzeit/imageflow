@@ -72,25 +72,37 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if !model.list.isCompact {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        BookTitleField(model: model.header)
-                        PanelLabel(model.header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, PanelMetrics.inset)
-                    .padding(.top, 2)
-                    .padding(.bottom, 8)
-                    BookSettingsView(model: model.settings)
-                    SpreadsHeader(model: model.header).padding(.leading, PanelMetrics.inset).padding(.trailing, PanelMetrics.inset - 5)
-                }
-                Divider()
+            if !model.list.isCompact || model.list.slide != nil {
+                header
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.list.headerHeight = $0 }
+                    // Above the rail it takes no room, and fades where it stood.
+                    .frame(height: model.list.isCompact ? 0 : nil, alignment: .top)
+                    .opacity(Double(model.list.slide?.words ?? 1))
             }
             SheetListView(model: model.list)
         }
+        .clipShape(Rectangle())
         .coordinateSpace(.named(Self.space))
         // Plain colours, as those of the labels in the list.
         .environment(\.backgroundMaterial, nil)
+    }
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
+                    BookTitleField(model: model.header)
+                    PanelLabel(model.header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, PanelMetrics.inset)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
+                BookSettingsView(model: model.settings)
+                SpreadsHeader(model: model.header).padding(.leading, PanelMetrics.inset).padding(.trailing, PanelMetrics.inset - 5)
+            }
+            Divider()
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

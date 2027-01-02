@@ -16,8 +16,11 @@ struct SheetListView: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 ForEach(model.made) { tile in
-                    SheetTile(tile: tile, model: model)
-                        .frame(maxWidth: .infinity).frame(height: tile.row.height)
+                    let spot = model.spot(of: tile.index)
+                    SheetTile(tile: tile, art: spot?.art ?? tile.row.art.size, model: model)
+                        .frame(width: spot?.frame.width).frame(maxWidth: .infinity, alignment: .leading).frame(height: spot?.frame.height ?? tile.row.height)
+                        // By where the list is drawn, which may not be scrolled to its new place yet.
+                        .visualEffect { [y = spot?.frame.minY] tile, place in tile.offset(y: y.map { $0 - place.frame(in: .named(SidebarView.space)).minY } ?? 0) }
                         .offset(y: tile.row.y)
                         // One that comes into sight as the sheets are ordered anew comes from where it was.
                         .transition(.asymmetric(insertion: .offset(y: tile.slide), removal: .identity))
@@ -32,6 +35,7 @@ struct SheetListView: View {
             .gesture(drag)
             .simultaneousGesture(clicks)
         }
+        .scrollClipDisabled(model.slide != nil)
         .scrollPosition($model.position)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { model.scrolled(to: $1) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SidebarView.space)) } action: { frame in
@@ -42,7 +46,8 @@ struct SheetListView: View {
         .overlay(alignment: .topLeading) { DraggedSheet(model: model) }
         .background { TimelineView(.animation(paused: !model.isAtEdge)) { frame in Color.clear.onChange(of: frame.date) { _, now in later { model.tick(now) } } } }
         .coordinateSpace(.named(Self.space))
-        .clipped()
+        // Between the list and the rail the tiles come from above the list, or go there.
+        .clipShape(Rectangle().inset(by: model.slide == nil ? 0 : -1000))
         .onChange(of: isDown) { if !isDown { model.letGo() } }
         .onChange(of: reducesMotion, initial: true) { model.reducesMotion = reducesMotion }
         .onChange(of: hasVoiceOver, initial: true) { model.makesAll = hasVoiceOver }
@@ -93,6 +98,7 @@ private struct InsertionLine: View {
 
 private struct SheetTile: View {
     let tile: SheetListModel.Made
+    let art: CGSize
     let model: SheetListModel
     #if os(macOS)
     @Environment(\.controlActiveState) private var window
@@ -112,15 +118,22 @@ private struct SheetTile: View {
     }
 
     var body: some View {
-        let art = tile.row.art.size, isDragged = model.drag?.id == sheet.id
+        let isDragged = model.drag?.id == sheet.id, opening = model.slide?.opening ?? (model.isCompact ? 0 : 1)
         VStack(spacing: 5) {
             SheetPicture(item: sheet.item, isNear: tile.isNear, isFolded: sheet.isSwappable)
                 .opacity(isDragged ? 0.5 : 1)
                 .overlay { if isDragged, case .swap(let half)? = model.target { SwapMark().frame(width: art.width / 2).frame(maxWidth: .infinity, alignment: half == .left ? .leading : .trailing) } }
-                .overlay(alignment: .topTrailing) { if model.isCompact, let mark { MarkDot(level: mark).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.padding(3) } }
+                .overlay(alignment: .topTrailing) { if opening < 1, let mark { MarkDot(level: mark).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.padding(3).opacity(1 - opening) } }
                 .frame(width: art.width, height: art.height)
                 .shadow(color: .black.opacity(0.33), radius: 1.5, y: 0.5)
-            if !model.isCompact { words.frame(minHeight: 15).padding(.horizontal, Metrics.inset) }
+            if opening > 0 {
+                words.frame(minHeight: 15).padding(.horizontal, Metrics.inset)
+                    // As wide as they will be, so that they are not cut anew with each step.
+                    .frame(width: model.slide?.width).frame(width: model.slide == nil ? nil : 0, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(PanelSlide.words(at: opening))
+                    // On the way they take no room: the row of the rail has none for them, and would push the picture up.
+                    .frame(height: model.slide == nil ? nil : 0, alignment: .top)
+            }
         }
         .padding(.top, Metrics.above)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

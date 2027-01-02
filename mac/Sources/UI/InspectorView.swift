@@ -10,7 +10,11 @@ public final class InspectorSections {
     /// Content that no layout on show has a box for, and what other content replaced.
     public let aside: KeptContents, replaced: KeptContents
     /// The sidebar is a rail: the layouts alone, and signs for the contents.
-    public var isCompact: Bool { workspace.inspectorMode == .compact }
+    public var isCompact: Bool { workspace.lastInspectorMode == .compact }
+    /// While the Inspector turns into its rail or back. It has all that the full one has then.
+    public private(set) var slide: PanelSlide?
+    public func slides(_ slide: PanelSlide?) { if slide != self.slide { self.slide = slide } }
+    private var isRail: Bool { isCompact && slide == nil }
     /// Says what the Inspector is about.
     public let workspace: BookWorkspace
     /// A photo's crop editor is open.
@@ -26,12 +30,13 @@ public final class InspectorSections {
         (aside, replaced) = (KeptContents("inspector.keptCollapsed", in: preferences), KeptContents("inspector.replacedCollapsed", in: preferences))
     }
 
-    public var showsPhoto: Bool { isPhotoSelected && !isCompact }
-    public var showsAsset: Bool { isAssetSelected && !isCompact && asset.item != nil }
-    private var showsSheet: Bool { !showsPhoto && !showsAsset }
+    public var showsPhoto: Bool { isPhotoSelected && !isRail }
+    public var showsAsset: Bool { isAssetSelected && !isRail && asset.item != nil }
+    /// Also below a photo or an asset that fades on the way to the rail, which is of the sheet.
+    var showsSheet: Bool { !showsPhoto && !showsAsset || slide != nil }
     public var showsContents: Bool { !contents.items.isEmpty && showsSheet }
-    public var showsParameters: Bool { !isCompact && showsSheet && !parameters.isEmpty }
-    public func shows(_ kept: KeptContents) -> Bool { !isCompact && showsSheet && !kept.rows.isEmpty }
+    public var showsParameters: Bool { !isRail && showsSheet && !parameters.isEmpty }
+    public func shows(_ kept: KeptContents) -> Bool { !isRail && showsSheet && !kept.rows.isEmpty }
     /// Where the Inspector is scrolled to.
     var position = ScrollPosition()
 
@@ -47,24 +52,11 @@ public struct InspectorView: View {
     public init(sections: InspectorSections) { self.sections = sections }
 
     public var body: some View {
-        @Bindable var layouts = sections.layouts
+        let slide = sections.slide, isOther = sections.showsPhoto || sections.showsAsset
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                if sections.showsPhoto {
-                    SelectedPhotoView(model: sections.photo).padding(.horizontal, PanelMetrics.inset).padding(.bottom, 16).measured { sections.photo.height = $0 }
-                } else if sections.showsAsset {
-                    AssetInspectorView(model: sections.asset).padding(.horizontal, PanelMetrics.inset).padding(.bottom, 16).measured { sections.asset.height = $0 }
-                        .id(sections.asset.item?.id)
-                } else {
-                    PanelSection(title: "Layout", hasHeading: !sections.isCompact, isOpen: $layouts.isOpen) {
-                        // The previews begin where the words do, with the ring of the current one around them.
-                        LayoutPickerView(model: sections.layoutPicker, isCompact: sections.isCompact).padding(.horizontal, sections.isCompact ? 0 : -LayoutGrid.inset)
-                    }
-                    .padding(.horizontal, sections.isCompact ? 0 : PanelMetrics.inset)
-                    if sections.showsContents { section(sections.contents.fold) { SpreadContentsView(model: sections.contents, isCompact: sections.isCompact) } }
-                    ForEach([sections.aside, sections.replaced].filter(sections.shows), id: \.fold) { kept in section(kept.fold) { KeptContentsView(model: kept) } }
-                    if sections.showsParameters { section(sections.parameters.fold) { ParameterSectionView(model: sections.parameters) } }
-                }
+            ZStack(alignment: .top) {
+                if sections.showsSheet { sheet.opacity(isOther ? slide.map { Double(1 - $0.opening) } ?? 0 : 1) }
+                if isOther { chosen.opacity(Double(slide?.words ?? 1)).frame(height: slide == nil ? nil : 0, alignment: .top) }
             }
             .padding(.bottom, 8)
         }
@@ -74,14 +66,48 @@ public struct InspectorView: View {
         .environment(\.backgroundMaterial, nil)
     }
 
-    private func section(_ fold: PanelFold, @ViewBuilder _ content: () -> some View) -> some View {
+    /// The photo or the asset that the Inspector is about.
+    private var chosen: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if sections.showsPhoto {
+                SelectedPhotoView(model: sections.photo).padding(.horizontal, PanelMetrics.inset).padding(.bottom, 16).measured { sections.photo.height = $0 }
+            } else {
+                AssetInspectorView(model: sections.asset).padding(.horizontal, PanelMetrics.inset).padding(.bottom, 16).measured { sections.asset.height = $0 }
+                    .id(sections.asset.item?.id)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var sheet: some View {
+        @Bindable var layouts = sections.layouts
+        let slide = sections.slide, isRail = sections.isCompact && slide == nil, opening = slide?.opening ?? (isRail ? 0 : 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            PanelSection(title: "Layout", opening: opening, isOpen: $layouts.isOpen) {
+                LayoutPickerView(model: sections.layoutPicker, isCompact: isRail, slide: slide).padding(.horizontal, isRail ? 0 : -LayoutGrid.inset)
+            }
+            .padding(.horizontal, isRail ? 0 : PanelMetrics.inset)
+            if sections.showsContents {
+                section(sections.contents.fold, slide) { SpreadContentsView(model: sections.contents, isCompact: isRail, slide: slide) }
+            }
+            ForEach([sections.aside, sections.replaced].filter(sections.shows), id: \.fold) { kept in section(kept.fold) { KeptContentsView(model: kept) }.unfolded(opening) }
+            if sections.showsParameters { section(sections.parameters.fold) { ParameterSectionView(model: sections.parameters) }.unfolded(opening) }
+        }
+    }
+
+    /// `slide`: for a section that the rail has too, whose line goes from the one to the other.
+    private func section(_ fold: PanelFold, _ slide: PanelSlide? = nil, @ViewBuilder _ content: () -> some View) -> some View {
+        let isRail = sections.isCompact && sections.slide == nil, inset = isRail ? Self.railInset : PanelMetrics.inset
+        return VStack(alignment: .leading, spacing: 0) {
             Divider().padding(.vertical, 4)
+                .padding(.leading, slide.map { $0.between($0.railEdge + Self.railInset, inset) - inset } ?? 0)
+                .padding(.trailing, slide.map { $0.between(Self.railInset, inset) - inset } ?? 0)
             content()
         }
-        .padding(.horizontal, sections.isCompact ? 8 : PanelMetrics.inset)
+        .padding(.horizontal, inset)
         .measured { fold.height = $0 }
     }
+    private static let railInset: CGFloat = 8
 }
 
 private extension View {

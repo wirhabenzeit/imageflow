@@ -45,6 +45,16 @@ public final class AssetTilesModel {
     public private(set) var shownRuns: [AssetTileLayout.Run] = []
     public private(set) var selection: Set<String> = []
     var position = ScrollPosition()
+    /// While the strip turns into the compact row (0) or back (1): how far it is.
+    public private(set) var opening: CGFloat?
+    /// The form it turns from: its tiles go from there to where `layout` has them.
+    @ObservationIgnored private var former: Former?
+    private struct Former {
+        let layout: AssetTileLayout, offset: CGFloat, isCompact: Bool
+        let places: [AssetKey: AssetTileLayout.Tile]
+    }
+    /// How high the header is that the full form has above the tiles.
+    @ObservationIgnored private var header: CGFloat = 0
 
     /// The user chose tiles, or none any more, or clicked one that was chosen before.
     @ObservationIgnored public var onChoose: (() -> Void)?
@@ -113,12 +123,39 @@ public final class AssetTilesModel {
         guard isCompact != list.isCompact else { return }
         // While the tiles still lie as they did: the compact row has others, without groups.
         holdCentre()
+        if opening != nil {
+            former = Former(layout: layout, offset: offset, isCompact: list.isCompact, places: Dictionary(zip(assets.map(\.id), layout.tiles), uniquingKeysWith: { first, _ in first }))
+        }
         // The assets are the same, so what is in the middle stays there, although the list is another one.
         let kept = held
         list.isCompact = isCompact
         held = kept
         placeCentre()
     }
+
+    /// The strip is that far between the compact row and its full form, whose tiles begin `header` below its top; nil once it is there. Said before `setCompact`.
+    public func turns(_ opening: CGFloat?, header: CGFloat = 0) {
+        self.header = header
+        guard opening != self.opening else { return }
+        self.opening = opening
+        if opening == nil {
+            former = nil
+            makeTiles()
+        }
+    }
+    /// A tile on its way, from the upper left corner of the strip with its header; nil while the strip is at rest.
+    func spot(of tile: Shown) -> CGRect? {
+        guard let opening else { return nil }
+        func place(_ tile: AssetTileLayout.Tile, _ layout: AssetTileLayout, _ offset: CGFloat, _ isCompact: Bool) -> CGRect {
+            CGRect(x: tile.x - offset, y: layout.top + (isCompact ? 0 : header), width: tile.width, height: layout.tileHeight)
+        }
+        let now = place(tile.place, layout, offset, list.isCompact)
+        guard let former, let was = former.places[tile.id] else { return now }
+        return place(was, former.layout, former.offset, former.isCompact).blended(with: now, list.isCompact ? 1 - opening : opening)
+    }
+    /// How far the headings of the groups are to be moved for the strip as it is scrolled now: the compact row, which is scrolled elsewhere, has none of its own.
+    var headingShift: CGFloat { if let former, !former.isCompact, list.isCompact { offset - former.offset } else { 0 } }
+    var headingTop: CGFloat { opening == nil ? 0 : header }
 
     private func layOut() {
         assets = list.sections.flatMap(\.assets)
@@ -134,9 +171,17 @@ public final class AssetTilesModel {
         madeAt = Int((offset / Self.step).rounded(.down))
         let from = CGFloat(madeAt - 1) * Self.step, detail = self.detail
         let made = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, $0.content) })
-        let span = from...(from + viewport.width + 3 * Self.step), runs = layout.runs.filter { $0.x < span.upperBound && $0.x + $0.width > span.lowerBound }
+        let span = from...(from + viewport.width + 3 * Self.step)
+        // The groups of the full form also while it turns into the row without any.
+        let grouped = former.flatMap { $0.isCompact ? nil : $0 }, seen = grouped.map { $0.offset...($0.offset + viewport.width) } ?? span
+        let runs = (grouped?.layout ?? layout).runs.filter { $0.x < seen.upperBound && $0.x + $0.width > seen.lowerBound }
         if runs != shownRuns { shownRuns = runs }
-        shown = layout.tiles(in: span).map { index in
+        var indices = Array(layout.tiles(in: span))
+        if let former {
+            let left = former.layout.tiles.isEmpty ? [] : Set(former.places.filter { $0.value.x < former.offset + viewport.width && $0.value.x + $0.value.width > former.offset }.keys)
+            indices = Set(indices).union(assets.indices.filter { left.contains(assets[$0].id) }).sorted()
+        }
+        shown = indices.map { index in
             let asset = assets[index], isSelected = selection.contains(asset.source)
             return Shown(id: asset.id, index: index, place: layout.tiles[index], content: content(of: asset, made[asset.id], isSelected, detail))
         }

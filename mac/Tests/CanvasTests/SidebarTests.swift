@@ -66,6 +66,43 @@ final class SidebarTests: XCTestCase {
         window.firstResponder?.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: 0)!)
     }
 
+    /// The last step to the rail, or to the full list, looks as that does at rest: nothing jumps as it arrives.
+    func testASlideEndsAsTheSidebarIsAtRest() throws {
+        fill(30)
+        show(2)
+        settle()
+        func picture() throws -> NSBitmapImageRep {
+            let area = NSRect(x: 0, y: 0, width: list.isCompact ? PanelMode.compactExtent : 220, height: 600), bitmap = try XCTUnwrap(sidebar.bitmapImageRepForCachingDisplay(in: area))
+            sidebar.cacheDisplay(in: area, to: bitmap)
+            return bitmap
+        }
+        for (mode, end) in [(PanelMode.compact, CGFloat(0)), (.expanded, 1)] {
+            workspace.sidebarMode = mode
+            sidebar.model.slides(PanelSlide(opening: 1 - end, width: 220))
+            sidebar.setFrameSize(NSSize(width: 220, height: 600))
+            settle()
+            // Not the end itself, where the words are gone from the rail altogether.
+            sidebar.model.slides(PanelSlide(opening: abs(end - 0.00001), width: 220))
+            settle()
+            let last = try picture()
+            sidebar.setFrameSize(NSSize(width: mode == .compact ? PanelMode.compactExtent : 220, height: 600))
+            sidebar.model.slides(nil)
+            settle()
+            let rest = try picture()
+            XCTAssertEqual(last.size, rest.size)
+            var others = 0, drawn = 0
+            for x in stride(from: 1, to: rest.pixelsWide, by: 5) {
+                for y in 0..<rest.pixelsHigh {
+                    guard let a = last.colorAt(x: x, y: y), let b = rest.colorAt(x: x, y: y) else { continue }
+                    if b.alphaComponent > 0.05 { drawn += 1 }
+                    if abs(a.alphaComponent - b.alphaComponent) > 0.1 || abs(a.redComponent - b.redComponent) > 0.1 && b.alphaComponent > 0.5 { others += 1 }
+                }
+            }
+            XCTAssertGreaterThan(drawn, 1000)
+            XCTAssertLessThan(Double(others), Double(drawn) * 0.01, "\(mode): \(others) of \(drawn)")
+        }
+    }
+
     func testClicksKeysAndSelectAllGoToTheList() {
         fill(30)
         settle()

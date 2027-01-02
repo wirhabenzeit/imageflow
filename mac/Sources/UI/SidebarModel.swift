@@ -54,6 +54,8 @@ public final class SidebarModel {
     public var isCompact: Bool { list.isCompact }
     /// The workspace has another mode for the sidebar.
     public func modeChanged() { list.modeChanged() }
+    /// It is on its way there, or has arrived (nil).
+    public func slides(_ slide: PanelSlide?) { list.slides(slide) }
 
     /// `items`: the previews of the sheets. What is selected the workspace has.
     public func update(items: [SheetItem], state: SheetList) {

@@ -33,16 +33,16 @@ public final class PanelFold: Hashable {
     nonisolated public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
-/// A section of a side panel: a heading that folds it, anywhere on its line. A rail has no headings, and shows all of it.
+/// A section of a side panel: a heading that folds it, anywhere on its line. A rail has no headings (`opening` 0), and shows all of it.
 public struct PanelSection<Content: View>: View {
     public let title: String
-    public var hasHeading: Bool
+    public var opening: CGFloat
     @Binding public var isOpen: Bool
     @ViewBuilder public let content: Content
 
-    public init(title: String, hasHeading: Bool = true, isOpen: Binding<Bool>, @ViewBuilder content: () -> Content) {
+    public init(title: String, opening: CGFloat = 1, isOpen: Binding<Bool>, @ViewBuilder content: () -> Content) {
         self.title = title
-        self.hasHeading = hasHeading
+        self.opening = opening
         _isOpen = isOpen
         self.content = content()
     }
@@ -51,7 +51,7 @@ public struct PanelSection<Content: View>: View {
         DisclosureGroup(isExpanded: $isOpen) { content } label: {
             PanelHeading(title)
         }
-        .disclosureGroupStyle(PanelDisclosure(hasHeading: hasHeading))
+        .disclosureGroupStyle(PanelDisclosure(opening: opening))
     }
 }
 
@@ -75,12 +75,12 @@ public extension View {
 }
 
 private struct PanelDisclosure: DisclosureGroupStyle {
-    let hasHeading: Bool
+    let opening: CGFloat
     @Environment(\.accessibilityReduceMotion) private var isStill
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if hasHeading {
+            if opening > 0 {
                 Button { withAnimation(isStill ? nil : .easeOut(duration: 0.18)) { configuration.isExpanded.toggle() } } label: {
                     HStack(spacing: 4) {
                         configuration.label
@@ -93,8 +93,11 @@ private struct PanelDisclosure: DisclosureGroupStyle {
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(configuration.isExpanded ? "expanded" : "collapsed")
+                .unfolded(opening)
             }
-            if configuration.isExpanded || !hasHeading { configuration.content.padding(.top, hasHeading ? 4 : 0).padding(.bottom, 6) }
+            if configuration.isExpanded || opening < 1 {
+                configuration.content.padding(.top, 4 * opening).padding(.bottom, 6).unfolded(configuration.isExpanded ? 1 : 1 - opening)
+            }
         }
     }
 }

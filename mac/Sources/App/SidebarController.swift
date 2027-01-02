@@ -95,6 +95,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             self?.model.modeChanged()
             self?.book.panelModeChanged()
         }
+        pane.onTurn = { [weak self] in self?.model.slides($0) }
         pane.onSettled = { [weak self] in self?.book.panelsResized() }
     }
 

@@ -23,7 +23,7 @@ enum PreviewSample: String, CaseIterable {
         case .statusBar: 822 ... 1440
         case .assetFilter: 320 ... 320
         // The Inspector, less its insets.
-        case .settings: 208 ... 328
+        case .settings: 168 ... 328
         }
     }
     /// It is no higher than this whatever is in it; nil for one that may grow.

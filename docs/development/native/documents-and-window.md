@@ -417,10 +417,11 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 ## Interaction notes
 
 - A selected tile of the assets has a ring of 3 pt in the accent colour, grey while its window is not in use (`AssetTileRing`).
-- The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
-  ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
-  hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
-  long press of its button in the toolbar, never by dragging. The sidebar's button is over the sidebar while that is
+- The sidebar is 180–340 pt wide and the Inspector 200–360 pt (below some 225 pt its layouts are in two columns, else in four), with at least 400 pt between them for the canvas.
+  ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu, by a
+  long press of its button in the toolbar, or by dragging: an edge dragged past the minimum holds there, goes to the rail once the pointer is nearer to that,
+  and past half the rail the pane is hidden, all in one drag and back again (`PanelMode.dragged`, which the assets go by too). A drag that ends at the rail or at nothing
+  keeps the width from before. AppKit's own drag of a divider says nothing of a pointer beyond the minimum, so `DraggedSplitView` does it. The sidebar's button is over the sidebar while that is
   expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
   three buttons. The Inspector's is at the trailing end, after the other buttons: the toolbar goes across the Inspector, which begins below it.
 - A scroll of the canvas never selects a sheet: a click, the list and the keys do. The live editor stays on the selected sheet, also out of view; its edit bar
@@ -428,7 +429,11 @@ and draws the sheet in a second frame behind the one on show, as after its own e
   selected one first brings it into view (`BookWindowController.revealSelection`, which says what counts as in view). Delete, and any key for an open photo or element, only does that the first time;
   what is typed or pasted into an open text shows the sheet at once and goes in; a command, a setting or a click on the selected tile of the list shows it as it is carried out.
 - The sidebar, the Inspector and the assets slide as they open, close or change their mode, all three for 0.25 s
-  (`PanelMotion`); not with Reduce Motion, nor in the checks, which read the layout right after. The live sheet follows each step.
+  (`PanelMotion`), also while their edge is dragged from one mode to another: then to where the pointer is by the time they arrive (`PanelGlide`).
+  Between a panel and its rail every thumbnail goes from its place in the one to its place in the other, and only what the rail has not, the words and bars, fades. Both places are computed
+  (`SheetListLayout`, `LayoutGrid`, `AssetTileLayout`), and `PanelGlide` says how far the panel is, from 0 to 1 (`PanelSlide`, `AssetTilesModel.opening`), so a panel can turn round anywhere on the way. The content is laid out
+  as wide as the full panel meanwhile, in whole points: a fractional width never settles in Auto Layout. A panel that is hidden keeps the look it had. The assets slide to the
+  height that a key, VoiceOver or a double click of their edge gives them, too. Nothing slides with Reduce Motion, nor in the checks, which read the layout right after. The live sheet follows each step.
 - A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the
   book gets meanwhile: a text is committed on Return or as its field loses the focus, a slider as it is let go of, a
   colour and a date once the user pauses.

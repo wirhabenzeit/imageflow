@@ -38,23 +38,29 @@ public final class SpreadContents {
 public struct SpreadContentsView: View {
     public let model: SpreadContents
     public let isCompact: Bool
+    let slide: PanelSlide?
 
-    public init(model: SpreadContents, isCompact: Bool) {
+    /// `slide`: while the Inspector turns into a rail or back.
+    public init(model: SpreadContents, isCompact: Bool, slide: PanelSlide? = nil) {
         self.model = model
         self.isCompact = isCompact
+        self.slide = slide
     }
+    /// Between two lines of the rail.
+    private static let spacing: CGFloat = 2
 
     public var body: some View {
         @Bindable var fold = model.fold
-        PanelSection(title: model.title, hasHeading: !isCompact, isOpen: $fold.isOpen) {
+        PanelSection(title: model.title, opening: slide?.opening ?? (isCompact ? 0 : 1), isOpen: $fold.isOpen) {
             if isCompact {
                 // A set shows its first photo, and selects it.
-                VStack(spacing: 2) { ForEach(model.items) { item in ContentButton(model: model, item: item.isSet ? item.items.first ?? item : item, name: item, isCompact: true) } }
+                VStack(spacing: Self.spacing) { ForEach(model.items) { item in ContentButton(model: model, item: item.isSet ? item.items.first ?? item : item, name: item, isCompact: true) } }
                     .frame(maxWidth: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(model.items) { item in
-                        ContentButton(model: model, item: item, name: item, isCompact: false)
+                        ContentButton(model: model, item: item, name: item, isCompact: false, slide: slide)
+                            .padding(.top, item.id == model.items.first?.id ? 0 : slide?.between(Self.spacing, 0) ?? 0)
                         if item.isSet, model.isOpen(item) {
                             ForEach(item.items) { photo in
                                 HStack(spacing: 4) {
@@ -65,6 +71,7 @@ public struct SpreadContentsView: View {
                                     }
                                 }
                                 .padding(.leading, 18)
+                                .unfolded(slide?.opening ?? 1)
                             }
                         }
                     }
@@ -82,12 +89,20 @@ private struct ContentButton: View {
     /// What names it: the set, for the first photo of one.
     let name: InspectorContentItem
     let isCompact: Bool
+    var slide: PanelSlide?
     @State private var isHovered = false
+
+    private static let inset = CGSize(width: 6, height: 5)
+    /// From its place in the full line to that in the middle of the rail.
+    private var shift: CGFloat {
+        guard let slide else { return 0 }
+        return slide.between(slide.railEdge + (PanelMode.compactExtent - FileThumbnail.usualSize.width) / 2 - PanelMetrics.inset, 0)
+    }
 
     var body: some View {
         Button { model.press(item) } label: {
             HStack(spacing: 8) {
-                ContentThumbnail(model: model, photo: item.source ?? item.items.first?.source, symbol: symbol, isWarning: item.isOverLimit)
+                ContentThumbnail(model: model, photo: item.source ?? item.items.first?.source, symbol: symbol, isWarning: item.isOverLimit).offset(x: shift)
                 if !isCompact {
                     VStack(alignment: .leading, spacing: 1) {
                         PanelLabel(item.label).font(.subheadline)
@@ -95,13 +110,15 @@ private struct ContentButton: View {
                             Text(item.value).font(.caption).lineLimit(1).truncationMode(.tail).foregroundStyle(item.isOverLimit ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         }
                     }
+                    .offset(x: shift).opacity(Double(slide?.words ?? 1))
                     Spacer(minLength: 0)
                     if item.isSet {
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(model.isOpen(item) ? 90 : 0))
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(model.isOpen(item) ? 90 : 0)).opacity(Double(slide?.words ?? 1))
                     }
                 }
             }
-            .padding(.horizontal, 6).padding(.vertical, 5)
+            .padding(.horizontal, Self.inset.width).padding(.vertical, Self.inset.height)
+            .unfolded(slide?.opening ?? 1, least: FileThumbnail.usualSize.height + 2 * Self.inset.height)
             .contentShape(.rect)
         }
         .buttonStyle(PanelRowStyle(isHovered: isHovered))
