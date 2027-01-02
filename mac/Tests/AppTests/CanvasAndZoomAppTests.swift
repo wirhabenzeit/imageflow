@@ -329,6 +329,23 @@ final class ZoomAppTests: CanvasTestCase {
         }
     }
 
+    /// The sheet is drawn in a process of its own. A heavy one, such as a map, is on the screen only long after its frame and the page around it have said that it is there.
+    func testAHeavySheetThatIsSelectedIsNeverShownEmpty() async throws {
+        let book = try await settledBook(heavyToDraw()), browser = try XCTUnwrap(book.browser)
+        for turn in 0..<4 {
+            let (sheet, color) = turn % 2 == 0 ? (2, "1464c8") : (1, "c81e3c")
+            book.choose(sheet)
+            try await wait(for: "the sheet before goes", within: 5) { browser.alphaValue == 0 }
+            IFSurfaceWatch(browser, 600, 200)
+            try await settle(book)
+            _ = try await painted(book)
+            try await Task.sleep(for: .milliseconds(300))
+            let colors = try book.surface().paint.colors.map { String($0.split(separator: " ")[8]) }
+            XCTAssertFalse(colors.isEmpty)
+            XCTAssertEqual(colors.filter { $0 != color }, [], "Every frame shown has the sheet, turn \(turn)")
+        }
+    }
+
     /// The sheet's frame is made slow at every new scale or size, as a full page of a real book is: that is when a frame of the wrong scale has time to show.
     func testTheLiveSheetIsSharpAtEveryZoomAndNeverOfAnotherScale() async throws {
         let book = try await settledBook(slowToScale()), canvas = book.canvas, browser = try XCTUnwrap(book.browser), scale = 2.0
@@ -628,6 +645,44 @@ final class ZoomAppTests: CanvasTestCase {
               ruled.innerHTML = '<svg width="100%" height="100%">' + Array.from({ length: 20000 }, (_, n) => text(n)).join('')
                 + Array.from({ length: 400 }, (_, n) => `<rect x="${n * 4}" y="0" width="1" height="100%"/>`).join('') + '</svg>';
               document.documentElement.append(ruled);
+            }
+
+            """).write(to: template, atomically: true, encoding: .utf8)
+        return folder
+    }
+
+    /// Sheets with a picture that takes long to decode, as the terrain below a map does, and that is loaded but not decoded once they are laid out. In the middle of their upper half they are
+    /// red or blue.
+    private func heavyToDraw() throws -> URL {
+        let folder = try starterBook(), template = folder.appendingPathComponent("template/index.tsx")
+        try (String(contentsOf: template, encoding: .utf8) + """
+
+            if (typeof document !== 'undefined' && document.documentElement && location.search.includes('view=sheet')) {
+              const noise = new OffscreenCanvas(4000, 2600), dots = new ImageData(noise.width, noise.height), values = new Uint32Array(dots.data.buffer);
+              for (let n = 0, of = 1; n < values.length; n++) { of = of * 48271 % 2147483647; values[n] = 0xff000000 | of; }
+              noise.getContext('2d')!.putImageData(dots, 0, 0);
+              const picture = noise.convertToBlob();
+              const loads = new Set<Promise<unknown>>();
+              // A sheet waits for this before it is laid out. Until then its frame is empty, and is drawn so.
+              Object.defineProperty(document.fonts, 'ready', { get: () => Promise.all(loads) });
+              new MutationObserver(() => {
+                for (const sheet of document.querySelectorAll<HTMLElement>('.if-spread:not([data-heavy])')) {
+                  sheet.dataset.heavy = '';
+                  const map = document.createElement('div'), image = new Image(), patch = document.createElement('div');
+                  // The page decodes the other pictures of a sheet itself before it says that it is ready.
+                  map.className = 'if-rendered-image';
+                  map.style.cssText = 'position:absolute;inset:0;z-index:9999;pointer-events:none';
+                  image.decoding = 'sync';
+                  image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+                  patch.style.cssText = 'position:absolute;left:40%;top:20%;width:20%;height:40%;background:' + (sheet.closest<HTMLElement>('[data-spread]')?.dataset.spread === 'title' ? '#c81e3c' : '#1464c8');
+                  map.append(image, patch);
+                  sheet.append(map);
+                  loads.add(picture.then((blob) => new Promise((resolve) => {
+                    image.onload = image.onerror = resolve;
+                    image.src = URL.createObjectURL(blob);
+                  })));
+                }
+              }).observe(document.documentElement, { subtree: true, childList: true });
             }
 
             """).write(to: template, atomically: true, encoding: .utf8)
