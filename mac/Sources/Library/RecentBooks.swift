@@ -17,12 +17,15 @@ public struct RecentBook: Identifiable, Equatable, Sendable {
 
 /// The books that were opened last, for Open Recent and the Welcome window: `recents.json` beside the app's settings, with their covers in `Recent Covers`.
 ///
+/// It is the list (docs/decisions/0021). The one of the system, for the Dock's menu, has neither covers nor a book on a disk that is away, and is made from this one (`SystemRecents`).
 /// Nothing of this is ever in a book.
 @MainActor
 public final class RecentBooks {
     /// The one that was opened last is the first.
     public private(set) var books: [RecentBook] = []
-    public var onChange: () -> Void = {}
+    private var listeners: [() -> Void] = []
+    public func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
+    private func changed() { for body in listeners { body() } }
 
     public static let most = 20
     private let file: URL, covers: URL
@@ -39,17 +42,33 @@ public final class RecentBooks {
 
     private struct Entry: Codable { var id: String, path: String, title: String, openedAt: Double, bookId: String?, bookmark: Data? }
     private func read() {
-        guard let data = try? Data(contentsOf: file) else { return }
-        books = ((try? JSONDecoder().decode([Entry].self, from: data)) ?? []).map {
+        guard hasFile else { return }
+        guard let data = try? Data(contentsOf: file) else { return isUnreadable = true }
+        // One entry that this version cannot read is no reason to lose the others.
+        struct Lenient: Decodable {
+            let entry: Entry?
+            init(from decoder: Decoder) throws { entry = try? Entry(from: decoder) }
+        }
+        guard let found = try? JSONDecoder().decode([Lenient].self, from: data) else { return isDamaged = true }
+        books = found.compactMap(\.entry).map {
             RecentBook(id: $0.id, folder: URL(fileURLWithPath: $0.path, isDirectory: true), title: $0.title, openedAt: Date(timeIntervalSince1970: $0.openedAt), bookID: $0.bookId, bookmark: $0.bookmark)
         }
     }
+    /// What is in the file is no list: it is kept beside the next one. And one that cannot be read is not written over.
+    private var isDamaged = false, isUnreadable = false
     /// A list that cannot be written is still that of this run.
     private func write() {
+        defer { changed() }
+        guard !isUnreadable else { return }
+        if isDamaged {
+            let aside = file.deletingLastPathComponent().appendingPathComponent("recents.damaged.json")
+            try? FileManager.default.removeItem(at: aside)
+            try? FileManager.default.moveItem(at: file, to: aside)
+            isDamaged = false
+        }
         let entries = books.map { Entry(id: $0.id, path: $0.folder.path, title: $0.title, openedAt: $0.openedAt.timeIntervalSince1970, bookId: $0.bookID, bookmark: $0.bookmark) }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(entries).write(to: file, options: .atomic)
-        onChange()
     }
     /// A list from elsewhere, the one opened last first, each with the JPEG of its cover if it has one: what `ImageFlowLegacyImport` found of the app before this one. Only
     /// while this app has no list of its own, so that it happens once. Returns whether it was taken.
@@ -129,7 +148,7 @@ public final class RecentBooks {
     public func keep(cover: Data, of folder: URL) {
         guard let at = index(of: folder), (try? Data(contentsOf: self.cover(books[at].id))) != cover else { return }
         keep(cover, books[at].id)
-        onChange()
+        changed()
     }
     private func keep(_ cover: Data, _ id: String) {
         try? FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)

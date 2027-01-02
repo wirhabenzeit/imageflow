@@ -82,7 +82,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let drafts = { @MainActor in BookDrafts(folder: kept ?? work.appendingPathComponent("documents/" + UUID().uuidString + "/inline-drafts", isDirectory: true)) }
         controller.start(DocumentSetup(engine: engine, work: work, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, windows: services.windows, caches: services.caches,
                                        changesPages: services.changesPages, recents: recents, drafts: drafts))
-        controller.listsInSystem = services.isOfUser
+        if services.isOfUser { controller.listInSystem(recents) }
         controller.onShow = { [weak self] in self?.welcome.close() }
         (RecentsMenu.shared.recents, RecentsMenu.shared.ports) = (recents, ports)
         // macOS has asked before this for the books that were open, and `isOpening` counts them. If none of them opens, Welcome comes when macOS has the last answer.

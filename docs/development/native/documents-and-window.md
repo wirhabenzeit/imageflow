@@ -46,7 +46,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Welcome** (⇧⌘1, `WelcomeWindow`, `WelcomeContentView`) comes at launch if no book opens, with a click on the Dock icon while no window is open, and after a book that failed to open. It goes when a book's window comes up. `WelcomeBook.list` makes one list of the books
   that were opened on this Mac and those that [sync](sync.md#sync-in-the-app); a book is one row, whichever list has it. Rename changes the title in the book: one that is not open is opened for it without a window, saved and closed (`BookDocumentController.retitle`).
 - **The recent books** (`RecentBooks`, also for File → Open Recent) are `recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over
-  the Electron app's `recent-documents.json`, which is only read (`LegacyImport`). The system's list of recent documents, for the Dock's menu, is noted only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
+  the Electron app's `recent-documents.json`, which is only read (`LegacyImport`). The system's list of recent documents, for the Dock's menu, is made from it (`SystemRecents`, [0021](../../decisions/0021-what-is-kept-where.md)), only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
 
 ### The template library
 
@@ -386,7 +386,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 - **The menus** are `MainMenu.swift`, in AppKit. Those of Book act on the selected spread whatever has the keys; Delete acts on a thumbnail that has them. Pages on the web are opened with `Outside`, which only notes them in a check. A shortcut of the Electron app that
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
 - **What the Electron app kept in its windows' storage** (the sizes of its panels, the arrangement of each book's photos, a hidden cover) is not taken over: these begin as this app has them (#803).
-- **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `preferences.json`,
+- **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. The choices are `NativeSettings` (`Sources/Settings`): single values in the user's defaults, agent access and the storage in `preferences.json`, and all of it in that file where the app was given a folder ([0021](../../decisions/0021-what-is-kept-where.md)). If there is no `preferences.json`,
   what is in the Electron app's `settings.json` is taken over once (`LegacyImport`, `ElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `preferences.json` is kept beside the new one as `preferences.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
   `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.

@@ -41,6 +41,53 @@ final class RecentBooksTests: LibraryTestCase {
         XCTAssertEqual(RecentBooks(folder: work).books, recents.books)
     }
 
+    /// A list of a later version, or of a damaged disk.
+    func testOneBadEntryLosesNoOtherAndADamagedListIsKept() async throws {
+        let file = work.appendingPathComponent("recents.json"), a = try book("a")
+        try Data(#"[{"id":"1","path":"/books/A","title":"A","openedAt":1},{"id":7},{"id":"2","path":"/books/B","title":"B","openedAt":2}]"#.utf8).write(to: file)
+        XCTAssertEqual(RecentBooks(folder: work).books.map(\.title), ["A", "B"])
+        let damaged = Data(#"[{"id":"1","path""#.utf8)
+        try damaged.write(to: file)
+        let recents = RecentBooks(folder: work)
+        XCTAssertEqual(recents.books, [])
+        XCTAssertFalse(recents.begin(with: [(RecentBook(id: "3", folder: a, title: "A", openedAt: Date(), bookID: nil), nil)]), "it is this app's own all the same")
+        await recents.note(a, title: "A", bookID: nil)
+        XCTAssertEqual(RecentBooks(folder: work).books.map(\.title), ["A"])
+        XCTAssertEqual(try Data(contentsOf: work.appendingPathComponent("recents.damaged.json")), damaged)
+    }
+
+    /// The system's list follows, without being read: an opening is noted, and anything else makes it anew.
+    func testTheSystemsListIsMadeFromThisOne() async throws {
+        let recents = RecentBooks(folder: work), a = try book("a"), b = try book("b"), c = try book("c")
+        var mirrored: [URL]?
+        func step(most: Int = 10) async -> SystemRecents.Step {
+            let places = await RecentBooks.places(of: recents.books)
+            defer { mirrored = SystemRecents.list(recents.books, at: places, most: most) }
+            return SystemRecents.step(from: mirrored, to: recents.books, at: places, most: most)
+        }
+        for folder in [a, b] { await recents.note(folder, title: folder.lastPathComponent, bookID: nil) }
+        var now = await step()
+        XCTAssertEqual(now, .anew([b, a]), "at a start")
+        now = await step()
+        XCTAssertEqual(now, .nothing)
+        for folder in [c, a] {
+            await recents.note(folder, title: folder.lastPathComponent, bookID: nil)
+            now = await step()
+            XCTAssertEqual(now, .top(folder))
+        }
+        recents.remove(recents.books[1].id)
+        now = await step()
+        XCTAssertEqual(now, .anew([a, b]))
+        // Its disk is away: it stays in the app's own list alone.
+        try FileManager.default.removeItem(at: a)
+        now = await step()
+        XCTAssertEqual(now, .anew([b]))
+        XCTAssertEqual(recents.books.count, 2)
+        recents.clear()
+        now = await step()
+        XCTAssertEqual(now, .anew([]))
+    }
+
     func testAMovedBookIsFound() async throws {
         let recents = RecentBooks(folder: work), a = try book("a"), moved = work.appendingPathComponent("books/moved.imageflow", isDirectory: true)
         await recents.note(a, title: "A", bookID: "id")

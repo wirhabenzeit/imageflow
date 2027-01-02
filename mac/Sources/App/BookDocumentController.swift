@@ -180,7 +180,6 @@ final class BookDocumentController: NSDocumentController {
         addDocument(document)
         MainMenu.setBookMenusVisible(true)
         document.note(isOpening: true)
-        noteNewRecentDocumentURL(folder)
         return document
     }
 
@@ -210,10 +209,30 @@ final class BookDocumentController: NSDocumentController {
         MainMenu.setBookMenusVisible(!books.isEmpty)
     }
 
-    /// The app's own list is `RecentBooks`. The system's is for the Dock's menu: trials work on copies in temporary folders, which are no use there.
-    var listsInSystem = false
-    override func noteNewRecentDocumentURL(_ url: URL) { if listsInSystem { super.noteNewRecentDocumentURL(url) } }
-    func clearSystemRecents() { if listsInSystem { clearRecentDocuments(nil) } }
+    /// The list of books is `RecentBooks`, and the system's, for the Dock's menu, follows it (`SystemRecents`). Not in a trial: that works on copies in temporary folders, which are no use there.
+    func listInSystem(_ recents: RecentBooks) {
+        recents.onChange { [weak self, weak recents] in if let recents { self?.mirror(recents) } }
+        mirror(recents)
+    }
+    private var mirrored: [URL]?, mirroring: Task<Void, Never>?
+    private func mirror(_ recents: RecentBooks) {
+        mirroring?.cancel()
+        mirroring = Task {
+            let places = await RecentBooks.places(of: recents.books), most = maximumRecentDocumentCount
+            guard !Task.isCancelled else { return }
+            switch SystemRecents.step(from: mirrored, to: recents.books, at: places, most: most) {
+            case .nothing: return
+            case .top(let book): noteInSystem(book)
+            case .anew(let books):
+                clearRecentDocuments(nil)
+                for book in books.reversed() { noteInSystem(book) }
+            }
+            mirrored = SystemRecents.list(recents.books, at: places, most: most)
+        }
+    }
+    private func noteInSystem(_ book: URL) { super.noteNewRecentDocumentURL(book) }
+    /// AppKit notes what it opens and saves by itself.
+    override func noteNewRecentDocumentURL(_ url: URL) {}
 
     /// Nobody answers where nobody is (`AppPorts.isAttended`).
     override func presentError(_ error: Error) -> Bool {
