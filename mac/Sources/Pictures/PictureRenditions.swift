@@ -4,10 +4,12 @@ import ImageIO
 import Synchronization
 
 /// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
-/// previews, made by ImageIO. The folder, file names, keys and sizes are those of the Electron app (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
-/// app is there at once. Those for print have a name of their own (`-print`, `PrintRendition`): earlier versions wrote `-export` with halved colours.
+/// previews, made by ImageIO (`<key>-thumb.jpg`). They are this app's own, in its Caches folder; an app that was given a folder has them there (`Cache/renditions`). Those for print have a name of their own (`-print`, `PrintRendition`): earlier versions wrote `-export` with halved colours.
 final class PictureRenditions: Sendable {
     static let maximumBytes = 512 * 1024 * 1024
+    /// Part of every key: of what is made from an original, and from a stored preview. Raise them when what is made changes, in size, colour or quality; all of it is then made anew as it is
+    /// needed, and the old files go by their last use. This app alone decides them. The names began in the Electron app, whose files were taken along, and no change has asked for others yet.
+    static let version = "rendition-3", previewVersion = "proxy-v1"
     private static let quality = 0.86
 
     enum Kind: String, Sendable {
@@ -43,10 +45,9 @@ final class PictureRenditions: Sendable {
             key = Self.key(preview: digest, identity: identity)
         }
 
-        // The Electron app has the same keys. Another one makes every rendition anew.
-        static func key(preview digest: String, identity: String) -> String { PictureHash.sha256("\(digest):proxy-v1:\(identity)") }
-        static func key(original path: String, stamp: String) -> String { PictureHash.sha256("\(path):\(stamp):rendition-3") }
-        static func key(stored digest: String) -> String { PictureHash.sha256(digest + ":rendition-3") }
+        static func key(preview digest: String, identity: String) -> String { PictureHash.sha256("\(digest):\(PictureRenditions.previewVersion):\(identity)") }
+        static func key(original path: String, stamp: String) -> String { PictureHash.sha256("\(path):\(stamp):\(PictureRenditions.version)") }
+        static func key(stored digest: String) -> String { PictureHash.sha256(digest + ":" + PictureRenditions.version) }
 
         /// A file on this Mac, by its real path.
         init?(original: URL) {
